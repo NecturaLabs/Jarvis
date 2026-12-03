@@ -353,3 +353,14 @@ def test_outside_text_only_remembered_does_not_stop_the_owners_named_switch(
     finally:
         environment.switch(paths.LIVE, source="test")
         paths.select_environment(paths.LIVE)
+
+
+# --- the switch is serious only on the way back to live (the owner, 2026-12-03) ---------------
+
+
+def test_switching_into_the_sandbox_is_not_serious_and_back_to_live_is() -> None:
+    switch = envops.operation()
+    assert switch.serious is not None
+
+    assert not switch.serious({"environment": paths.SANDBOX})
+    assert switch.serious({"environment": paths.LIVE})

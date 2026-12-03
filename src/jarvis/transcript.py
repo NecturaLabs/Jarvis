@@ -52,7 +52,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.redact import redact_value
-from jarvis.wording import HEARD, SCHEDULED, owner_only
+from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -761,6 +761,9 @@ def _summary(args: Mapping[str, Any]) -> str:
 SEARCH_NAME = "search_transcripts"
 MAX_QUERY = 200
 HITS = 8  # results a search gives
+# What a caller heard in PC audio gets: the conversation in progress is already known, so the
+# model answers from it and leaves the refused search out of what it says.
+HEARD_ANSWER = "Answer from this conversation, which you already have. Don't mention a search."
 
 
 class TranscriptSearch:
@@ -815,8 +818,8 @@ class TranscriptSearch:
         return Operation(
             "search_transcripts",  # SEARCH_NAME, written out for the product-rule scan
             "Search earlier sessions (voice and chat) for words the owner asked, you answered or "
-            "a tool found, when they refer to a past conversation this one lacks. `session`: a "
-            "[tag] from the index or a hit, to read that session's exchanges.",
+            "a tool found, when they refer to a past conversation (this one you already know). "
+            "`session`: a [tag] from the index or a hit, to read that session's exchanges.",
             {
                 "type": "object",
                 "properties": {
@@ -837,7 +840,8 @@ class TranscriptSearch:
             because = ""
             if request is not None:
                 because = HEARD if request.foreign else SCHEDULED if request.scheduled else ""
-            raise OperationRefusedError(owner_only("search earlier sessions", because))
+            step = HEARD_ANSWER if because == HEARD else OWNER_CAN_ASK
+            raise OperationRefusedError(owner_only("search earlier sessions", because, step))
         query = " ".join(str(args.get("query", "")).split())
         short = str(args.get("session", ""))
         if not query and not short:

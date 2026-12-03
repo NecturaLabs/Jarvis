@@ -228,6 +228,23 @@ stays true of the owner's files; it no longer means no files at all.
   sandbox at the owner's files; it is beside live's `~/Documents/Jarvis`, never inside it.
 - A request heard in PC audio in the sandbox still gets no file tool (the capability allowlist above).
 
+## Amendment (2026-12-03): the sandbox starts with this PC's settings
+
+A sandbox with no config of its own ran on the built-in defaults, looked for its models in the wrong folder
+and could not start. The first switch into a sandbox with no `config.toml` now writes one (mode 0600) from
+live's machine settings only (`environment.MACHINE_KEYS`, `MACHINE_TABLES`, `MACHINE_AUDIO`: where the models
+are, the model server, the microphone, the wake words, speech-to-text and the voice). Nothing of the owner's
+own is copied (persona, places, accounts, folders, plugins, PC audio, recordings). A config the sandbox has is
+never changed, and with no readable live config the sandbox keeps the defaults.
+
+## Amendment (2026-12-03): only the way back to live is serious
+
+The owner asked to go into the sandbox just after PC audio played and was refused twice as a serious action.
+Going into the sandbox only takes power away, so `switch_environment` is serious only toward live: a switch
+into the sandbox is no longer refused for following PC audio or other audio. It still needs the owner's own
+request naming the environment (`refuse_unless_owner`), so PC audio, granted or not, and a scheduled job still
+cannot switch in either direction.
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that

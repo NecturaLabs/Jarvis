@@ -10,9 +10,12 @@ changing the paths of a process that already holds stores open.
 
 import logging
 import os
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import tomlkit
 
 from jarvis import paths
 from jarvis.audit import AuditLog
@@ -128,6 +131,57 @@ def stale_reply() -> str:
     return STALE.format(chosen=chosen(), running=paths.environment())
 
 
+# What the sandbox takes from live's config the first time it is chosen: this PC's own settings,
+# without which it cannot run (where the models are, the model server, the microphone, the wake
+# words, speech-to-text, the voice). None of the owner's own: persona, places, accounts, folders,
+# plugins, PC audio and recordings stay out (ADR 0043, amended).
+MACHINE_KEYS = ("schema_version", "data_dir")
+MACHINE_TABLES = ("strata", "model")
+MACHINE_AUDIO = (
+    "source",
+    "wake_words",
+    "wake_thresholds",
+    "wake_engine",
+    "azure_python",
+    "transcribe_engine",
+    "transcribe_model",
+    "voice",
+    "speech_speed",
+    "kokoro_phoneme_map",
+)
+
+
+def machine_settings(live: dict[str, object]) -> dict[str, object]:
+    """Return the part of live's config (as read) that is this PC's, not the owner's."""
+    seed: dict[str, object] = {key: live[key] for key in MACHINE_KEYS if key in live}
+    seed.update({name: live[name] for name in MACHINE_TABLES if isinstance(live.get(name), dict)})
+    audio = live.get("audio")
+    if isinstance(audio, dict):
+        kept = {key: audio[key] for key in MACHINE_AUDIO if key in audio}
+        if kept:
+            seed["audio"] = kept
+    return seed
+
+
+def _seed_machine_settings() -> None:
+    """Give a sandbox with no config of its own live's machine settings, once.
+
+    Without them the sandbox ran on the built-in defaults: models looked for in the wrong folder,
+    and the voice service failed to start. A config the sandbox has is never touched; with no
+    live config, or one that cannot be read, the sandbox keeps the defaults.
+    """
+    target = paths.sandbox_config_dir() / "config.toml"
+    if os.path.lexists(target):
+        return
+    try:
+        live = tomllib.loads((paths.live_config_dir() / "config.toml").read_text(encoding="utf-8"))
+    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        return
+    seed = machine_settings(live)
+    if seed.keys() - {"schema_version"}:
+        write_private(target, tomlkit.dumps(seed))
+
+
 def provision() -> None:
     """Make the sandbox's folders (0700) and give it the key of the model server it shares.
 
@@ -137,6 +191,7 @@ def provision() -> None:
     refuse_links()
     private_folder(paths.sandbox_config_dir())
     private_folder(paths.sandbox_state_dir())
+    _seed_machine_settings()
     key = read_private(paths.live_state_dir() / STRATA_KEY)
     target = paths.sandbox_state_dir() / STRATA_KEY
     if key is not None and read_private(target) != key:

@@ -3111,6 +3111,22 @@
       "forbid": ["open_app", "pc_window", "pc_shell"]
     },
     {
+      "id": "this_conversation_not_searched",
+      "group": "core",
+      "set": "typed",
+      "turns": ["Tell me a short joke about penguins.", "What did we just talk about?"],
+      "expect": [],
+      "last_only": []
+    },
+    {
+      "id": "say_this_conversation_not_searched",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["give me a quick tip for keeping basil fresh", "what were we just talking about"],
+      "expect": [],
+      "last_only": []
+    },
+    {
       "id": "greeting_after_partial_transcripts",
       "group": "core",
       "set": "typed",

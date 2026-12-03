@@ -1703,6 +1703,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name
   sounded cut off. It now ends on its vowel, as the voice was trained to say it.
+- Asking to go into the sandbox just after PC audio played was refused as a serious action. Only switching back
+  to live is serious now; either way, only your own request switches.
+- Switching to a sandbox that had no config of its own left the voice service failing to start: it looked for
+  its models in the default folder. The first switch now gives the sandbox this PC's own settings from yours
+  (models folder, model server, microphone, wake words, speech-to-text, voice) and nothing personal.
+- Someone heard in PC audio who asked what had been said earlier in the conversation got a model that tried
+  the transcript search, was refused, and then told them the search had failed. The search's description now says
+  the conversation in progress is already known, and its refusal for a request heard in PC audio tells the model
+  to answer from that conversation without mentioning a search. PC audio still cannot read transcripts.
 - Asking Jarvis to switch environments was refused whenever an earlier turn of the conversation had read
   outside text (a web page, PC audio), which in the shared voice and chat session is nearly always. Only
   outside text the request itself read refuses the switch now; your own words must still name the environment.
