@@ -1478,6 +1478,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   word, so the request stayed the owner's.
 - A pause that lands as PC audio's last frame is read drops that frame from the echo check's ring at
   once, instead of leaving it there until it expired.
+- A pause that lands as a microphone request's capture ends no longer leaves a copy of the PC audio from
+  before it: the echo check's copy is now taken and kept in one hold of the ring's lock, so the pause's
+  drop comes before it or after it.
 - A shell command is no longer read as harmless when the shell would change a word by brace expansion
   (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
   word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,
