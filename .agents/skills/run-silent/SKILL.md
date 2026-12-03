@@ -18,15 +18,19 @@ maintainer's PC").
     systemd, even without `--enable`;
   - `plugins install`, `uninstall` and `update` rewrite the config or download from GitHub into the data folder
     (`plugins` with no argument only reads it);
-  - `wake` and `pc-audio` with any argument rewrite the config and restart a running voice service;
+  - `wake` and `pc-audio` with any argument, and `language add` and `remove`, rewrite the config and restart a
+    running voice service;
   - `start`, `stop`, `restart` and `unload` act on the services and the loaded model; `pause`, `resume` and `hush`
     act on the running Jarvis;
   - `run`, `ask`, `chat` and `speech-test` run requests or record the microphone; `spotify-login` opens a browser.
   - `forget --everything` deletes the owner's logs, conversations, notes and Spotify login.
+  - `uninstall` stops and disables the units and removes them, the installed environment and the `jarvis`
+    link, with `--remove-*` the config, the state or the models; `uninstall --agent` without `--yes` only
+    reads what would go.
 
   Agents never run these against the owner's live setup; the owner does. To try one, point `XDG_CONFIG_HOME`,
-  `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `wake` and `pc-audio`
-  still call `systemctl --user`, so do not run them even then.
+  `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `wake`, `pc-audio`,
+  `language add|remove` and `uninstall` still call `systemctl --user`, so do not run them even then.
 - A Textual window (`jarvis chat`) runs headless in tests through Textual's `run_test`; never open it on screen.
 - Record the PID of anything you start in the background and stop only that PID. Never stop a process by name.
 - Tests marked `local` use this PC's real services or hardware: they run only with the owner

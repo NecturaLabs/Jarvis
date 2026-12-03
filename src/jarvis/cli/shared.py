@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import ValidationError
 
-from jarvis import config, paths
+from jarvis import config, languages, paths
 from jarvis.audit import AuditLog
 
 if TYPE_CHECKING:
@@ -95,6 +95,15 @@ SHARED_SETTINGS: tuple[_Shared, ...] = (
         "Jarvis will keep the last seconds of the PC's audio in memory.",
         "seconds",
         "none",
+    ),
+    _Shared(
+        "audio",
+        "transcribe_languages",
+        "Languages heard",
+        (),
+        "Listening",
+        "Codes of the languages Jarvis hears (en, es), first preferred; the speech model must "
+        "know each.",
     ),
     _Shared(
         "browser",
@@ -213,7 +222,7 @@ def shared_settings() -> list[SharedSetting]:
             item.values,
             _text_of(getattr(_section(cfg, item.section), item.key)),
             item.heading,
-            item.about,
+            _about(item, cfg),
             item.risky,
             item.unit,
             item.zero,
@@ -222,11 +231,34 @@ def shared_settings() -> list[SharedSetting]:
     ]
 
 
+def _about(item: _Shared, cfg: config.Config) -> str:
+    """Return what a setting does; the languages heard also name the ones Jarvis speaks."""
+    if item.key != "transcribe_languages":
+        return item.about
+    spoken = ", ".join(languages.spoken(cfg.audio))
+    return f"{item.about} Speaks: {spoken}."
+
+
 def _text_of(value: object) -> object:
-    """Return a setting's value as /config shows it: the traits as one text, the rest as is."""
+    """Return a setting's value as /config shows it: a list as one text, the rest as it is."""
     if isinstance(value, tuple):
         return f"{TRAIT_SEPARATOR} ".join(str(part) for part in cast("tuple[object, ...]", value))
+    if isinstance(value, list):
+        return ", ".join(str(part) for part in cast("list[object]", value))
     return value
+
+
+def _typed(key: str, text: str, cfg: config.Config) -> object:
+    """Return a typed text setting's value: the traits and the languages heard as their lists.
+
+    A language the speech model cannot hear is a `ConfigError` (`languages.checked`).
+    """
+    if key == "traits":
+        return _traits_of(text)
+    if key == "transcribe_languages":
+        codes = [languages.heard_code(part) for part in text.split(",") if part.strip()]
+        return languages.checked(cfg.audio, codes)
+    return text
 
 
 def _traits_of(text: str) -> tuple[str, ...]:
@@ -265,7 +297,7 @@ def set_shared(key: str, value: object) -> None:
     cfg = config.load()
     was = _text_of(getattr(_section(cfg, found.section), found.key))
     if text:
-        value = _traits_of(str(value)) if found.key == "traits" else str(value)
+        value = _typed(found.key, str(value), cfg)
     changed = _with_setting(cfg, found.section, found.key, value)
     try:
         valid = config.Config.model_validate(changed.model_dump())

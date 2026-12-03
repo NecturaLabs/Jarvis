@@ -11,7 +11,9 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 | Strata profile (generated) | `~/.config/jarvis/strata-profile.json` | `jarvis setup` |
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
 | Your own skills | `~/.config/jarvis/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvis restart` or chat window |
-| User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service` | `jarvis setup`, `jarvis update` |
+| User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service`; `jarvis-update.timer` and `jarvis-update.service` while automatic updates are on | `jarvis setup`, `jarvis update` |
+| Install record | `~/.local/state/jarvis/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvis` link the installer made, model folders Jarvis made | `jarvis setup`, the installer, `jarvis update --auto`; `jarvis uninstall` removes what it lists |
+| The `jarvis` command | `~/.local/bin/jarvis`, a link to the checkout's `.venv/bin/jarvis`, made only where no file of that name is | the installer |
 | Strata API key, Spotify tokens, audit log, action count, reminders and scheduled requests, Strata log | `~/.local/state/jarvis/` (`$XDG_STATE_HOME/jarvis/`): `strata.env`, `spotify-token.json`, `audit.jsonl` (and five older `audit.jsonl.1` to `.5`), `actions.json`, `schedule.json` (and its `schedule.json.lock`), `strata.log` | Jarvis; the key, token, log, count and jobs files are mode 0600 |
 | Jarvis's workspace: what it makes without a path, exported chats | `~/Documents/Jarvis` (`files.workspace`), mode 0700; its `workspace-files.json` list of files Jarvis made is in the state folder | Jarvis makes it (when it starts, at `jarvis setup`); you may use it too |
 | Wake, VAD and voice model files | `data_dir`; the installer sets it to `$XDG_STATE_HOME/jarvis/models` on a fresh install | `uv run tools/get_models.py` or [manual model setup](models.md) |
@@ -122,6 +124,28 @@ reported and audited and does not stop Jarvis's own update. None of this runs wi
 `jarvis doctor --no-service` checks the installation before the services are enabled.
 Use `--essential` to report any Spotify login problems as notes.
 See [ADR 0019](adr/0019-install-and-update.md) for the release trust and rollback boundaries.
+
+### Uninstall
+
+`jarvis uninstall` stops and disables Jarvis's user units, then removes their files, the `.venv` the
+installer synced and the `jarvis` link it made in `~/.local/bin`. It goes by the install record
+(above); an install from before the record goes by the unit names Jarvis installs under and the
+installer's default checkout, and leaves a `jarvis` link it did not record making. It prints all of it, then
+asks you to type `yes` (`--yes` goes on without asking; without a terminal it refuses). It refuses while
+a chat window is open, and removes nothing when a unit will not stop. A second run finds nothing and
+changes nothing.
+
+| Flag | Also removes |
+|---|---|
+| `--remove-config` | `~/.config/jarvis`: the config, your own skills, the generated Strata profile and Voxtype settings |
+| `--remove-data` | what is in `~/.local/state/jarvis`: memory, transcripts, recordings, the audit log, keys and tokens |
+| `--remove-models` | `data_dir`, when it is Jarvis's own (its default, the installer's, or one `jarvis setup` made); in a folder of yours, only Jarvis's folders in it (`wake`, `vad`, `voices`, `plugins`, `azure-wake`, `sing`, `speech-test`) |
+
+Never removed: the source checkout (the default one lies in the state folder and stays there), the
+workspace, Strata and its model, a speech, RVC or Azure keyword model the config names by path,
+Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
+`remove` and `keep` (each `path` and `what` or `why`), `notes`, `done`, `stopped`, `removed` and
+`failed`, also when it refused for want of `--yes`.
 
 ## `[plugins]`: skills from plugin marketplaces
 
@@ -859,7 +883,7 @@ account's app settings, then run `jarvis spotify-login` again.
 | `transcribe_model` | `small.en` | text | Voxtype `--model`: a model name or a full path to a model file. Empty means Voxtype's own. For `parakeet`, `cohere` and `gguf`, a full path to a `.gguf` file goes in Jarvis's own Voxtype config instead, in the section Voxtype reads it from; the `gguf` engine is also told the architecture the file names. The vocabulary hint goes only to Whisper, the one engine that reads it. The model must already be downloaded; `jarvis doctor` checks Whisper models and model files. Voxtype's CPU build runs every engine on the CPU; its GPU build is chosen system-wide (`voxtype setup gpu`). |
 | `transcribe_threads` | `8` | 1 to 256 | CPU threads for speech-to-text, written to Jarvis's own Voxtype settings file for Whisper and for the GGUF engine (`transcribe_engine = "gguf"`). Fewer threads leave more of the CPU to a game but transcribe more slowly; Voxtype's GPU build needs few either way. |
 | `transcribe_backend` | `""` | `""`, `auto`, `cpu`, `cpu_accel`, `vulkan` | Where the GGUF engine runs, written as its `gguf_backend`; empty leaves it to Voxtype (its GPU build uses the graphics card). `cpu` keeps speech-to-text off the card on the GPU build, for a game that fills it: measured on the reference machine, no VRAM instead of about 3 GB for each request, but 7 to 8 CPU-seconds instead of 0.35 and about a second longer, with the same transcript. Other engines ignore it. |
-| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | The only languages speech is heard in, the first preferred. One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows, so a transcript in a script none of them is written in (English heard as Chinese) is transcribed again in the first language. One still in another script is dropped, as if nothing was said. Latin-letter languages cannot be told apart this way. |
+| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred. One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows, so a transcript in a script none of them is written in (English heard as Chinese) is transcribed again in the first language. One still in another script is dropped, as if nothing was said. Latin-letter languages cannot be told apart this way. |
 | `transcribe_short_window` | `true` | true or false | Size Whisper's window to the clip (`context_window_optimization`); much faster for short commands. |
 | `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, other audio plays or PC audio held speech, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvis setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. Only for a model Jarvis can find as a file (the same ones `jarvis doctor` checks). |
@@ -896,6 +920,21 @@ The `set_voice` operation changes `audio.voice` and takes effect with the next s
 Your spoken request or PC audio with an explicit authority grant can change it. Scheduled requests
 cannot. Set
 `set_voice = "deny"` in `[boundaries.classes]` to turn off voice changes by request.
+
+### Languages heard and spoken
+
+`jarvis language` lists the languages Jarvis hears (`transcribe_languages`), each checked against the
+speech model, and the ones it speaks. `jarvis language add CODE` and `remove CODE` change the languages it
+hears and restart the voice service; a code with a region (`pt-BR`) is taken without it. Jarvis knows which
+languages a model hears from its own table, not from Voxtype: Whisper's list (none but English for a
+`.en` or distil model), and from Voxtype 1.3.0's catalogue the Qwen3-ASR, Moonshine, GigaAM, Nemotron and
+SenseVoice GGUF models (by file name, else by the file's architecture), Parakeet v2 and v3, SenseVoice and
+Moonshine `tiny` and `base`. For any other model it cannot tell: it takes a code it knows and says so.
+The last language cannot be removed.
+
+Jarvis speaks English and, with a Kokoro voice, Kokoro's own languages (Spanish, French, Hindi, Italian,
+Japanese, Brazilian Portuguese and Mandarin Chinese) with no setting: it replies in one when you ask. A Piper
+voice speaks English only.
 
 ### RVC
 

@@ -214,3 +214,23 @@ def test_truncated_script_executes_nothing(tmp_path: Path) -> None:
     )
     assert done.returncode != 0
     assert not (tmp_path / "calls").exists()
+
+
+def test_setup_records_what_the_installer_made_and_the_end_names_the_command(
+    tmp_path: Path, install: Install
+) -> None:
+    run = _strata_config()
+    checkout = Path(os.environ["XDG_STATE_HOME"]) / "jarvis" / "checkout"
+    done = install("--non-interactive", "--run-config", str(run))
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert f"jarvis setup --update-branch main --from-installer --run-config {run}" in calls
+    assert f"run {checkout}/.venv/bin/jarvis setup --enable" in done.stdout  # no link made
+    assert "uninstall (your config, data and models stay)" in done.stdout
+
+    link = Path.home() / ".local" / "bin" / "jarvis"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(checkout / ".venv" / "bin" / "jarvis")  # as `setup --from-installer` makes it
+    done = install("--non-interactive")
+    assert done.returncode == 0, done.stderr
+    assert "When ready, run jarvis setup --enable, then jarvis doctor." in done.stdout

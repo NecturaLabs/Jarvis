@@ -1,11 +1,11 @@
-"""The settings commands: `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake`."""
+"""The settings commands: `jarvis speed`, `voice`, `tools`, `pc-audio`, `wake` and `language`."""
 
 import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import config, paths, voices
+from jarvis import cliout, config, languages, paths, voices
 from jarvis.app import spotify_operations
 from jarvis.audit import AuditLog
 from jarvis.cli.common import WAKE_DIR, WAKE_SUFFIX, load_config
@@ -238,3 +238,98 @@ def _print_wake_models(cfg: config.Config) -> None:
         threshold = "" if own is None else f" (threshold {own})"
         missing = "" if name in found else f" (no file {folder / name}{WAKE_SUFFIX})"
         print(f"  {state:3} {name}{threshold}{missing}")
+
+
+def cmd_language(args: argparse.Namespace) -> int:
+    """List the languages Jarvis hears and speaks, or add or remove one it hears."""
+    cfg = load_config()
+    if args.action != "list" and not args.code:
+        print(f"jarvis: name the language to {args.action}, such as es", file=sys.stderr)
+        return 2
+    code = languages.heard_code(args.code or "")
+    if args.action == "list":
+        args.language_answer = _language_answer(cfg.audio)
+        _print_languages(cfg.audio)
+        return 0
+    try:
+        heard = (
+            languages.added(cfg.audio, code)
+            if args.action == "add"
+            else languages.removed(cfg.audio, code)
+        )
+    except languages.LanguageError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    changed = heard != cfg.audio.transcribe_languages
+    new = cfg
+    if changed:
+        new = cfg.model_copy(
+            update={"audio": cfg.audio.model_copy(update={"transcribe_languages": heard})}
+        )
+        new = config.Config.model_validate(new.model_dump())
+        config.save(new, base=cfg)
+        AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
+            "setting_changed",
+            setting="audio.transcribe_languages",
+            was=cfg.audio.transcribe_languages,
+            to=heard,
+            source="cli",
+        )
+    args.language_answer = _language_answer(new.audio) | {"changed": changed}
+    _print_change(args.action, code, new.audio, changed=changed)
+    return 0 if not changed or restart_if_running() else 1
+
+
+def _language_answer(audio: config.AudioConfig) -> dict[str, object]:
+    found = languages.engine(audio)
+    return {
+        "heard": [
+            {"code": code, "name": languages.name_of(code), "engine_hears": found.hears(code)}
+            for code in audio.transcribe_languages
+        ],
+        "spoken": [{"code": code, "name": name} for code, name in languages.spoken(audio).items()],
+        "engine": {
+            "engine": found.engine or "whisper",
+            "model": found.model,
+            "languages": None if found.codes is None else sorted(found.codes),
+            "source": found.why,
+        },
+    }
+
+
+def _print_languages(audio: config.AudioConfig) -> None:
+    found = languages.engine(audio)
+    print(f"heard (speech to text, {found.shown}):")
+    for code in audio.transcribe_languages:
+        hears = found.hears(code)
+        line = f"  {code:<4} {languages.name_of(code)}"
+        if hears is False:
+            line += f"  (not heard: {found.why})"
+        print(line)
+    if found.codes is None:
+        print(cliout.note(f"cannot tell which languages it hears: {found.why}"))
+    else:
+        more = len(found.codes - set(audio.transcribe_languages))
+        if more:
+            print(f"  it hears {more} more; `jarvis language add CODE` adds one")
+    spoken = languages.spoken(audio)
+    print(f"spoken: {', '.join(spoken.values())}")
+    if len(spoken) > 1:
+        print("  Jarvis replies in one of them when you ask it to; they need no setting.")
+    else:
+        print("  a Piper voice speaks English only; a Kokoro voice speaks the others too.")
+
+
+def _print_change(action: str, code: str, audio: config.AudioConfig, *, changed: bool) -> None:
+    name = f"{languages.name_of(code)} ({code})"
+    heard = ", ".join(audio.transcribe_languages)
+    if not changed:
+        state = "already heard" if action == "add" else "not heard"
+        print(f"heard: {name} is {state}; nothing changed ({heard})")
+    else:
+        print(f"heard: {'added' if action == 'add' else 'removed'} {name}; now {heard}")
+    spoken = languages.spoken_code(code, audio)
+    if spoken is None:
+        print(f"spoken: no change; Jarvis has no voice for {languages.name_of(code)}")
+    else:
+        print(f"spoken: no change; Jarvis speaks {languages.spoken(audio)[spoken]} when asked to")
