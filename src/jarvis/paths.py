@@ -29,6 +29,11 @@ def state_dir() -> Path:
     return _xdg("XDG_STATE_HOME", ".local/state") / "jarvis"
 
 
+def logs_dir() -> Path:
+    """Return the folder of the diagnostic logs: a folder for each local date (#126)."""
+    return state_dir() / "logs"
+
+
 def runtime_dir() -> Path:
     """Return `$XDG_RUNTIME_DIR/jarvis` (the user's runtime folder, emptied at logout)."""
     value = os.environ.get("XDG_RUNTIME_DIR", "")

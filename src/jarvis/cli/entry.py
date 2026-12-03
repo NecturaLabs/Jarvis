@@ -192,6 +192,11 @@ def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", args.archive_summary)
 
 
+def _agent_logs(args: argparse.Namespace) -> dict[str, object]:
+    records = cast("list[dict[str, object]]", getattr(args, "log_records", []))
+    return {"count": len(records), "records": records}
+
+
 def _agent_language(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", args.language_answer)
 
@@ -203,6 +208,7 @@ def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
     "language": _agent_language,
+    "logs": _agent_logs,
     "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "speed": _agent_speed,
@@ -218,7 +224,7 @@ FIELDS_ON_FAILURE = frozenset({"uninstall"})
 def answer_agent(args: argparse.Namespace) -> int:
     """Run the command and write its answer as one line of JSON (`jarvis.cliout`)."""
     name = args.command or "status"
-    if name in INTERACTIVE:
+    if name in INTERACTIVE and not (name == "logs" and getattr(args, "files", False)):
         said = f"{name} is interactive: run it in a terminal, without --agent"
         cliout.emit({"command": name, "ok": False, "exit": 2, "errors": [said]})
         return 2

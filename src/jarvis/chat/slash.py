@@ -19,11 +19,12 @@ from jarvis.paths import (
     acp_sessions_dir,
     chat_conversation_file,
     conversation_file,
+    logs_dir,
     state_dir,
     transcripts_dir,
     voice_library_dir,
 )
-from jarvis.privacy import forget_voice_library
+from jarvis.privacy import forget_logs, forget_voice_library
 from jarvis.statefile import set_aside_copies
 from jarvis.transcript import forget_all as forget_transcripts
 
@@ -420,7 +421,7 @@ class ChatSlash(ChatPrompt):
         self._draw_toolbar()
 
     def _forget_recorded(self) -> str | None:
-        """Delete the session transcripts and the voice library; say what went, None on a failure.
+        """Delete the transcripts, the voice library and the logs; say what went, None on a failure.
 
         A failure is noted in the window, and what comes after it is left.
         """
@@ -438,6 +439,7 @@ class ChatSlash(ChatPrompt):
                 forget_voice_library,
                 "voice library recording",
             ),
+            ("the diagnostic logs", logs_dir(), forget_logs, "log file"),
         ):
             try:
                 gone = forget(folder)

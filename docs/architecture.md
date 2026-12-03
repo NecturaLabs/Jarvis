@@ -143,7 +143,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
-| `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
+| `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the two user units, rendered and written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and the verified model downloader. | Run a package manager; replace a user's model. |
@@ -272,7 +272,7 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `agent/`, `pc/serious.py` and each operation's `serious`;
-- the audit log: `audit.py` with its secret masking, `redact.py`, and its transcript and WAV export, `archivezip.py`;
+- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;

@@ -46,19 +46,22 @@ and each start of the voice service make `~/.config/jarvis` 0700 and the files J
 left. `jarvis doctor` fails with the `chmod` command to run when other users can still read any of them. Your
 own skills in `skills/` are yours: Jarvis never changes their modes.
 
-The service log (`jarvis logs`) is at INFO: what Jarvis heard, each wake word's score, what it decided
-and why, and any warnings. The environment variable `JARVIS_LOG_LEVEL` sets another level. `DEBUG`
-adds each request's sound levels and timings. Set it for the service with
+The service log (`jarvis logs`, the journal) is at INFO: what Jarvis heard, each wake word's score, what it
+decided and why, and any warnings. Beside it Jarvis writes the same records as JSON lines to log files with
+request labels, and keeps them for three days (`[logging]` below; `jarvis logs --files` reads them). The
+environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
+request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean
+echo check, the closest missed wake word while Jarvis speaks). Set it for the service with
 `systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvis restart`.
-An unknown level logs a warning and keeps INFO. HTTP request lines and wake model loads from the libraries
-Jarvis uses are left out at every level; their warnings and errors still show.
+An unknown level logs a warning and keeps the configured one. HTTP request lines and wake model loads from the
+libraries Jarvis uses are left out at every level; their warnings and errors still show.
 
 ## Which changes need a restart
 
 Jarvis reads the file when a command starts, so `jarvis ask`, `status`, `unload` and `doctor` always see the
 current file. The running voice service reads it once, when it starts.
 
-- `audio`, `persona`, `boundaries`, `privacy`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
+- `audio`, `persona`, `boundaries`, `privacy`, `logging`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
   run `jarvis restart`.
 - `strata` keys: run `jarvis restart`. It writes Strata's profile and unit from the config, restarts
   Strata when either changed since Strata started, and otherwise leaves a running Strata, and its loaded
@@ -1301,6 +1304,26 @@ the hidden files under home stay shut unless you open them.
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
 `jarvis forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
+
+## `[logging]`: the log files
+
+Jarvis writes what it logs, as one JSON object a line, to `~/.local/state/jarvis/logs/<YYYY-MM-DD>/<HH-MM-SS>-<command>.jsonl`
+(local date and time; folders 0700, files 0600), beside the journal, which stays as it was. One file for each
+run of `run` (the voice service), `chat`, `acp` or `ask`. A record has `ts` (local time, with its offset, to the
+millisecond), `level`, `logger`, `msg`, `process` (the command), `pid` and `thread`; inside a request also
+`request` (an id), `session` (the transcript's), `channel` (`voice`, `chat`, `acp`, `ask`) and `source` (`mic`,
+`pc`, `typed`, `job`); `exc` holds a traceback and any `extra=` field is its own key. Token-shaped secrets are
+masked as in the audit log. The audit log is unchanged: it is the security record, these files are for finding
+out why something happened. `jarvis logs --files` reads them: `--since 2h`, `--level warning`, `--request ID`,
+`--limit N`, and with `--agent` one line of JSON. [Privacy](privacy.md) says what they hold.
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `level` | `"info"` | `"debug"`, `"info"`, `"warning"`, `"error"` | The least severe record the files (and the journal) keep. `JARVIS_LOG_LEVEL` overrides it. `jarvis restart` applies a change. |
+| `max_file_mb` | `10` | 1 to 1000 | A file is closed at this size and the next record starts a new one, named for its time, in the same folder. A new local date starts a new folder and file too. |
+| `keep_days` | `3` | 1 to 365 | How many date folders stay: today's and the ones before it. The older folders are deleted when a command starts logging and at each rollover, never on a timer. |
+
+`jarvis forget --everything` and the chat's `/forget all` delete the log folder.
 
 ## `[boundaries]`: what Jarvis may do
 

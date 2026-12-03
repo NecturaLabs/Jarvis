@@ -106,7 +106,7 @@ class VoiceLoop(VoiceScreens):
             log.info("ignored a microphone wake while the PC-audio request was captured")
             self._wake.reset()
             return
-        log.info("wake word")
+        log.debug("wake word")  # the detector logged it, with its score, at INFO
         self._keep_clip(wake_at)
         self._serve_if_admitted(functools.partial(self.handle_wake, wake_at))
         self._end_clip("cut_off")  # a request not admitted never ran

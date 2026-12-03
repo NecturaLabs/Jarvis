@@ -24,7 +24,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, paths
+from jarvis import config_migrate, logfiles, paths
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
 
@@ -71,9 +71,7 @@ def _no_control_path(path: Path) -> Path:
 SafePath = Annotated[Path, AfterValidator(_no_control_path)]
 SafeText = Annotated[str, AfterValidator(_no_control)]
 
-VRAM_RESERVE_MIN_MIB = (
-    100  # our floor, not the engine's: a smaller reserve leaves a game no real room
-)
+VRAM_RESERVE_MIN_MIB = 100  # our floor, not the engine's: less leaves a game no real room
 VRAM_RESERVE_MAX_MIB = 65536
 STRATA_CONTEXT_MIN = 2048
 STRATA_CONTEXT_MAX = 262144
@@ -1388,6 +1386,7 @@ class Config(_Section):
     acp: AcpConfig = Field(default_factory=AcpConfig)
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
 

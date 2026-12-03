@@ -1659,10 +1659,12 @@ def test_the_wake_word_over_jarvis_s_speech_is_held_to_the_barge_in_score() -> N
     assert wake.over_speech > 0
 
 
-def test_a_wake_score_that_fell_short_over_jarvis_s_speech_is_logged(
+def test_a_wake_score_that_fell_short_over_jarvis_s_speech_is_logged_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(
+        logging.DEBUG, logger="jarvis.voice"
+    )  # a measurement: INFO leaves it out (#126)
     speaker = Playing(play_s=0.05)
     wake = BargeWake(miss="yo_jarvis score 0.42 (threshold 0.50)")
 
