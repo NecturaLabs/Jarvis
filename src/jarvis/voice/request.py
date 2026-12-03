@@ -31,6 +31,7 @@ from jarvis.voice.constants import (
     State,
 )
 from jarvis.voice.parts import (
+    AudioSample,
     MicWake,
 )
 from jarvis.voice.speech import VoiceSpeech
@@ -83,6 +84,7 @@ class VoiceRequest(VoiceSpeech):
         self._cue_at = None  # set by this request's own chime, if it gets one
         if same_wake(self._pc_wake_at, wake_at):
             wake.echoed = True
+        self._sample_audio_at_wake(wake_at)  # a barge-in sampled at its own wake word already
         try:
             if heard is None:
                 self._capture_mic(wake_at, commands)
@@ -97,6 +99,7 @@ class VoiceRequest(VoiceSpeech):
                 )
         finally:
             self._mic_wake = None
+            self._wake_audio = None
             self._end_clip(wake.outcome, wake_at)
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
@@ -202,6 +205,25 @@ class VoiceRequest(VoiceSpeech):
         )
         return _PcBeside(overlap, gap, "echo" if found.echo else "none")
 
+    def _sample_unchecked_audio(self, origin: Origin, wake_at: float | None) -> list[AudioSample]:
+        """Start reading whether other audio plays for a microphone request (#114).
+
+        Only when PC audio is not listened to: then no echo check can tell a caller's voice from
+        the speakers from the owner's, and a serious call is refused while other audio plays
+        (or that cannot be told). One reading was begun at the wake word (`handle_wake`); this
+        is the second, as the capture ends. Both run off the loop's thread.
+        """
+        if origin is not Origin.OWNER_SPEECH or self._pc_echo is not None:
+            return []
+        woke = None if wake_at is None else self._sample_audio_at_wake(wake_at)
+        now = AudioSample(self._media_playing)
+        return [now] if woke is None else [woke, now]
+
+    @staticmethod
+    def _unchecked_audio(samples: list[AudioSample]) -> bool:
+        """Whether any reading found other audio playing or could not tell (fail closed)."""
+        return any(sample.playing() is not False for sample in samples)
+
     def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
@@ -242,6 +264,7 @@ class VoiceRequest(VoiceSpeech):
         commands: Reach = Reach.NONE,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
+        audio = self._sample_unchecked_audio(origin, wake_at)  # read while it is transcribed
         if (
             self._cfg.heard_cue
             and not follow_up
@@ -293,6 +316,7 @@ class VoiceRequest(VoiceSpeech):
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
             commands=commands,
             beside=beside,
+            unchecked_audio=self._unchecked_audio(audio),
         )
         if not (self._cancelled() or self._muted):
             self._note_wake_end("answered")
@@ -370,13 +394,16 @@ class VoiceRequest(VoiceSpeech):
         pc_audio_at: float | None = None,
         commands: Reach = Reach.NONE,
         beside: _PcBeside | None = None,
+        unchecked_audio: bool = False,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
         is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
         `commands` is how far the way the words were heard lets them take a plain command.
-        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`).
+        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`);
+        `unchecked_audio` that it was made over other audio with no echo check
+        (`Hooks.unchecked_audio`).
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -425,6 +452,7 @@ class VoiceRequest(VoiceSpeech):
                     pc_overlap=None if beside is None else beside.overlap,
                     pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
                     pc_echo="" if beside is None else beside.echo,
+                    unchecked_audio=unchecked_audio,
                 ),
                 origin,
                 steered_by=steered_by,

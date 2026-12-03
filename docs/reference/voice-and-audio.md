@@ -333,12 +333,18 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    request heard on both is counted as PC audio: a wake word both heard within `WAKE_DEDUPE_S` (2 s), or
    a microphone request `echo.echo_of` finds in the last 10 s of PC audio (`_beside_pc`, #86).
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
-   `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). **Provenance is first
-   attached here.**
+   `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
+   listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread
+   (`AudioSample`, so a slow `pw-dump` holds up neither the chime nor the transcription): at the wake
+   word (`_sample_audio_at_wake`, also at a barge-in's own wake word) and as the capture ends; it is
+   joined just before the agent is called, and a request is marked `Hooks.unchecked_audio` (#114) when
+   either reading is True, failed or did not finish (fail closed). No echo check ran then, and only a
+   serious call refuses it. **Provenance is first attached here.**
 3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
+   A microphone request marked `unchecked_audio` has `unchecked_audio: true` in its event instead.
    `pc_overlap` also reaches the request's operations (`Request.pc_overlap`): `chat_hand_off` refuses
    such a request, so a missed echo is not passed to the chat as the owner's words. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
@@ -364,7 +370,8 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and
      a serious call (`Operation.serious`) is refused when the request was heard in PC audio, came while
-     PC audio played (`Request.pc_overlap`, #86) or was scheduled (`tool_rejected`).
+     PC audio played (`Request.pc_overlap`, #86), other audio played with PC audio not listened to
+     (`Request.unchecked_audio`, #114) or was scheduled (`tool_rejected`).
    - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
      concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
      binds the resolved path, the folders it would make and a replaced file's size and identity),

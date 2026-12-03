@@ -1,5 +1,6 @@
 """The voice loop's protocols and records: what it is given and what it passes around."""
 
+import logging
 import math
 import threading
 from dataclasses import dataclass, field
@@ -14,6 +15,39 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.wakeclips import WakeEnd
+
+
+log = logging.getLogger(__name__)
+
+AUDIO_SAMPLE_WAIT_S = 6.0  # a bit over `pw-dump`'s own 5 s limit
+
+
+class AudioSample:
+    """One reading of whether another program plays audio, taken off the loop's thread (#114).
+
+    The reading (`pw-dump`) can take seconds when PipeWire is slow, so it runs on its own
+    thread and `playing` waits for it only when a request is about to be handed on. A reading
+    that fails or does not finish in time is None: not known.
+    """
+
+    def __init__(self, read: Callable[[], bool | None]) -> None:
+        """Start `read` on its own thread."""
+        super().__init__()
+        self._read = read
+        self._value: bool | None = None
+        self._thread = threading.Thread(target=self._run, name="jarvis-audio-sample", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            self._value = self._read()
+        except Exception:
+            log.exception("could not tell whether other audio plays; counting it as playing")
+
+    def playing(self) -> bool | None:
+        """Return the reading (True, False or None: not known), waiting for it if it runs."""
+        self._thread.join(AUDIO_SAMPLE_WAIT_S)
+        return None if self._thread.is_alive() else self._value
 
 
 class _PcAudio(Protocol):

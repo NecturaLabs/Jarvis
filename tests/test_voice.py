@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import numpy as np
 import pytest
-from scripted_model import ScriptedModel, say
+from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
@@ -28,7 +28,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
-from jarvis.operations import Lyric, Registry, Sound
+from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
@@ -325,6 +325,7 @@ class Agent:
     steered: list[frozenset[str]] = field(default_factory=list[frozenset[str]])
     scheduled: list[bool] = field(default_factory=list[bool])
     commands: list[Reach] = field(default_factory=list[Reach])
+    unchecked_audio: list[bool] = field(default_factory=list[bool])
 
     def handle(
         self,
@@ -340,6 +341,7 @@ class Agent:
         self.steered.append(frozenset(steered_by))
         self.scheduled.append(scheduled)
         self.commands.append(hooks.commands)
+        self.unchecked_audio.append(hooks.unchecked_audio)
         self.called.set()
         reply = self.reply(text, hooks, origin)
         if hooks.speak is not None and reply and not hooks.cancelled():
@@ -1748,6 +1750,129 @@ def test_speech_over_jarvis_while_other_audio_plays_does_not_hold_it_in_speech_m
     )
 
     assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+@pytest.mark.parametrize(("media", "marked"), [(True, True), (None, True), (False, False)])
+def test_a_request_made_while_other_audio_plays_is_marked_when_pc_audio_is_not_listened_to(
+    media: bool | None, marked: bool
+) -> None:
+    # #114: no echo check ran, so a caller's voice from the speakers could be taken for the owner.
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=lambda: media))
+
+    assert agent.unchecked_audio == [marked]
+
+
+@pytest.mark.parametrize("media", [True, None, False])
+def test_other_audio_marks_nothing_when_pc_audio_is_listened_to(media: bool | None) -> None:
+    # The echo check decides then (`Hooks.pc_overlap`).
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), pc=PcAudio(), media=lambda: media))
+
+    assert agent.unchecked_audio == [False]
+
+
+def test_other_audio_is_read_off_the_loops_thread() -> None:
+    # A slow PipeWire must not hold up the chime or the transcription (`pw-dump` waits up to 5 s).
+    loop_thread = threading.get_ident()
+    read_on: list[int] = []
+
+    def media() -> bool:
+        read_on.append(threading.get_ident())
+        return False
+
+    _run(_loop(Agent(), Mic(*REQUEST), Speaker(), media=media))
+
+    assert read_on
+    assert loop_thread not in read_on
+
+
+def test_a_failed_reading_of_other_audio_marks_the_request_and_still_answers_it() -> None:
+    def media() -> bool:
+        msg = "pw-dump is gone"
+        raise RuntimeError(msg)
+
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=media))
+
+    assert len(agent.calls) == 1
+    assert agent.unchecked_audio == [True]  # fails closed: not known is marked
+
+
+@pytest.mark.parametrize(
+    ("readings", "marked"),
+    [
+        ((True, False), True),  # a clip that played at the wake word and had ended by the capture
+        ((False, True), True),  # audio that began after the wake word
+        ((False, False), False),
+    ],
+)
+def test_other_audio_is_read_at_the_wake_word_and_after_the_capture(
+    readings: tuple[bool, bool], marked: bool
+) -> None:
+    seen = iter([*readings, *[False] * 20])
+    lock = threading.Lock()
+
+    def media() -> bool:
+        with lock:
+            return next(seen)
+
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=media))
+
+    assert agent.unchecked_audio == [marked]
+
+
+@pytest.mark.parametrize("media", [True, None, False])
+def test_a_request_heard_over_held_speech_carries_the_mark_too(media: bool | None) -> None:
+    agent = Agent()
+    loop = _loop(agent, Mic(), Speaker(), media=lambda: media)
+
+    loop.handle_wake(heard=(np.zeros(16000, dtype=np.int16), 0.5), barged_in=True)
+
+    assert agent.unchecked_audio == [media is not False]
+
+
+def _serious_press(pressed: list[str]) -> Operation:
+    def run(_args: dict[str, Any]) -> Result:
+        pressed.append("pressed")
+        return Result("pressed")
+
+    return Operation(
+        "press",
+        "press",
+        {"type": "object", "properties": {}},
+        run,
+        serious=lambda _args: "it presses",
+        spoken_summary=lambda _args: "press it",
+    )
+
+
+@pytest.mark.parametrize(("media", "runs"), [(True, False), (None, False), (False, True)])
+def test_a_serious_call_made_over_other_audio_is_refused_end_to_end(
+    media: bool | None, runs: bool
+) -> None:
+    # Issue #114, "Where to see it": the real loop, no PC listener, the real agent.
+    audit = AuditLog(None)
+    pressed: list[str] = []
+    model = ScriptedModel([call("press"), say("Done."), say("Done.")])
+    agent = RealAgent(
+        model, Registry([_serious_press(pressed), no_action_operation()]), "system", audit, {}
+    )
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), audit=audit, media=lambda: media))
+
+    assert bool(pressed) is runs
+    refused = [
+        e
+        for e in audit.events
+        if e["event"] == "tool_rejected" and e["reason"] == "serious, other audio unchecked"
+    ]
+    assert bool(refused) is not runs
 
 
 def test_speech_over_jarvis_does_nothing_in_wake_mode() -> None:

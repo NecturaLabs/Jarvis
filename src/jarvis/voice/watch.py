@@ -149,6 +149,7 @@ class VoiceWatch(VoiceHearing):
         if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
             return False
         self._keep_clip(wake_at)
+        self._sample_audio_at_wake(wake_at)  # the request it begins is answered later
         # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it answers
         # that; without, it goes on.
         if self._hold_for_request(frames, wake_at, speaking=speaking):

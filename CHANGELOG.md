@@ -874,6 +874,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
+  audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
+  again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
+  PipeWire delays nothing. Before, nothing could tell a caller's voice from the speakers from yours, so it
+  ran. Audio Jarvis started itself counts too. Other requests, playlist changes and the shells are
+  unaffected; with `listen_to_pc` on, the echo check decides as before.
 - `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
   (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
   `jarvis.voice` still cover them all.
