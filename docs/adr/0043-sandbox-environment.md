@@ -216,6 +216,18 @@ read nothing else, so the sandbox read the PC. Decided by the agent on the owner
 - `set_owner_details` keeps no `heard` mark (its fields are single lines of at most 300 characters).
 - Speaker playback is shared (above); a caller can make the sandbox sing or speak aloud.
 
+## Amendment (2026-12-03): a workspace of the sandbox's own
+
+The owner decided that the sandbox has a workspace of its own for file operations. "No host files" above
+stays true of the owner's files; it no longer means no files at all.
+
+- `files_boundary` gives the sandbox `~/Documents/Jarvis-sandbox` (`pc.workspace.SANDBOX_WORKSPACE`) as its
+  workspace: read and written, made mode 0700 and checked as live's is (a link, another user's folder or one
+  others can write to is not used). It is the sandbox's only write root. Omarchy's documents stay readable.
+- The path is fixed in code, never read from the sandbox's config, so nothing written there can point the
+  sandbox at the owner's files; it is beside live's `~/Documents/Jarvis`, never inside it.
+- A request heard in PC audio in the sandbox still gets no file tool (the capability allowlist above).
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that

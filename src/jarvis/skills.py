@@ -31,7 +31,7 @@ from jarvis import paths
 from jarvis.operations import Operation, OperationError, Result, inert_chars
 from jarvis.osskills import bounds
 from jarvis.pc import stats
-from jarvis.pc.workspace import workspace_in_use
+from jarvis.pc.workspace import files_in_use, workspace_in_use
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -348,7 +348,7 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
     Every `{name}` in a shipped skill is a key here (a test keeps them so).
     """
     base = home or Path.home()
-    files_ = config.files
+    files_ = files_in_use(config.files)
     shut = paths.protected_dirs()
 
     def shown(roots: list[str]) -> str:

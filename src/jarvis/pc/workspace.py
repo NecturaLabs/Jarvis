@@ -12,23 +12,37 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jarvis import paths
 from jarvis.config import OMARCHY_SHARE
 
 if TYPE_CHECKING:
     from jarvis.config import FilesConfig
 
 FOLDER_MODE = 0o700
+# The sandbox's own workspace (ADR 0043, amended): beside live's, never inside it, and never taken
+# from the sandbox's config, so nothing there can point it at the owner's files.
+SANDBOX_WORKSPACE = "~/Documents/Jarvis-sandbox"
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
 
 
 def sandbox_files(config: FilesConfig) -> FilesConfig:
     """Return `config` as the sandbox may use it: none of the owner's files (ADR 0043).
 
-    Only Omarchy's own documents, to read, whatever the config says; nothing to write; no hidden
-    file opened. Its caller gives no workspace either, which is live's folder.
+    Omarchy's own documents to read and the sandbox's own workspace (`SANDBOX_WORKSPACE`) to read
+    and write, whatever the config says; no other folder to write; no hidden file opened.
     """
-    update = {"read_roots": [OMARCHY_SHARE], "write_roots": [], "hidden_allow": []}
+    update = {
+        "read_roots": [OMARCHY_SHARE],
+        "write_roots": [],
+        "hidden_allow": [],
+        "workspace": SANDBOX_WORKSPACE,
+    }
     return config.model_copy(update=update)
+
+
+def files_in_use(config: FilesConfig) -> FilesConfig:
+    """Return the files settings of the environment Jarvis runs in: the sandbox's there."""
+    return sandbox_files(config) if paths.environment() == paths.SANDBOX else config
 
 
 def workspace_path(config: FilesConfig, home: Path) -> Path:
