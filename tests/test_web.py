@@ -222,7 +222,7 @@ def test_a_public_address_on_this_pcs_own_networks_is_refused(address: str) -> N
 @pytest.mark.usefixtures("this_pc")
 def test_a_6to4_address_is_checked_against_ipv4_own_networks() -> None:
     # Python already treats 6to4 as non-global. Check the own-network decision independently.
-    assert guard._on_own_network(  # pyright: ignore[reportPrivateUsage] - address classification
+    assert guard._on_own_network(  # address classification
         "2002:5d0b:3908::", guard.own_networks()
     )
 

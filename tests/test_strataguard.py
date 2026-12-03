@@ -243,7 +243,7 @@ def test_a_short_memory_skip_never_gives_up() -> None:
 
 def test_an_unknown_state_starts_nothing() -> None:
     units, clock, told = _Units([]), _Clock(), _Told()
-    units.state = lambda: None  # type: ignore[method-assign]
+    units.state = lambda: None
 
     _keeper(units, clock, told).check()
 
@@ -280,8 +280,8 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
             return paused.is_set()
 
     thread = threading.Thread(
-        target=cli_run._back_when_idle,  # pyright: ignore[reportPrivateUsage]
-        args=(switcher, Loop(), stop, lambda: None, cli_run._Notices()),  # pyright: ignore[reportPrivateUsage]
+        target=cli_run._back_when_idle,
+        args=(switcher, Loop(), stop, lambda: None, cli_run._Notices()),
         kwargs={"local": True},
         daemon=True,
     )

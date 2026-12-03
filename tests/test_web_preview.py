@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from test_web_browser import FakeAgentBrowser, Page
+from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 from waiting import wait_until
 
 from jarvis.app import preview_starter
@@ -226,9 +227,9 @@ def test_the_root_descriptor_closes_if_setting_up_the_server_fails(
 
 def _free_slots(server: FolderServer) -> int:
     """Return how many connections the running server would still take."""
-    made = server._server  # pyright: ignore[reportPrivateUsage]
+    made = server._server
     assert made is not None
-    handler = cast("type[preview._PreviewHandler]", made.RequestHandlerClass)  # pyright: ignore[reportPrivateUsage]
+    handler = cast("type[preview._PreviewHandler]", made.RequestHandlerClass)
     return handler.slots._value
 
 
@@ -244,7 +245,7 @@ def _closed_by_the_server(client: socket.socket, within: float) -> bool:
 def test_a_connection_that_never_finishes_its_request_is_dropped(
     served: FolderServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    handler = preview._PreviewHandler  # pyright: ignore[reportPrivateUsage]
+    handler = preview._PreviewHandler
     assert handler.timeout == preview.READ_TIMEOUT_S  # set at all: the standard library's is None
     monkeypatch.setattr(handler, "timeout", 0.3)
     with socket.create_connection(("127.0.0.1", served.port)) as client:

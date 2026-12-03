@@ -114,7 +114,11 @@ def test_the_song_stops_when_its_request_is_cut_short_or_hushed(signal: str) -> 
     op = _op(singer)
     stopped = [False]
 
-    with request_scope(foreign=False, **{signal: lambda: stopped[0]}):  # pyright: ignore[reportArgumentType]
+    with request_scope(
+        foreign=False,
+        cancelled=lambda: signal == "cancelled" and stopped[0],
+        hushed=lambda: signal == "hushed" and stopped[0],
+    ):
         op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
     (budget,) = singer.budgets
     before = budget.stopped()
@@ -598,7 +602,7 @@ def test_the_doctor_leaves_the_runner_alone_when_soulx_is_not_used(
 
 
 def test_the_phoneme_cache_is_bounded() -> None:
-    assert soulx._phones.cache_info().maxsize is not None  # pyright: ignore[reportPrivateUsage]
+    assert soulx._phones.cache_info().maxsize is not None
 
 
 def test_numbers_in_the_lyrics_belong_to_the_syllables_not_to_the_beats() -> None:

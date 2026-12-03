@@ -51,7 +51,7 @@ def london(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _at(*parts: int) -> float:
-    return datetime(*parts, tzinfo=LONDON).timestamp()  # type: ignore[misc]
+    return datetime(*parts, tzinfo=LONDON).timestamp()
 
 
 FRIDAY_10 = _at(2026, 11, 20, 10, 0)  # a Friday
@@ -280,7 +280,7 @@ def test_nothing_is_due_before_its_time_and_the_file_is_not_read_each_time(
     store, clock = _store(tmp_path)
     store.add({"text": "tea", "in_minutes": 5})
     reads: list[int] = []
-    read = store._read  # pyright: ignore[reportPrivateUsage] - counted, to show the file is left alone
+    read = store._read  # counted, to show the file is left alone
     monkeypatch.setattr(store, "_read", lambda: reads.append(1) or read())
 
     for _ in range(50):
@@ -297,7 +297,7 @@ def test_between_two_frames_the_file_is_not_even_looked_at(
     store.add({"text": "tea", "in_minutes": 1})
     clock.now += 2 * 60
     looks: list[int] = []
-    stamp = store._stamp  # pyright: ignore[reportPrivateUsage] - counted, to show nothing is read
+    stamp = store._stamp  # counted, to show nothing is read
     monkeypatch.setattr(store, "_stamp", lambda: looks.append(1) or stamp())
 
     first = store.take_due()

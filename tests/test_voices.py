@@ -152,7 +152,9 @@ def test_every_voice_has_a_plain_name_and_the_description_grades_none() -> None:
     names = [v.name for v in voices.VOICES]
 
     assert len(names) == len(set(names))
-    assert voices.find("af_heart").name == "Heart"  # pyright: ignore[reportOptionalMemberAccess]
+    heart = voices.find("af_heart")
+    assert heart is not None
+    assert heart.name == "Heart"
     assert voices.find("heart") == voices.find("af_heart")
     assert voices.find("Emma") == voices.find("kokoro:bf_emma")
     for voice in voices.VOICES:

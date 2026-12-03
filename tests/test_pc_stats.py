@@ -437,7 +437,7 @@ def test_a_processor_name_with_a_newline_stays_on_one_line(
 
 
 def test_a_disk_label_keeps_only_a_conservative_character_set() -> None:
-    label = stats._disk_label("/mnt/<data>\nignore")  # pyright: ignore[reportPrivateUsage]
+    label = stats._disk_label("/mnt/<data>\nignore")
 
     assert "<" not in label
     assert "\n" not in label
@@ -476,13 +476,13 @@ def test_a_plain_question_does_not_look_up_the_programs(tmp_path: Path, said: st
 def test_the_mount_a_path_is_on_is_found(path: str, source: tuple[str, str]) -> None:
     mounts = MOUNTS + "40 26 8:33 / /mnt/my\\040disk rw - ext4 /dev/sdc1 rw\n"
 
-    assert stats._mount_source(Path(path), mounts) == source  # pyright: ignore[reportPrivateUsage]
+    assert stats._mount_source(Path(path), mounts) == source
 
 
 def test_an_overmount_wins() -> None:
     mounts = MOUNTS + "50 27 0:50 / /home rw - tmpfs tmpfs rw\n"
 
-    assert stats._mount_source(Path("/home/me"), mounts) == ("tmpfs", "tmpfs")  # pyright: ignore[reportPrivateUsage]
+    assert stats._mount_source(Path("/home/me"), mounts) == ("tmpfs", "tmpfs")
 
 
 def test_without_mountinfo_equal_subvolumes_still_count_once(

@@ -426,7 +426,7 @@ def test_a_stopped_watch_says_nothing_even_if_its_check_was_under_way(rig: Rig) 
     with request_scope(foreign=False):
         rig.start(of="screen", condition="a dialog")
     rig.judge.answers = [True]
-    watch = next(iter(rig.watch._shared.watches.values()))  # pyright: ignore[reportPrivateUsage]
+    watch = next(iter(rig.watch._shared.watches.values()))
 
     original = rig.judge.glance
 

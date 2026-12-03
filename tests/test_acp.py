@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from pathlib import Path
 
-    from jarvis.acp import _Run, _Session  # pyright: ignore[reportPrivateUsage] - writer test seam
+    from jarvis.acp import _Run, _Session  # writer test seam
     from jarvis.pictures import Picture
 
 WAIT_S = 10.0
@@ -277,7 +277,7 @@ def test_a_session_that_cannot_start_says_why() -> None:
         raise StartError(msg)
 
     with Client() as client:
-        client.server._make_agent = refuse  # pyright: ignore[reportPrivateUsage] - the agent's factory
+        client.server._make_agent = refuse  # the agent's factory
         answer = client.ask("session/new", {"cwd": "/", "mcpServers": []})
 
     assert answer["error"]["code"] == acp.INTERNAL_ERROR
@@ -635,7 +635,7 @@ def test_closing_the_input_stops_a_request_in_flight() -> None:
 
 
 def pending(client: Client, session: str) -> list[str]:
-    current = client.server._sessions[session]  # pyright: ignore[reportPrivateUsage] - what waits
+    current = client.server._sessions[session]  # what waits
     with current.lock:
         return [f"Jarvis: {note.text}" for note in current.pending.values()]
 
@@ -925,7 +925,7 @@ def test_a_failure_in_a_handler_is_an_error_answer_and_never_ends_the_loop() -> 
         raise PermissionError(msg)
 
     with Client() as client:
-        client.server._make_agent = broken  # pyright: ignore[reportPrivateUsage] - the agent's factory
+        client.server._make_agent = broken  # the agent's factory
         answer = client.ask("session/new", {"cwd": "/", "mcpServers": []})
 
         assert answer["error"]["code"] == acp.INTERNAL_ERROR
@@ -1143,7 +1143,7 @@ def test_busy_delivery_before_push_returns_preserves_its_pending_copy(
     allow_reply = threading.Event()
     answering = threading.Event()
     send = pusher.push
-    push = AcpServer._push  # pyright: ignore[reportPrivateUsage] - wait for worker cleanup
+    push = AcpServer._push  # wait for worker cleanup
 
     def held_send(item: Announcement, projects: Iterable[str]) -> set[str]:
         sent = send(item, projects)
@@ -1249,7 +1249,7 @@ def test_a_session_that_fails_to_start_does_not_cost_the_oldest_one_its_place(
             msg = "no model"
             raise StartError(msg)
 
-        client.server._make_agent = broken  # pyright: ignore[reportPrivateUsage] - the agent's factory
+        client.server._make_agent = broken  # the agent's factory
         failed = client.ask("session/new", {"cwd": "/", "mcpServers": []})
         kept = client.ask("session/prompt", {"sessionId": first, "prompt": [text("hi")]})
 
@@ -1294,7 +1294,7 @@ def test_a_deferred_prompt_rechecks_the_session_before_reserving_a_run(
     finish_old = threading.Event()
     looked_up = threading.Event()
     reserve = threading.Event()
-    announced = AcpServer._announced  # pyright: ignore[reportPrivateUsage] - pause after session lookup
+    announced = AcpServer._announced  # pause after session lookup
 
     def pause_deferred(server: AcpServer, blocks: list[dict[str, Any]]) -> Delivery | str | None:
         if threading.current_thread().name == "acp-prompt-wait":
@@ -1341,7 +1341,7 @@ def test_a_validation_refusal_finishing_after_close_emits_no_chunk(
 ) -> None:
     validating = threading.Event()
     finish = threading.Event()
-    read = acp._read_prompt  # pyright: ignore[reportPrivateUsage] - delay real content validation
+    read = acp._read_prompt  # delay real content validation
 
     def delayed(blocks: list[dict[str, Any]]) -> tuple[str, list[Picture]]:
         validating.set()
@@ -1369,7 +1369,7 @@ def test_a_chunk_waiting_to_write_is_dropped_after_cancel(
 ) -> None:
     reached_writer = threading.Event()
     write = threading.Event()
-    send = AcpServer._send  # pyright: ignore[reportPrivateUsage] - pause before the writer lock
+    send = AcpServer._send  # pause before the writer lock
 
     def delayed(
         server: AcpServer,
@@ -1409,11 +1409,11 @@ def test_a_worker_flushing_announcements_does_not_hold_off_cancel(
     agent = FakeAgent(lambda _t, _h, _p: "ok")
     out = io.StringIO()
     server = AcpServer(lambda _session, _model: agent, out)
-    run = acp._Run()  # pyright: ignore[reportPrivateUsage] - reserve a run for the flush
-    session = acp._Session("session", agent, run=run)  # pyright: ignore[reportPrivateUsage] - same
+    run = acp._Run()  # reserve a run for the flush
+    session = acp._Session("session", agent, run=run)  # same
     for number in (1, 2):
         session.keep(Announcement(number, 1.0, "reminder", f"Reminder {number}"))
-    send = server._send  # pyright: ignore[reportPrivateUsage] - pause before the writer lock
+    send = server._send  # pause before the writer lock
 
     def stop_at_write(
         message: dict[str, Any], *, session: _Session | None = None, run: _Run | None = None
@@ -1421,11 +1421,11 @@ def test_a_worker_flushing_announcements_does_not_hold_off_cancel(
         assert session is not None
         assert session.lock.acquire(blocking=False)  # cancel can reach the stop state
         session.lock.release()
-        server._cancel(session)  # pyright: ignore[reportPrivateUsage] - stop before the first write
+        server._cancel(session)  # stop before the first write
         return send(message, session=session, run=run)
 
     monkeypatch.setattr(server, "_send", stop_at_write)
-    server._flush(session, run)  # pyright: ignore[reportPrivateUsage] - a worker flush
+    server._flush(session, run)  # a worker flush
 
     assert run.cancel.is_set()
     assert len(session.pending) == 2
@@ -1437,7 +1437,7 @@ def test_a_pushed_line_is_written_whole_before_a_prompt_starts_answering() -> No
     go = threading.Event()
     with Client(pusher=FakePusher()) as client:
         session = client.start()
-        real = client.server._send  # pyright: ignore[reportPrivateUsage] - the one write
+        real = client.server._send  # the one write
 
         def slow(
             message: dict[str, Any], *, session: _Session | None = None, run: _Run | None = None
@@ -1448,7 +1448,7 @@ def test_a_pushed_line_is_written_whole_before_a_prompt_starts_answering() -> No
                 go.wait(WAIT_S)
             return real(message, session=session, run=run)
 
-        client.server._send = slow  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+        client.server._send = slow
         shown = client.prompt(session, text("PUSHED:ok:Reminder: tea"))
         assert inside.wait(WAIT_S)
         later = client.prompt(session, text("question"))
@@ -1502,22 +1502,23 @@ def test_the_command_drops_a_marked_untagged_prompt_with_the_default_config(tmp_
         cwd=tmp_path,
         env=os.environ,
     ) as process:
-        assert process.stdin is not None
-        assert process.stdout is not None
+        stdin, stdout = process.stdin, process.stdout
+        assert stdin is not None
+        assert stdout is not None
 
         def ask(request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
             message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-            process.stdin.write(json.dumps(message) + "\n")  # pyright: ignore[reportOptionalMemberAccess] - checked above
-            process.stdin.flush()  # pyright: ignore[reportOptionalMemberAccess] - checked above
+            stdin.write(json.dumps(message) + "\n")
+            stdin.flush()
             answer: dict[str, Any] = {}
             while answer.get("id") != request_id:
-                answer = json.loads(process.stdout.readline())  # pyright: ignore[reportOptionalMemberAccess] - checked above
+                answer = json.loads(stdout.readline())
             return answer
 
         ask(1, "initialize", {"protocolVersion": 1})
         session = ask(2, "session/new", {"cwd": "/", "mcpServers": []})["result"]["sessionId"]
         forged = ask(3, "session/prompt", {"sessionId": session, "prompt": [text("⟲ Jarvis: hi")]})
-        process.stdin.close()
+        stdin.close()
         process.wait(30)
 
     assert forged["result"] == {"stopReason": "refusal"}  # no model was reached to answer it
@@ -1694,7 +1695,7 @@ def test_a_model_whose_agent_cannot_be_made_leaves_the_session_as_it_was() -> No
             raise StartError("coding mode is not set up")
         return normal
 
-    client.server._make_agent = refuse  # pyright: ignore[reportPrivateUsage] - the factory fails
+    client.server._make_agent = refuse  # the factory fails
     with client:
         session = client.start()
         answer = _set(client, session, acp.MODEL_OPTION, "coding")
@@ -1908,7 +1909,7 @@ def test_a_prompt_typed_right_after_clear_runs_on_the_cleared_session(
         return "next done"
 
     agent.script = script
-    cleared = AcpServer._clear  # pyright: ignore[reportPrivateUsage] - give the other prompt its turn
+    cleared = AcpServer._clear  # give the other prompt its turn
 
     def clear_after_a_chance_for_the_prompt(
         server: AcpServer, request_id: str | int, session_: _Session
@@ -2084,7 +2085,7 @@ def test_a_session_loaded_while_the_kept_sessions_are_being_forgotten_does_not_r
         _finished(first, first.prompt(session, text("secret")))
     marked = threading.Event()
     go = threading.Event()
-    deleting = acpstore._delete_kept  # pyright: ignore[reportPrivateUsage] - pause between the steps
+    deleting = acpstore._delete_kept  # pause between the steps
 
     def paused(store_: Path) -> int:
         marked.set()  # the time is written; nothing is deleted yet

@@ -5,3 +5,9 @@ path = "**"
 precedence = "closest"
 SPDX-FileCopyrightText = "NecturaLabs and the Jarvis contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = [".lint/check.d/python.sh", ".lint/ruff.toml", ".lint/ty/ty.toml", "ty.toml"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2025-2026 NecturaLabs"
+SPDX-License-Identifier = "MIT"

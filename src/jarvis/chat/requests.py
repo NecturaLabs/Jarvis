@@ -51,19 +51,20 @@ class ChatRequests(ChatAsking):
         row.add_class("pending")  # grey until the request takes the words
         with self._lock:
             work = self._work
-            steer = (
+            if (
                 self._settings.while_working == "steer"
                 and work is not None
                 and work.taking
                 and not pictures
                 and not pasted
-            )
-            if steer and work is not None:
+            ):
                 work.steering.append((text, source, row))
+                steer = True
             else:
                 self._queued.append(
                     (text, list(pictures), list(pasted), source, "", frozenset(), row)
                 )
+                steer = False
         row.set_note(joined(_how(source), now, "steering" if steer else "queued"))
         self._mount(row)
         self._exchanges.append(("you", text))

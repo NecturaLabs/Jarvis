@@ -85,7 +85,7 @@ microphone and use no real audio device.
 ```sh
 uv sync                  # install the locked environment
 tools/check.sh           # everything CI runs: lint, types, workflows, tests, REUSE, licences, docs, advisories
-uv run .lint/check.sh    # lint only: Ruff (every rule), format check, pyright strict, shell and editorconfig
+uv run .lint/check.sh    # lint only: Ruff (every rule), format check, ty, shell and editorconfig
 actionlint               # the workflow files in .github/workflows/, with shellcheck over their run: steps
 uv run pytest -q -m "not local"   # tests only
 uv run coverage run -m pytest -q -m "not local" && uv run coverage report   # CI's run, with the branch coverage table
@@ -100,9 +100,9 @@ programs Jarvis drives, so a test cannot reach your own setup. A test that needs
 `stub_program` fixture. [tools/README.md](tools/README.md) lists every script. Every check must pass before a
 pull request can merge; fix findings rather than silencing them. Where a suppression is deliberate, put it on
 the narrowest line and give the reason beside it, as the existing `# ruff: ignore[...] - reason` comments do.
-Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig.json`.
-The `reportPrivateUsage` suppressions in `tests/` have a ceiling (`tests/test_guards.py`) that only falls: test
-through a public name, and when you remove suppressions, lower the ceiling in the same commit.
+Do not edit `.lint/`; project lint settings go in `ruff.toml` and `ty.toml`.
+`tests/test_guards.py` counts private accesses and imports, including those with an ignore.
+Test through a public name. When the count drops, lower `PRIVATE_USAGE_CEILING` to match.
 
 Use an event, a fake clock or `tests/waiting.py`'s `wait_until` for a test that waits for a condition.
 Give each remaining `time.sleep` call a one-line reason, including sleeps in generated child scripts.

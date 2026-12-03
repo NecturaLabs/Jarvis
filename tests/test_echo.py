@@ -1,6 +1,6 @@
 """The echo check (#86): a microphone request that the speakers played is told from the owner's."""
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -9,7 +9,6 @@ from jarvis.audio import FRAME, RATE
 from jarvis.echo import MIN_PEAK, MIN_SHARE, RING_S, SOUND_PEAK, PcEcho, echo_of
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Callable
 
 
@@ -221,11 +220,11 @@ def test_the_copy_kept_for_a_request_is_what_played_when_its_capture_ended() -> 
 class _PausedWhenFirstLetGo(PcEcho):
     """A ring whose pause lands the moment its lock is first let go, as another thread's would."""
 
-    def __init__(self, clock: Callable[[], float]) -> None:
+    def __init__(self, clock: Callable[[], float], monkeypatch: pytest.MonkeyPatch) -> None:
         super().__init__(clock)
         self.armed = False
         self._real = self._lock
-        self._lock = cast("threading.Lock", self)
+        monkeypatch.setattr(self, "_lock", self)
 
     def __enter__(self) -> None:
         self._real.acquire()
@@ -237,9 +236,11 @@ class _PausedWhenFirstLetGo(PcEcho):
             self.forget()
 
 
-def test_a_pause_that_lands_while_a_copy_is_kept_drops_that_copy_too() -> None:
+def test_a_pause_that_lands_while_a_copy_is_kept_drops_that_copy_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # A capture ends as Jarvis is paused: the copy it keeps would be the call's audio (ADR 0015).
-    ring = _PausedWhenFirstLetGo(_Clock())
+    ring = _PausedWhenFirstLetGo(_Clock(), monkeypatch)
     ring.feed(_frame(1))
     ring.armed = True
 

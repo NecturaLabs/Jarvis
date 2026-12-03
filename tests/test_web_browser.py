@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, override
 from urllib.parse import urljoin
 
@@ -26,11 +27,35 @@ from jarvis.web.browser import (
     BrowserError,
     BrowserTimeoutError,
     Element,
+    Runner,
     UncertainActionError,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
+
+
+type ExitCallbacks = list[tuple[Callable[..., None], tuple[object, ...]]]
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - close browsers before pytest removes their folders
+def browser_exit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[ExitCallbacks]:
+    del tmp_path  # teardown runs while these folders still exist
+    callbacks: ExitCallbacks = []
+
+    def register(callback: Callable[..., None], *args: object) -> None:
+        callbacks.append((callback, args))
+
+    def unregister(callback: Callable[..., None]) -> None:
+        callbacks[:] = [entry for entry in callbacks if entry[0] != callback]
+
+    monkeypatch.setattr(
+        browser_module, "atexit", SimpleNamespace(register=register, unregister=unregister)
+    )
+    yield callbacks
+    while callbacks:
+        callback, args = callbacks.pop()
+        callback(*args)
 
 
 class FakeProxy:
@@ -192,7 +217,7 @@ class Timers:
 
 
 def _browser(
-    tmp_path: Path, fake: FakeAgentBrowser, proxy: FakeProxy | None = None
+    tmp_path: Path, fake: Runner, proxy: FakeProxy | None = None
 ) -> tuple[Browser, Timers, FakeProxy]:
     timers = Timers()
     egress = proxy or FakeProxy()
@@ -201,8 +226,8 @@ def _browser(
         tmp_path / "browser",
         idle_close_s=60,
         run=fake,
-        proxy=lambda: egress,  # pyright: ignore[reportArgumentType] - a stand-in
-        timer=timers,  # pyright: ignore[reportArgumentType] - a stand-in
+        proxy=lambda: egress,  # a stand-in
+        timer=timers,  # a stand-in
     )
     return made, timers, egress
 
@@ -441,7 +466,7 @@ def test_closing_at_exit_waits_only_so_long_behind_a_running_command(
     assert wait_until(lambda: len(fake.calls) >= 2)
 
     started = time.monotonic()
-    made._at_exit()  # pyright: ignore[reportPrivateUsage] - what atexit runs
+    made._at_exit()  # what atexit runs
     waited = time.monotonic() - started
     release.set()
     worker.join(10)
@@ -758,7 +783,7 @@ def test_an_answer_that_is_not_rows_is_an_error(tmp_path: Path) -> None:
     def garbled(*_args: object, **_kwargs: object) -> str:
         return "not json"
 
-    made, _, _ = _browser(tmp_path, garbled)  # pyright: ignore[reportArgumentType] - a stand-in
+    made, _, _ = _browser(tmp_path, garbled)  # a stand-in
 
     with pytest.raises(BrowserError):
         made.open("https://site.example/")
@@ -878,7 +903,7 @@ def test_a_proxy_factory_exception_leaves_no_folder(tmp_path: Path) -> None:
         root,
         idle_close_s=30,
         run=FakeAgentBrowser(),
-        proxy=broken_proxy,  # pyright: ignore[reportArgumentType] - test double
+        proxy=broken_proxy,  # test double
     )
 
     with pytest.raises(ValueError, match="bad proxy options"):
@@ -913,22 +938,13 @@ def test_folders_a_gone_jarvis_left_are_swept_and_living_ones_kept(tmp_path: Pat
 
 
 def test_exit_sweeps_a_stale_folder_even_after_its_session_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser_exit: ExitCallbacks
 ) -> None:
-    callbacks: dict[Callable[..., None], tuple[object, ...]] = {}
     running = True
-
-    def register(fn: Callable[..., None], *args: object) -> None:
-        callbacks[fn] = args
-
-    def unregister(fn: Callable[..., None]) -> None:
-        callbacks.pop(fn, None)
 
     def daemon_running(_folder: Path) -> bool:
         return running
 
-    monkeypatch.setattr(browser_module.atexit, "register", register)
-    monkeypatch.setattr(browser_module.atexit, "unregister", unregister)
     monkeypatch.setattr(browser_module, "_daemon_running", daemon_running)
     fake = FakeAgentBrowser()
     made, _, _ = _browser(tmp_path, fake)
@@ -938,7 +954,8 @@ def test_exit_sweeps_a_stale_folder_even_after_its_session_closed(
     assert stale.exists()
     running = False
 
-    for callback, args in callbacks.items():
+    while browser_exit:
+        callback, args = browser_exit.pop()
         callback(*args)
 
     assert not stale.exists()

@@ -341,18 +341,20 @@ def test_hyprlands_listing_is_read_with_its_fullscreen_and_focus() -> None:
         "floating": False,
         "focusHistoryID": 0,
     }
-    found = windows_module._win(client)  # pyright: ignore[reportPrivateUsage] - the parser under test
+    found = windows_module._win(client)  # the parser under test
 
     assert found == Win(
         "0x55d1", "18001da9", "firefox", "A page", "2", 0, 9, 743, 1266, 688,
         focused=True, fullscreen=True, floating=False,
     )  # fmt: skip
-    assert windows_module._win({**client, "address": "0x1; os.exit()"}) is None  # pyright: ignore[reportPrivateUsage] - the parser under test
-    assert windows_module._win({**client, "mapped": False}) is None  # pyright: ignore[reportPrivateUsage] - the parser under test
+    assert (
+        windows_module._win({**client, "address": "0x1; os.exit()"}) is None
+    )  # the parser under test
+    assert windows_module._win({**client, "mapped": False}) is None  # the parser under test
 
 
 def test_a_monitor_is_read_in_layout_units() -> None:
-    found = windows_module._monitor(  # pyright: ignore[reportPrivateUsage] - the parser under test
+    found = windows_module._monitor(  # the parser under test
         {
             "id": 1,
             "name": "DP-3",
@@ -462,7 +464,9 @@ def test_showing_the_background_over_a_fullscreen_window_is_refused(
     ops = _ops(desktop)
     with request_scope(foreign=False):
         seen(ops)
-        number = next(n for n, w in ops._listed.windows.items() if w.address == "0xd1")  # pyright: ignore[reportPrivateUsage] - the listing's number for it
+        number = next(
+            n for n, w in ops._listed.windows.items() if w.address == "0xd1"
+        )  # the listing's number for it
         with pytest.raises(OperationError, match="would cover the fullscreen"):
             ops.bind({"window": number, "action": "focus"})
 
@@ -488,7 +492,7 @@ def test_fullscreen_seen_by_the_client_alone_still_counts() -> None:
         "fullscreen": 0,
         "fullscreenClient": 2,
     }  # no class, title, id, place or size: still listed, still guarded
-    found = windows_module._win(client)  # pyright: ignore[reportPrivateUsage] - the parser under test
+    found = windows_module._win(client)  # the parser under test
 
     assert found is not None
     assert found.fullscreen

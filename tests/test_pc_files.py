@@ -9,6 +9,7 @@ import threading
 import time
 from io import BytesIO
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 from PIL import Image
@@ -1012,7 +1013,7 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
     locked = home / "Documents" / "locked"
     locked.mkdir()
     (locked / "a.md").write_text("x\n", encoding="utf-8")
-    real = files_module._open_inner  # pyright: ignore[reportPrivateUsage] - the walk's opener, wrapped to refuse one folder
+    real = files_module._open_inner  # the walk's opener, wrapped to refuse one folder
 
     def denied(fd: int, name: str, *, make: bool) -> int:
         if name == "locked":
@@ -1174,7 +1175,9 @@ def test_a_file_is_writable_by_the_bit_that_applies_to_this_user(
     groups = {os.getegid(), *os.getgroups()}
     gid = os.getegid() if my_group else max(groups) + 1
 
-    assert files_module._writable(_stat(mode, uid, gid)) is writable  # pyright: ignore[reportPrivateUsage] - the bits for users this test cannot be
+    assert (
+        files_module._writable(_stat(mode, uid, gid)) is writable
+    )  # the bits for users this test cannot be
 
 
 # --- edit: one passage changed in place --------------------------------------------------------
@@ -1857,7 +1860,7 @@ def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path)
 
 def test_a_conditional_group_is_read_not_tripped_over() -> None:
     """Regression: `(?(1)a|b)` was not seen as a group, so its `)` popped the root and raised."""
-    problem = files_module._regex_problem  # pyright: ignore[reportPrivateUsage] - the check itself
+    problem = files_module._regex_problem  # the check itself
 
     assert not problem("(x)?(?(1)a|b)")
     assert not problem("(?P<n>x)?(?(n)a|b)")
@@ -1870,6 +1873,17 @@ def test_a_comment_with_a_stray_bracket_does_not_stop_a_search(tree: Path) -> No
     assert "milk" in text or "No match" in text
 
 
+class _MatcherPipes(TypedDict):
+    stdin: int
+    stdout: int
+    stderr: int
+    cwd: str
+    env: dict[str, str]
+    text: bool
+    encoding: str
+    errors: str
+
+
 def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1877,8 +1891,8 @@ def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
     started: list[subprocess.Popen[str]] = []
     real = subprocess.Popen
 
-    def popen(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
-        process = real(command, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType] - passed on as it came
+    def popen(command: list[str], **kwargs: Unpack[_MatcherPipes]) -> subprocess.Popen[str]:
+        process = real(command, **kwargs)
         started.append(process)
         return process
 
@@ -1901,14 +1915,14 @@ def test_a_write_question_names_a_folder_outside_home_without_an_empty_part(
     (notes / "sub").mkdir(parents=True)
     ops = _ops(home, write_roots=[str(notes)])
 
-    said = ops._said_file(notes / "sub" / "todo.md")  # pyright: ignore[reportPrivateUsage]
+    said = ops._said_file(notes / "sub" / "todo.md")
 
     assert said.startswith("todo.md in sub in notes in data in ")
     assert all(part.strip() for part in said.split(" in "))  # no empty folder name
 
 
 def test_a_write_question_for_a_file_in_the_root_folder_has_no_empty_part(home: Path) -> None:
-    said = _ops(home)._said_file(Path("/todo.md"))  # pyright: ignore[reportPrivateUsage]
+    said = _ops(home)._said_file(Path("/todo.md"))
 
     assert said == "todo.md"
 

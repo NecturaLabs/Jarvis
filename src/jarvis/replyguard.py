@@ -185,7 +185,7 @@ def may_open_with_lead(text: str) -> bool:
     """
     if _LEAD_OPEN.match(text):
         return True
-    rest = " ".join(text[_LEAD_START.match(text).end() :].lower().split())  # pyright: ignore[reportOptionalMemberAccess] - the pattern matches any text
+    rest = " ".join(_LEAD_START.sub("", text, count=1).lower().split())
     words = (*_LEAD_WORDS, "oh", "ah", "well")
     return any(word.startswith(rest) for word in words) or rest in {"oh,", "ah,", "well,"}
 

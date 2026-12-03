@@ -15,7 +15,7 @@ import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import __version__, paths, services, t3push, voices
 from jarvis.operations import Operation, OperationError, Result
@@ -491,7 +491,11 @@ class AboutOps:
         `jarvis_files` (tests).
         """
         super().__init__()
-        self._config = config if callable(config) else lambda: config
+        self._config: Callable[[], Config]
+        if callable(config):
+            self._config = cast("Callable[[], Config]", config)
+        else:
+            self._config = lambda: config
         self._channel = channel
         self._limits = limits
         self._refused = refused

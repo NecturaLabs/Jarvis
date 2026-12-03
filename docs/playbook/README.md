@@ -96,7 +96,8 @@ writable paths nobody has listed.
 - A test fixture that wraps its process in `sh -c` must `exec` the real program. Otherwise stopping it kills the
   shell and leaves the child running; one such child spun a CPU core and slowed the whole suite about 8 times
   (commit `fb40b3d`).
-- pyright needs `venvPath`/`venv` in `pyrightconfig.json` to see the uv environment.
+- Run `uv run .lint/check.sh` to type-check with the project settings in `ty.toml` and the managed
+  rules in `.lint/ty/ty.toml`. The project settings point ty to `.venv`.
 - SearXNG (`deploy/searxng/`): `engines: remove: [brave]` under `use_default_settings` crashes it with
   `KeyError: 'brave'` (other engines refer to it); disable it in the `engines:` list instead. Brave's results come
   back as `http:///go/v1/…` links that cannot be opened. `cap_drop: ALL` needs `CHOWN`, `SETGID` and `SETUID`

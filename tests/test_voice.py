@@ -365,11 +365,11 @@ class Agent:
 
 def _loop(
     agent: Agent | RealAgent,
-    mic: Mic,
+    mic: Mic | _StallingMic,
     speaker: Speaker,
     *,
     heard: str = "pause the music",
-    pc: PcAudio | EndingPcAudio | None = None,
+    pc: PcAudio | EndingPcAudio | CountingPcAudio | None = None,
     cfg: AudioConfig = CFG,
     clock: Clock | None = None,
     pc_wake: Wake | None = None,
@@ -817,12 +817,12 @@ def test_the_pc_queue_keeps_the_earliest_requests_when_full(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     loop = _loop(Agent(), Mic(), Speaker(), pc=PcAudio())
-    waiting = loop._pc_heard  # pyright: ignore[reportPrivateUsage]
+    waiting = loop._pc_heard
     for n in range(voice.MAX_PC_REQUESTS):
         waiting.put_nowait(voice.PcRequest(SPEECH, float(n), 0))
 
     listener = PcListener(PcAudio(), Wake(), Vad())
-    loop._capture_pc(listener, iter([SPEECH, SPEECH, *[SILENCE] * 16]), 100.0)  # pyright: ignore[reportPrivateUsage]
+    loop._capture_pc(listener, iter([SPEECH, SPEECH, *[SILENCE] * 16]), 100.0)
 
     assert [waiting.get_nowait().wake_at for _ in range(voice.MAX_PC_REQUESTS)] == list(
         range(voice.MAX_PC_REQUESTS)
@@ -838,7 +838,7 @@ def test_a_pc_request_queued_as_jarvis_pauses_is_dropped_with_a_log_line(
     holder: list[VoiceLoop] = []
 
     def queued() -> bool:
-        return bool(holder) and not holder[0]._pc_heard.empty()  # pyright: ignore[reportPrivateUsage] - the request is waiting
+        return bool(holder) and not holder[0]._pc_heard.empty()  # the request is waiting
 
     def pause() -> None:
         until(queued)()
@@ -4551,8 +4551,8 @@ def test_the_working_line_is_suppressed_when_the_owner_asked_for_silence() -> No
     loop = _loop(Agent(), Mic(), speaker)
     loop.state = State.THINK
 
-    loop._asked_quiet()  # pyright: ignore[reportPrivateUsage]
-    loop._say_working()  # pyright: ignore[reportPrivateUsage]
+    loop._asked_quiet()
+    loop._say_working()
 
     assert speaker.said == []
 
@@ -4630,7 +4630,7 @@ def test_a_request_that_runs_on_its_own_gets_no_working_line() -> None:
 
     loop = _loop(Agent(reply), Mic(), speaker, cfg=LONG_WAIT)
 
-    loop._think("remind me", Origin.OWNER_SPEECH, scheduled=True)  # pyright: ignore[reportPrivateUsage]
+    loop._think("remind me", Origin.OWNER_SPEECH, scheduled=True)
 
     assert speaker.said == []
 
@@ -4704,7 +4704,7 @@ def test_a_request_heard_in_pc_audio_gets_no_working_line() -> None:
 
     loop = _loop(Agent(reply), Mic(), speaker, cfg=LONG_WAIT)
 
-    loop._think("pause the music", Origin.PC_AUDIO)  # pyright: ignore[reportPrivateUsage]
+    loop._think("pause the music", Origin.PC_AUDIO)
 
     assert speaker.said == []
 
@@ -4731,15 +4731,15 @@ def test_a_barge_in_watcher_that_died_is_started_again() -> None:
     # A stalled capture ended the watcher; the next watch of the same request must start a new
     # one, or speaking over Jarvis is dead until the request ends (VB-6).
     mic = _StallingMic()
-    loop = _loop(Agent(), mic, Speaker(busy=True))  # pyright: ignore[reportArgumentType]
-    loop._watch()  # pyright: ignore[reportPrivateUsage]
-    first = loop._watcher  # pyright: ignore[reportPrivateUsage]
+    loop = _loop(Agent(), mic, Speaker(busy=True))
+    loop._watch()
+    first = loop._watcher
     assert first is not None
     first[0].join(WAIT_S)
     assert not first[0].is_alive()
 
-    loop._watch()  # pyright: ignore[reportPrivateUsage]
-    second = loop._watcher  # pyright: ignore[reportPrivateUsage]
+    loop._watch()
+    second = loop._watcher
 
     assert second is not None
     assert second[0] is not first[0]
@@ -4822,7 +4822,7 @@ def test_a_pause_closes_the_pc_audio_streams_until_resume() -> None:
         Idle(lambda: pc.open == 1),
     )
 
-    _run(_loop(Agent(), mic, Speaker(), pc=pc, paused=paused.is_set))  # pyright: ignore[reportArgumentType]
+    _run(_loop(Agent(), mic, Speaker(), pc=pc, paused=paused.is_set))
 
     assert seen == {"open": 0, "opened": 1}  # closed, and no stream looked for while paused
     assert pc.opened == 2  # opened again after the resume
@@ -4879,7 +4879,7 @@ def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.M
     due = DueJobs([Due(_job(3, "remind", "stretch"), 1.0)])
     loop = _loop(Agent(), Mic(SILENCE), Speaker(), due=due, ran=runs)
     stop = threading.Event()
-    real_say = loop._say  # pyright: ignore[reportPrivateUsage] - the stop lands as it is said
+    real_say = loop._say  # the stop lands as it is said
 
     def say(words: str) -> None:
         stop.set()
@@ -5547,7 +5547,7 @@ def test_a_request_heard_over_held_speech_records_no_earlier_chime() -> None:
     # It gets no listening chime of its own, so the last request's chime time must not count.
     audit = AuditLog(None)
     loop = _loop(Agent(), Mic(), Speaker(), audit=audit)
-    loop._cue_at = loop._clock() - 30.0  # pyright: ignore[reportPrivateUsage] - an earlier chime
+    loop._cue_at = loop._clock() - 30.0  # an earlier chime
 
     loop.handle_wake(heard=(np.zeros(16000, dtype=np.int16), 0.5))
 

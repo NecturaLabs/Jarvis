@@ -188,7 +188,7 @@ def _texts(
     raw: Mapping[str, Any], key: str, where: str, *, default: Sequence[str] = ()
 ) -> list[str]:
     value = raw.get(key, list(default))
-    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):  # pyright: ignore[reportUnknownVariableType]
+    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
         msg = f"{where}: `{key}` must be a list of non-empty strings"
         raise CaseError(msg)
     return cast("list[str]", value)

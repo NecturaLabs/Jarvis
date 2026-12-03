@@ -639,7 +639,7 @@ class VoiceRequest(VoiceAcknowledge):
                 raise playback_errors[0]
             if scheduled:
                 announce.publish(reply, announce.SCHEDULE)  # the request ran on its own: say so
-            if not reply.strip() and self._first_words is None:
+            if not reply.strip() and self._first_words is None:  # ty: ignore[redundant-condition-strict] - the request callbacks can set _first_words
                 self._said_nothing = True
             return time.perf_counter() - started - playback_s
         finally:

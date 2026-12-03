@@ -324,7 +324,7 @@ def test_a_workspace_under_a_shown_special_workspace_is_made_from_its_windows(
 ) -> None:
     desktop.showing = "2"
     special = Monitor(0, "DP-1", 0, 0, 2560, 1440, True, "2", "special:jarvis")
-    desktop.monitors = lambda: [special]  # type: ignore[method-assign]
+    desktop.monitors = lambda: [special]
     grim = Grim(desktop)
     shots, _, _ = _ops(desktop, tmp_path, grim)
 
@@ -336,7 +336,7 @@ def test_a_workspace_under_a_shown_special_workspace_is_made_from_its_windows(
 
 def test_a_scaled_monitors_workspace_keeps_its_pixels(desktop: FakeDesktop, tmp_path: Path) -> None:
     scaled = Monitor(0, "DP-1", 0, 0, 1280, 720, True, "1", "", 2.0)
-    desktop.monitors = lambda: [scaled]  # type: ignore[method-assign]
+    desktop.monitors = lambda: [scaled]
     desktop.open = [make_window("0xa1", "kitty", "2", width=1280, height=720)]
     shots, _, _ = _ops(desktop, tmp_path, Grim(desktop))
 

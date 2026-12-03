@@ -179,7 +179,7 @@ class ChatBase(App[None]):
         self._tail = tail
         self._session = session
         self._unavailable = unavailable
-        self._name = name
+        self._persona_name = name
         self._settings = settings or ChatConfig()
         self._services = services or Services()
         self._chain: Chain | None = None  # the calls of one tool in a row, shown as one step
@@ -307,7 +307,7 @@ class ChatBase(App[None]):
                     (" · /clear starts a new one", "bright_black"),
                 )
             )
-        return welcome(self._name, lines)
+        return welcome(self._persona_name, lines)
 
     @staticmethod
     def _labelled(label: str, text: str) -> Table:
