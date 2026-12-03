@@ -121,6 +121,7 @@ class ReplyStream:
         self.cut = False  # a tool call came after spoken words
         self.audited = False
         self._claimed = False  # a spoken sentence says something was done
+        self._told = False  # `Hooks.answering` was told the answer's words began
         self._previewed = ""  # the answer as far as `hooks.preview` was last given it
 
     def feed(self, delta: Delta) -> None:
@@ -250,6 +251,9 @@ class ReplyStream:
         if words is None:  # not a reply
             self._held = self._source == "reply"
             return
+        if not self._told and words and not words.startswith("<"):  # "<": a mark, or markup
+            self._told = True
+            self._hooks.answering()
         words = self._answer(words)
         if words is None:
             return

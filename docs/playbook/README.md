@@ -59,6 +59,9 @@ in order, and the first reaches it before the model finishes. For an optional ti
     real use; only `saved` carries over.
   - "Before" is `done` of the same streamed run, not a separate run without streaming.
   - The measurement covers a warm model. A model that must load first adds startup time.
+- The voice's own part, from the model's first token to the first sample played, needs no model server:
+  `uv run tools/voice_first_audio.py` times it with a paced scripted model, the real voice and a stand-in player
+  (the voice-latency skill says how to read it).
 - The request-to-first-audio figure is `first` plus the voice's time for one sentence (Kokoro: a median 0.24 s,
   [models.md](../models.md)) and the player's start. The before figure is `done` plus those same times.
 

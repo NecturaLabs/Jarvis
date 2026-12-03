@@ -569,6 +569,7 @@ class VoiceRequest(VoiceAcknowledge):
         self.state = State.THINK
         started = time.perf_counter()
         self._first_words = None
+        self._answering = False
         self._said_nothing = False
         self._speaker.take_heard()
         playback_errors: list[AudioError] = []
@@ -624,6 +625,7 @@ class VoiceRequest(VoiceAcknowledge):
                     input_recording=input_recording,
                     finished=self._finished,
                     heard_reply=heard_reply,
+                    answering=self._note_answering,
                     pc_audio_at=pc_audio_at,
                     commands=commands,
                     started_slow=self._started_slow,

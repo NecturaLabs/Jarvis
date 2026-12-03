@@ -9,7 +9,6 @@ steer only a request PC audio began, never one of the owner's: the owner always 
 import contextlib
 import functools
 import logging
-import threading
 from typing import TYPE_CHECKING, Literal, override
 
 from jarvis.agent import Steer
@@ -170,13 +169,13 @@ class VoiceSteer(VoiceRequest):
         dropped, else it goes on.
         """
         steered = [False]
-        try:
-            with self._pc_hearing:
+        with self._pc_hearing:
+            try:
                 self._hold_speech()
                 log.info("wake word in PC audio over its own request: holding to listen")
                 yield steered
-        finally:  # the agent goes on now, and sees what came of it
-            self._release_speech(hush=steered[0])
+            finally:
+                self._release_speech(hush=steered[0])
 
     def _steer(
         self,
@@ -198,11 +197,7 @@ class VoiceSteer(VoiceRequest):
         log.info("heard over the request (%s): it is steered", origin.value)
         if self._cues_on():
             # As for a request taken: the soft falling cue, and the next words wait for it.
-            with self._words_lock:
-                self._chiming = threading.Thread(
-                    target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
-                )
-                self._chiming.start()
+            self._queue_chime("heard")
         return True
 
     def _answer_later(

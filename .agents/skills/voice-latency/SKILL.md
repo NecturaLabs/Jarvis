@@ -30,7 +30,7 @@ event (`src/jarvis/voice/`); check there before comparing numbers across a chang
 | `stt_s` | Speech to text: `voxtype transcribe` on the captured audio, a model load included. |
 | `agent_s` | The agent's work on the request: the model's calls and the tools. |
 | `first_words_s` | The first words of the reply, written and handed to the speaker. |
-| `first_audio_s` | The first samples of the reply reaching the player. |
+| `first_audio_s` | The first sound of the request handed to the player: the reply's, or a working line said before it (a spoken acknowledgement played apart is not counted). |
 | `spoken_s` | The reply spoken to its end. |
 | `stt_early` | True when the transcript was made at the request's last pause, before the end of speech. |
 | `audio_s` | The request's audio, in seconds: transcription time grows with it. |
@@ -51,6 +51,21 @@ anew (600 to 7,200 tokens). To judge the read-ahead, compare `first_read_tokens`
 tokens anew at a warm start, 2026-12-01 to 2026-12-02). Strata's own log line per call (`prompt N tokens = R
 reused + X read in T ms`) gives the same split server-side.
 
+## From the model to the speaker
+
+The gap between `first_words_s` and `first_audio_s` is the voice's own work, and the log cannot split it. Time
+it without a model server with `uv run tools/voice_first_audio.py` (start it silent, as `run-silent` says): a
+paced scripted model (`--tokens-per-s`, default 60, the owner's median decode rate; `--first-token-s`), the
+real agent, voice loop, voice and own-voice check, and a stand-in player that notes its first byte. It prints
+the median, 95th percentile and largest time from the model's first token to the first sample, for short,
+long and after-a-tool replies; `--acknowledge spoken` includes the line for a request taken. What that time
+is made of, in order: the text up to the end of the first piece (a sentence, or a first clause of 24
+characters or more at a comma, semicolon, colon or clause dash), a line or cue still playing, the first
+piece's synthesis (Kokoro on the CPU: about 0.11 s plus 5 ms a phoneme), the own-voice wake check (25 to 100
+ms by length) and the player's start, which overlaps the synthesis once the voice's rate is known. Other
+processes using the CPU slow the synthesis: run the before and after of a change interleaved, not one after
+the other, and say how loaded the machine was.
+
 ## Targets
 
 From the practices audit of 2026-12-01 (`docs/playbook/practices-audit.md`), the voice's feel and what changed it:
@@ -62,6 +77,10 @@ From the practices audit of 2026-12-01 (`docs/playbook/practices-audit.md`), the
   0.79 s and a 90th percentile of 3.86 s over 421 requests, with 17% over 2 s.
 - End of speech: a turn-completion model must cut the median wait (`capture_s` beyond the speaking itself) by at
   least 0.3 s without clipping more requests, or it stays off.
+- The model's first token to the first sample, from `tools/voice_first_audio.py` (2026-12-03, 60 tokens a
+  second, acknowledgements spoken): medians of 0.83 s for a short reply,
+  1.17 s for a long one and 0.87 s after a tool, 95th percentiles 1.01, 1.90 and 1.07 s, on a loaded CPU
+  (ADR 0008's amendment has the table). A change that makes these slower needs a reason.
 - End of capture to the first words: the service log before the event gave a median of 5.2 s and a 90th
   percentile of 17 s over 394 requests (76% waited over 2 s); judge a change against the same measure, `first_words_s`
   where it starts at the end of capture.

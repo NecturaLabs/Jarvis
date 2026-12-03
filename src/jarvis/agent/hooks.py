@@ -114,7 +114,9 @@ class Hooks:
     meanwhile (`Request.hushed`, `Request.making_sound`). `finished` is told how the request
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     `heard_reply` waits for the voice channel to finish playback and returns the part heard
-    if it was interrupted by a new request. `progress` hears how each answer is being written
+    if it was interrupted by a new request. `answering` is told, once per answer, as the model
+    begins writing words that are to be spoken, before any of them is whole, so a voice need not
+    fill the wait with a line of its own. `progress` hears how each answer is being written
     (`Progress`), so a window can show it is not stalled. `commands` says how far the way the
     request was made lets it take a plain command (`shortcuts.Reach`): none by default, so typed
     words always reach the model, and the voice sets it for words spoken to Jarvis.
@@ -160,6 +162,7 @@ class Hooks:
     session: Callable[[str], None] = lambda _session: None
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
+    answering: Callable[[], None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
     pc_overlap: bool | None = None
     pc_wake_gap_s: float | None = None

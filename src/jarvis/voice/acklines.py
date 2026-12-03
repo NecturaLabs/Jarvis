@@ -116,6 +116,16 @@ class Acknowledgements:
                 self._making.start()
         return False
 
+    def wait_until_ready(self) -> bool:
+        """Prepare the lines and wait for the render to finish. False if they are unavailable."""
+        if self.refresh():
+            return True
+        with self._lock:
+            making = self._making
+        if making is not None:
+            making.join()
+        return self.refresh()
+
     def _make(self, key: tuple[Hashable, str] | None) -> None:
         """Make the lines for `key`, and again until they are for the voice and name in use."""
         while key is not None:
