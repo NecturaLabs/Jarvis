@@ -1626,10 +1626,7 @@ Omarchy's bar is part of `omarchy-shell` (Quickshell), not Waybar. It takes a cu
 "command"`: it runs the `exec` command through `bash -lc` every `interval` seconds, shows the `text` of the
 Waybar-style JSON line the command prints, shows its `tooltip` on hover, highlights the module when its `class`
 includes `active`, and runs `onClick`, `onRightClick` and `onMiddleClick` through bash. `tools/bar_status.py`
-is that command for Jarvis. Nothing here edits your Omarchy files: you add the two things below. It is a command
-module and not a Quickshell plugin because its click actions are static and a command module needs no plugin install;
-the cost is that it cannot turn the clicks off while Jarvis is unavailable (the not-running tooltip leaves the click
-hint out, but a click still runs `jarvis pause` or `jarvis resume`, which then says Jarvis is not running).
+is that command for Jarvis.
 
 1. Link the script where Omarchy's bar documentation keeps its scripts (any path works; use your clone's):
 
@@ -1651,13 +1648,17 @@ hint out, but a click still runs `jarvis pause` or `jarvis resume`, which then s
      "exec": "~/.config/omarchy/bar/scripts/jarvis-status",
      "interval": 5,
      "tooltip": "Jarvis",
-     "onClick": "jarvis pause",
-     "onRightClick": "jarvis resume"
+     "onClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis pause; fi",
+     "onRightClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis resume; fi"
    }
    ```
 
-Remove the entry (and the link) to take the module away. The only actions it offers are the two fixed ones:
-a left click runs `jarvis pause` and a right click `jarvis resume`; the tooltip says so.
+If you already set up the module, replace both click commands with the ones above. Remove the entry and link
+to take the module away.
+
+Left click runs `jarvis pause` and right click runs `jarvis resume`. Each click checks Jarvis's current status
+and skips the action if Jarvis is stopped or unavailable, or if the status check fails. The tooltip says
+pause and resume are disabled when the bar detects any of these conditions.
 
 What the bar shows comes from one reading of Jarvis's control socket, the same `status` request `jarvis status`
 sends, which never loads the model or generates a token. The script does not start `jarvis` (see the cost below).

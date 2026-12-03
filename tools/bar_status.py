@@ -7,9 +7,11 @@ module whose class includes `active`; the other class names say which state it i
 
     tools/bar_status.py
 
-It sends the one `status` request of Jarvis's control socket (`src/jarvis/control.py`) and never
-loads the model or generates tokens. It always prints one line and exits 0, so the bar shows a state
-for every outcome:
+The bar calls this script with `--can-click` before running a click action. The check is silent
+and exits 0 only when the current status allows pause and resume.
+
+The script sends one `status` request to Jarvis's control socket (`src/jarvis/control.py`). A poll
+always prints one line and exits 0, so the bar shows a state for every outcome:
 
 - one of `jarvis.control.STATES` (idle, listening, thinking, speaking, paused, model loading,
   unavailable), with `not running` (nobody serves the socket) told apart from `unavailable`;
@@ -47,6 +49,7 @@ NOT_RUNNING = '{"state": "unavailable", "paused": false, "running": false}'
 
 ACTIVE = "active"  # the one class the bar styles: its module is highlighted
 HINT = "Left click: pause. Right click: resume."
+DISABLED_HINT = "Pause and resume are disabled."
 
 # Glyphs from the Nerd Font Omarchy ships (Material Design set).
 _ROBOT = "\U000f06a9"
@@ -69,14 +72,17 @@ type Source = Callable[[], str]
 class Shown:
     """What the bar shows for one reading."""
 
-    __slots__ = ("classes", "text", "tooltip")
+    __slots__ = ("classes", "clicks_enabled", "text", "tooltip")
 
-    def __init__(self, text: str, tooltip: str, classes: tuple[str, ...]) -> None:
-        """Hold the glyph, the tooltip and the CSS classes."""
+    def __init__(
+        self, text: str, tooltip: str, classes: tuple[str, ...], *, clicks_enabled: bool
+    ) -> None:
+        """Hold the glyph, the tooltip, the CSS classes and whether clicks can act."""
         super().__init__()
         self.text = text
         self.tooltip = tooltip
         self.classes = classes
+        self.clicks_enabled = clicks_enabled
 
     def as_json(self) -> str:
         """Return the one line the bar reads."""
@@ -97,18 +103,15 @@ class _Face:
         self.says = says
         self.active = active
 
-    def shown(self, name: str, model: str | None = None, *, hint: bool = True) -> Shown:
-        """Return what the bar shows for this face under the class `name`.
-
-        `hint` adds the click actions; with nothing running to pause they would only mislead.
-        """
+    def shown(self, name: str, model: str | None = None, *, clicks_enabled: bool = False) -> Shown:
+        """Return what the bar shows for this face under the class `name`."""
         lines = [f"Jarvis: {self.says}"]
         if model is not None:
             lines.append(f"Model: {model}")
-        if hint:
-            lines.append(HINT)
+        lines.append(HINT if clicks_enabled else DISABLED_HINT)
         css = name.replace(" ", "-")
-        return Shown(self.glyph, "\n".join(lines), (css, ACTIVE) if self.active else (css,))
+        classes = (css, ACTIVE) if self.active else (css,)
+        return Shown(self.glyph, "\n".join(lines), classes, clicks_enabled=clicks_enabled)
 
 
 # One face for each of `jarvis.control.STATES`; tests/test_bar_status.py keeps the two in step.
@@ -159,8 +162,8 @@ def render(raw: str) -> Shown:
     if not isinstance(state, str) or state not in FACES:
         return _MALFORMED.shown("malformed")
     if reading.get("running") is False:
-        return _NOT_RUNNING.shown("not-running", hint=False)
-    return FACES[state].shown(state, _model(reading))
+        return _NOT_RUNNING.shown("not-running")
+    return FACES[state].shown(state, _model(reading), clicks_enabled=state != "unavailable")
 
 
 def show(source: Source) -> Shown:
@@ -217,11 +220,16 @@ def control_status(path: str | None = None, timeout: float = TIMEOUT_S) -> str:
     return data.split(b"\n", 1)[0].decode("utf-8", "replace")
 
 
-def main() -> int:
-    """Print the bar's line for the current status; always exit 0 so the bar shows a state."""
+def main(args: tuple[str, ...] = ()) -> int:
+    """Print the current status or check whether a click can act."""
+    if args == ("--can-click",):
+        return 0 if show(control_status).clicks_enabled else 1
+    if args:
+        sys.stderr.write("Usage: bar_status.py [--can-click]\n")
+        return 2
     sys.stdout.write(show(control_status).as_json() + "\n")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(tuple(sys.argv[1:])))

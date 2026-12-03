@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any
 import bar_status
 import pytest
 from bar_status import (
-    ACTIVE,
     FACES,
     HINT,
     NOT_RUNNING,
@@ -97,7 +96,11 @@ def test_each_state_shows_its_own_glyph_class_and_tooltip(state: str, active: bo
     assert ("active" in shown.classes) is active
     assert shown.tooltip.startswith(f"Jarvis: {FACES[state].says}")
     assert "Model: loaded" in shown.tooltip
-    assert shown.tooltip.endswith(HINT)
+    if state == "unavailable":
+        assert HINT not in shown.tooltip
+        assert shown.tooltip.endswith("Pause and resume are disabled.")
+    else:
+        assert shown.tooltip.endswith(HINT)
 
 
 def test_the_states_look_different_from_one_another() -> None:
@@ -116,7 +119,9 @@ def test_a_jarvis_that_is_not_running_is_told_apart_from_an_unavailable_one() ->
     assert "Model:" not in stopped.tooltip  # the model server is not asked while Jarvis is down
     assert "Left click" not in stopped.tooltip  # nothing running to pause or resume
     assert HINT not in stopped.tooltip
-    assert HINT in broken.tooltip
+    assert stopped.tooltip.endswith("Pause and resume are disabled.")
+    assert HINT not in broken.tooltip
+    assert broken.tooltip.endswith("Pause and resume are disabled.")
     assert broken.classes == ("unavailable",)
     assert "cannot work" in broken.tooltip
     assert stopped.text != broken.text
@@ -585,18 +590,22 @@ def test_the_script_shows_not_running_when_nobody_serves_the_socket() -> None:
 def test_the_script_exits_zero_with_a_state_when_the_runtime_folder_is_odd(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A relative folder falls back to the user's own, where a real Jarvis may be running, so the
-    # state shown depends on this machine: any state the script can show, never a crash.
     monkeypatch.setenv("XDG_RUNTIME_DIR", "relative")
     assert socket_path() == f"/run/user/{os.getuid()}/jarvis/control.sock"
-    done = run_script()
+    # Exercise the fallback in the child with a UID that cannot belong to a running session.
+    done = run_script(
+        flags=(
+            "-I",
+            "-S",
+            "-c",
+            (
+                "import os, runpy, sys\nos.getuid = lambda: 4294967295\n"
+                "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+            ),
+        ),
+    )
     assert done.returncode == 0
-    # A busy Jarvis (listening, thinking, speaking) adds the one highlighted class after its state.
-    shown, *highlight = json.loads(done.stdout)["class"]
-    faces = {name.replace(" ", "-"): face for name, face in FACES.items()}
-    assert shown in {*faces, "not-running", "timeout", "failed", "malformed"}
-    busy = shown in faces and faces[shown].active
-    assert highlight == ([ACTIVE] if busy else [])
+    assert json.loads(done.stdout)["class"] == ["not-running"]
 
 
 def test_the_script_never_starts_jarvis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -640,10 +649,44 @@ def documented_entry() -> dict[str, Any]:
     return entry
 
 
-def test_the_documented_entry_offers_only_the_fixed_pause_and_resume() -> None:
+@pytest.mark.parametrize(
+    ("reply", "enabled"),
+    [
+        (None, False),
+        (b'{"ok": true, "state": "unavailable"}\n', False),
+        (b'{"ok": false}\n', False),
+        (b"not json\n", False),
+        (b'{"ok": true, "state": "idle"}\n', True),
+        (b'{"ok": true, "state": "paused"}\n', True),
+    ],
+)
+def test_the_documented_clicks_check_live_status_before_running_jarvis(
+    reply: bytes | None,
+    *,
+    enabled: bool,
+    host_program: Callable[..., Path],
+    stub_program: Callable[..., Path],
+) -> None:
+    bash = host_program("bash")  # Omarchy executes its configured commands through Bash.
+    stub_program("jarvis", script="printf '%s\\n' \"$@\"")
     entry = documented_entry()
     clicks = {key: value for key, value in entry.items() if key.startswith("on")}
-    assert clicks == {"onClick": "jarvis pause", "onRightClick": "jarvis resume"}
+    assert set(clicks) == {"onClick", "onRightClick"}
+    link = Path(os.environ["HOME"]) / entry["exec"].removeprefix("~/")
+    link.parent.mkdir(parents=True)
+    link.symlink_to(SCRIPT)
+    with contextlib.nullcontext() if reply is None else answering(reply):
+        for key, action in (("onClick", "pause"), ("onRightClick", "resume")):
+            done = subprocess.run(
+                [str(bash), "-c", clicks[key]],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            assert done.returncode == 0
+            assert not done.stderr
+            assert done.stdout == (f"{action}\n" if enabled else "")
 
 
 def test_the_documented_entry_runs_this_script_on_a_short_interval() -> None:
