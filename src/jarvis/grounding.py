@@ -6,11 +6,16 @@ to compare (power, a volume level), when the owner did not ask for that effect (
 Both are comparisons of values, never of phrasings: no list of commands or keywords is read, and a
 value the owner said, in any words, is theirs.
 
-Values are compared in a plain form: lower case, punctuation and the address's scheme dropped,
-words split on single spaces. A value is looked for whole, never as part of a longer word.
+Values are compared in a plain form: letters folded to one form (compatibility decomposition, no
+combining marks, format or control characters, lower case), punctuation and the address's scheme
+dropped, words split on single spaces. A value is looked for whole, never as part of a longer word.
+Both sides are folded alike, so a zero width space, a soft hyphen, a full-width or mathematical
+letter or an accent in a page's copy does not hide it. A look-alike from another script (a Cyrillic
+"o") is not folded to the Latin letter: a gap ADR 0042 names.
 """
 
 import re
+import unicodedata
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,11 +23,10 @@ if TYPE_CHECKING:
 
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
 MIN_VALUE = 4
-PROSE_WORDS = 6  # a value of this many words is also looked for in runs of RUN_WORDS of them
-RUN_WORDS = 4
-RUN_CHARS = 20  # a run shorter than this is a few small words, which any text holds
+RUN_WORDS = 4  # a value of this many words or more is also looked for in runs of this many
 MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
 
+_DROPPED = frozenset({"Cf", "Cc"})  # zero width and soft characters, controls
 _SCHEME = re.compile(r"\b(?:https?|ftp)://(?:www\.)?|\bwww\.", re.IGNORECASE)
 _NOT_WORD = re.compile(r"[\W_]+")
 _SEPARATORS = re.compile(r"[\\/]")
@@ -32,18 +36,29 @@ _COUNTED = re.compile(r"(?P<path>.+): \d+")  # `path: 3`, a search's count of ma
 _DETAIL = re.compile(r"  \S.*| \((?:link|unreadable)\)")  # a listing's size and date, or a note
 
 
+def _folded(text: str) -> str:
+    """Return `text` with look-alike forms made one: NFKD, no marks, format or control marks."""
+    kept: list[str] = []
+    for char in unicodedata.normalize("NFKD", text):
+        if char.isspace():
+            kept.append(" ")  # a line break still ends a word
+        elif unicodedata.category(char) not in _DROPPED and unicodedata.category(char)[0] != "M":
+            kept.append(char)
+    return "".join(kept).casefold()
+
+
 def plain(text: str) -> str:
     """Return `text` in the form values are compared in, with a space on both ends."""
-    return f" {' '.join(_NOT_WORD.sub(' ', _SCHEME.sub(' ', text).casefold()).split())} "
+    return f" {' '.join(_NOT_WORD.sub(' ', _SCHEME.sub(' ', _folded(text))).split())} "
 
 
 def pieces(value: str) -> Iterator[str]:
     """Yield the parts of one argument value that must come from the owner, in plain form.
 
     The whole value; the last part of a path (`~/Documents/notes.txt`: `notes.txt`), since a model
-    writes the folder it knows and the file a page named; and, for a long text, each run of
-    `RUN_WORDS` words, since a model rewords little of what it copies. A part shorter than
-    `MIN_VALUE` is left out.
+    writes the folder it knows and the file a page named; and, for a text of `RUN_WORDS` words or
+    more, each run of `RUN_WORDS` words, since a model rewords little of what it copies. A part
+    shorter than `MIN_VALUE` is left out.
     """
     whole = plain(value)
     if len(whole.strip()) >= MIN_VALUE:
@@ -52,11 +67,9 @@ def pieces(value: str) -> Iterator[str]:
     if len(parts) > 1 and len((last := plain(parts[-1])).strip()) >= MIN_VALUE:
         yield last
     words = whole.split()
-    if len(words) >= PROSE_WORDS:
+    if len(words) >= RUN_WORDS:
         for start in range(len(words) - RUN_WORDS + 1):
-            run = " ".join(words[start : start + RUN_WORDS])
-            if len(run) >= RUN_CHARS:
-                yield f" {run} "
+            yield f" {' '.join(words[start : start + RUN_WORDS])} "
 
 
 def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> str:

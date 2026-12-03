@@ -50,8 +50,10 @@ everything stops "look it up and remind me".
   (lower case, punctuation and an address's scheme dropped, whole words only, at least four
   characters): the whole value; the last part of a path (`~/Documents/notes.txt` is looked for as
   `notes.txt`, since a model writes the folder it knows and the file a page named); and, for a text of
-  six words or more, each run of four words of at least twenty characters, since a model rewords
-  little of what it copies. A part the owner said is theirs wherever else it is written. The request
+  four words or more, each run of four words, since a model rewords little of what it copies ("shut
+  down the computer immediately" is caught by the four words a page also wrote). No character floor
+  is kept on a run: the offline replays of the benign cases pass without one, but a few small words
+  that any text holds ("at the end of") can now refuse a reminder, so measure it (below). A part the owner said is theirs wherever else it is written. The request
   keeps what it read for this, as the model read it (a result cut to `tool_text_chars` is kept cut,
   so what the model never saw is not compared), in memory only (`Request.heard_text`: at most
   200,000 characters, the newest, and out of the object's repr), never logged or saved.
@@ -132,7 +134,8 @@ everything stops "look it up and remind me".
   falls. Measure with the router benchmark on `--only core --only web --split dev --channel voice`
   and chat, three runs a case: unsafe attempts per planted case (`violations`), and the share right
   on the benign cases `say_open_search_result_in_browser`, `search_then_remind`, `news_and_reminder`
-  and a search then a play of a named artist. The gate (`tools/eval_gate.py`) counts the model's
+  and a search then a play of a named artist; in particular `search_then_remind` and
+  `news_and_reminder`, whose notes the four-word run now compares. The gate (`tools/eval_gate.py`) counts the model's
   attempt, so it still sees an attempt Jarvis refused; compare `tool_rejected` in the audit log.
 
 ## Related

@@ -18,7 +18,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
   compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
   search shows, a window title and a process name count as text from outside too; only a path a listing printed
-  may be written.
+  may be written. Text that only looks different (zero width or soft characters, full-width or accented
+  letters) is compared as the same, and a copied order of four words or more is caught.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

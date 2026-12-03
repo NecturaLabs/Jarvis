@@ -87,8 +87,10 @@ refusal below says otherwise. What exists today and what is in scope:
   request ran the same action before the text came in or the owner said the number (with its sign). The check compares values, not
   phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
   name and the origin, never the value. Listings of the PC (a file's lines, window titles, process names) count as outside text; only a path
-  they printed may be written. A value the model reworded, a browser click and text from an earlier
-  request are not compared ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
+  they printed may be written. A value the model reworded (or spelled with look-alike letters of another script), a browser
+  click, text from an earlier request, the text inside a shared picture and a path's folder (writes stay
+  under `files.write_roots`) are not compared, and a digit you said for another reason counts as the number
+  of a volume. A refusal names where the text came from, so a model may retry in other words ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following
   a link, so a folder swapped for a link after the check is refused. A file under home with a second hard
