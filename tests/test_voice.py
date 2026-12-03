@@ -1259,7 +1259,13 @@ class WindowWake:
 
 
 def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> None:
-    """The PC stream finishes the second wake word two frames after the mic does."""
+    """The PC stream finishes the second wake word two frames after the mic does.
+
+    With every PC output listened to (`pc_audio_apps` empty) a PC capture gives way to the
+    microphone's request, so there is one request to mark. With named apps the capture runs on and
+    is answered after it (`test_a_pc_capture_in_progress_waits_for_the_owners_request`): two
+    requests, and whether the second is served before the script ends is a race.
+    """
     first, second, third = (np.full(FRAME, value, dtype=np.int16) for value in (3, 4, 5))
     clock = Clock()
     pc_woke = threading.Event()
@@ -1296,7 +1302,7 @@ def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> No
         Wake(),
         Vad(),
         Speaker(),
-        CFG,
+        CFG.model_copy(update={"pc_audio_apps": []}),
         lambda _samples: "pause the music",
         pc=PcListener(pc, WindowWake(), Vad()),
         clock=clock,

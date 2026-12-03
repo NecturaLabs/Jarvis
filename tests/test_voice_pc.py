@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, override
 
 import numpy as np
 import pytest
+from waiting import wait_until
 
 from jarvis import voice
 from jarvis.audio import FRAME, Detection
@@ -579,16 +580,6 @@ class Streaming:
         pass
 
 
-def _soon(done: Callable[[], bool]) -> bool:
-    """Wait up to 5 s for `done`."""
-    waiting = threading.Event()
-    for _ in range(1000):
-        if done():
-            return True
-        waiting.wait(0.005)
-    return done()
-
-
 def test_a_pause_drops_the_pc_audio_kept_for_the_echo_check_at_once() -> None:
     # Not when the paused stream's reader is next replaced, after the pause (ADR 0015).
     pause = threading.Event()
@@ -610,12 +601,67 @@ def test_a_pause_drops_the_pc_audio_kept_for_the_echo_check_at_once() -> None:
     runner = threading.Thread(target=loop.run, args=(audio.stop.is_set,), daemon=True)
     runner.start()
     try:
-        assert _soon(lambda: echo.snapshot().size > 0)
+        assert wait_until(lambda: echo.snapshot().size > 0), "PC audio never reached the echo ring"
         echo.keep_for(np.ones(8, dtype=np.int16))  # a capture not checked yet
 
         pause.set()
 
-        assert _soon(lambda: echo.snapshot().size == 0 and echo.copies == 0)
+        assert wait_until(lambda: echo.snapshot().size == 0 and echo.copies == 0), "kept PC audio"
+    finally:
+        audio.stop.set()
+        runner.join(5)
+
+
+@dataclass
+class PausesOnFeed:
+    """A listen's frame store that pauses Jarvis as it takes its `n`th frame."""
+
+    pause: threading.Event
+    n: int
+    wants: bool = True
+    fed: int = 0
+    closed: threading.Event = field(default_factory=threading.Event)
+
+    def feed(self, frame: NDArray[np.int16]) -> None:
+        del frame
+        self.fed += 1
+        if self.fed == self.n:
+            self.pause.set()
+
+    def forget(self) -> None:
+        pass
+
+    def forget_recall(self) -> None:
+        self.closed.set()
+
+
+def test_a_pause_that_comes_as_a_frame_is_read_drops_the_pc_audio_kept_at_once() -> None:
+    """The pause lands between the frame being kept and the watcher's own check of it."""
+    pause = threading.Event()
+    hearing = PausesOnFeed(pause, n=5)
+    audio = Streaming(_frames(PC_SPEECH))
+    loop = VoiceLoop(
+        Heard(),
+        Frames([], forever=True),
+        WakeOnMark(),
+        Vad(),
+        Speaker(),
+        AudioConfig(),
+        lambda _samples: "",
+        pc=PcListener(audio, NeverWake(), Vad(), hearing),
+        paused=pause.is_set,
+        clock=lambda: 100.0,
+    )
+    echo = loop.pc_echo
+    assert echo is not None
+    runner = threading.Thread(target=loop.run, args=(audio.stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        assert hearing.closed.wait(5), "the PC stream was never closed by the pause"
+
+        assert wait_until(lambda: echo.snapshot().size == 0 and echo.copies == 0, 2), (
+            "kept PC audio"
+        )
     finally:
         audio.stop.set()
         runner.join(5)

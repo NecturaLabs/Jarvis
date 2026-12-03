@@ -1453,6 +1453,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With every PC output listened to, a wake word the microphone heard first and PC audio finished a few
+  frames later is noticed again: the frame that cut a PC capture short was dropped, and with it that wake
+  word, so the request stayed the owner's. A pause that landed as PC audio's last frame was read no longer
+  leaves that frame in the echo check's ring until it expired.
 - A shell command is no longer read as harmless when the shell would change a word by brace expansion
   (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
   word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,
