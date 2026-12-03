@@ -483,13 +483,20 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
     assert PLAYS_FROM_CHAT in str(model.seen[1][-1]["content"])
 
 
-def test_a_call_to_sing_in_the_chat_without_a_voice_service_is_not_run() -> None:
+def test_a_call_to_sing_that_comes_after_the_voice_service_stopped_costs_no_render() -> None:
     singer = Singer()
-    (sing,) = SingOps(lambda: singer, offered=lambda: False).operations()
-
+    up = [True]
+    (sing,) = SingOps(lambda: singer, offered=lambda: up[0]).operations()
     assert sing.offered is not None
+    assert sing.offered()
+    up[0] = False  # the service stopped after the tool list was built
+
     assert not sing.offered()
+    with pytest.raises(OperationError, match="singing needs the voice"):
+        sing.run(validate_args(sing, {"song": "", "notes": rows(LINE)}))
+
     assert not singer.scores
+    assert not singer.budgets  # nothing was rendered
 
 
 def test_the_singing_voice_is_the_speaking_kokoro_voice_or_the_default() -> None:

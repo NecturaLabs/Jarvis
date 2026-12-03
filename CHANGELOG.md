@@ -15,7 +15,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `sing` and says singing needs the voice. The service takes the song through a new control command,
   `play_song`, from the owner's own user only: it names a WAV the chat just wrote into `songs/` in the state
   folder (mode 0600), which the service checks (that exact folder and name, no link or `..`, size, a 16-bit mono
-  WAV within a song's limits), reads and removes at once. A request the owner stopped is refused its next verse.
+  WAV within a song's limits), reads and removes at once. A request the owner stopped is refused its next verse,
+  the first one too (the chat reads the service's count of stops when a request begins), and so is one whose
+  song waited over a minute and was dropped. Esc in the chat stops the request but not a song already handed
+  over: the wake word, `jarvis hush` or a pause does. Offering `sing` adds about 1.9 K characters of tools to each
+  chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
+  The voice service sweeps song files a dead chat left behind when it starts.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

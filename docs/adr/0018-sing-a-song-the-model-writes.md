@@ -244,7 +244,9 @@ singing. Option 2 was taken.
   minutes); and the words the speaker's check for its own wake word reads, carried in a chunk after the audio,
   in the form the chat writes. It reads the file and removes it at once, whether it then plays the song or
   refuses it, so no file is left after a song and a refused one is never read twice. A path outside the folder
-  is refused and the file it names is left alone. At most four songs wait, each for at most a minute.
+  is refused and the file it names is left alone; the words hold no control, format or surrogate character.
+  A file left behind (a chat that died mid-handover) is swept when the service starts. At most four songs wait,
+  each for at most a minute.
 - The voice loop plays it like a reply, through its own play path (`VoiceSpeech._play`), between requests,
   with no chime and no follow-up window after it. The wake word held while it plays, `jarvis hush` and a pause
   stop it as they stop a spoken song, and a request heard over it is answered next. A song waits while the owner
@@ -252,7 +254,12 @@ singing. Option 2 was taken.
 - A request in the chat that is still writing the next verse must stop when the owner stopped the song. The
   service counts the stops (`jarvis hush`, a pause, speech over Jarvis) and answers each song with the count; the
   chat sends the count with the request's next verse, and a verse sent after a stop is refused, which the model is
-  told as a stopped song. A new request starts with no count.
+  told as a stopped song. A new request reads the count when it begins (the service's `status` answers it as
+  `song_stops`), so a hush while its first verse is rendered is not missed. A song waits for the voice loop from
+  when the loop could first play it, not from when it arrived, so the later verses of a long song are not
+  discarded behind the first; one that still waited over a minute (the owner dictating) is dropped, counts as
+  a stop and the request is told. Esc in the chat does not stop a song already handed over: the owner's way to
+  stop it is the wake word, `jarvis hush` or a pause.
 - The song's words show in the chat while it plays, as a `Singing: …` line, and not again in the reply: the
   model is told never to repeat the lyrics, as in the voice.
 - The decision above on the policy class, the off switch (`sing = "deny"`), the score's limits and the verses
@@ -262,5 +269,6 @@ singing. Option 2 was taken.
 chat, and nothing about the singers changes. Bad: the chat process loads the Kokoro voice (and runs SoulX-Singer
 when installed) to make the song, as the voice service does for a spoken one; the control socket now reads a
 file the chat names, which the checks above confine to one folder of the owner's own; a chat has no singing without the voice
-service, by choice. Not measured: how long a song takes to start from the chat on the owner's PC, and the router
+service, by choice; the chat's request carries about 1.9 K characters (1,934) more of tools, and its cached
+prompt start is rebuilt once when the voice service starts or stops. Not measured: how long a song takes to start from the chat on the owner's PC, and the router
 benchmark with `sing` in the chat's tool list (the benchmark's `sing` cases now run in both channels).

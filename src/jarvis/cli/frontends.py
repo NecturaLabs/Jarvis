@@ -632,6 +632,7 @@ def _run_chat_window() -> int:
         twelve_hour=cfg.clock.twelve_hour,
         announcements=control.subscribe,
         sing=control.hand_over_song,
+        sing_stops=control.song_stops,
         todos=todos,
         questions=questions,
     )

@@ -251,7 +251,9 @@ class ChatRequests(ChatAsking):
         sing = self._services.sing
         if sing is None:
             return None
-        stops: list[int | None] = [None]
+        stops: list[int | None] = [
+            None if self._services.sing_stops is None else self._services.sing_stops()
+        ]
 
         def play(sound: Sound) -> None:
             stops[0] = sing(sound, stops[0])

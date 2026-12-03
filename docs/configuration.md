@@ -1045,7 +1045,7 @@ same. The song plays like a reply, after what Jarvis said before it: say the wak
 chunks of about 2.5 seconds, so a stretch that sounds like it is the only part that cannot be spoken over;
 a repeated song is checked once, with the seam where one pass runs into the next, and guarded the same in every pass. The voice sings it itself. The chat window offers
 `sing` while the voice service runs: the chat makes the song and hands it to the service, which plays it, so the wake word, `jarvis hush` and a pause stop it as they stop
-a spoken reply, and the song's words show in the chat while it plays. With no voice service the chat does not offer it, and the model says singing needs the voice
+a spoken reply (Esc in the chat does not stop a song already handed over), and the song's words show in the chat while it plays. With no voice service the chat does not offer it, and the model says singing needs the voice
 (`jarvis ask` and the coding apps never offer it). The tool's class is `safe` and it counts as an action.
 `sing = "deny"` under `[boundaries.classes]` switches it off.
 

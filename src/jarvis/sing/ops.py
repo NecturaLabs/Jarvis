@@ -325,9 +325,13 @@ class SingOps:
 
         Raises:
             OperationError: the score cannot be sung as written (the model can fix it), no
-                singer can run, or the request ran out of time.
+                singer can run, the request ran out of time, or the chat's voice service is gone.
             OperationStoppedError: the song was stopped before it could be played.
         """
+        if self._offered is not None and not self._offered():
+            # The voice service stopped after this call's tool list was made: no render for it.
+            msg = "the voice service is not running, and only it can sing: singing needs the voice"
+            raise OperationError(msg)
         args = _fitted(args)
         score = _score(args)
         request = current_request()

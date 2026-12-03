@@ -40,7 +40,7 @@ from jarvis.recording import OutputRecorder
 from jarvis.schedule import JobStore
 from jarvis.secretfile import private_folder
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
-from jarvis.sing.handover import SongQueue
+from jarvis.sing.handover import SongQueue, sweep
 
 if TYPE_CHECKING:
     import argparse
@@ -577,6 +577,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    sweep()  # song files a chat left behind when it died mid-handover
     songs = SongQueue()  # songs a chat window hands over (`control`'s `play_song`)
     clips = _wake_clips(cfg.audio)
     loop = VoiceLoop(

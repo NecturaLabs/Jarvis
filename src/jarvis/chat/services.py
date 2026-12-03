@@ -150,6 +150,9 @@ class Services:
     # answer gave (None before the first); returns the count to send next. Raises OperationError
     # when it is not taken, OperationStoppedError when the owner stopped the singing.
     sing: Callable[[Sound, int | None], int] | None = None
+    # How often the voice service stopped the singing, read when a request begins (None: unknown),
+    # so a hush while the request's first verse is made refuses that verse too.
+    sing_stops: Callable[[], int | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

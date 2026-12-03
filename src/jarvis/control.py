@@ -229,7 +229,11 @@ class Controls:
         except handover.SongRefusedError as exc:
             return self._refused_song(exc)
         if self._mic.paused:
-            return self._refused_song(handover.SongRefusedError("Jarvis is paused", stopped=True))
+            return self._refused_song(
+                handover.SongRefusedError(
+                    "Jarvis is paused: it sings nothing until the owner resumes it", stopped=True
+                )
+            )
         try:
             now = songs.put(sound, stops)
         except handover.SongRefusedError as exc:
@@ -243,6 +247,11 @@ class Controls:
         return {"ok": False, "error": str(why), "stopped": why.stopped}
 
     def _status(self) -> dict[str, Any]:
+        report = self._report()
+        songs = self._songs
+        return report if songs is None else report | {"song_stops": songs.stops}
+
+    def _report(self) -> dict[str, Any]:
         if self._remote_status is not None:
             report = self._remote_status()
             state = str(report["model"]) if report["model_reachable"] else None
@@ -675,6 +684,16 @@ def send(command: str, path: Path | None = None, timeout: float = 10.0) -> dict[
     A Jarvis that is running but does not answer in time gets an `ok: false` reply.
     """
     return _exchange({"command": command}, path, timeout)
+
+
+def song_stops(path: Path | None = None, timeout: float = 1.0) -> int | None:
+    """Return how often the running Jarvis stopped the singing, or None when it says nothing.
+
+    A chat reads it when a request begins, so a hush while its first verse is made is seen.
+    """
+    reply = _exchange({"command": "status"}, path, timeout)
+    count = None if reply is None else reply.get("song_stops")
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
 
 
 def play_song(

@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import stat
+import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -1333,14 +1334,15 @@ def test_the_count_of_stops_comes_back_and_a_stopped_request_is_refused_its_next
     assert not list(handover.songs_dir().glob("*"))
 
 
-def test_a_song_is_refused_while_jarvis_is_paused_and_says_the_owner_stopped_it(
+def test_a_song_is_refused_while_jarvis_is_paused_and_says_so(
     singing: tuple[control.Controls, SongQueue, Audit, Mic],
 ) -> None:
     _, songs, _, mic = singing
     mic.paused = True
 
-    with pytest.raises(OperationStoppedError, match="paused"):
+    with pytest.raises(OperationStoppedError, match="Jarvis is paused") as paused:
         control.hand_over_song(SONG)
+    assert "owner stopped" not in str(paused.value)
 
     assert not songs.waiting
     assert not list(handover.songs_dir().glob("*"))
@@ -1377,12 +1379,16 @@ def test_a_song_from_another_user_is_not_read_or_removed(
         return 1, os.getuid() + 1
 
     monkeypatch.setattr(control, "peer_credentials", another_user)
+    hung_up = False
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(WAIT_S)
         conn.connect(str(control.socket_path()))
-        conn.sendall(json.dumps({"command": "play_song", "path": str(file)}).encode() + b"\n")
-        with pytest.raises(ConnectionResetError):  # hung up on, as every command from another user
-            conn.recv(4096)
+        try:
+            conn.sendall(json.dumps({"command": "play_song", "path": str(file)}).encode() + b"\n")
+            hung_up = conn.recv(4096) == b""  # no reply at all
+        except BrokenPipeError, ConnectionResetError:
+            hung_up = True  # the service hung up before or after the request: either way, no reply
+    assert hung_up
 
     assert not songs.waiting
     assert file.exists()  # the service never looked at what was named
@@ -1464,6 +1470,69 @@ def test_controls_without_a_queue_refuse_a_song() -> None:
         "ok": False,
         "error": "this Jarvis plays no songs from the chat",
     }
+
+
+_CLAIMS_MORE = b"RIFF" + struct.pack("<I", 20) + b"WAVE" + b"junk" + struct.pack("<I", 100)
+_HUGE_WORD = b'{"times": 1, "lyrics": [[' + b"9" * 400 + b", " + b"9" * 400 + b', "la"]]}'
+
+
+def _hostile_wav(meta: bytes) -> bytes:
+    fmt = struct.pack("<HHIIHH", 1, 1, 24000, 48000, 2, 16)
+    chunks = [(b"fmt ", fmt), (b"data", b"\x01\x00" * 4800), (handover.LYRICS_CHUNK, meta)]
+    body = b"WAVE" + b"".join(
+        ident + struct.pack("<I", len(part)) + part + b"\0" * (len(part) % 2)
+        for ident, part in chunks
+    )
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+@pytest.mark.parametrize("data", [_CLAIMS_MORE, _hostile_wav(_HUGE_WORD)], ids=["chunk", "word"])
+def test_a_hostile_wav_is_a_refusal_the_audit_records_and_never_a_crash(
+    singing: tuple[control.Controls, SongQueue, Audit, Mic], data: bytes
+) -> None:
+    controls, songs, audit, _ = singing
+    file = handover.songs_dir() / "song-0123456789abcdef.wav"
+    handover.songs_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    file.write_bytes(data)
+    file.chmod(0o600)
+
+    reply = controls.play_song(str(file))
+
+    assert reply["ok"] is False
+    assert reply["stopped"] is False
+    assert not songs.waiting
+    assert [event for event, _ in audit.events] == ["song_refused"]
+    assert not file.exists()
+
+
+def test_a_directory_named_like_a_song_is_refused_and_audited(
+    singing: tuple[control.Controls, SongQueue, Audit, Mic],
+) -> None:
+    controls, _, audit, _ = singing
+    folder = handover.songs_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / "song-0123456789abcdef.wav").mkdir()
+
+    reply = controls.play_song(str(folder / "song-0123456789abcdef.wav"))
+
+    assert reply["ok"] is False
+    assert [event for event, _ in audit.events] == ["song_refused"]
+
+
+def test_the_status_of_a_service_that_plays_songs_gives_the_count_of_stops(
+    singing: tuple[control.Controls, SongQueue, Audit, Mic],
+) -> None:
+    _, songs, _, _ = singing
+    assert control.song_stops() == 0
+
+    songs.stop()
+
+    assert control.song_stops() == 1
+
+
+def test_the_count_of_stops_is_none_without_a_service_or_a_queue() -> None:
+    assert control.song_stops() is None
+    assert "song_stops" not in control.Controls(Loop(), Mic(), Model())("status")
 
 
 def test_play_song_is_one_of_the_commands() -> None:

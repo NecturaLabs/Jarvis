@@ -29,6 +29,7 @@ import stat
 import struct
 import threading
 import time
+import unicodedata
 import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -58,9 +59,14 @@ LYRIC_FIELDS = 3  # a word: start, end, text
 CACHE_S = 3.0  # how long "does the voice service run?" is remembered
 MAX_WAITING = 4  # songs waiting to be played
 WAIT_S = 60.0  # how long a song waits (while the owner dictates, say) before it is dropped
+SWEEP_AGE_S = 120.0  # a song file older than this at the service's start was left behind
 STOPPED = (
     "the owner stopped the song (hushed it, spoke over it or paused Jarvis): sing no more of "
     "it unless asked again"
+)
+DROPPED = (
+    "the song waited too long to be played and was dropped (the voice was busy): sing no more "
+    "of it unless asked again"
 )
 
 
@@ -175,6 +181,28 @@ def write(sound: Sound, folder: Path | None = None) -> Path:
         os.close(dir_fd)
 
 
+def _checked(fd: int) -> None:
+    """Check what `fd` is before anything is read from it.
+
+    Raises:
+        SongRefusedError: it is not a regular, private, single-link file of this user, or is big.
+    """
+    try:
+        info = os.fstat(fd)
+    except OSError as exc:
+        msg = f"the song file cannot be checked: {exc.strerror}"
+        raise SongRefusedError(msg) from exc
+    if not stat.S_ISREG(info.st_mode):
+        msg = "the song is not a regular file"
+        raise SongRefusedError(msg)
+    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+        msg = "the song file is not a private file of this user"
+        raise SongRefusedError(msg)
+    if info.st_size > MAX_BYTES:
+        msg = f"the song file is too big (at most {MAX_BYTES // 1024} KB)"
+        raise SongRefusedError(msg)
+
+
 def _read(dir_fd: int, name: str) -> bytes:
     try:
         fd = os.open(
@@ -183,22 +211,60 @@ def _read(dir_fd: int, name: str) -> bytes:
     except OSError as exc:
         msg = f"the song file cannot be opened: {exc.strerror}"
         raise SongRefusedError(msg) from exc
-    with os.fdopen(fd, "rb", buffering=0) as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            msg = "the song is not a regular file"
-            raise SongRefusedError(msg)
-        if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
-            msg = "the song file is not a private file of this user"
-            raise SongRefusedError(msg)
-        if info.st_size > MAX_BYTES:
-            msg = f"the song file is too big (at most {MAX_BYTES // 1024} KB)"
-            raise SongRefusedError(msg)
-        data = handle.read(MAX_BYTES + 1) or b""
+    try:
+        _checked(fd)  # before a file object is made: what is not a file is closed here, unread
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with os.fdopen(fd, "rb", buffering=0) as handle:  # closes `fd`, whatever happens
+            data = handle.read(MAX_BYTES + 1) or b""
+    except OSError as exc:
+        msg = f"the song file cannot be read: {exc.strerror}"
+        raise SongRefusedError(msg) from exc
     if len(data) > MAX_BYTES:
         msg = f"the song file is too big (at most {MAX_BYTES // 1024} KB)"
         raise SongRefusedError(msg)
     return data
+
+
+def _remove(dir_fd: int, name: str) -> None:
+    """Remove `name` from the folder: a file, or an empty folder made to look like one."""
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except IsADirectoryError, PermissionError:
+        with contextlib.suppress(OSError):
+            os.rmdir(name, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def sweep(folder: Path | None = None, clock: Callable[[], float] = time.time) -> int:
+    """Remove song files left in the folder (a chat that died mid-handover); return how many.
+
+    Run when the voice service starts. Only a name the chat writes, this user's own, and older
+    than `SWEEP_AGE_S` goes, so a song being handed over right now is left alone.
+    """
+    try:
+        dir_fd = _open_folder(folder or songs_dir())
+    except SongRefusedError:
+        return 0
+    removed = 0
+    try:
+        for name in os.listdir(dir_fd):  # ruff: ignore[os-listdir] - lists the folder by descriptor, never by a name an attacker could swap
+            try:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if not NAME.fullmatch(name) or info.st_uid != os.getuid():
+                    continue
+                if clock() - info.st_mtime < SWEEP_AGE_S:
+                    continue
+            except OSError:
+                continue
+            _remove(dir_fd, name)
+            removed += 1
+    finally:
+        os.close(dir_fd)
+    return removed
 
 
 def take(path: str, folder: Path | None = None) -> Sound:
@@ -225,8 +291,7 @@ def take(path: str, folder: Path | None = None) -> Sound:
                 raise SongRefusedError(msg)
             data = _read(dir_fd, target.name)
         finally:
-            with contextlib.suppress(OSError):
-                os.unlink(target.name, dir_fd=dir_fd)
+            _remove(dir_fd, target.name)
     finally:
         os.close(dir_fd)
     return decode(data)
@@ -257,6 +322,8 @@ def _meta(data: bytes) -> tuple[tuple[Lyric, ...], int]:
 def _lyric(item: object) -> Lyric:
     """Return one word of the song's words: `[start, end, text]`, in bounds.
 
+    The text holds no control, format (bidirectional marks), surrogate or unassigned character.
+
     Raises:
         ValueError: it is not.
     """
@@ -273,7 +340,7 @@ def _lyric(item: object) -> Lyric:
         and 0 <= start <= end
         and isinstance(text, str)
         and len(text) <= MAX_WORD_CHARS
-        and "\0" not in text
+        and not any(unicodedata.category(char).startswith("C") for char in text)
     ):
         raise ValueError
     return Lyric(float(start), float(end), text)
@@ -295,7 +362,7 @@ def _words(body: bytes) -> tuple[tuple[Lyric, ...], int]:
     try:
         meta = obj(json.loads(body))
         return _lyrics(meta.get("lyrics")), _times(meta.get("times"))
-    except (ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError, OverflowError) as exc:
         msg = "the song's words are not in the form Jarvis writes"
         raise SongRefusedError(msg) from exc
 
@@ -316,7 +383,8 @@ def decode(data: bytes) -> Sound:
             )
             frames, kind = reader.getnframes(), reader.getcomptype()
             pcm = reader.readframes(frames) if frames <= MAX_BYTES else b""
-    except (wave.Error, EOFError, struct.error, ValueError) as exc:
+    except (wave.Error, EOFError, struct.error, ValueError, RuntimeError) as exc:
+        # (a chunk claiming more bytes than the file holds raises a bare RuntimeError)
         msg = "the file is not a WAV Jarvis can read"
         raise SongRefusedError(msg) from exc
     if (channels, width, kind) != (1, 2, "NONE") or not MIN_RATE <= rate <= MAX_RATE:
@@ -360,7 +428,9 @@ class SongQueue:
     `stop` is the owner ending the singing (`jarvis hush`, a pause, the wake word spoken over it,
     dictation taking the microphone): it drops what waits and counts, so a request that is
     still writing the next verse of a song is refused its next part (`put`'s `seen`) and told to
-    stop, as a spoken request that was hushed is.
+    stop, as a spoken request that was hushed is. A song that waited too long is dropped the
+    same way (`DROPPED`). A song waits from when the loop could first play it: the time the
+    loop spent playing the song before it does not count, so a long song's later verses live.
     """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
@@ -370,6 +440,8 @@ class SongQueue:
         self._lock = threading.Lock()
         self._items: list[tuple[float, Sound]] = []
         self._stops = 0
+        self._why = STOPPED
+        self._playing_since: float | None = None
 
     @property
     def waiting(self) -> bool:
@@ -385,14 +457,15 @@ class SongQueue:
     def put(self, sound: Sound, seen: int | None = None) -> int:
         """Keep `sound` to be played; return the count of stops now.
 
-        `seen` is the count the same request was given with its earlier songs.
+        `seen` is the count the same request was given with its earlier songs, or read when it
+        began.
 
         Raises:
             SongRefusedError: the singing was stopped since `seen`, or too many songs wait.
         """
         with self._lock:
             if seen is not None and seen != self._stops:
-                raise SongRefusedError(STOPPED, stopped=True)
+                raise SongRefusedError(self._why, stopped=True)
             if len(self._items) >= MAX_WAITING:
                 msg = f"{MAX_WAITING} songs are waiting already: wait for the one playing"
                 raise SongRefusedError(msg)
@@ -400,17 +473,36 @@ class SongQueue:
             return self._stops
 
     def take(self) -> Sound | None:
-        """Return the oldest song still worth playing, or None; songs past `WAIT_S` are dropped."""
+        """Return the oldest song still worth playing, or None.
+
+        The loop asks again once the song it was given has played, so the time since it was
+        given is not time the next song waited. A song that still waited more than `WAIT_S`
+        (the owner dictating, a meeting) is dropped with every other waiting one, and counts
+        as a stop, so the request that is writing the rest of it is told.
+        """
         with self._lock:
-            while self._items:
-                at, sound = self._items.pop(0)
-                if self._clock() - at <= WAIT_S:
-                    return sound
+            now = self._clock()
+            if self._playing_since is not None:
+                began, self._playing_since = self._playing_since, None
+                self._items = [
+                    (at + now - max(began, at) if at < now else at, sound)
+                    for at, sound in self._items
+                ]
+            if not self._items:
+                return None
+            at, sound = self._items.pop(0)
+            if now - at > WAIT_S:
                 log.info("dropped a song that waited more than %.0f s", WAIT_S)
-        return None
+                self._items.clear()
+                self._stops += 1
+                self._why = DROPPED
+                return None
+            self._playing_since = now
+            return sound
 
     def stop(self) -> None:
         """Drop the waiting songs and count the stop."""
         with self._lock:
             self._items.clear()
             self._stops += 1
+            self._why = STOPPED

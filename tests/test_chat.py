@@ -5187,6 +5187,29 @@ def test_a_song_the_voice_service_refuses_shows_no_words_and_the_error_reaches_t
     _run(test, app)
 
 
+def test_the_first_verse_carries_the_count_read_when_the_request_began() -> None:
+    handed: list[int | None] = []
+
+    def sing(_sound: Sound, stops: int | None) -> int:
+        handed.append(stops)
+        return 5
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        hooks.play(SONG)
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing, sing_stops=lambda: 3))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        assert handed == [3, 5]  # a hush while the first verse was rendered is not missed
+
+    _run(test, app)
+
+
 def test_each_request_starts_its_own_count_of_stops() -> None:
     seen: list[int | None] = []
 

@@ -4,18 +4,16 @@ import json
 import os
 import stat
 import struct
+import time
 import wave
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from jarvis.operations import Lyric, Sound
 from jarvis.sing import handover
 from jarvis.sing.handover import SongQueue, SongRefusedError
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 PCM = b"\x01\x00\x02\x00" * 6000  # 12000 samples: half a second at 24 kHz
 SONG = Sound(PCM, 24000, (Lyric(0.0, 0.25, "la"), Lyric(0.25, 0.5, "la")), 1)
@@ -250,6 +248,17 @@ def test_a_file_that_is_not_a_regular_file_is_refused_without_waiting_on_it() ->
     assert not fifo.exists()
 
 
+def test_a_folder_named_like_a_song_is_refused_removed_and_leaks_no_descriptor() -> None:
+    folder = _folder()
+    before = len(list(Path("/proc/self/fd").iterdir()))
+    for _ in range(50):
+        (folder / "song-0123456789abcdef.wav").mkdir()
+        with pytest.raises(SongRefusedError, match="not a regular file"):
+            handover.take(str(folder / "song-0123456789abcdef.wav"))
+        assert not (folder / "song-0123456789abcdef.wav").exists()
+    assert len(list(Path("/proc/self/fd").iterdir())) <= before
+
+
 def test_a_file_over_the_size_cap_is_refused_and_removed_unread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -357,6 +366,58 @@ def test_a_words_chunk_past_the_cap_is_refused() -> None:
         handover.take(str(path))
 
 
+def test_a_chunk_that_claims_more_bytes_than_the_file_holds_is_refused() -> None:
+    # Python's `wave` raises a bare RuntimeError for this: it must still be a refusal.
+    path = _put(b"RIFF" + struct.pack("<I", 20) + b"WAVE" + b"junk" + struct.pack("<I", 100))
+
+    with pytest.raises(SongRefusedError, match="not a WAV"):
+        handover.take(str(path))
+
+    assert not path.exists()
+
+
+def _words_meta(start: bytes, end: bytes, text: bytes = b'"la"') -> bytes:
+    return b'{"times": 1, "lyrics": [[' + start + b", " + end + b", " + text + b"]]}"
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        _words_meta(b"9" * 400, b"9" * 400),  # an integer too big for a float
+        _words_meta(b"0", b"1", b'"a\\u0007b"'),  # a control character
+        _words_meta(b"0", b"1", b'"a\\ud800b"'),  # a lone surrogate
+        _words_meta(b"0", b"1", b'"a\\u202eb"'),  # a bidirectional override
+        _words_meta(b"0", b"1", b'"a\nb"'),
+    ],
+)
+def test_words_a_singer_could_not_have_written_are_refused(meta: bytes) -> None:
+    path = _put(_wav(meta=meta))
+
+    with pytest.raises(SongRefusedError, match="not in the form"):
+        handover.take(str(path))
+
+    assert not path.exists()
+
+
+def test_old_song_files_left_in_the_folder_are_swept_and_nothing_else() -> None:
+    old = _put(_wav(), "song-0123456789abcdef.wav")
+    fresh = _put(_wav(), "song-fedcba9876543210.wav")
+    other = _put(b"mine", "notes.txt")
+    long_ago = time.time() - 3600
+    os.utime(old, (long_ago, long_ago))
+    os.utime(other, (long_ago, long_ago))
+
+    handover.sweep()
+
+    assert not old.exists()
+    assert fresh.exists()  # a song being handed over right now
+    assert other.exists()  # not one of ours
+
+
+def test_sweeping_without_a_folder_does_nothing() -> None:
+    handover.sweep()
+
+
 # --- the songs that wait ---------------------------------------------------------------------
 
 
@@ -416,6 +477,30 @@ def test_a_song_that_waited_too_long_is_dropped() -> None:
 
     assert queue.take() is None
     assert not queue.waiting
+
+
+def test_a_song_is_aged_from_when_the_loop_could_first_play_it() -> None:
+    now = [0.0]
+    queue = SongQueue(lambda: now[0])
+    seen = queue.put(SONG)  # the first verse
+    assert queue.take() == SONG  # it plays for a long time: the loop takes nothing meanwhile
+    now[0] = 20.0
+    queue.put(SONG, seen)  # the next verse is written while the first plays
+    now[0] = 90.0  # the first ended just now
+
+    assert queue.take() == SONG
+
+
+def test_a_song_still_dropped_counts_as_a_stop_and_the_request_is_told() -> None:
+    now = [0.0]
+    queue = SongQueue(lambda: now[0])
+    seen = queue.put(SONG)
+    now[0] = handover.WAIT_S + 1  # the owner dictated for a minute: nothing could play
+
+    assert queue.take() is None
+    with pytest.raises(SongRefusedError, match="waited too long") as dropped:
+        queue.put(SONG, seen)
+    assert dropped.value.stopped
 
 
 def test_whether_the_voice_runs_is_asked_once_in_a_few_seconds() -> None:

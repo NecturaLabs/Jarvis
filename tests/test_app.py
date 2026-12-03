@@ -1579,7 +1579,7 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # Every request reads all of it (G6): growth here costs each request's time to first word.
     # The schemas' room grew from 26,000 for long-term memory's three tools (ADR 0040): 1,755
     # characters, measured 27,556 on the voice with `open_url` beside them. The chat's room is
-    # 1,700 larger since 2026-12-03 (#109): it carries `sing` too, while the voice service runs.
+    # 1,934 larger since 2026-12-03 (#109): it carries `sing` too, while the voice service runs.
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
