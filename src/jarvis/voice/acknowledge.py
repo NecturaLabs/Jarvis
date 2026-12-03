@@ -57,8 +57,8 @@ class VoiceAcknowledge(VoiceSpeech):
     def _start_wake_ack(self, wake_at: float) -> WakeLine | None:
         """Start the wake word's acknowledgement on its own thread; return the line, if spoken.
 
-        A spoken line names the owner unless PC audio said the wake word too. None: the wake
-        chime plays instead (sounds, off, or the lines are not made yet).
+        A spoken line may name the owner, or PC audio's caller when PC audio said it too. None:
+        the wake chime plays instead (sounds, off, or the lines are not made yet).
         """
         clip = self._wake_clip(named=not self._heard_on_pc(wake_at))
         if clip is None:
@@ -81,7 +81,7 @@ class VoiceAcknowledge(VoiceSpeech):
         self._cue_at = self._clock()
 
     def _pc_wake_ack(self) -> None:
-        """Acknowledge PC audio's wake word: a line that names nobody, or the wake chime."""
+        """Acknowledge PC audio's wake word: a line that may name its caller, or the wake chime."""
         clip = self._wake_clip(named=False)
         if clip is None:
             self._chime()

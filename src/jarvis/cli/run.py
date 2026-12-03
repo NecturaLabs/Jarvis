@@ -373,6 +373,7 @@ def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
         speaker.play_clip,
         voice=lambda: (speaker.voice, persona.language()),
         name=lambda: owner.details().name,
+        caller=lambda: cfg.audio.pc_audio_name,
     )
     if cfg.audio.acknowledge == "spoken":
         acknowledgements.refresh()

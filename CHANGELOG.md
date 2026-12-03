@@ -1031,6 +1031,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Some of the lines Jarvis says when it hears its name, and some of its greetings after a bare wake word,
+  now say a name: yours after your own wake word (when your name is set), and after one heard in PC audio the
+  caller's, `audio.pc_audio_name`, or "Friend" when none is set.
 - Jarvis waits a little longer for the end of a request: 1.0 s of silence ends one, up from 0.7 s
   (`audio.end_silence_s`), so a pause to think no longer cuts a request short. The reply starts that much
   later.

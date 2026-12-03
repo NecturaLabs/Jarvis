@@ -37,6 +37,8 @@ WAKE_LINES = (
     ("I'm listening, {name}.", "I'm listening."),
     ("Go ahead, {name}.", "Go ahead."),
 )
+# What a line calls someone heard in PC audio with no name set for them (the owner, 2026-12-03).
+FRIEND = "Friend"
 TAKEN_LINES = ("Sure, on it.", "Alright.", "Okay, one moment.", "On it.")
 LINE_TAIL_S = 0.25  # the microphone is cut this long after a wake line ends: its echo, the room
 
@@ -62,8 +64,9 @@ class Clip:
 class _Made:
     """Every line, made for one voice and name (`key`)."""
 
-    key: tuple[Hashable, str]
-    named: tuple[Clip, ...]  # the wake lines with the name; none without a name
+    key: tuple[Hashable, str, str]
+    named: tuple[Clip, ...]  # the wake lines with the owner's name; none without a name
+    called: tuple[Clip, ...]  # the wake lines with the name PC audio's caller goes by
     plain: tuple[Clip, ...]  # the wake lines that name nobody
     taken: tuple[Clip, ...]
 
@@ -72,27 +75,36 @@ class Acknowledgements:
     """The spoken acknowledgements, made ahead with the voice in use and played when asked."""
 
     def __init__(
-        self, render: Render, play: Play, *, voice: Callable[[], Hashable], name: Callable[[], str]
+        self,
+        render: Render,
+        play: Play,
+        *,
+        voice: Callable[[], Hashable],
+        name: Callable[[], str],
+        caller: Callable[[], str] = str,
     ) -> None:
         """Make lines with `render` (`Speaker.render`) and play them with `play` (`play_clip`).
 
         `voice` changes whenever the voice does (`Speaker.voice`, and the language it speaks);
-        `name` is the owner's name, "" for none. Both are asked often, so they must be cheap.
+        `name` is the owner's name, "" for none; `caller` what someone heard in PC audio is
+        called (`audio.pc_audio_name`), "" for `FRIEND`. All are asked often: they must be cheap.
         """
         super().__init__()
         self._render, self._play = render, play
-        self._voice, self._name = voice, name
+        self._voice, self._name, self._caller = voice, name, caller
         self._lock = threading.Lock()
         self._made: _Made | None = None
         self._making: threading.Thread | None = None
-        self._failed: tuple[Hashable, str] | None = None  # the voice and name nothing was made for
+        self._failed: tuple[Hashable, str, str] | None = (
+            None  # the voice and name nothing was made for
+        )
         self._last_wake = -1  # the wake line said last, by its place in `WAKE_LINES`
         self._last_taken = -1
 
-    def _key(self) -> tuple[Hashable, str] | None:
-        """Return the voice and the name in use; None when either cannot be told."""
+    def _key(self) -> tuple[Hashable, str, str] | None:
+        """Return the voice and the names in use; None when any cannot be told."""
         try:
-            return self._voice(), self._name().strip()
+            return self._voice(), self._name().strip(), self._caller().strip() or FRIEND
         except Exception:
             log.exception("could not tell the voice or the owner's name; the sounds stand in")
             return None
@@ -126,7 +138,7 @@ class Acknowledgements:
             making.join()
         return self.refresh()
 
-    def _make(self, key: tuple[Hashable, str] | None) -> None:
+    def _make(self, key: tuple[Hashable, str, str] | None) -> None:
         """Make the lines for `key`, and again until they are for the voice and name in use."""
         while key is not None:
             started = time.perf_counter()
@@ -150,13 +162,14 @@ class Acknowledgements:
         with self._lock:
             self._making = None
 
-    def _made_for(self, key: tuple[Hashable, str]) -> _Made:
-        name = key[1]
+    def _made_for(self, key: tuple[Hashable, str, str]) -> _Made:
+        name, caller = key[1], key[2]
         return _Made(
             key,
             named=tuple(self._clip(line.format(name=name)) for line, _ in WAKE_LINES)
             if name
             else (),
+            called=tuple(self._clip(line.format(name=caller)) for line, _ in WAKE_LINES),
             plain=tuple(self._clip(plain) for _, plain in WAKE_LINES),
             taken=tuple(self._clip(line) for line in TAKEN_LINES),
         )
@@ -168,9 +181,15 @@ class Acknowledgements:
             raise ValueError(msg)
         return Clip(text, pcm, rate)
 
-    def wake_line(self, *, named: bool) -> Clip | None:
-        """Return a wake line, with the owner's name when `named` and one is set; None: not ready.
+    def name(self, *, owner: bool = True) -> str:
+        """Return the owner's name ("" when none is set), or with `owner` off the caller's."""
+        return self._name().strip() if owner else self._caller().strip() or FRIEND
 
+    def wake_line(self, *, named: bool) -> Clip | None:
+        """Return a wake line; None: not ready. Some lines name someone, not every one.
+
+        `named`: the owner said the wake word, so a line may name them (when a name is set);
+        otherwise PC audio did, and a line may name its caller (`FRIEND` with no name set).
         Never the same line twice running, with or without the name.
         """
         if not self.refresh():
@@ -179,9 +198,13 @@ class Acknowledgements:
             made = self._made
             if made is None:
                 return None
-            lines = made.named if named and made.named else made.plain
-            self._last_wake = _other(len(lines), self._last_wake)
-            return lines[self._last_wake]
+            # A kind of line other than the last, then with the name or without: some lines
+            # say it and some do not, so it is not said every time.
+            self._last_wake = _other(len(made.plain), self._last_wake)
+            with_name = made.named if named else made.called
+            if not with_name:
+                return made.plain[self._last_wake]
+            return secrets.choice((with_name[self._last_wake], made.plain[self._last_wake]))
 
     def taken_line(self) -> Clip | None:
         """Return a line for a request taken, never the last one again; None: not ready."""

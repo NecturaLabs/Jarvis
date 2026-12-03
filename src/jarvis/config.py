@@ -607,8 +607,8 @@ class AudioConfig(_Section):
     hint_names: int = Field(default=40, ge=0, le=200)
     listen_to_pc: bool = False
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
-    # Legacy setting accepted so existing config files still load.
-    pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)
+    pc_audio_name: str = Field(default="", max_length=40)  # what the voice calls PC audio's caller
+    pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)  # legacy: old configs still load
     pc_audio_recall_s: float = Field(default=0.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
     @model_validator(mode="after")

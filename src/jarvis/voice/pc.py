@@ -491,7 +491,7 @@ class VoicePc(VoiceServe):
                 return
             self.state = State.SPEAK
             try:
-                self._greet()
+                self._greet(owner=False)
                 self._speaker.wait()
             finally:
                 self.state = State.IDLE

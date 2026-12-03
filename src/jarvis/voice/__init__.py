@@ -46,6 +46,7 @@ from jarvis.voice.constants import TAIL_GAP_FRAMES as TAIL_GAP_FRAMES
 from jarvis.voice.constants import WAKE_DEDUPE_S as WAKE_DEDUPE_S
 from jarvis.voice.constants import WAKING as WAKING
 from jarvis.voice.constants import State as State
+from jarvis.voice.constants import greetings as greetings
 from jarvis.voice.constants import time_asleep as time_asleep
 from jarvis.voice.due import VoiceDue as VoiceDue
 from jarvis.voice.hearing import VoiceHearing as VoiceHearing

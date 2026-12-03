@@ -41,7 +41,7 @@ from jarvis.config import AudioConfig
 from jarvis.operations import PROGRESS, Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.schedule import Due, Job
-from jarvis.voice import GREETINGS, PcListener, VoiceLoop
+from jarvis.voice import GREETINGS, PcListener, VoiceLoop, greetings
 from jarvis.voice import speech as voice_speech
 from jarvis.voice.acklines import (
     LINE_TAIL_S,
@@ -65,6 +65,7 @@ SOUNDS = CFG.model_copy(update={"acknowledge": "sounds"})
 OFF = CFG.model_copy(update={"acknowledge": "off"})
 NAMED = {line.format(name="Alex") for line, _plain in WAKE_LINES}
 PLAIN = {plain for _line, plain in WAKE_LINES}
+FRIENDLY = {line.format(name="Friend") for line, _plain in WAKE_LINES}  # PC audio, no name set
 SLOW_S = 0.3  # how long a slow request works before it answers
 
 
@@ -186,7 +187,7 @@ def test_the_wake_word_is_answered_with_a_line_that_names_the_owner() -> None:
     _run(_voice_loop(Agent(), Mic(*SAID_AFTER), speaker, _acks(lines)))
 
     assert len(lines.played) == 1
-    assert lines.played[0] in NAMED
+    assert lines.played[0] in NAMED | PLAIN  # some lines name the owner, not every one
     assert "listening" not in speaker.cues  # the line takes the chime's place
     assert speaker.said == ["Done."]
 
@@ -310,7 +311,7 @@ def test_a_wake_line_takes_the_greeting_s_place() -> None:
     lines = Lines()
     _run(_voice_loop(Agent(), Mic(*alone), spoken, _acks(lines), cfg=greeting))
 
-    assert set(sounds.said) <= set(GREETINGS)
+    assert set(sounds.said) <= set(greetings("Alex"))  # some greetings name the owner
     assert sounds.said  # today's greeting, after the chime
     assert len(lines.played) == 1
     assert spoken.said == []  # the line said it already
@@ -586,7 +587,7 @@ def test_before_the_lines_are_made_the_cues_stand_in() -> None:
 
 
 @pytest.mark.usefixtures("quick_taken_line")
-def test_pc_audio_gets_a_wake_line_with_no_name_and_no_taken_line() -> None:
+def test_pc_audio_gets_a_wake_line_naming_no_owner_and_no_taken_line() -> None:
     lines = Lines()
     speaker = Speaker()
     agent = Agent(_slow())
@@ -599,11 +600,11 @@ def test_pc_audio_gets_a_wake_line_with_no_name_and_no_taken_line() -> None:
 
     assert [origin for _, origin in agent.calls] == [Origin.PC_AUDIO]
     assert len(lines.played) == 1
-    assert lines.played[0] in PLAIN
+    assert lines.played[0] in FRIENDLY | PLAIN  # "Friend" with no caller name set
     assert speaker.cues == []  # neither the wake chime nor the heard cue
 
 
-def test_a_wake_word_pc_audio_said_too_is_answered_without_the_name() -> None:
+def test_a_wake_word_pc_audio_said_too_is_answered_without_the_owners_name() -> None:
     # Whoever said it may be anyone in a call.
     clock = Clock()
     lines = Lines()
@@ -618,7 +619,7 @@ def test_a_wake_word_pc_audio_said_too_is_answered_without_the_name() -> None:
     _run(holder[0])
 
     assert len(lines.played) == 1
-    assert lines.played[0] in PLAIN
+    assert lines.played[0] in FRIENDLY | PLAIN  # the caller may be anyone: "Friend", never "Alex"
 
 
 @pytest.mark.usefixtures("quick_taken_line")
@@ -847,13 +848,13 @@ def test_the_lines_are_made_on_a_thread_and_ready_once_made() -> None:
     plain = acks.wake_line(named=False)
     taken = acks.taken_line()
     assert named is not None
-    assert named.text in NAMED
+    assert named.text in NAMED | PLAIN
     assert plain is not None
-    assert plain.text in PLAIN
+    assert plain.text in FRIENDLY | PLAIN
     assert taken is not None
     assert taken.text in TAKEN_LINES
     assert named.seconds == pytest.approx(LINE_S)
-    assert set(lines.rendered) == NAMED | PLAIN | set(TAKEN_LINES)
+    assert set(lines.rendered) == NAMED | FRIENDLY | PLAIN | set(TAKEN_LINES)
 
 
 def test_the_lines_are_made_again_when_the_name_changes() -> None:
@@ -867,7 +868,7 @@ def test_the_lines_are_made_again_when_the_name_changes() -> None:
     until(acks.refresh)()
     line = acks.wake_line(named=True)
     assert line is not None
-    assert line.text in {template.format(name="Sam") for template, _plain in WAKE_LINES}
+    assert line.text in {template.format(name="Sam") for template, _plain in WAKE_LINES} | PLAIN
 
 
 def test_the_lines_are_made_again_when_the_voice_changes() -> None:
@@ -924,7 +925,11 @@ def test_a_line_never_comes_twice_running() -> None:
 
 def test_a_named_and_a_plain_line_of_one_kind_count_as_the_same_line() -> None:
     acks = _acks(Lines())
-    plain = {template.format(name="Alex"): bare for template, bare in WAKE_LINES}
+    plain = {
+        template.format(name=who): bare
+        for template, bare in WAKE_LINES
+        for who in ("Alex", "Friend")
+    }
 
     texts: list[str] = []
     for named in [True, False] * 20:
@@ -955,3 +960,35 @@ def test_a_name_that_cannot_be_read_leaves_the_cues_in_place() -> None:
 
     assert lines.rendered == []
     assert speaker.cues == ["listening", "heard"]
+
+
+def test_a_bare_wake_word_is_greeted_with_the_owners_name_in_some_lines() -> None:
+    """Some greetings name the owner when a name is set (the owner, 2026-12-03); none without."""
+    named = greetings("Alex")
+
+    assert set(GREETINGS) < set(named)
+    assert {line for line in named if "Alex" in line} == set(named) - set(GREETINGS)
+    assert len(set(named) - set(GREETINGS)) >= 3
+    assert greetings("") == list(GREETINGS)
+    assert greetings("   ") == list(GREETINGS)
+
+
+def test_some_wake_lines_name_the_owner_or_pc_audios_caller_and_some_do_not() -> None:
+    """The owner, 2026-12-03: a name in some lines; PC audio's caller by its name, or Friend."""
+    acks = Acknowledgements(
+        Lines().render, Lines().play, voice=int, name=lambda: "Alex", caller=lambda: "Robin"
+    )
+    until(acks.refresh)()
+
+    owners = {line.text for line in (acks.wake_line(named=True) for _ in range(60)) if line}
+    callers = {line.text for line in (acks.wake_line(named=False) for _ in range(60)) if line}
+
+    assert owners & NAMED
+    assert owners & PLAIN
+    assert owners <= NAMED | PLAIN
+    robin = {template.format(name="Robin") for template, _plain in WAKE_LINES}
+    assert callers & robin
+    assert callers & PLAIN
+    assert not any("Alex" in text for text in callers)
+    assert acks.name(owner=False) == "Robin"
+    assert _acks(Lines()).name(owner=False) == "Friend"  # PC audio's caller with no name set

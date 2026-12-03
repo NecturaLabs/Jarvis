@@ -232,6 +232,7 @@ vocabulary_hint = true
 hint_names = 40
 listen_to_pc = false
 pc_audio_apps = ["discord"]
+pc_audio_name = ""
 
 # A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
 [audio.wake_thresholds]
