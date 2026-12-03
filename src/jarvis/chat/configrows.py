@@ -66,6 +66,14 @@ SETTINGS = (
         zero="never",
     ),
     _Setting(
+        "reply_text",
+        "Reply text",
+        ("animated", "instant"),
+        live=True,
+        about="animated: a reply types out smoothly as the model writes it. instant: each piece "
+        "shows whole as it arrives.",
+    ),
+    _Setting(
         "reply_tokens",
         "Longest reply (tokens)",
         (1024, 2048, 4096),

@@ -5,17 +5,23 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
 
 ## What you need
 
-- **A training machine** with a CUDA GPU or an Apple silicon Mac. A 6 GB card is enough: one phrase trains in
-  about 13 minutes.
+- **A training machine** with a CUDA GPU, an AMD GPU under ROCm or an Apple silicon Mac. A 6 GB card is enough:
+  one phrase trains in about 13 minutes. The 2026-12-03 round trained on the desktop's own AMD GPU instead of a
+  remote box, and a model took 7 to 8 minutes (431 s and 473 s). Stop the voice service and its model server for
+  the run, so nothing else holds the GPU's memory, and start them again afterwards.
 - **The Jarvis PC** needs no GPU for detection: three models in Jarvis's detector, fed 80 ms frames, used 1.4 %
   of one core (2026-11-22).
-- **The trainer**: a Python 3.13 virtual environment with LiveKit's trainer at the version `pyproject.toml` pins
-  for detection, and PyTorch with CUDA:
+- **The trainer**: a Python 3.13 virtual environment with LiveKit's trainer 2.1.4 (it installs
+  `livekit-wakeword-bench` 0.1.2) and PyTorch with CUDA:
 
   ```sh
   uv venv --python 3.13 .venv
-  uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.3"
+  uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.4" "livekit-wakeword-bench==0.1.2"
   ```
+
+  Jarvis's own runtime stays pinned at `livekit-wakeword` 2.1.3 in `pyproject.toml`. A model trained with 2.1.4
+  runs on the 2.1.3 runtime: the two score the same clips within 2.4e-7, so train with 2.1.4 and deploy to the
+  pinned runtime as it is.
 
   The trainer's `setup` step downloads about 20 GB of noise, room and speech sources into the Hugging Face cache
   in your home folder (`~/.cache/huggingface`), and keeps generated speech under `WORK/.cache/lkwb`. Log in to
@@ -34,10 +40,10 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
 
 ## Train a phrase
 
-From a folder on the training machine holding the trainer's `.venv` (`--ungated` is explained below):
+From a folder on the training machine holding the trainer's `.venv`:
 
 ```sh
-TRAINER=.venv WORK=work tools/wake_train.sh keys/project-1.env "jarvis" --ungated
+TRAINER=.venv WORK=work tools/wake_train.sh keys/project-1.env "jarvis"
 ```
 
 It runs `setup --wakeword "<phrase>" --plan build --eval`, `train --type standard` and `eval --json`, and writes
@@ -61,42 +67,55 @@ clock.
   Run it again, same `WORK`, with another project's key file. Every clip is cached by its request, so only the
   missing ones are paid for. Only the current run's output is checked, so an earlier failure in the log does not
   stop the retry.
-- **`GatedRepoError` in setup:** two test-only sources, ESC-50 and GTZAN, need approved Hugging Face access
-  (#37). `--ungated` runs the trainer through `tools/wake_ungated.py`, which leaves them out of the test set
-  without changing the installed package. It checks the trainer is 2.1.3 and that both sources are still listed
-  under the names it expects, and stops otherwise. Training uses neither source, so the recipe is the same; only
-  the test set's music and everyday-sound false alarms are missing.
-- **After access is granted**, train or score the full test set in a fresh `WORK`. A `WORK` used with `--ungated`
-  is marked (`WORK/.ungated`) and a full run refuses it, because the trainer would reuse the reduced test set.
+- **Setup needs no gated dataset.** Trainer 2.1.4 with bench 0.1.2 loads only sources that need no approved
+  Hugging Face access (ESC-50 comes from an open mirror, and MUSAN music replaces GTZAN), so the `--ungated`
+  option that 2.1.3 needed is gone. A `WORK` an old `--ungated` run marked
+  (`WORK/.ungated`) holds the reduced test set it built, and the script refuses it: use a fresh `WORK`.
 
 ### Rules
 
 - One run per GPU at a time. Queue the next phrase behind the running one (wait on its PID) rather than
   starting both.
-- Both gated sets carry research or non-commercial terms: keep them and their clips out of the repository and
-  off the Jarvis PC; record only the scores.
+- Several test sources (ESC-50, WHAM!, Treble10) carry non-commercial terms: keep them and their clips out of
+  the repository and off the Jarvis PC; record only the scores.
 - The log and eval JSON hold absolute paths, which name your account: copy only the figures into the repository.
 
 ## Benchmark before deploying
 
 The trainer's own test set is not enough on its own: it speaks with the same speech service as the training
 clips, which may favour the new model, and it holds only about an hour of other audio, so one false wake there
-reads as one an hour, and none still cannot rule out about 3 an hour. Run all three checks, with the model in use
-as the baseline.
+reads as one an hour, and none still cannot rule out about 3 an hour. Score every candidate from three
+independent views, with the model in use as the baseline. The decision needs all three: a candidate that wins
+one and loses another is not a winner.
 
-1. **The trainer's test set**, per model, on its own phrase:
+- **Real speakers** (step 1): recall on real recordings of people saying the name.
+- **Media** (step 3): false wakes an hour over 24 hours of real audio, across a threshold curve.
+- **Synthetic** (steps 2 and 4): the trainer's held-out set and Jarvis's own voices.
+
+1. **Real speakers.** Take real recordings of people saying the name alone and put a synthetic "hey" or "yo" in
+   front of each, spoken by TTS speakers held out of training. Per model, count:
+   - **recall** on its own phrase, at each threshold you are weighing;
+   - **cross-fire**: how often it fires on the other phrase ("yo" for a "hey" model and the reverse) and on the
+     bare name, where it must stay quiet. A model that gains recall by firing on those is not better, only
+     looser. Check cross-fire first, before spending time on media.
+
+   The synthetic prefix is the only synthetic part, so this is the view closest to real people. Keep the
+   recordings off the repository and off the Jarvis PC like the other test sources.
+2. **The trainer's test set**, per model, on its own phrase: recall at 0.5 false wakes an hour or fewer, the
+   adversarial false accepts and the noisy "party" set it reports.
 
    ```sh
-   .venv/bin/python tools/wake_ungated.py eval --wakeword "hey jarvis" --model hey_jarvis_retrained.onnx --json
+   .venv/bin/livekit-wakeword eval --wakeword "hey jarvis" --model hey_jarvis_retrained.onnx --json
    ```
 
-   (`.venv/bin/livekit-wakeword eval …` once #37 is granted.) `hey_jarvis_retrained.onnx` is
-   `work/hey_jarvis.onnx` renamed, so it is not confused with the pinned release.
-2. **About 24 hours of real media** (TV and YouTube from AudioSet, music with vocals from FMA, parliament speeches
+   `hey_jarvis_retrained.onnx` is `work/hey_jarvis.onnx` renamed, so it is not confused with the pinned release.
+3. **About 24 hours of real media** (TV and YouTube from AudioSet, music with vocals from FMA, parliament speeches
    from VoxPopuli; all test-only, built once with the trainer's `lkwb` tool): `.venv/bin/lkwb media -o media/`
-   (5 minutes, 1.7 GB; step 3 reuses these files), then run the step 1 command with `--media media/` added, for
-   each model. It checks the benchmark's own media figures.
-3. **Voices the models never heard, and the models together as Jarvis listens**, with `tools/wake_bench.py`.
+   (5 minutes, 1.7 GB; step 4 reuses these files), then run the step 2 command with `--media media/` added, for
+   each model. It checks the benchmark's own media figures. Keep each model's false wakes an hour at every
+   threshold you might deploy, not only at 0.5: the curve, set beside the real-speaker recall at the same
+   thresholds, is what picks the threshold (see Decide).
+4. **Voices the models never heard, and the models together as Jarvis listens**, with `tools/wake_bench.py`.
    `synth` needs Jarvis's Kokoro files and, for the Piper voice, `en_GB-alan-medium.onnx` with its `.onnx.json`
    in `<data_dir>/voices/` ([models.md](../models.md#voices)). On the Jarvis PC:
 
@@ -155,6 +174,25 @@ from different files, or partly written.
 The voices are local Kokoro and Piper ones, independent of LiveKit's speech service but still synthetic speech
 from two engines; the accented Kokoro voices speak from American English phonemes.
 
+## What moved real-speaker recall
+
+The 2026-12-03 rounds (trainer 2.1.4) trained the same phrases with extra data, and these sources moved recall on
+real speakers:
+
+- **More voices in the training speech.** Mix several text-to-speech engines into the positives and into the
+  confusable negatives (similar-sounding phrases, the other phrase, the bare name): Gemini text-to-speech,
+  Chatterbox and Qwen-TTS were used. Hold 30 % of the voices out of training and use them only for scoring, so
+  recall is measured on voices the model did not hear. A model trained on one engine's voices scores well on
+  that engine's test voices and worse on people.
+- **Check every generated clip with speech recognition.** Run each through an ASR model and drop the clips that
+  do not say the intended phrase: a mislabeled positive teaches the model to fire on the wrong words, a
+  mislabeled negative teaches it to miss the right ones.
+- **Larger noise and room pools.** Extending the noise and room-impulse-response pools the training clips are
+  mixed with, so each clip is heard in more rooms and under more kinds of background.
+
+Judge any new source the same way: hold some of it out of training, and compare models on the benchmark above,
+at the same false-wake rate, not on the trainer's own test set.
+
 ## Decide
 
 Compare models at the same false-wake rate, not at the same threshold: two models' scores are not on the same
@@ -167,9 +205,32 @@ scale. Write the rule down before you read the results, and apply it as written:
 - **Keep an added phrase on** (`yo_jarvis`, `jarvis`) only when its replay adds at most 0.25 false wakes an hour
   to the baseline replay (`replays/base`), its own clean recall is at least 90 %, and no reply sentence in
   Jarvis's voice wakes it.
+- **Pick the threshold from two curves together, not 0.5 by default.** For each candidate, read the media false
+  wakes an hour and the real-speaker recall at every threshold, and take the one that holds the recall you need
+  at the false-wake rate you accept. Thresholds are per model (`[audio.wake_thresholds]`), and a model's best
+  one differs from model to model.
+- **Reject a candidate that fires on the bare name or the other phrase**, whatever its recall: one candidate that
+  raised recall this way reached 0.16 cross-fire. Check cross-fire (step 1) before the media run.
 - **Last check, with you:** record a few wake attempts and an evening of normal desk audio (`docs/plan.md`, the
   wake test) with the intended microphone and speakers before changing the defaults. The synthetic voices and
   the media are not your room.
+
+### Worked example: round 3 (2026-12-03)
+
+Both new models were trained locally and deployed at threshold 0.58. Real-speaker recall and media false wakes
+decided each, against the previous model at its own threshold:
+
+| Phrase | Model, threshold | Real-speaker recall | Media false wakes an hour |
+|---|---|---|---|
+| `yo_jarvis` | previous, 0.54 | 0.977 | 0.25 |
+| `yo_jarvis` | new, 0.58 | 0.990 | 0.04 |
+| `hey_jarvis` | previous, 0.49 | 0.841 | about 0.21 |
+| `hey_jarvis` | new, 0.58 | 0.904 | about 0.21 |
+
+The "yo" model gained recall and lost most of its false wakes; the "hey" model gained 6 points of recall at the
+same media rate. The synthetic held-out scores moved much less than the real-speaker numbers, so the synthetic
+score alone would have ranked the candidates differently. Never choose on the synthetic set alone: the real-speaker recall and
+the media curve are the views that match use.
 
 ## Retrain on your own clips
 

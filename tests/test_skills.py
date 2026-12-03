@@ -469,7 +469,7 @@ def test_the_files_skill_says_hidden_folders_are_shut_when_none_is_opened(home: 
 def test_the_files_skill_says_how_long_a_part_may_be_for_each_channel(home: Path) -> None:
     config = Config()
     for channel in ("voice", "chat"):
-        part = app.write_part_chars(app.channel_limits(config, channel))  # type: ignore[arg-type]
+        part = app.write_part_chars(app.channel_limits(config, channel))
         text = _filled("files", config, home, part)
         assert f"at most {part} characters" in text
         assert "in parts" in text

@@ -15,7 +15,6 @@ from jarvis import (
     askowner,
     calc,
     handoff,
-    modes,
     osskills,
     paths,
     plugins,
@@ -25,6 +24,7 @@ from jarvis import (
     services,
     skills,
 )
+from jarvis import modes as mode_state
 from jarvis.about import AboutOps
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.askowner import Questions
@@ -182,7 +182,7 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
     request answered again in the new mode. It changes what the PC runs, so it counts as an
     action.
     """
-    to: modes.Mode = "normal" if coding else "coding"
+    to: mode_state.Mode = "normal" if coding else "coding"
     if coding:
         back_to = "usual settings" if config.strata.mode == "remote" else "usual model"
         about = (
@@ -192,7 +192,7 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
             "about the modes."
         )
     else:
-        title = services.model_title(modes.effective(config, "coding"))
+        title = services.model_title(mode_state.effective(config, "coding"))
         room = f"{title}, more room to think and write" if title else "more room to think and write"
         about = (
             "Call this alone, before any other tool, when the request is programming work: "
@@ -581,7 +581,7 @@ class Jarvis:
     audit: AuditLog
     ops: SpotifyOps | None
     hint: Callable[[], str]
-    switcher: modes.Switcher | None = None
+    switcher: mode_state.Switcher | None = None
     modes: AgentModes | None = None  # the chat tells it when its settings change (`restyle`)
     pictures: bool = False
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
@@ -594,10 +594,10 @@ class AgentModes:
 
     def __init__(
         self,
-        switcher: modes.Switcher | None,
-        make: Callable[[modes.Mode, ChatConfig | None], Setup],
+        switcher: mode_state.Switcher | None,
+        make: Callable[[mode_state.Mode, ChatConfig | None], Setup],
         *,
-        fixed: modes.Mode | None = None,
+        fixed: mode_state.Mode | None = None,
     ) -> None:
         """Follow the shared mode through `switcher` or keep the agent in `fixed` mode.
 
@@ -609,7 +609,7 @@ class AgentModes:
         self._make = make
         self._made: dict[str, Setup] = {}
         self._chat: ChatConfig | None = None
-        self._answering = modes.Answering()
+        self._answering = mode_state.Answering()
 
     def restyle(self, chat: ChatConfig) -> None:
         """Build each mode's setup from `chat` from now on: what the chat's settings became.
@@ -622,7 +622,7 @@ class AgentModes:
 
     def current(self) -> str:
         """Return the agent's fixed mode or the shared mode it follows."""
-        return self._fixed or modes.current()
+        return self._fixed or mode_state.current()
 
     def rest(self, say: Callable[[str], None]) -> None:
         """Go back to normal when coding mode idled too long; `say` gets the line for the owner."""
@@ -636,14 +636,14 @@ class AgentModes:
 
     def setup(self, mode: str) -> Setup:
         """Return what the agent works with in `mode` (the normal mode's for an unknown one)."""
-        known: modes.Mode = "coding" if mode == "coding" else "normal"
+        known: mode_state.Mode = "coding" if mode == "coding" else "normal"
         if known not in self._made:
             self._made[known] = self._make(known, self._chat)
         return self._made[known]
 
     def switch(self, to: str, say: Callable[[str], None]) -> str:
         """Switch to `to` for the model; return "" when done, else what to tell the owner."""
-        if to not in modes.MODES:
+        if to not in mode_state.MODES:
             return f"There is no {to} mode."
         if self._switcher is None:
             return f"This Jarvis stays in {self.current()} mode."
@@ -656,15 +656,15 @@ class AgentModes:
         finally:
             self._answering.hold()
 
-    def answering(self) -> modes.Answering:
-        """Return this process's mark that it answers a request (`modes.Answering`)."""
+    def answering(self) -> mode_state.Answering:
+        """Return this process's mark that it answers a request (`mode_state.Answering`)."""
         return self._answering
 
     @staticmethod
     def used() -> None:
         """Note a request answered in coding mode, so its idle time starts again."""
-        if modes.current() == "coding":
-            modes.mark_used()
+        if mode_state.current() == "coding":
+            mode_state.mark_used()
 
 
 def voice_busy() -> bool:
@@ -682,11 +682,7 @@ def web_ops(
     *,
     spoken: bool = False,
 ) -> WebOps:
-    """Return the time, weather, web and Reddit operations' owner, with clients made on first use.
-
-    With `shown` (the chat's pictures) the picture operations come too, with `found` they reach
-    what the channel's other mode found (`Found`), and `spoken` adds the model's line and a depth.
-    """
+    """Build the channel's web tools with lazy clients, shared findings, pictures and speech."""
     return WebOps(
         config,
         Clients(
@@ -1357,11 +1353,13 @@ def mode_model(config: Config, key: str) -> StrataModel:
     """
     if config.strata.mode == "remote":
         return strata_model(config, key)
-    clients = {mode: strata_model(modes.effective(config, mode), key) for mode in modes.MODES}
+    clients = {
+        mode: strata_model(mode_state.effective(config, mode), key) for mode in mode_state.MODES
+    }
     return replace(
         strata_model(config, key),
-        file_of=lambda: clients[modes.current()].model_file,
-        bias_of=lambda: clients[modes.current()].logit_bias,
+        file_of=lambda: clients[mode_state.current()].model_file,
+        bias_of=lambda: clients[mode_state.current()].logit_bias,
     )
 
 
@@ -1390,7 +1388,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
 ) -> Registry:
     """Return the operations an agent offers in a mode, without what is switched off.
 
-    `config` is the mode's own (`modes.effective`). A tool switched off is not offered at all:
+    `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
     by `boundaries.classes`, by coding mode's `tools_off`, `sing` and `chat_hand_off` where the
     caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvis acp`),
     the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`)
@@ -1504,11 +1502,11 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     *,
     via: str | None = None,
     session: str = "",
-    units: modes.Units | None = None,
+    units: mode_state.Units | None = None,
     listening: Listening | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
-    mode: modes.Mode | None = None,
+    mode: mode_state.Mode | None = None,
 ) -> Jarvis:
     """Assemble the agent from the config.
 
@@ -1546,7 +1544,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
 
     watch = _screen_watch(audit) if via in {None, VOICE_VIA} else None  # only the voice service
     elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
-    shared_profile = mode is not None and not modes.own_model(config)
+    shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
     # Made before the agent, which is made below, after the operations.
@@ -1571,13 +1569,13 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     found = Found()  # what this agent's searches found, reached from both modes
 
     def setup(
-        mode: modes.Mode,
+        mode: mode_state.Mode,
         chat: ChatConfig | None = None,
         browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-argument-default] - kept across calls on purpose: one browser for both modes
     ) -> Setup:
         coding = mode == "coding"
         base = config if chat is None else config.model_copy(update={"chat": chat})
-        cfg = modes.effective(base, mode)
+        cfg = mode_state.effective(base, mode)
         if shared_profile:
             cfg = cfg.model_copy(update={"strata": base.strata})
         limits = channel_limits(cfg, channel)
@@ -1618,7 +1616,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     switcher = (
         None
         if units is None
-        else modes.Switcher(
+        else mode_state.Switcher(
             config,
             units,
             lambda cfg: strata_model(cfg, key),

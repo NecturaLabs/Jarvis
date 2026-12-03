@@ -4,6 +4,7 @@ made before the action, nothing twice, and nothing after the owner speaks over J
 import json
 import random
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -288,6 +289,53 @@ def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() ->
     assert drafts == ["Here is what I found about the owls in the garden,"]
 
 
+def test_a_long_first_sentence_is_spoken_from_a_dash_and_nothing_is_lost_or_said_twice() -> None:
+    reply = (
+        "Tides come mainly from the pull of the Moon — the water bulges toward it on "
+        "one side of the Earth. Most coasts see two high tides a day."
+    )
+    model = ScriptedModel([_call("no_action", {"reply": reply})])
+    ear = Ear(model)
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("how do tides work", ear.hooks()) == reply
+
+    assert ear.heard == [
+        "Tides come mainly from the pull of the Moon —",
+        "the water bulges toward it on one side of the Earth.",
+        "Most coasts see two high tides a day.",
+    ]
+    assert " ".join(ear.heard) == reply
+    assert ear.when[0] < ear.when[1] < ear.when[2]
+
+
+def test_the_channel_is_told_once_as_the_answer_s_words_begin() -> None:
+    counter = Counter()
+    reply = "Paused it for you. It was at the chorus."
+    model = ScriptedModel([_call("pause"), _say(reply)])
+    ear = Ear(model)
+    told: list[int] = []  # how many pieces had been heard each time it was told
+    agent, _ = _agent(model, [counter.op("pause")])
+
+    hooks = replace(ear.hooks(), answering=lambda: told.append(len(ear.heard)))
+    assert agent.handle("pause", hooks) == reply
+
+    # Not for the tool call; once for the answer, before its first sentence was whole.
+    assert told == [0]
+    assert ear.heard == ["Paused it for you.", "It was at the chorus."]
+
+
+def test_a_no_action_reply_tells_the_channel_as_its_words_begin() -> None:
+    model = ScriptedModel([_call("no_action", {"reply": "It is sunny. Enjoy it."})])
+    ear = Ear(model)
+    told: list[int] = []
+    agent, _ = _agent(model, [])
+
+    agent.handle("weather", replace(ear.hooks(), answering=lambda: told.append(len(ear.heard))))
+
+    assert told == [0]
+
+
 def test_a_first_clause_before_a_tool_call_is_heard_and_nothing_more_of_the_message() -> None:
     counter = Counter()
     first = _call("pause")
@@ -525,6 +573,28 @@ def test_a_sentence_ends_only_where_it_really_ends(text: str, first: str | None)
             "The numbers I picked for you are 12, 34, and 56 or so,",
         ),
         ("An open (bracket never closes, and so on and so on", None),
+        # A dash that sets off a clause is a break too, once the word after it has begun.
+        (
+            "Tides come mainly from the Moon — the water",
+            "Tides come mainly from the Moon —",
+        ),
+        ("Tides come mainly from the Moon—the water", "Tides come mainly from the Moon—"),
+        (
+            "Tides come mainly from the Moon \u2013 the water",
+            "Tides come mainly from the Moon \u2013",
+        ),
+        ("Tides come mainly from the Moon —", None),  # what follows is not known yet
+        ("Tides come mainly from the Moon — ", None),
+        ("The shop is open every weekday 9am\u20135pm and", None),  # a range, said "to"
+        ("The shop is open every weekday Mon\u2013Fri and", None),  # unspaced: a range too
+        ("The forecast for this week says 5 \u2013 10 degrees", None),  # after a figure
+        ("The forecast for this week says it is 5 km \u2013 10 km", None),  # before a figure
+        ("Start the calculation using x \u2013 y", None),  # may be subtraction
+        ("Start the calculation using x \u2013 y = z.", None),
+        ("Start the calculation using **x** \u2013 y = z.", None),
+        ("Start the calculation using `x` \u2013 y = z.", None),
+        ("Start the calculation using **12** \u2013 y = z.", None),
+        ("Short — and then", None),  # too short a start
     ],
 )
 def test_a_first_clause_ends_at_a_break_once_it_is_long_enough_to_say(
@@ -848,3 +918,44 @@ def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> Non
 
     assert agent.handle("tell me a joke", Ear(model).hooks()) == text
     assert "reply_repeated" not in _events(audit)
+
+
+def test_a_window_preview_gets_the_words_as_the_model_writes_them() -> None:
+    reply = "Here is what I found about the owls in the garden, and they sleep by day."
+    model = ScriptedModel([_say(reply)])
+    previews: list[str] = []
+    agent, _ = _agent(model, [])
+
+    hooks = Hooks(draft=lambda _draft: None, preview=previews.append)
+    assert agent.handle("owls", hooks) == reply
+
+    # From the first words, not once a clause or a sentence is whole.
+    assert len(previews) > 3, previews
+    assert "," not in previews[0]
+    assert all(later.startswith(earlier) for earlier, later in pairwise(previews))
+    assert previews[-1] == reply
+
+
+def test_a_window_preview_never_shows_a_call_written_as_text() -> None:
+    model = ScriptedModel([_say(f"I'll keep watch for a sale. {_CALL_TEXT}")])
+    previews: list[str] = []
+    agent, _ = _agent(model, [])
+
+    agent.handle("watch for a sale", Hooks(draft=lambda _draft: None, preview=previews.append))
+
+    assert previews
+    assert not any("<" in preview for preview in previews)
+
+
+def test_a_window_preview_moves_on_to_the_answer_after_a_tool_call() -> None:
+    counter = Counter()
+    first = _call("pause")
+    first["content"] = "Let me look into that for you, one moment while I do"
+    model = ScriptedModel([first, _say("Paused.")])
+    previews: list[str] = []
+    agent, _ = _agent(model, [counter.op("pause")])
+
+    agent.handle("pause", Hooks(draft=lambda _draft: None, preview=previews.append))
+
+    assert previews[-1] == "Paused."
+    assert not any("{" in preview or "pause" in preview for preview in previews)  # no call shown

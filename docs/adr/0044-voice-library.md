@@ -1,6 +1,6 @@
 # ADR: Keep every request said to Jarvis, microphone and PC audio, off by default, as a training library
 
-**Status:** proposed; amended 2026-12-03 (below): two recordings per activation, only an activation keyword
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): two recordings per activation, only an activation keyword
 records, and PC-audio requests are kept in the transcripts too (ADR 0036, amended)
 **Date:** 2026-12-03
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0036](0036-session-transcripts.md),

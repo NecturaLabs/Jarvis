@@ -7,9 +7,11 @@ keeps only the wake chime. A wake line plays at once: what the microphone hears 
 and `LINE_TAIL_S` after, is made silent before speech detection and transcription, and the wait
 for the request grows by as much. The wake word said over Jarvis's own speech keeps the chime. The
 line for a request taken is said on the waiting ladder's thread (`VoiceSpeech._progress_ladder`),
-`TAKEN_LINE_S` into the agent's work, and only while nothing was said and nothing plays, so a quick
-answer is never held back for it. PC audio gets a wake line that names nobody (whoever spoke is not
-known) and no line when its request is taken; a scheduled request gets neither.
+`TAKEN_LINE_S` into the agent's work, and only while nothing was said, nothing plays and the model
+has not begun writing the answer, so a quick answer is never held back for it; an answer whose
+words come while the line plays is made meanwhile and follows it. PC audio gets a wake line that
+names nobody (whoever spoke is not known) and no line when its request is taken; a scheduled
+request gets neither.
 """
 
 import logging
@@ -105,6 +107,9 @@ class VoiceAcknowledge(VoiceSpeech):
     def _say_taken(self) -> None:
         """Say the line for a request taken, unless words are on their way or anything plays.
 
+        Words are on their way once the model has begun writing the answer's, even before a
+        piece of it is whole (`_note_answering`): the answer itself then tells the owner.
+
         Called on the waiting ladder's thread; it returns once the line has played. The answer's
         words wait for it (`_begin_speaking`), as they wait for a cue.
         """
@@ -114,7 +119,8 @@ class VoiceAcknowledge(VoiceSpeech):
         with self._words_lock:
             chiming = self._chiming
             if (
-                self._progress  # a line about the work was said: the request was taken
+                self._answering
+                or self._progress
                 or not self._still_quiet()
                 or (chiming is not None and chiming.is_alive())
             ):
@@ -135,30 +141,25 @@ class VoiceAcknowledge(VoiceSpeech):
         Only while a request that may say working lines runs (`audio.working_line_s`), its
         answer has not started, the owner did not ask for quiet and it is not hushed. It takes a
         working line's place: the next fixed one waits the gap after it that follows its own
-        (`_progress_ladder`), and the line for a request taken is not said after it. A cue or
-        line still playing is waited for first, so Jarvis never says two things at once.
+        (`_progress_ladder`), and the line for a request taken is not said after it. Playback
+        follows any cue or line still playing, while the agent carries on with its work.
         """
         line = speakable(text)
         if not line:
             return False
-        while True:
-            chiming = self._chiming
-            if chiming is not None and chiming is not threading.current_thread():
-                chiming.join()
-            with self._words_lock:
-                if self._chiming is not None and self._chiming.is_alive():
-                    continue  # another started meanwhile (`_say_taken`): wait for it too
-                if (
-                    not self._progress_on
-                    or self._first_words is not None
-                    or self._told
-                    or self._silent()
-                ):
-                    return False
-                self._progress.append(line)
-                self._narrated += 1
-                self._progress_at = time.monotonic()
-                self._speaker.queue(line)
-                if self._silent():  # spoken over or hushed while it was being queued
-                    self._speaker.hush()
-            return True
+        with self._words_lock:
+            if (
+                not self._progress_on
+                or self._first_words is not None
+                or self._told
+                or self._silent()
+            ):
+                return False
+            chiming = self._playing_cue()
+            self._progress.append(line)
+            self._narrated += 1
+            self._progress_at = time.monotonic()
+            self._speaker.queue(line, after=None if chiming is None else chiming.join)
+            if self._silent():  # spoken over or hushed while it was being queued
+                self._speaker.hush()
+        return True

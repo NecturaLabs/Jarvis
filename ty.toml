@@ -1,0 +1,21 @@
+# The project's own ty settings: a seed, installed once and never rewritten by lint.py sync.
+# ty reads this file over the managed .lint/ty/ty.toml: a value here wins, and a list is appended.
+# Keep ty's settings here and not under [tool.ty] in pyproject.toml: ty reads one of the two in a directory.
+# https://docs.astral.sh/ty/reference/configuration/
+
+[environment]
+python-version = "3.14"
+python = ".venv"
+root = ["src"]
+# Tests and tools import standalone modules by name. The compiled dependencies use local stubs.
+extra-paths = ["tests", "tools", "typings"]
+
+[src]
+include = ["src", "tests", "tools", "fuzz", "typings"]
+
+[[overrides]]
+include = ["src/jarvis/azure_wake_helper.py"]
+
+[overrides.analysis]
+# The optional Azure Speech SDK runs in the wake helper's separate environment (ADR 0010).
+allowed-unresolved-imports = ["azure.cognitiveservices.speech"]

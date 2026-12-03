@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Serious shell commands always ask the owner, even with consent bypassed (ADR 0033)."""
+"""Which shell commands are serious (ADR 0033): refused where nobody can be sure it is the owner."""
 
 import pytest
 

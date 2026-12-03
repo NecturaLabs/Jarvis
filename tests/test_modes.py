@@ -622,9 +622,7 @@ def test_coding_mode_used_meanwhile_is_not_left_by_a_look_that_came_too_late(
     clock.sleep(700.0)
 
     def busy() -> bool:  # asked under the switch's locks: a request ended just before them
-        modes._write_state(  # pyright: ignore[reportPrivateUsage]
-            modes.State("coding", "owner", clock.now, {})
-        )
+        modes._write_state(modes.State("coding", "owner", clock.now, {}))
         return False
 
     idle = modes.Switcher(
@@ -669,7 +667,7 @@ def test_the_request_that_switched_holds_its_mark_again_before_another_switch_ca
     seen: list[bool] = []
 
     def rehold() -> None:
-        with modes._locked(wait=False) as free:  # pyright: ignore[reportPrivateUsage]
+        with modes._locked(wait=False) as free:
             seen.append(free)  # False: the switch still holds the mode's lock
 
     _switcher(cfg, _Units(), _Server(), _Audit()).switch("coding", "model", rehold=rehold)
@@ -684,7 +682,7 @@ def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
     closed: list[int] = []
     opened: list[int] = []
     real_close = os.close
-    real_open = modes._open_lock  # pyright: ignore[reportPrivateUsage]
+    real_open = modes._open_lock
 
     def open_lock(path: Path) -> int:
         opened.append(real_open(path))
@@ -717,7 +715,7 @@ def test_requests_are_held_off_before_the_voice_service_is_asked(tmp_path: Path)
     held: list[bool] = []
 
     def busy() -> bool:
-        with modes._nobody_answering() as free:  # pyright: ignore[reportPrivateUsage]
+        with modes._nobody_answering() as free:
             held.append(not free)  # the switch holds it: no request can begin after this look
         return False
 
@@ -1061,7 +1059,7 @@ def test_a_switch_stopped_by_only_if_says_it_was_stopped_not_that_nothing_change
     # make the files whole, but only_if says no, so it is stopped (not "already in that mode").
     cfg = _config(tmp_path)
     _installed(cfg)
-    modes._write_state(modes.State("normal", pending="coding"))  # pyright: ignore[reportPrivateUsage]
+    modes._write_state(modes.State("normal", pending="coding"))
     units = _Units()
 
     done = _switcher(cfg, units, _Server(), _Audit()).switch(

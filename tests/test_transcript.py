@@ -558,7 +558,7 @@ def test_overlapping_voice_and_chat_requests_keep_their_own_replies(tmp_path: Pa
     assert "chat question\n  Answered: chat answer" in text
 
 
-def test_the_question_for_a_session_read_names_the_session() -> None:
+def test_the_summary_of_a_session_read_names_the_session() -> None:
     op = TranscriptSearch(Path("unused")).operation()
 
     assert "aaaaaa" in op.spoken_summary({"session": "aaaaaa"})

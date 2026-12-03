@@ -282,7 +282,7 @@ def test_the_services_remote_status_is_a_cached_short_probe() -> None:
     clock = Clock()
     seen: list[httpx.Request] = []
     model = _model(_remote(), _refusing(clock, 2.0, seen), clock)
-    report = cli_run._remote_status(_remote(), model)  # pyright: ignore[reportPrivateUsage]
+    report = cli_run._remote_status(_remote(), model)
     assert report is not None
 
     first = report()
@@ -565,7 +565,7 @@ def test_an_unreachable_remote_behind_a_tunnel_says_the_tunnel_ends_at_reboot(
         raise httpx.ConnectError("offline", request=request)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    ok, _what, fix = cli_doctor._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
+    ok, _what, fix = cli_doctor._split_model_check(config.load())
     assert not ok
     assert "reboot" in fix
     assert "logout" in fix
@@ -582,7 +582,7 @@ def test_a_remote_without_a_tunnel_gets_no_tunnel_hint(monkeypatch: pytest.Monke
         raise httpx.ConnectError("offline", request=request)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    _ok, _what, fix = cli_doctor._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
+    _ok, _what, fix = cli_doctor._split_model_check(config.load())
     assert "reboot" not in fix
 
 
@@ -620,10 +620,10 @@ def test_the_update_waits_for_strata_only_when_strata_is_local(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, remote: bool, waits_for_strata: bool
 ) -> None:
     calls = _update_calls(monkeypatch, strata_unit_active=False)
-    checkout = SimpleNamespace(root=tmp_path, branch="main")
-    action = update.Apply(checkout, "a" * 40, "b" * 40, remote=remote)  # pyright: ignore[reportArgumentType]
+    checkout = update.Checkout(tmp_path, "main", "origin")
+    action = update.Apply(checkout, "a" * 40, "b" * 40, remote=remote)
 
-    action._ensure_ready()  # pyright: ignore[reportPrivateUsage]
+    action._ensure_ready()
 
     assert ("strata" in _waited_for(calls)) is waits_for_strata
     assert "voice" in _waited_for(calls)
@@ -633,11 +633,11 @@ def test_a_remote_client_with_a_leftover_local_strata_unit_still_skips_the_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _update_calls(monkeypatch, strata_unit_active=True)
-    checkout = SimpleNamespace(root=tmp_path, branch="main")
-    action = update.Apply(checkout, "a" * 40, "b" * 40, remote=True)  # pyright: ignore[reportArgumentType]
+    checkout = update.Checkout(tmp_path, "main", "origin")
+    action = update.Apply(checkout, "a" * 40, "b" * 40, remote=True)
     assert action.strata
 
-    action._ensure_ready()  # pyright: ignore[reportPrivateUsage]
+    action._ensure_ready()
 
     assert "strata" not in _waited_for(calls)
 
@@ -701,7 +701,7 @@ def test_the_tty_prompt_reads_the_key_unechoed_and_restores_echo(
 ) -> None:
     master, slave = _pty(monkeypatch, f"{KEY}\n".encode())
     try:
-        assert cli_setup._read_remote_key() == KEY  # pyright: ignore[reportPrivateUsage]
+        assert cli_setup._read_remote_key() == KEY
         assert termios.tcgetattr(slave)[3] & termios.ECHO
         os.set_blocking(master, False)
         echoed = b""
@@ -719,7 +719,7 @@ def test_the_tty_prompt_restores_echo_when_the_read_fails(
     master, slave = _pty(monkeypatch, b"\x04")  # end of input: nothing typed
     try:
         with pytest.raises(config.ConfigError):
-            cli_setup._read_remote_key()  # pyright: ignore[reportPrivateUsage]
+            cli_setup._read_remote_key()
         assert termios.tcgetattr(slave)[3] & termios.ECHO
     finally:
         os.close(master)

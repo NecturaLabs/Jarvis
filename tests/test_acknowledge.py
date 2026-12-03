@@ -18,6 +18,8 @@ from test_voice import (
     REQUEST,
     SILENCE,
     SPEECH,
+    SPOKEN_OVER,
+    WAIT_S,
     WAKE,
     Agent,
     Clock,
@@ -352,6 +354,170 @@ def test_the_taken_line_is_skipped_when_the_answer_is_ready_first() -> None:
 
 
 @pytest.mark.usefixtures("quick_taken_line")
+def test_the_taken_line_is_skipped_once_the_model_writes_the_answer() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        hooks.answering()  # the answer's words are on their way, not yet a whole piece
+        threading.Event().wait(SLOW_S)  # well past the taken line's moment
+        return "Here it is."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1  # the wake line only
+    assert speaker.said == ["Here it is."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_answer_is_made_while_the_taken_line_plays_and_heard_after_it() -> None:
+    lines = Lines()
+    playing, release = threading.Event(), threading.Event()
+    handed: list[bool] = []  # whether the answer reached the speaker while the line played
+    gate_held: list[bool] = []  # whether the speaker's gate waited for the line
+
+    def play(pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        lines.play(pcm, rate, started)
+        if lines.played[-1] in TAKEN_LINES:
+            playing.set()
+            release.wait(WAIT_S)
+
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        assert playing.wait(WAIT_S)
+        hooks.speak("Here it is.")  # returns at once: the speaker may make it meanwhile
+        handed.append(speaker.said == ["Here it is."] and not release.is_set())
+        gate = threading.Thread(target=speaker.gates[0], daemon=True)
+        gate.start()
+        gate.join(0.05)
+        gate_held.append(gate.is_alive())
+        release.set()
+        gate.join(WAIT_S)
+        gate_held.append(gate.is_alive())
+        return ""  # the fake agent would say a returned reply again
+
+    acks = Acknowledgements(lines.render, play, voice=int, name=lambda: "Alex")
+    until(acks.refresh)()
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, acks))
+
+    assert lines.played[1] in TAKEN_LINES
+    assert handed == [True]
+    assert gate_held == [True, False]  # played only once the line had ended
+    assert speaker.said == ["Here it is."]
+
+
+@dataclass
+class HeldTakenLine(Lines):
+    """Keep the spoken acknowledgement playing until the test releases it."""
+
+    playing: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
+
+    @override
+    def play(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        super().play(pcm, rate, started)
+        if self.played[-1] in TAKEN_LINES:
+            self.playing.set()
+            self.release.wait(WAIT_S)
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+@pytest.mark.parametrize("chunks", [("First. Second.",), ("First.", "Second.")])
+def test_a_later_reply_piece_waits_for_the_taken_line_even_if_the_first_makes_no_sound(
+    chunks: tuple[str, ...],
+) -> None:
+    lines = HeldTakenLine()
+    speaker = Speaker()
+    waiting: list[Callable[[], object]] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        try:
+            assert lines.playing.wait(WAIT_S)
+            for chunk in chunks:
+                hooks.speak(chunk)
+            waiting.extend(speaker.gates)
+        finally:
+            lines.release.set()
+        return ""
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert speaker.said == ["First.", "Second."]
+    # Either piece can be the first to reach the player if synthesis yields no sound.
+    assert len(waiting) == len(speaker.said)
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_taken_line_does_not_trigger_speech_barge_in_while_the_reply_is_queued() -> None:
+    lines = HeldTakenLine()
+    speaker = Playing()
+    heard_echo = threading.Event()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        try:
+            assert lines.playing.wait(WAIT_S)
+            hooks.speak("Here it is.")
+            assert heard_echo.wait(WAIT_S)
+        finally:
+            lines.release.set()
+            speaker.release.set()
+        return ""
+
+    cfg = SPOKEN.model_copy(update={"barge_in_mode": "speech"})
+    mic = Mic(
+        *SAID_AFTER,
+        until(lambda: speaker.busy),
+        *[ECHO] * len(SPOKEN_OVER),
+        *[SILENCE] * 16,
+        heard_echo.set,
+    )
+
+    _run(_voice_loop(Agent(reply), mic, speaker, _acks(lines), cfg=cfg))
+
+    assert speaker.said == ["Here it is."]
+    assert speaker.held == 0
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_failed_cue_waits_for_the_taken_line_after_speech_has_been_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lines = HeldTakenLine()
+    speaker = Speaker()
+    failed = threading.Event()
+    failed_early: list[bool] = []
+
+    def chime(kind: str, started: Callable[[], None] | None = None) -> None:
+        original_chime(kind, started)
+        if kind == "failed":
+            failed.set()
+
+    original_chime = speaker.chime
+    monkeypatch.setattr(speaker, "chime", chime)
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        assert hooks.recorded is not None
+        try:
+            assert lines.playing.wait(WAIT_S)
+            hooks.speak("Here it is.")
+            hooks.recorded({"event": "model_error"})
+            failed_early.append(failed.wait(0.1))
+        finally:
+            lines.release.set()
+        assert failed.wait(WAIT_S)
+        return ""
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert failed_early == [False]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
 def test_the_taken_line_is_skipped_while_something_else_plays() -> None:
     lines = Lines()
     speaker = Speaker(busy=True)
@@ -517,8 +683,10 @@ class _Ordered(Speaker):
     order: list[str] = field(default_factory=list[str])
 
     @override
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
-        super().queue(text, track_reply=track_reply)
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
+        super().queue(text, track_reply=track_reply, after=after)
         self.order.append(f"said: {text}")
 
 
@@ -574,31 +742,32 @@ def test_no_taken_line_follows_the_models_own_line(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.usefixtures("quick_taken_line")
-def test_the_models_line_waits_for_the_taken_line_to_end() -> None:
-    # Both are Jarvis's voice: never two of them at once.
-    lines = Lines()
-    speaker = _Ordered()
-    playing, release = threading.Event(), threading.Event()
-
-    def play(pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
-        lines.play(pcm, rate, started)
-        if lines.played[-1] in TAKEN_LINES:
-            playing.set()
-            release.wait(5)
-            speaker.order.append("taken line ended")
-
-    acks = Acknowledgements(lines.render, play, voice=int, name=lambda: "Alex")
-    until(acks.refresh)()
+def test_the_models_line_is_queued_during_the_taken_line_and_plays_after_it() -> None:
+    lines = HeldTakenLine()
+    speaker = Speaker()
+    gate_held: list[bool] = []
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        until(playing.is_set)()
-        threading.Timer(0.1, release.set).start()
-        hooks.narrate("Checking the web for that.")
+        assert lines.playing.wait(WAIT_S)
+        try:
+            assert hooks.narrate("Checking the web for that.")
+            assert not lines.release.is_set()
+            assert len(speaker.gates) == 1
+            gate = threading.Thread(target=speaker.gates[0], daemon=True)
+            gate.start()
+            gate.join(0.05)
+            gate_held.append(gate.is_alive())
+        finally:
+            lines.release.set()
+        gate.join(WAIT_S)
+        gate_held.append(gate.is_alive())
         return "Done."
 
-    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, acks))
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
 
-    assert speaker.order == ["taken line ended", "said: Checking the web for that.", "said: Done."]
+    assert lines.played[1] in TAKEN_LINES
+    assert gate_held == [True, False]
+    assert speaker.said == ["Checking the web for that.", "Done."]
 
 
 def test_a_scheduled_request_says_no_line_of_the_models() -> None:

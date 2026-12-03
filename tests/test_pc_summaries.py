@@ -20,10 +20,10 @@ from jarvis.pc.files import Boundary, FileOps
 from jarvis.pc.hearing import PcAudioAuthority
 from jarvis.pc.media import MediaOps
 from jarvis.pc.power import PowerOps
-from jarvis.pc.processes import _stop_summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
+from jarvis.pc.processes import _stop_summary  # ruff: ignore[import-private-name]
 from jarvis.pc.shell import ShellOps
-from jarvis.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
-from jarvis.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
+from jarvis.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name]
+from jarvis.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name]
 from jarvis.recording import OutputRecorder
 
 if TYPE_CHECKING:

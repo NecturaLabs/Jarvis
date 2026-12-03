@@ -149,6 +149,9 @@ class AgentBase:
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
         self._styled, self._read_digest, self._answering = "", "", threading.RLock()
+        # Held while the model reads a request's start ahead (`prime_conversation`), and a digest
+        # of what it read, "" once anything else was read since.
+        self._priming, self._primed = threading.Lock(), ""
         # Forget the conversation once this request ends, and what the prompt and tools take.
         self._forget_next, self._fixed = False, tokens(system_prompt) + self._schemas
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
@@ -416,6 +419,15 @@ class AgentBase:
     def _unwritten(self) -> list[Turn]:
         """Return the turns of this side's conversation the shared file does not have yet."""
         return [turn for turn in self._memory.turns if id(turn) not in self._pulled]
+
+    def _after_prime(self, wait_s: float) -> None:
+        """Wait, at most `wait_s`, for a read-ahead under way: the call then reads only the rest.
+
+        Any call after it changes what the server holds, so the next wake word reads again.
+        """
+        if self._priming.acquire(timeout=max(0.0, wait_s)):
+            self._priming.release()
+        self._primed = ""
 
     def _prompt_digest(self) -> str:
         """Return a digest of what a request's first call starts with, as it would be sent now.

@@ -7,7 +7,7 @@ gaps or files them as issues, and only then sets the area's date (UTC, `YYYY-MM-
 | Area | Held to | Result | Last audit |
 |---|---|---|---|
 | Python code and packaging | Python 3.14 docs (docs.python.org/3.14), PEP 8, PEP 621, uv docs (docs.astral.sh/uv) | practices audit: module size, thread inventory, renamed settings and state-file versions filed in #91 to #97. Before, 2026-11-22: gaps fixed in 647d11f, rest in #32 | 2026-12-01 |
-| Lint, types and formatting | Ruff docs (docs.astral.sh/ruff, 0.17.5), pyright configuration docs (1.1.414), agentic-setup `lint/python` | practices audit; strict pytest config fixed; suppressions and imports in #32 | 2026-11-22 |
+| Lint, types and formatting | Ruff docs (docs.astral.sh/ruff, 0.17.6), ty configuration docs (docs.astral.sh/ty, 1.0.0), lint-standards `python` | The last audit used the previous type checker and fixed strict pytest config. See #32 for suppressions and imports. | 2026-11-22 |
 | Tests | pytest 9.2 docs (docs.pytest.org), agentic-setup `testing` skill | practices audit: host leakage, import-only test selection, coverage, fuzzing, sleeps and the eval gate filed in #91 to #97. Before, 2026-11-22: gaps in #32 | 2026-12-01 |
 | Audio pipeline | PipeWire docs (docs.pipewire.org), python-sounddevice docs, LiveKit WakeWord README 2.1.3, Silero VAD README | practices audit: end-of-speech timing, the speech-to-text load per request and interruption by voice filed in #91 to #97. Before, 2026-11-22: fixes in 884c638; stalled-microphone watchdog and the rest in #29 | 2026-12-01 |
 | Voxtype integration | Voxtype `docs/INTEGRATIONS.md` and `CONFIGURATION.md` for the installed release | practices audit; `-q` and settings fixed; open in #29, owner decisions in #34 | 2026-11-22 |

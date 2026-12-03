@@ -63,7 +63,7 @@ body:
   id: acceptance
   attributes:
     label: Acceptance criteria
-    description: List observable outcomes that make this issue complete.
+    description: List observable outcomes a contributor can verify.
     placeholder: '- [ ] First checkable outcome
 
       - [ ] Second checkable outcome'

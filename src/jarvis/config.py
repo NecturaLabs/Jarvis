@@ -162,9 +162,7 @@ class AgentConfig(_Section):
     """
 
     max_steps: int = Field(default=8, ge=1, le=100)  # model calls in one request
-    # Look-ups (searches, page reads) before the model must answer from what it found (0: no cap),
-    # and a request the model made thorough (#120): its look-ups and seconds, at least as many.
-    max_lookups: int = Field(default=5, ge=0, le=100)
+    max_lookups: int = Field(default=5, ge=0, le=100)  # web searches and reads; 0 means no cap
     thorough_lookups: int = Field(default=15, ge=0, le=100)
     thorough_seconds: float = Field(default=300.0, ge=10, le=3600)
     max_tool_calls: int = Field(default=12, ge=1, le=200)
@@ -220,6 +218,7 @@ class ChatConfig(AgentConfig):
     while_working: Literal["steer", "queue"] = "steer"
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
+    reply_text: Literal["animated", "instant"] = "animated"  # typed out, or each piece at once
     # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
     # closes and the model goes on with the safest course that needs no answer, and how long a
     # yes or no about an action waits before it is a no; 0 waits forever.
@@ -1163,7 +1162,8 @@ class CodingShellConfig(_Section):
     memory_max_mib: int = Field(default=4096, ge=256, le=65536)
     cpu_percent: int = Field(default=400, ge=10, le=6400)
     tasks_max: int = Field(default=1024, ge=16, le=8192)
-    # A background command (a dev server) runs at most this long, and `max_background` at once.
+    # A command kept running in the background (a dev server) runs at most this long, and at most
+    # `max_background` of them at once.
     background_max_s: float = Field(default=14400.0, ge=60, le=86400)
     max_background: int = Field(default=3, ge=0, le=10)
     tool_paths: Annotated[

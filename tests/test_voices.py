@@ -152,7 +152,9 @@ def test_every_voice_has_a_plain_name_and_the_description_grades_none() -> None:
     names = [v.name for v in voices.VOICES]
 
     assert len(names) == len(set(names))
-    assert voices.find("af_heart").name == "Heart"  # pyright: ignore[reportOptionalMemberAccess]
+    heart = voices.find("af_heart")
+    assert heart is not None
+    assert heart.name == "Heart"
     assert voices.find("heart") == voices.find("af_heart")
     assert voices.find("Emma") == voices.find("kokoro:bf_emma")
     for voice in voices.VOICES:
@@ -161,7 +163,7 @@ def test_every_voice_has_a_plain_name_and_the_description_grades_none() -> None:
         assert "man's" not in voice.about
 
 
-def test_the_voice_is_known_by_its_name_in_the_list_the_question_and_the_result() -> None:
+def test_the_voice_name_appears_in_the_list_spoken_summary_and_result() -> None:
     chosen: list[voices.Voice] = []
     control = voices.VoiceControl("kokoro:bm_george", chosen.append)
     op = control.operation()

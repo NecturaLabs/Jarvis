@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -133,7 +133,8 @@ to 0.035 on the wake model (the threshold is 0.5), and only lines like "Hey, Jar
   1.11 s instead of 0.63 s, and writing slowed from 45.7 to 41 tokens/s.
 - Bad: a few honest words ("Let me look.") can be heard before a tool call that the same message makes.
 - Bad: without echo cancellation, loud speakers next to the microphone may still let Jarvis's own voice reach
-  the wake model at a level the direct check did not see; the owner's room check (a `local` test) decides.
+  the wake model at a level the direct check did not see. See
+  [the optional interruption check](../playbook/owner-runs.md#interruption-and-follow-up).
 - The first model call still reads the whole prompt; a Strata engine that honours `strata_prefix` removes
   about 4.5 s from every request.
 
@@ -181,3 +182,118 @@ that fails on a concurrent read cover a wake that cancels the work, a wake alone
 it, and the hand-back (`tests/test_voice.py`, `CheckingMic`). The owner's 2026-12-01 decision stands: a
 wake word heard while Jarvis works holds the work to listen; a request ends it and is answered, and a wake
 word with nothing after it within `RESUME_AFTER_S` lets the work go on.
+
+## Amendment (2026-12-03): words said over Jarvis steer the request
+
+The owner asked that a wake word heard while Jarvis works or speaks pause the reply, and that what
+is said after it steer the request in flight rather than replace it: the model changes the rest of
+the reply if it needs to, and acts on the words. Both the owner and PC audio can steer, but PC audio
+only a request PC audio began, never one of the owner's; the owner always comes first.
+
+Decided, all in code:
+
+- **Pause.** As before, the wake word (or, with `audio.barge_in_mode = "speech"`, speech over the
+  reply) holds the speech and the work while what follows is heard (`_hold_for_request`, at most
+  `RESUME_AFTER_S` of silence first). The agent waits at its next step (`_cancelled_once_heard`).
+  Nothing heard lets the reply go on from the sentence it cut.
+- **Steer, not replace.** The words are made out on the watcher's thread while the work still waits,
+  and handed to the request in flight (`VoiceSteer`, `Hooks.steer` with a `Steer` that carries whose
+  words they are). The speech not heard yet is dropped; nothing more of the old answer is said while
+  the words wait (`_silent`), and a song being made stops. The agent stops the answer it is writing
+  (`Hooks.steering`), runs no call that has not started, and takes the words at its next step, after
+  Jarvis's note of what was heard of the answer before them (`Steer.heard`). What was not heard is
+  never shown to the model as said. The model then decides: carry on, change the rest, call more
+  tools, or stop. Words said while the reply plays, after it was written, continue the same request
+  (`Hooks.until_heard`): the agent waits for its reply to be heard before it keeps the turn, gives the
+  request back the time it waited and a step budget for the words. A call already running finishes
+  and its result is kept. One request, one `request` audit event, the words audited as `steered` with
+  their origin.
+- **Authority.** The owner's words steer any request. Over a request PC audio began they make it the
+  owner's from then on (`Request.take_over`, audited `taken_over`; decided for the owner on
+  2026-12-03): it acts with the owner's authority, and everything PC audio said in it (its first
+  words and its steers) stays outside text with its origin, so ADR 0042's refusals apply as for any
+  owner's request that read outside text: an action whose target came only from PC audio's words, or
+  an effect only they asked for, is refused. The owner's words keep their own `pc_overlap` and
+  `unchecked_audio` marks there. Words heard in PC audio steer only a request PC audio began and the
+  owner has not taken over, and join as heard text in the same wrapper as its first words; over the
+  owner's request they never steer it: the speech goes on, and `steer_refused` is audited. The agent refuses them too, whatever the voice
+  sends. Words are PC audio's when PC audio held the same wake word or the speakers played them (the
+  echo check), as for any microphone request. PC audio's own watcher holds and steers a reply to PC
+  audio only from named apps (`audio.pc_audio_apps`); a wake word in PC audio never holds the owner's
+  reply.
+- **Marks.** The owner's words that come with a mark their request lacks (PC audio just played,
+  `pc_overlap`; other audio no check could hear, `unchecked_audio`, #86 and #114) are not a steer:
+  they end the request and are answered as a request of their own, so the refusals the mark brings
+  hold. The same happens to words the request ended before taking. They are made out once.
+
+Considered: keeping the old replacement (the work was thrown away and the owner had to repeat the
+request); steering only at the next model call (the answer being spoken went on over the owner's
+words); passing the unheard rest of the answer to the model (it would treat words nobody heard as
+said); keeping a request PC audio began as PC audio's after the owner spoke over it (their own words
+did not act, against the rule that they always do); tracing each call to the words it came from (ADR
+0042's outside-text checks already refuse what only PC audio's words asked for).
+
+Consequences: the agent keeps a voice turn, and condenses the conversation, only once its reply has
+been heard, so a summary no longer overlaps the reply's playing; words said in the last moment of a
+reply are answered on their own. The rest of this record still holds.
+
+## Amendment (2026-12-03): the first sound as soon as it can be
+
+The owner asked for the spoken reply to start as soon as it logically can. Measured with
+`tools/voice_first_audio.py` (a paced scripted model at 60 tokens a second, the owner's median decode rate in
+the audit log; the real agent, voice loop, Kokoro voice and own-voice check; a stand-in player that notes its
+first byte), the wait from the model's first token to the first sample played was made of: the text up to the
+end of the first piece; the line for a request taken (said 0.5 s into the work), when the answer's first piece
+was ready while it played, since the answer was only synthesized after the line; the synthesis of the first
+piece (on this PC about 0.11 s plus 5 ms a phoneme, so its length matters most); the own-voice wake check
+(25 to 100 ms by length); and the player's start. What changed:
+
+- A dash that sets off a clause (an em dash, or an en dash with space on both sides, once a word follows it)
+  ends the first clause as a comma, semicolon or colon does; one beside a figure is a range and does not.
+  An en dash after a term such as `x` or `**x**` stays with the next words so a subtraction expression
+  can be read whole.
+  Over the owner's 832 spoken replies, the 90th percentile of the first piece fell from 78 to 62 characters
+  and the 99th from 151 to 114.
+- The line for a request taken is not said once the model has begun writing the answer's words
+  (`Hooks.answering`, told once per answer by the reply stream). An answer whose first piece comes while a
+  line or cue plays is synthesized meanwhile and handed to the player as it ends (`Speaker.queue`'s `after`).
+  Each piece waits for the cue to end, even if an earlier piece produced no audio. In speech barge-in
+  mode the microphone keeps listening
+  for the wake word during the cue. When a request is steered, the watcher clears the old speech before
+  the agent can queue the corrected reply.
+- Once the voice's rate is known, a new player is started as the sentence it is for begins to be
+  synthesized, so its start-up overlaps the synthesis.
+
+Kept, as what the first sound logically waits for:
+
+- The white space after a sentence's end, which tells "3." from "3.5" (one token), and at least 24 characters
+  before a first clause, so a first piece is worth a sound of its own.
+- The own-voice check before a sentence plays: moving it after the first half second of playback would save
+  its 25 to 100 ms but leave the guard to come after the sound has started.
+- No cut at a conjunction ("and", "because"): after the dash rule, 29 of the 832 first pieces were still
+  over 80 characters, 6 of them with such a word to cut at, and the cut can split a phrase ("their eyes |
+  and ears").
+- No player kept open between requests: an open `pw-play` keeps PipeWire's graph running, which uses CPU
+  while idle (the product rule).
+
+Measured on 2026-12-03 with `tools/voice_first_audio.py`, interleaving the code before and after the change
+(4 rounds of 2 runs of 3 replies each, 24 requests a row; other work loaded the CPU, a load average of 5 to 21,
+so absolute times are high), from the model's first token to the first sample, median and 95th percentile, in
+seconds:
+
+| First token after | Acknowledge | Reply | Before | After |
+|---|---|---|---|---|
+| 0.35 s | spoken | short | 1.40, 2.04 | 0.83, 1.01 |
+| 0.35 s | spoken | long | 2.14, 2.46 | 1.17, 1.90 |
+| 0.35 s | spoken | after a tool | 0.97, 1.58 | 0.87, 1.07 |
+| 0.8 s | spoken | short | 0.99, 1.52 | 0.87, 1.01 |
+| 0.8 s | spoken | long | 1.74, 2.46 | 1.11, 1.88 |
+| 0.8 s | spoken | after a tool | 0.65, 1.07 | 0.59, 0.93 |
+| 0.35 s | sounds | short | 0.78, 1.03 | 0.75, 1.05 |
+| 0.35 s | sounds | long | 1.51, 2.19 | 1.08, 2.11 |
+| 0.35 s | sounds | after a tool | 0.64, 1.05 | 0.64, 1.05 |
+
+With sounds, a short reply and one after a tool are unchanged within the noise: what remains is the text of
+the first piece, its synthesis and the own-voice check. The stand-in player starts in about as long as the
+synthesis hides, so the gain of starting `pw-play` early, whose start-up was not measured (it would need the
+owner's audio), is not in these figures.

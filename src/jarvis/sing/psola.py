@@ -16,7 +16,7 @@ import logging
 import math
 import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 import numpy as np
 
@@ -518,7 +518,7 @@ def _sing_phrase(source: NDArray[np.float32], pieces: Sequence[_Piece]) -> NDArr
         call(pitches, "Add point", _source_time(regions, t), hz)
     call([manipulation, pitches], "Replace pitch tier")
     call([manipulation, durations], "Replace duration tier")
-    sung = call(manipulation, "Get resynthesis (overlap-add)")
+    sung = cast("parselmouth.Sound", call(manipulation, "Get resynthesis (overlap-add)"))
     audio = np.asarray(sung.values[0], dtype=np.float32)
     audio = audio[:want] if audio.size >= want else np.pad(audio, (0, want - audio.size))
     fade = min(int(FADE_S * RATE), audio.size // 2)

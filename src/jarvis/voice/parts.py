@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from jarvis.agent import Steer
     from jarvis.voicelibrary import Recording
     from jarvis.wakeclips import WakeEnd
 
@@ -49,6 +50,18 @@ class AudioSample:
         """Return the reading (True, False or None: not known), waiting for it if it runs."""
         self._thread.join(AUDIO_SAMPLE_WAIT_S)
         return None if self._thread.is_alive() else self._value
+
+
+@dataclass(frozen=True, slots=True)
+class Steering:
+    """Words said over the request in flight, waiting for its agent to take them (`Hooks.steer`).
+
+    `fallback` answers them as a request of their own when the request ended before it took
+    them: the microphone's as a request said over Jarvis, PC audio's queued like any it heard.
+    """
+
+    steer: Steer
+    fallback: Callable[[], None]
 
 
 class _PcAudio(Protocol):
@@ -172,3 +185,26 @@ class MicWake:
     at: float
     echoed: bool = False
     outcome: WakeEnd = "cut_off"  # how it ended, for its clip; set once known to be otherwise
+
+
+@dataclass(frozen=True, slots=True)
+class Transcription:
+    """What a spoken request's transcription and the model's first read had, for `voice_timing`."""
+
+    audio_s: float  # the request's audio
+    runs: int  # Voxtype runs started early for it, stopped ones too
+    cached: bool | None  # the speech model's file was in memory as the capture ended
+    primed: bool | None  # the model read the request's start ahead (`VoiceRequest._primed`)
+
+    def fields(self, *, own_run: bool) -> dict[str, object]:
+        """Return the fields `voice_timing` holds, leaving out what is not known.
+
+        `own_run` says the request was transcribed on its own too, after the early runs.
+        """
+        runs = self.runs + own_run
+        known: dict[str, object] = {"audio_s": round(self.audio_s, 2), "stt_runs": runs}
+        if self.cached is not None:
+            known["model_cached"] = self.cached
+        if self.primed is not None:
+            known["primed"] = self.primed
+        return known

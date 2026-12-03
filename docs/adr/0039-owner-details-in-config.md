@@ -1,6 +1,6 @@
 # ADR: The owner's details are settings Jarvis may change when the owner asks
 
-**Status:** proposed
+**Status:** accepted 2026-12-03 as built
 **Date:** 2026-12-02
 
 ## Context and problem statement

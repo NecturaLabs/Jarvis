@@ -9,13 +9,14 @@ caret, the owner's requests, and the option the keyboard is on.
 
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast, override
+from typing import TYPE_CHECKING, ClassVar, Protocol, TypedDict, Unpack, cast, override
 from urllib.parse import urlsplit
 
 from PIL import Image as PillowImage
 from rich import box
 from rich.cells import cell_len
 from rich.console import Group
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -42,8 +43,9 @@ if TYPE_CHECKING:
     from datetime import datetime
     from pathlib import Path
 
-    from rich.console import RenderableType
+    from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
     from textual.app import ComposeResult
+    from textual.widget import Widget
     from textual.widgets.markdown import MarkdownBlock
 
     from jarvis.activity import Shown
@@ -58,6 +60,7 @@ ACCENT = "cyan"
 ELBOW = "\N{DENTISTRY SYMBOL LIGHT VERTICAL AND BOTTOM RIGHT}"  # a result under its step
 STAR = "\N{TEARDROP-SPOKED ASTERISK}"
 DOWN_ARROW = "\N{DOWNWARDS ARROW}"  # tokens written, entries below
+UP_ARROW = "\N{UPWARDS ARROW}"  # a menu's rows above
 BAR_FULL = "\N{BOX DRAWINGS HEAVY HORIZONTAL}"
 BAR_EMPTY = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 BAR_CELLS = 10
@@ -81,7 +84,9 @@ MARKS: dict[str, tuple[str, str, str]] = {
 }
 
 
-def gutter_line(mark: str, mark_style: str, words: Text, *, nested: bool = False) -> Table:
+def gutter_line(
+    mark: str, mark_style: str, words: RenderableType, *, nested: bool = False
+) -> Table:
     """Return a line with its mark in a gutter and the words wrapped under themselves."""
     gutter = Text(f"  {mark}  " if nested else f"{mark} ", style=mark_style)
     grid = Table.grid(padding=0)
@@ -91,14 +96,62 @@ def gutter_line(mark: str, mark_style: str, words: Text, *, nested: bool = False
     return grid
 
 
-def entry_renderable(shown: Shown) -> RenderableType:
-    """Return a step, result, warning or note as one marked line."""
+RESULT_ROWS = 2  # the rows of a long result shown before it says how many more there are
+
+
+class Clamped:
+    """Words cut to their first `rows` rows at the width they get, then how many rows are left.
+
+    Claude Code shows a long tool result the same way: its start, then "… +12 lines (ctrl+o to
+    expand)". One row more than `rows` is shown whole, since saying so would take that row too.
+    """
+
+    def __init__(self, words: Text, rows: int) -> None:
+        """Cut `words` to `rows` rows."""
+        super().__init__()
+        self.words = words
+        self.rows = rows
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:  # ruff: ignore[bad-dunder-method-name] - Rich's render protocol
+        """The rows that fit, then the count of the rest."""
+        lines = self.words.wrap(console, options.max_width)
+        if len(lines) <= self.rows + 1:
+            yield self.words
+            return
+        yield from lines[: self.rows]
+        hidden = len(lines) - self.rows
+        yield Text(
+            f"\N{HORIZONTAL ELLIPSIS} +{hidden} lines (ctrl+o to expand)",
+            style="bright_black",
+            no_wrap=True,
+            overflow="ellipsis",
+        )
+
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:  # ruff: ignore[bad-dunder-method-name] - Rich's measure protocol
+        """As wide as the words."""
+        return Measurement.get(console, options, self.words)
+
+
+def entry_renderable(shown: Shown, *, whole: bool = True) -> RenderableType:
+    """Return a step, result, warning or note as one marked line.
+
+    A row under a step (a result, a failure, a detail) is cut to `RESULT_ROWS` rows unless it is
+    shown `whole`. A failure there keeps the result's elbow, in its own colour.
+    """
     mark, mark_style, style = MARKS.get(shown.kind, MARKS["detail"])
     nested = shown.nested or shown.kind in {"result", "detail"}
+    if nested and shown.kind in {"warn", "error"}:
+        mark = ELBOW
     words = Text.assemble((shown.text, f"{style} bold".strip() if shown.kind == "step" else style))
     if shown.note:
         words.append(f"  {shown.note}", style="bright_black")
-    return gutter_line(mark, mark_style, words, nested=nested)
+    body: Text | Clamped = words if whole or not nested else Clamped(words, RESULT_ROWS)
+    return gutter_line(mark, mark_style, body, nested=nested)
+
+
+def shows_whole(widget: Widget) -> bool:
+    """Whether rows under a step show whole: they do with every detail shown."""
+    return widget.screen.has_class("-everything")
 
 
 class Entry(Static):
@@ -107,8 +160,18 @@ class Entry(Static):
     def __init__(self, shown: Shown) -> None:
         """Show `shown`, marked for its verbosity level."""
         spaced = " spaced" if not shown.nested and shown.kind not in {"result", "detail"} else ""
-        super().__init__(entry_renderable(shown), classes=f"entry level-{shown.level}{spaced}")
+        super().__init__(
+            entry_renderable(shown, whole=False), classes=f"entry level-{shown.level}{spaced}"
+        )
         self.shown = shown
+
+    def on_mount(self) -> None:
+        """Show a row under a step whole when every detail shows."""
+        self.fit()
+
+    def fit(self) -> None:
+        """Cut a long row under a step, or show it whole, as the verbosity says."""
+        self.update(entry_renderable(self.shown, whole=shows_whole(self)))
 
 
 MAX_CHAIN_TARGETS = 1  # the different targets a chain's row names before it says "+N more"
@@ -129,9 +192,13 @@ class Chain(Vertical):
         self._targets = [target]
         self._results: list[Shown] = []
         self._earlier: list[Static] = []  # earlier results waiting to be composed
+        self._composed = False
+        self._failed = False  # a call failed: its failure has a row of its own after the chain
+        self._whole = False  # every detail shows: the newest result is not cut
         self._head = Static(classes=f"entry level-{first.level} spaced")
+        # Mounted with the first result. Never shown by its own `display`: that would outrank
+        # the verbosity's rule and show the result with its step hidden.
         self._newest = Static(classes=f"entry level-{first.level}")
-        self._newest.display = False
 
     @override
     def compose(self) -> ComposeResult:
@@ -139,7 +206,18 @@ class Chain(Vertical):
         yield self._head
         yield from self._earlier
         self._earlier = []
-        yield self._newest
+        if self._results:
+            yield self._newest
+        self._composed = True
+        self._draw()
+
+    def on_mount(self) -> None:
+        """Show the newest result whole when every detail shows."""
+        self.fit()
+
+    def fit(self) -> None:
+        """Cut a long newest result, or show it whole, as the verbosity says."""
+        self._whole = shows_whole(self)
         self._draw()
 
     def add_call(self, target: str) -> None:
@@ -152,18 +230,27 @@ class Chain(Vertical):
         self._results.append(result)
         if len(self._results) > 1:  # the one before moves into the list of every result
             earlier = Static(entry_renderable(self._results[-2]), classes="entry level-everything")
-            if self._newest.parent is None:  # not composed yet: it comes with the rest
+            if not self._composed:  # it comes with the rest
                 self._earlier.append(earlier)
             else:
                 self.mount(earlier, before=self._newest)
+        elif self._composed:
+            self.mount(self._newest)
+        self._draw()
+
+    def fail(self) -> None:
+        """A call failed: its dot turns red; the failure shows in a row of its own."""
+        self._failed = True
         self._draw()
 
     @property
     def dot_style(self) -> str:
-        """The step's dot: grey while a call waits for its result, red when the newest fails.
+        """The step's dot: grey while a call waits for its result, red when one failed.
 
         It is green when every call is done.
         """
+        if self._failed:
+            return "red"
         if len(self._results) < len(self._targets):
             return "bright_black"
         return "red" if self._results[-1].kind in {"warn", "error"} else "green"
@@ -185,8 +272,7 @@ class Chain(Vertical):
             done = len(self._results)
             if done > 1:
                 newest = replace(newest, text=_joined_note(newest.text, f"newest of {done}"))
-            self._newest.update(entry_renderable(newest))
-            self._newest.display = True
+            self._newest.update(entry_renderable(newest, whole=self._whole))
 
 
 def _address(target: str) -> str:
@@ -268,7 +354,7 @@ def link_opens(href: str) -> bool:
 class ReplyMarkdown(Markdown):
     """A reply's Markdown, set as Claude Code sets it: dashes for lists, numbers at the edge."""
 
-    BULLETS: ClassVar[list[str]] = ["- "]
+    BULLETS = ["- "]  # ruff: ignore[mutable-class-default] - Textual reads the shared list
 
     def __init__(self, markdown: str | None = None, *, classes: str | None = None) -> None:
         """Set `markdown`; Textual's own link opening is off, `on_markdown_link_clicked` opens."""
@@ -279,7 +365,7 @@ class ReplyMarkdown(Markdown):
         """Open a clicked web link in the browser; any other kind of link stays shut."""
         href = event.href.strip()
         if link_opens(href):
-            app = cast("_Opener", self.app)  # pyright: ignore[reportUnknownMemberType] - App[Unknown]
+            app = cast("_Opener", self.app)
             app.open_url(href)
 
     @override
@@ -308,10 +394,14 @@ class Reply(Vertical):
         if self._note:
             yield Static(self._note, classes="reply-note", markup=False)
 
-    def write(self, text: str) -> None:
-        """Show `text` in place of what the draft held."""
-        self.text = text
-        self.query_one(Markdown).update(text)
+    async def write(self, text: str) -> None:
+        """Show `text` in place of what the draft held: only its new end, when it grew."""
+        before, self.text = self.text, text
+        markdown = self.query_one(Markdown)
+        if before and text.startswith(before):
+            await markdown.append(text[len(before) :])
+        else:
+            await markdown.update(text)
 
 
 class PictureView(Vertical):
@@ -1058,12 +1148,21 @@ def todo_panel(items: Sequence[Todo], width: int, rows: int) -> Text:
     return text
 
 
+class _TodoOptions(TypedDict, total=False):
+    expand: bool
+    shrink: bool
+    name: str | None
+    id: str | None
+    classes: str | None
+    disabled: bool
+
+
 class TodoPanel(Static):
     """The conversation's todo list above the input: all of it, or one line; hidden when empty."""
 
-    def __init__(self, **kwargs: object) -> None:
+    def __init__(self, **kwargs: Unpack[_TodoOptions]) -> None:
         """Start hidden and empty."""
-        super().__init__("", markup=False, **kwargs)  # pyright: ignore[reportArgumentType]
+        super().__init__("", markup=False, **kwargs)
         self.items: tuple[Todo, ...] = ()
         self.folded: bool | None = None  # the owner's choice (ctrl+t); None: the window decides
         self.expanded = False

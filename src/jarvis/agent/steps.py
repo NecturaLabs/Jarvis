@@ -14,22 +14,25 @@ from jarvis.agent.constants import (
     COLD_LOAD_S,
     CUT_BEFORE_ARGUMENTS,
     CUT_SHORT,
+    HEARD_BEFORE_STEER,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
     MAX_STREAMED_CHARS,
     MIN_CALL_S,
     NO_ACTION,
+    NOTHING_HEARD_BEFORE_STEER,
     WORDS_REMINDER,
 )
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
 from jarvis.agent.endings import missed_actions, out_of_time, stopped_words, too_many_steps
+from jarvis.agent.hooks import Steer
 from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import NOTED, STEERED, tokens
-from jarvis.operations import Result
+from jarvis.memory import HEARD_STEERED, NOTED, STEERED, tokens
+from jarvis.operations import Result, inert
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -87,17 +90,6 @@ class AgentSteps(AgentCalls):
         """Whether `step` is the request's last and something was done or refused before it."""
         return step == self._step_cap(turn) - 1 and step > 0 and bool(turn.actions or turn.refused)
 
-    def _looked_enough(self, turn: TurnState) -> bool:
-        """Whether the request looked up as much as one may (`agent.max_lookups`).
-
-        A thorough request may look up `thorough_lookups` (0: no cap), never fewer.
-        """
-        cap = self._limits.max_lookups
-        if cap and turn.thorough:
-            deep = self._limits.thorough_lookups
-            cap = max(cap, deep) if deep else 0
-        return bool(cap) and turn.lookups >= cap
-
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         """Let the model work through the request within the step and time limits."""
         if self._model.is_loaded() is False:
@@ -115,10 +107,12 @@ class AgentSteps(AgentCalls):
                     turn.failed = not turn.succeeded
                     return out_of_time(turn)
                 self._take_steering(turn, hooks)
-                if not turn.last and (self._looked_enough(turn) or self._last_step(turn, step)):
+                at_lookup_cap = self._lookups_left(turn) == 0
+                last_step = self._last_step(turn, step)
+                if not turn.last and (at_lookup_cap or last_step):
                     # Rather than stop with nothing, the last call answers from what was found.
                     turn.last = True
-                    enough = self._looked_enough(turn) and not self._last_step(turn, step)
+                    enough = at_lookup_cap and not last_step
                     reminder = LOOKED_ENOUGH if enough else LAST_STEP_REMINDER
                     turn.messages.append({"role": "user", "content": reminder})
                     if enough:
@@ -130,21 +124,23 @@ class AgentSteps(AgentCalls):
         finally:
             turn.cues.settle()
 
+    def _audio_note(self, *, delegated: bool) -> str:
+        source = inert(self._pc_audio_source)
+        if delegated:
+            return f"(Heard from {source}, under the owner's authority.)"
+        return f"(Heard from {source}, not from the owner.)"
+
     def _take_steering(self, turn: TurnState, hooks: Hooks) -> None:
-        """Add what the owner typed while the request ran, as their words, before the next call."""
-        for text in hooks.steer():
-            words = text.strip()
-            if not words:
-                continue
-            self._audit.record("steered", text=words[:MAX_AUDIT_TEXT])
-            if self._transcript is not None:
-                origin = (Origin.PC_AUDIO if turn.foreign else Origin.OWNER_SPEECH).value
-                self._transcript.user(turn.session, words, origin=origin, steering=True)
-            turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
-            turn.steered.append(words)
-            if turn.request is not None and not turn.foreign:
-                turn.request.added(words)  # typed by the owner: an address in them is theirs
-            turn.stuck = False  # new words: the model may act on them, not only answer
+        """Add the words said or typed while the request ran, each as whose they are.
+
+        The owner's words join as theirs, in any request; a request PC audio began becomes theirs
+        (`_take_over`). Words heard in PC audio join only a request PC audio began and the owner
+        has not taken over, as heard text like its own words; over the owner's request they are
+        refused and audited (`steer_refused`), never shown to the model. Before words said over
+        an answer being spoken, the model is told what of it was heard.
+        """
+        for item in hooks.steer():
+            self._take_steer(turn, item if isinstance(item, Steer) else Steer(item))
         for notice in hooks.notices():
             if not notice.text.strip():
                 continue
@@ -171,6 +167,89 @@ class AgentSteps(AgentCalls):
                 turn.request.added(notice.words)
             turn.stuck = False
 
+    def _take_steer(self, turn: TurnState, steer: Steer) -> None:
+        """Add one `Steer` to the request as whose words they are, or refuse it."""
+        words = steer.text.strip()
+        if not words:
+            return
+        owner = steer.origin is Origin.OWNER_SPEECH
+        if not owner and not (steer.origin is Origin.PC_AUDIO and turn.foreign):
+            # Words heard in PC audio never steer the owner's request (owner, 2026-12-03).
+            self._audit.record(
+                "steer_refused", origin=steer.origin.value, text=words[:MAX_AUDIT_TEXT]
+            )
+            return
+        self._note_heard(turn, steer)
+        self._audit.record("steered", text=words[:MAX_AUDIT_TEXT], origin=steer.origin.value)
+        if self._transcript is not None:
+            self._transcript.user(turn.session, words, origin=steer.origin.value, steering=True)
+        if owner:
+            if turn.foreign:
+                self._take_over(turn, steer)
+            line = f"{STEERED} {words}"
+            turn.steered.append(words)
+            if turn.request is not None:
+                turn.request.added(words)  # the owner's own: an address in them is theirs
+        else:
+            delegated = turn.request is not None and turn.request.delegated
+            note = self._audio_note(delegated=delegated)
+            line = f"{HEARD_STEERED} {note} <heard>{inert(words)}</heard>"
+            turn.overheard.append(line)
+            turn.pc_words.append(words)
+        turn.messages.append({"role": "user", "content": line})
+        turn.stuck = False  # new words: the model may act on them, not only answer
+
+    def _take_over(self, turn: TurnState, steer: Steer) -> None:
+        """Make a request PC audio began the owner's, from their words on (ADR 0008, 0042).
+
+        What PC audio said in it stays outside text with its origin, so a side effect only it
+        steered is refused; words heard in PC audio no longer steer it. The owner's words keep
+        their marks (`Steer.pc_overlap`, `Steer.unchecked_audio`).
+        """
+        turn.foreign = False
+        turn.outside = turn.outside or Origin.PC_AUDIO.value
+        if turn.request is not None:
+            turn.request.take_over(
+                "\n".join(turn.pc_words),
+                pc_overlap=steer.pc_overlap,
+                unchecked_audio=steer.unchecked_audio,
+            )
+        self._audit.record(
+            "taken_over",
+            **({"pc_overlap": True} if steer.pc_overlap else {}),
+            **({"unchecked_audio": True} if steer.unchecked_audio else {}),
+        )
+
+    @staticmethod
+    def _note_heard(turn: TurnState, steer: Steer) -> None:
+        """Tell the model, as Jarvis's note, what was heard of the answer words were said over."""
+        if not (turn.interrupted or steer.heard.strip()):
+            return
+        turn.interrupted = False
+        heard = steer.heard.strip()
+        note = HEARD_BEFORE_STEER.format(heard=heard) if heard else NOTHING_HEARD_BEFORE_STEER
+        turn.messages.append({"role": "user", "content": f"{NOTED} {note}"})
+        turn.noted.append(note)
+
+    def _unanswered(
+        self, turn: TurnState, hooks: Hooks, stream: ReplyStream | None, *, cancelled: bool
+    ) -> str | None:
+        """End a model call that brought no answer; return the reply, or None to go on.
+
+        Cancelled, the request stops with what was said. Stopped for words said over it
+        (`Hooks.steering`), the answer is set aside, and the model answers again once the words
+        join at the next step (`_take_steering`), told what of it was heard (`_note_heard`):
+        what was not heard is never shown to it as said (ADR 0008).
+        """
+        spoken = stream.spoken if stream is not None else ""
+        turn.wrote = turn.wrote or bool(spoken)  # those words may repeat outside text too
+        if not cancelled and hooks.steering():
+            turn.interrupted = turn.interrupted or bool(spoken)
+            self._audit.record("answer_set_aside", spoken=bool(spoken))
+            return None
+        turn.stopped = True
+        return spoken or stopped_words(turn, hooks)
+
     def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
@@ -190,6 +269,7 @@ class AgentSteps(AgentCalls):
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
+        self._after_prime(turn.limit_s - (self._clock() - turn.started))
         began = turn.step_began = self._clock()
         try:
             message = self._model.chat(
@@ -212,11 +292,9 @@ class AgentSteps(AgentCalls):
         finally:
             turn.cues.settle()
             turn.cold = False  # the first call waited for the load; the model is in after it
-        if message is None or hooks.cancelled():
-            spoken = stream.spoken if stream is not None else ""
-            turn.wrote = turn.wrote or bool(spoken)  # those words may repeat outside text too
-            turn.stopped = True
-            return spoken or stopped_words(turn, hooks)
+        cancelled = hooks.cancelled()  # waits while words said over Jarvis are heard out
+        if message is None or cancelled:
+            return self._unanswered(turn, hooks, stream, cancelled=cancelled)
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)
@@ -323,7 +401,7 @@ class AgentSteps(AgentCalls):
         if turn.foreign or request is None or request.scheduled or not request.owner_asked:
             return False
         found = narration_of(calls, self._registry, deeds=turn.wins)
-        if found is None:
+        if found is None or hooks.steering():
             return False
         if not found.line:
             self._audit.record("narration_dropped", op=found.op, reason=found.dropped)

@@ -1,8 +1,0 @@
-{
-  "extends": ".lint/pyrightconfig.json",
-  "pythonVersion": "3.14",
-  "venvPath": ".",
-  "venv": ".venv",
-  "include": ["src", "tests", "tools", "fuzz"],
-  "extraPaths": ["src", "tools", "tests"]
-}

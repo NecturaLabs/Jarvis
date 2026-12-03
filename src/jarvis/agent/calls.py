@@ -9,12 +9,14 @@ from jarvis import wording
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
+    LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
     NO_ACTION,
     NO_SOUND,
+    NOT_RUN_STEERED,
     PART_SECONDS,
     PRINTS_PATHS,
     SEEN_NEXT,
@@ -38,7 +40,7 @@ from jarvis.todos import Status
 from jarvis.toolgroups import USE_TOOLS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from jarvis.agent.hooks import Hooks
     from jarvis.operations import Operation
@@ -102,12 +104,21 @@ class AgentCalls(AgentGate):
                 self._record(call, result, turn, tried=alone)
                 for call, result in zip(calls, ran, strict=True)
             ]
-        for group in self._side_by_side(calls):
-            ran = self._run_group(group, hooks, turn)
-            results += (
-                self._record(call, self._play(result, hooks, turn), turn)
-                for call, result in zip(group, ran, strict=True)
-            )
+        for group in self._side_by_side(calls, turn):
+            if hooks.steering():
+                # Words were said while an earlier call ran: these wait for the model to read
+                # them (`Hooks.steering`). They never ran, so they are no actions tried.
+                waits = Result(NOT_RUN_STEERED, ok=False)
+            elif self._lookups_left(turn) == 0 and call_name(group[0]) != NO_ACTION:
+                waits = Result(LOOKED_ENOUGH, ok=False)
+            else:
+                ran = self._run_group(group, hooks, turn)
+                results += (
+                    self._record(call, self._play(result, hooks, turn), turn)
+                    for call, result in zip(group, ran, strict=True)
+                )
+                continue
+            results += (self._record(call, waits, turn, tried=False) for call in group)
         turn.stuck = any(result is REPEATED for result in results)
         return results
 
@@ -255,11 +266,22 @@ class AgentCalls(AgentGate):
             )
         return result
 
-    def _side_by_side(self, calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-        """Split one message's calls, in order, into the groups that run together.
+    def _lookups_left(self, turn: TurnState) -> int | None:
+        """Return the remaining look-ups, or None when the request has no cap."""
+        cap = self._limits.max_lookups
+        if cap and turn.thorough:
+            deep = self._limits.thorough_lookups
+            cap = max(cap, deep) if deep else 0
+        return max(0, cap - turn.lookups) if cap else None
+
+    def _side_by_side(
+        self, calls: list[dict[str, Any]], turn: TurnState
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Yield batches in message order.
 
         Neighbouring calls of `concurrent` (read-only) operations form one group; every other
-        call is a group of its own, so an action never runs beside anything.
+        call runs alone. A batch fits within the remaining look-ups, since the results tell
+        us which calls count. At the cap, yield the rest of each group for refusal.
         """
         groups: list[list[dict[str, Any]]] = []
         together = False
@@ -271,23 +293,27 @@ class AgentCalls(AgentGate):
             else:
                 groups.append([call])
             together = joins
-        return groups
+        for group in groups:
+            start = 0
+            while start < len(group):
+                size = self._lookups_left(turn) or len(group)
+                yield group[start : start + size]
+                start += size
 
     def _run_group(
         self, group: list[dict[str, Any]], hooks: Hooks, turn: TurnState
     ) -> list[Result]:
         """Run one group of calls and return their results in the order of the calls.
 
-        Every call of the group is decided (and asked about, where the policy says so) before any
-        of them runs; the allowed ones then run side by side, and their outcomes are audited in
-        the order of the calls, not the order they finished in.
+        The gate decides each call before any run. The allowed calls then run side by side and
+        are audited in the order they were issued.
         """
         if len(group) == 1:
             return [self._guarded(group[0], hooks, turn)]
         admitted = [self._admitted(call, hooks, turn) for call in group]
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
-        if ready and hooks.cancelled():  # stopped while a later call of the group was asked about
+        if ready and hooks.cancelled():  # stopped before the group started
             stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
             return [
                 item if isinstance(item, Result) else self._finished(item, stopped)

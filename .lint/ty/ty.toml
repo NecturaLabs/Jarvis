@@ -1,0 +1,29 @@
+# Managed by lint-standards python. Do not edit; project changes go in the project's ty.toml, which ty merges over this file. Update with: lint.py sync.
+# The keys follow https://docs.astral.sh/ty/reference/configuration/ and were run with ty 1.0.0.
+# ty has no `extends`. .lint/check.d/python.sh installs this file as ty's user-level configuration
+# ($XDG_CONFIG_HOME/ty/ty.toml with XDG_CONFIG_HOME=.lint); ty merges the project's ty.toml over it, the
+# project's value winning and its arrays appended (https://docs.astral.sh/ty/configuration/).
+
+[environment]
+# The floor, as ruff's target-version; a project that needs newer typing raises it in its ty.toml.
+python-version = "3.11"
+
+[analysis]
+# `# type: ignore` silences everything on its line; `# ty: ignore[rule]` names the rule.
+respect-type-ignore-comments = false
+
+# ty has no strict mode. Every rule at error is the strict set (as ruff's select = ["ALL"]); this
+# turns on what ty leaves off or at warning: the unused and blanket ignore comments
+# (unused-ignore-comment, unused-type-ignore-comment, blanket-ignore-comment), missing-override-decorator,
+# missing-type-argument, the possibly-* rules, redundant-condition and deprecated.
+[rules]
+all = "error"
+# Stricter than pyright strict, which accepts an explicit Any: these three report every Any that
+# typeshed returns (argparse.Namespace attributes, json.load) into a typed return or variable, and
+# measured 5 findings in the 13 Python files this repository ships.
+unsound-assignment = "ignore"
+unsound-return = "ignore"
+unsound-yield = "ignore"
+# `if value:` on `str | None` is the idiom for "present and not empty"; measured 3 findings in the
+# shipped files. ty's own documentation says the rule may flag code that treats the two alike on purpose.
+truthiness-test-of-none-union = "ignore"

@@ -13,7 +13,7 @@ from prompt_size import registry_for
 from router_bench import isolated
 from test_agent import Clock, ScriptedModel
 
-from jarvis.agent import Agent, Hooks, Limits
+from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, Config
@@ -125,6 +125,34 @@ def _agent(
 
 def _events(audit: AuditLog, name: str) -> list[dict[str, Any]]:
     return [e for e in audit.events if e["event"] == name]
+
+
+def test_a_steer_that_supersedes_a_lookup_also_supersedes_its_narration() -> None:
+    log = Log()
+    pending: list[Steer] = []
+
+    def take_steering() -> list[Steer]:
+        taken = pending[:]
+        pending.clear()
+        return taken
+
+    def steer_after_model_call() -> None:
+        if len(model.seen) == 1:
+            pending.append(Steer("make it about flasks instead", Origin.OWNER_SPEECH))
+
+    model = ScriptedModel(
+        [
+            _look("kettles", "Checking reviews of kettles."),
+            _look("flasks", "Checking reviews of flasks."),
+            _say("Here is what I found."),
+        ],
+        during=steer_after_model_call,
+    )
+    agent, _ = _agent(model, [_lookup(log)])
+    hooks = Hooks(narrate=log.narrate, steer=take_steering, steering=lambda: bool(pending))
+
+    assert agent.handle("research kettles", hooks) == "Here is what I found."
+    assert log.events == [("said", "Checking reviews of flasks."), ("ran", "flasks")]
 
 
 # What the model is offered, and what never reaches the operation.
@@ -383,6 +411,28 @@ def test_a_thorough_look_up_may_read_more_than_a_quick_one(depth: str, ran: int)
     assert [kind for kind, _ in log.events].count("ran") == ran
     assert [e["lookups"] for e in _events(audit, "lookups_capped")] == [ran]
     assert bool(_events(audit, "research_deepened")) is (depth == "thorough")
+
+
+@pytest.mark.parametrize(("depth", "ran"), [("quick", 2), ("thorough", 4)])
+def test_parallel_look_ups_stop_at_the_research_ceiling(depth: str, ran: int) -> None:
+    log = Log()
+    answer = "The reviews cover several models."
+    model = ScriptedModel(
+        [
+            _look("first", depth=depth),
+            _calls(*[("search", {"q": f"q{n}"}) for n in range(5)]),
+            _say(answer),
+        ]
+    )
+    limits = Limits(max_lookups=2, thorough_lookups=4)
+    agent, audit = _agent(model, [_lookup(log, deepens=True)], limits=limits)
+
+    assert agent.handle("research it", log.hooks()) == answer
+    assert sorted(text for kind, text in log.events if kind == "ran") == [
+        "first",
+        *(f"q{n}" for n in range(ran - 1)),
+    ]
+    assert [event["lookups"] for event in _events(audit, "lookups_capped")] == [ran]
 
 
 def test_a_thorough_request_gets_as_many_more_steps_and_calls_as_look_ups() -> None:

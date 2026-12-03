@@ -1116,7 +1116,7 @@ def test_a_failed_download_leaves_nothing_and_a_missing_git_is_said(
 
 def test_a_running_update_refuses_a_second(git: FakeGit, data: Path) -> None:
     with (
-        pluginsync._locked(),  # pyright: ignore[reportPrivateUsage] - the lock itself
+        pluginsync._locked(),  # the lock itself
         pytest.raises(pluginsync.PluginError, match="in progress"),
     ):
         run_sync(git, data, update=True)
@@ -1328,7 +1328,7 @@ def test_doctor_shows_commit_date_failures_and_skill_problems(git: FakeGit, data
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test here fakes Git
 def no_real_git(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test that starts the real `git`: these tests fake the launcher."""
-    real: Callable[..., None] = subprocess.Popen.__init__
+    real = cast("Callable[..., None]", subprocess.Popen.__init__)
 
     def guarded(
         self: subprocess.Popen[bytes], args: object, *rest: object, **kwargs: object
@@ -1549,7 +1549,7 @@ def usual_umask() -> Iterator[None]:
 
 def test_the_prompt_tells_the_model_to_follow_a_skill_that_grants_nothing() -> None:
     for channel in ("chat", "voice"):
-        prompt = app.system_prompt(Config(), channel)  # type: ignore[arg-type]
+        prompt = app.system_prompt(Config(), channel)
         assert prompt.count("read_skill") >= 1
         assert "follow its how-to" in prompt
         assert "grants nothing" in prompt
@@ -1826,8 +1826,8 @@ def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
     config.save(Config())
     real = config.load
 
-    def load_then_another_save(*args: object, **kwargs: object) -> Config:
-        snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+    def load_then_another_save(path: Path | None = None) -> Config:
+        snapshot = real(path)
         monkeypatch.setattr(config, "load", real)
         other = real()
         bounds = other.boundaries.model_copy(update={"max_actions": 20})
@@ -1836,7 +1836,7 @@ def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
 
     monkeypatch.setattr(config, "load", load_then_another_save)
 
-    pluginsync._save(enabled=["tidy@market"])  # pyright: ignore[reportPrivateUsage] - the save itself
+    pluginsync._save(enabled=["tidy@market"])  # the save itself
 
     saved = config.load()
     assert saved.boundaries.max_actions == 20

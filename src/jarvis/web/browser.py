@@ -115,6 +115,21 @@ _SWEEP_AT_EXIT: set[Path] = set()
 _CHROME_ERROR = "chrome-error:"
 
 
+class _Proxy(Protocol):
+    @property
+    def port(self) -> int: ...
+
+    def start(self) -> int: ...
+    def stop(self) -> None: ...
+    def url(self, port: int, /) -> str: ...
+    def was_refused(self, host: str, port: int, /) -> bool: ...
+
+
+class _Timer(Protocol):
+    def start(self) -> None: ...
+    def cancel(self) -> None: ...
+
+
 class BrowserError(Exception):
     """The browser could not do what was asked; the message says why in plain words."""
 
@@ -311,8 +326,8 @@ class Browser:
         *,
         idle_close_s: float,
         run: Runner = run_program,
-        proxy: Callable[[], EgressProxy] = EgressProxy,
-        timer: Callable[[float, Callable[[], None]], threading.Timer] | None = None,
+        proxy: Callable[[], _Proxy] = EgressProxy,
+        timer: Callable[[float, Callable[[], None]], _Timer] | None = None,
         origin: str = "",
         on_close: Callable[[], None] | None = None,
     ) -> None:
@@ -334,8 +349,8 @@ class Browser:
         self._chrome = ""
         self._lock = threading.RLock()
         self._dir: Path | None = None
-        self._proxy: EgressProxy | None = None
-        self._timer: threading.Timer | None = None
+        self._proxy: _Proxy | None = None
+        self._timer: _Timer | None = None
         self._uses = 0  # counts the idle timers set, so only the latest one closes anything
         self._view: View | None = None
 
@@ -422,7 +437,7 @@ class Browser:
         ]
 
     @staticmethod
-    def _environment(folder: Path, proxy: EgressProxy) -> dict[str, str]:
+    def _environment(folder: Path, proxy: _Proxy) -> dict[str, str]:
         """Return the browser's environment: no display, no sound server, no outside settings.
 
         Its home and XDG folders are the session's (`folder / "work"`), so nothing Chrome or

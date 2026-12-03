@@ -149,7 +149,7 @@ def test_a_missing_hooks_folder_is_made_read_only_and_empty(home: Path) -> None:
 
 
 def test_a_command_after_outside_text_is_serious(home: Path) -> None:
-    # Under bypassed consent an injected command must still be asked (the audit's CORE-3).
+    # An injected command is serious: refused where nobody can be sure (the audit's CORE-3).
     op = _shell(home, FakeRunner()).operations()[0]
     assert op.serious is not None
 
@@ -189,7 +189,7 @@ def test_a_request_heard_in_pc_audio_or_scheduled_runs_nothing(home: Path) -> No
     assert runner.calls == []
 
 
-def test_it_is_confirm_with_a_serious_check_and_off_without_bwrap(home: Path) -> None:
+def test_it_has_a_serious_check_and_is_off_without_bwrap(home: Path) -> None:
     runner = FakeRunner()
     shell = _shell(home, runner)
     op = shell.operations()[0]
@@ -288,7 +288,7 @@ def test_the_description_names_no_package_manager(home: Path) -> None:
     assert "npm" not in op.description
 
 
-def test_the_question_shows_the_command_as_written_and_names_the_folder(home: Path) -> None:
+def test_the_summary_shows_the_command_as_written_and_names_the_folder(home: Path) -> None:
     # The owner (2026-12-02): the chat showed "sed space dash i ...". run_command is offered only
     # where questions are read (the chat, a coding app), so the command is shown as written.
     op = _shell(home, FakeRunner()).operations()[0]
