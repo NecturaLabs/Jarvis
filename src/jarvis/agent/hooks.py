@@ -100,6 +100,9 @@ class Hooks:
     program played audio (or that could not be told) when PC audio is not listened to, so no
     echo check ran: a caller's voice from the speakers may be what the microphone heard, and
     only a serious call refuses it (#114). It is not `pc_overlap`, which more refusals read.
+    `session` is told the transcript session the request is kept in, "" when none is kept (a
+    request heard in PC audio, or no transcripts), once the conversation is brought up to date:
+    the voice library labels the request's recording with it (ADR 0044).
     """
 
     waking: Callable[[], None] = lambda: None
@@ -120,6 +123,7 @@ class Hooks:
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
     finished: Callable[[Outcome], None] = lambda _outcome: None
+    session: Callable[[str], None] = lambda _session: None
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jarvis import modes
+from jarvis.audio import KeepsDetections
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis.voice.capture import (
@@ -42,6 +43,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from jarvis.audio import Detection
+
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +57,10 @@ class _PcCapture:
 
 class VoicePc(VoiceServe):
     """Listens to PC audio beside the microphone and answers the requests said in it."""
+
+    # What PC audio's last wake word scored, by its time, for the voice library: set and taken
+    # on the PC-audio watcher's thread alone (`_note_pc_lead_in`, `_take_pc_lead_in`).
+    _pc_lead_in: tuple[float, Detection] | None = None
 
     def _watch_pc(self, should_stop: Callable[[], bool]) -> None:
         """Listen to PC audio for the wake word, restarting after a failure, until stopped."""
@@ -157,6 +164,7 @@ class VoicePc(VoiceServe):
             if not pc.wake.heard(frame):
                 continue
             wake_at = self._clock()
+            self._note_pc_lead_in(pc, wake_at)
             self.note_pc_wake(wake_at)
             log.info("wake word in PC audio")
             mic = self._mic_wake
@@ -178,6 +186,18 @@ class VoicePc(VoiceServe):
                 self._pc_captured_at = self._clock()
                 self._pc_capture_ended.set()  # after the request is queued, if it was
         return False
+
+    def _note_pc_lead_in(self, pc: PcListener, wake_at: float) -> None:
+        """Hold what PC audio's wake word at `wake_at` scored, when the voice library is on."""
+        if self._library is None or not isinstance(pc.wake, KeepsDetections):
+            return
+        detection = pc.wake.take_detection()
+        self._pc_lead_in = None if detection is None else (wake_at, detection)
+
+    def _take_pc_lead_in(self, wake_at: float) -> Detection | None:
+        """Return, once, what the wake word at `wake_at` scored; None when it was not held."""
+        held, self._pc_lead_in = self._pc_lead_in, None
+        return held[1] if held is not None and held[0] == wake_at else None
 
     def _pc_can_interrupt(self, state: State) -> bool:
         """Allow named app streams to interrupt a PC reply or announcement."""
@@ -272,7 +292,10 @@ class VoicePc(VoiceServe):
         barge: bool,
         prompted: bool,
     ) -> bool:
-        """`_capture_pc`'s work; whether the loop now has it (a request, or a greeting)."""
+        """`_capture_pc`'s work; whether the loop now has it (a request, or a greeting).
+
+        A request carries what its wake word scored (`PcRequest.lead_in`), for the voice library.
+        """
         threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
@@ -311,7 +334,10 @@ class VoicePc(VoiceServe):
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")
             self.hush()
-        return self._queue_pc(PcRequest(heard.samples, wake_at, capture.generation))
+        lead_in = self._take_pc_lead_in(wake_at)
+        return self._queue_pc(
+            PcRequest(heard.samples, wake_at, capture.generation, lead_in=lead_in)
+        )
 
     def _pc_tap(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], capture: _PcCapture
@@ -394,7 +420,13 @@ class VoicePc(VoiceServe):
                 if answered is not None:
                     answered.set()
             return
-        self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at, commands=Reach.ANY)
+        self._answer(
+            request.samples,
+            Origin.PC_AUDIO,
+            wake_at=request.wake_at,
+            commands=Reach.ANY,
+            lead_in=request.lead_in,
+        )
 
     def _serve_queued_pc(self) -> bool:
         if self._pc_heard.empty():

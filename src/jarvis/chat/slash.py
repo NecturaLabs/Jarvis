@@ -21,7 +21,9 @@ from jarvis.paths import (
     conversation_file,
     state_dir,
     transcripts_dir,
+    voice_library_dir,
 )
+from jarvis.privacy import forget_voice_library
 from jarvis.statefile import set_aside_copies
 from jarvis.transcript import forget_all as forget_transcripts
 
@@ -340,8 +342,8 @@ class ChatSlash(ChatPrompt):
         archive = self._services.archive
         if argument != "all":
             self._note(
-                "/forget all deletes every archived conversation, the session transcripts and the "
-                "kept T3 Code sessions, "
+                "/forget all deletes every archived conversation, the session transcripts, the "
+                "voice library and the kept T3 Code sessions, "
                 "and forgets this one too, as /clear does, so none of it is archived again."
                 + ("" if archive is not None else " The archive is off (chat.archive_keep is 0)."),
             )
@@ -397,16 +399,9 @@ class ChatSlash(ChatPrompt):
                 return
         self._forget_here()  # first: forgetting notes the end in the transcript being deleted
         self._delete_set_aside_conversations()
-        try:
-            talks = forget_transcripts(transcripts_dir())
-        except OSError as exc:
-            self._note(
-                f"This conversation is forgotten, but not all of the session transcripts could be "
-                f"deleted ({type(exc).__name__}); their folder is {transcripts_dir()}.",
-                "error",
-            )
+        also = self._forget_recorded()
+        if also is None:
             return
-        also = f" Deleted {_count(talks, 'session transcript')}." if talks else ""
         if archive is None:
             deleted = (
                 f"Deleted {t3} kept T3 Code session{'' if t3 == 1 else 's'}"
@@ -423,6 +418,38 @@ class ChatSlash(ChatPrompt):
                 f"one: a new conversation starts.{also}"
             )
         self._draw_toolbar()
+
+    def _forget_recorded(self) -> str | None:
+        """Delete the session transcripts and the voice library; say what went, None on a failure.
+
+        A failure is noted in the window, and what comes after it is left.
+        """
+        deleted = ""
+        for what, folder, forget, noun in (
+            (
+                "the session transcripts",
+                transcripts_dir(),
+                forget_transcripts,
+                "session transcript",
+            ),
+            (
+                "the voice library",
+                voice_library_dir(),
+                forget_voice_library,
+                "voice library recording",
+            ),
+        ):
+            try:
+                gone = forget(folder)
+            except OSError as exc:
+                self._note(
+                    f"This conversation is forgotten, but not all of {what} could be deleted "
+                    f"({type(exc).__name__}); the folder is {folder}.",
+                    "error",
+                )
+                return None
+            deleted += f" Deleted {_count(gone, noun)}." if gone else ""
+        return deleted
 
     def _delete_set_aside_conversations(self) -> None:
         """Delete the copies of the voice's and the chat's conversation that were set aside."""

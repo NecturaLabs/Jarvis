@@ -488,3 +488,23 @@ def test_deeply_nested_arguments_never_stop_the_request(tmp_path: Path) -> None:
     )
 
     assert agent.handle("play it", NO) == "I couldn't."
+
+
+def test_the_hooks_are_told_the_session_a_request_is_kept_in() -> None:
+    """The voice library labels a recording with it (`audio.keep_request_audio`, ADR 0044)."""
+    kept = Transcript(None, "voice")
+    agent = Agent(
+        ScriptedModel([say("One."), say("Two.")]),
+        Registry([]),
+        "system",
+        AuditLog(None),
+        {},
+        transcript=kept,
+    )
+    told: list[str] = []
+
+    agent.handle("what time is it", Hooks(session=told.append))
+    agent.handle("what was said", Hooks(session=told.append), Origin.PC_AUDIO)
+
+    assert told == [agent.memory.session, ""]  # nothing heard in PC audio is kept in a session
+    assert told[0]

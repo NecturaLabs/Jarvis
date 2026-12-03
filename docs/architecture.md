@@ -55,7 +55,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
-| `wakeclips.py` | `WakeClips`: microphone wakes kept with how they ended, off by default (ADR 0038). | Read the PC-audio stream; hold up the voice loop. |
+| `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py` | Kokoro speech on ONNX Runtime, with phoneme timings. | Play audio. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
@@ -244,7 +244,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of every transition and what triggers it is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the transitions and their triggers are in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 

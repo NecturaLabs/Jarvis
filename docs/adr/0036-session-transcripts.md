@@ -1,7 +1,9 @@
 # ADR: Session transcripts kept whole, as Claude Code keeps them
 
 **Status:** accepted (2026-12-01); amended 2026-12-01 (below): one session per request, nothing heard in PC
-audio kept, tokens masked, owner-only search of `transcript` text
+audio kept, tokens masked, owner-only search of `transcript` text; amended by [ADR 0044](0044-voice-library.md)
+(2026-12-03): with `audio.keep_request_audio` on, a PC-audio request's audio and words are kept in the voice
+library, still never in a transcript
 **Date:** 2026-12-01
 
 ## Context and problem statement

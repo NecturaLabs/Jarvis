@@ -33,6 +33,7 @@ from jarvis.voice.parts import (
     WakeDetector,
     Watching,
 )
+from jarvis.wakeclips import TappedMic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
@@ -41,13 +42,17 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.agent import Hooks
+    from jarvis.audio import Detection
     from jarvis.config import AudioConfig
     from jarvis.schedule import Due, Job, Outcome
     from jarvis.sing.handover import SongQueue
     from jarvis.voice.acklines import Acknowledgements
+    from jarvis.voicelibrary import VoiceLibrary
     from jarvis.wakeclips import WakeClips, WakeEnd
 
 log = logging.getLogger(__name__)
+
+MAX_LEAD_INS = 4  # the most microphone wakes whose lead-in waits for its request at once
 
 
 class _Mic(Protocol):
@@ -145,6 +150,7 @@ class VoiceBase:
         clips: WakeClips | None = None,
         songs: SongQueue | None = None,
         acknowledgements: Acknowledgements | None = None,
+        library: VoiceLibrary | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -178,13 +184,27 @@ class VoiceBase:
         requests; whatever stops the voice (`jarvis hush`, a pause, speech over it) drops them.
         `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
         or until they are made, the cues stand in.
+        `library` keeps every request, microphone and PC audio alike, from its wake through what
+        was transcribed (`audio.keep_request_audio`, ADR 0044).
         """
         super().__init__()
-        if clips is not None and isinstance(wake, KeepsDetections):
-            wake.keep_audio(clips.peak)
+        if isinstance(wake, KeepsDetections):
+            if clips is not None:
+                wake.keep_audio(clips.peak)
+            elif library is not None:
+                wake.keep_audio(tries=False)
+        if library is not None and pc is not None and isinstance(pc.wake, KeepsDetections):
+            pc.wake.keep_audio(tries=False)
         self._clips = clips
+        self._library = library
+        # The lead-in of each microphone wake whose request has not been answered yet, by its time.
+        self._lead_ins: dict[float, Detection] = {}
         self._agent = agent
-        self._mic = mic if clips is None else clips.tap(mic, self._forget_wake_audio, dictating)
+        self._mic = (
+            mic
+            if clips is None and library is None
+            else TappedMic(mic, clips, self._forget_wake_audio, dictating)
+        )
         self._wake = wake
         self._vad = vad
         self._speaker = speaker
@@ -339,17 +359,30 @@ class VoiceBase:
             mic.echoed = True
         if self._clips is not None:  # a wake PC audio heard too is not kept
             self._clips.drop(functools.partial(same_wake, wake_at))
+        if self._library is not None:  # a request it began is kept, and marked
+            self._library.heard_in_pc(functools.partial(same_wake, wake_at))
 
-    def _keep_clip(self, wake_at: float) -> None:
-        """Hold the audio of a microphone wake for its clip.
+    def _keep_clip(self, wake_at: float, *, clip: bool = True) -> None:
+        """Hold the audio of a microphone wake for its clip and its request's recording.
 
-        Never one PC audio heard too, nor one while the owner dictates: that audio is dictation.
+        Never one while the owner dictates: that audio is dictation. Its clip is held only with
+        `clip`, and never for one PC audio heard too; its recording keeps that it was.
         """
-        clips, wake = self._clips, self._wake
-        if clips is None or not isinstance(wake, KeepsDetections) or self._dictating() is True:
+        wake = self._wake
+        if (
+            (self._clips is None and self._library is None)
+            or not isinstance(wake, KeepsDetections)
+            or self._dictating() is True
+        ):
             return
         detection = wake.take_detection()
         if detection is None:
+            return
+        if self._library is not None:
+            lead_ins = {**self._lead_ins, wake_at: detection}
+            self._lead_ins = dict(list(lead_ins.items())[-MAX_LEAD_INS:])
+        clips = self._clips
+        if clips is None or not clip:
             return
         clips.heard(wake_at, detection)
         # Asked once it is held: a PC wake noted after this drops it itself (`note_pc_wake`).

@@ -136,6 +136,11 @@ def wake_clips_dir() -> Path:
     return state_dir() / "wake-clips"
 
 
+def voice_library_dir() -> Path:
+    """Return the folder of the requests kept with `audio.keep_request_audio` (ADR 0044)."""
+    return state_dir() / "voice-library"
+
+
 def t3_pushed_file() -> Path:
     """Return the file that lists the lines Jarvis pushed into T3 Code threads."""
     return state_dir() / "t3-pushed.json"

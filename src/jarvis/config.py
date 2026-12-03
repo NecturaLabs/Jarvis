@@ -229,8 +229,7 @@ class ChatConfig(AgentConfig):
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
 
-# Keys the model's own Strata run config replaced (its model, tokenizer, name, prompt chunk and
-# picture reader).
+# Keys the model's Strata run config replaced: model, tokenizer, name, prompt chunk, picture reader.
 _REPLACED_BY_RUN_CONFIG = frozenset(
     {"model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"}
 )
@@ -547,9 +546,10 @@ class AudioConfig(_Section):
     wake_thresholds: dict[WakeWordName, WakeThreshold] = Field(
         default_factory=dict[str, float], max_length=32
     )
-    # Keep the audio of each microphone wake and how it ended, to retrain the wake word later
-    # (`jarvis.wakeclips`). Off: recording the microphone is the owner's choice.
-    keep_wake_clips: bool = False
+    # Off by default: recording the microphone, and PC audio, is the owner's choice.
+    keep_wake_clips: bool = False  # each microphone wake, to retrain the wake word (`wakeclips`)
+    keep_request_audio: bool = False  # every request, PC audio's too, to train on (`voicelibrary`)
+    request_audio_max_gb: float = Field(default=5.0, gt=0, le=10_000)  # its cap; oldest go first
     vad_threshold: float = Field(default=0.5, gt=0, lt=1)
     # Once speech has started it goes on while the probability stays above this; 0 means
     # `vad_threshold` less VAD_EXIT_MARGIN (Silero's own rule), never below VAD_EXIT_FLOOR.

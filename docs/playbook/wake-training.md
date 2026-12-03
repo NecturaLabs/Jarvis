@@ -201,6 +201,34 @@ seconds before the wake). Say the phrase as you do in daily use for a week or tw
 Your clips are your voice and your room: keep them off the repository, off the Jarvis PC's shared folders and off
 anything that uploads, and delete the copy when the run is done.
 
+## Train on the voice library
+
+With `audio.keep_request_audio` on, Jarvis keeps every request said to it, from the microphone and from PC
+audio, each from the wake through what was transcribed, with the transcript as its label
+([ADR 0044](../adr/0044-voice-library.md)). `tools/voice_library.py` cuts training sets from it, onto the training
+machine's own disk, never into a repository:
+
+```sh
+uv run python tools/voice_library.py                                  # counts only
+uv run python tools/voice_library.py ~/wake-retrain/library           # positive/, negative/, stt/, manifest.jsonl
+uv run python tools/voice_library.py ~/wake-retrain/library --asr-filter
+```
+
+- **`positive/`** holds the wake segment of each microphone request Jarvis took as yours (PC audio did not hear
+  that wake too) that was answered or cut off, labelled with the wake phrase. The request's transcript starts
+  after the wake, so it cannot say the wake was the phrase: `--asr-filter` runs each wake segment through
+  Jarvis's own speech-to-text (written to `voxtype-library.toml` in Jarvis's config folder) and drops one whose
+  transcript does not start with a wake phrase. The phrases are the wake word models' names (`yo_jarvis` is
+  "yo jarvis"); `--phrase` adds one.
+- **`negative/`** holds your requests with the wake cut away, follow-ups included, as hard negatives in your own
+  voice; one whose transcript holds a wake phrase is left out.
+- **`stt/`** holds each request, yours and PC audio's, that was answered or cut off, with its transcript: an
+  evaluation set for speech to text. The label is what Jarvis heard, so correct it by ear before you score
+  against it.
+
+`manifest.jsonl` has one line per file: its set, file, label and the recording it came from. Label by ear as for
+the clips above, and keep the export as private as the clips.
+
 ## Deploy
 
 1. Keep the files you replace: copy `<data_dir>/wake/` and `config.toml` aside first.
