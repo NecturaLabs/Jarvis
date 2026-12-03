@@ -229,7 +229,9 @@ class ChatFeed(ChatBase):
         spoken = "spoken" if entry.get("via") == VOICE_VIA else ""
         if not isinstance(seconds, int | float):
             return spoken
-        line = worked_line(float(seconds), done, None, twelve_hour=self._services.twelve_hour)
+        rate = entry.get("rate")
+        fast = float(rate) if isinstance(rate, int | float) and rate > 0 else None
+        line = worked_line(float(seconds), done, fast, twelve_hour=self._services.twelve_hour)
         return f"{STAR} {line}" + (f" · {spoken}" if spoken else "")
 
     def _follow(self, entry: dict[str, object]) -> None:

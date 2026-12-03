@@ -1701,6 +1701,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply the voice gave showed no TPS under it in the chat window, though typed ones did. The reply's log
+  line now carries how fast the model wrote it, and the chat shows it.
 - "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name
   sounded cut off. It now ends on its vowel, as the voice was trained to say it.
 - Asking to go into the sandbox just after PC audio played was refused as a serious action. Only switching back

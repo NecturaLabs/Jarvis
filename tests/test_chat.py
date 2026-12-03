@@ -5745,3 +5745,27 @@ def test_frames_run_only_while_words_are_left_to_show() -> None:
         await _until(pilot, lambda: _has(app, STREAMED))
 
     _run(test, app)
+
+
+def test_a_spoken_reply_shows_how_fast_the_model_wrote_it() -> None:
+    """The owner saw no TPS under a reply the voice gave (2026-12-03): typed ones had it."""
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        tail.entries.append({"event": "request", "text": "what's the weather", **VOICE})
+        reply: dict[str, object] = {
+            "event": "reply",
+            "text": "Sunny.",
+            "seconds": 2.0,
+            "rate": 41.6,
+            **VOICE,
+        }
+        tail.entries.append(reply)
+        await _until(pilot, lambda: any(isinstance(w, Reply) for w in _transcript(app)))
+        shown = next(w for w in _transcript(app) if isinstance(w, Reply))
+        await _until(pilot, lambda: bool(shown.query(".reply-note")))
+        note = _plain(shown.query_one(".reply-note", Static).content)
+        assert note.rstrip().endswith("· 42 TPS · spoken")
+
+    _run(test, app)

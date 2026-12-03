@@ -517,7 +517,9 @@ class Agent(AgentSteps):
         elif turn.foreign and turn.answered:
             call = self._remember_call(asked, said, turn)
             self._call_groups = turn.loaded
-        flag = {"stopped": True} if turn.stopped else {}
+        flag: dict[str, object] = {"stopped": True} if turn.stopped else {}
+        if turn.rate:
+            flag["rate"] = round(turn.rate, 1)
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         if self._transcript is not None:
             self._transcript.reply(turn.session, reply, seconds=seconds, stopped=turn.stopped)

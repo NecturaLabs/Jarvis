@@ -26,7 +26,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
 from jarvis.agent.endings import missed_actions, out_of_time, stopped_words, too_many_steps
-from jarvis.agent.hooks import Steer
+from jarvis.agent.hooks import Progress, Steer
 from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
@@ -75,10 +75,18 @@ class AgentSteps(AgentCalls):
     ) -> Callable[[Delta], None] | None:
         """Return what hears each piece of the next answer: its reply stream and its progress."""
         shown = None if stream is None else stream.feed
-        if hooks.progress is None:
-            return shown
+        if shown is None and hooks.progress is None:
+            return None  # nothing streamed: the answer comes whole, unmeasured
         last = turn.done[-1] if turn.done else ""
-        meter = Meter(hooks.progress, self._clock, step + 1, last).feed
+        progress = hooks.progress
+
+        def tell(now: Progress) -> None:
+            if now.rate:
+                turn.rate = now.rate  # kept for the reply's log line (the chat's TPS)
+            if progress is not None:
+                progress(now)
+
+        meter = Meter(tell, self._clock, step + 1, last).feed
         return meter if shown is None else both_listeners(shown, meter)
 
     def _step_cap(self, turn: TurnState) -> int:

@@ -172,6 +172,7 @@ class TurnState:
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
+    rate: float = 0.0  # tokens a second the model last wrote at, 0 while unknown
     # The calls made in the mode the request was switched out of, remembered with its own.
     earlier: list[str] = field(default_factory=list[str])
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
