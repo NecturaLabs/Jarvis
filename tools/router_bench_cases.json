@@ -939,6 +939,14 @@
       "expect": [{"tool": "set_voice", "args": {"voice": {"one_of": ["bf_emma", "bf_isabella", "bf_alice", "bf_lily"]}}}]
     },
     {
+      "id": "speak_faster",
+      "group": "sound",
+      "set": "typed",
+      "channels": ["voice"],
+      "turns": ["Talk a lot faster from now on."],
+      "expect": [{"tool": "set_voice", "args": {"speed": {"gt": 1}}}]
+    },
+    {
       "id": "say_calmer_voice",
       "group": "sound",
       "set": "spoken",

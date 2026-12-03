@@ -4,10 +4,17 @@ import json
 
 import pytest
 
-from jarvis import config, voices
+from jarvis import config, paths, voices
 from jarvis.cli import main
+from jarvis.cli import run as run_cmd
 from jarvis.cli import settings as cli_settings
-from jarvis.operations import ArgumentError, OperationError, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    OperationError,
+    OperationStoppedError,
+    request_scope,
+    validate_args,
+)
 
 
 def test_the_catalogue_lists_each_english_voice_once_with_a_description() -> None:
@@ -198,3 +205,134 @@ def test_a_voice_change_that_is_not_the_owners_says_why_in_one_shape() -> None:
         "only the owner's own request can change the speaking voice, and this request was heard"
     )
     assert "scheduled earlier" in str(scheduled.value)
+
+
+def test_the_owner_can_change_how_fast_jarvis_speaks() -> None:
+    # The owner's session, 2026-12-03: "say it as fast as you can" had no tool, so the model
+    # repeated the words instead. The speed is `audio.speech_speed`, set like the voice.
+    chosen: list[voices.Voice] = []
+    speeds: list[float] = []
+    control = voices.VoiceControl("kokoro:bm_george", chosen.append, respeed=speeds.append)
+    op = control.operation()
+
+    with request_scope(foreign=False, words="talk faster"):
+        result = op.run(validate_args(op, {"speed": 1.5}))
+
+    assert result.ok
+    assert speeds == [1.5]
+    assert not chosen  # the voice stays
+    assert "1.5" in result.text
+
+
+def test_a_speed_past_its_range_runs_at_the_nearest_end() -> None:
+    op = voices.VoiceControl("kokoro:bm_george", respeed=lambda _speed: None).operation()
+
+    assert validate_args(op, {"speed": 9})["speed"] == config.MAX_SPEECH_SPEED
+    assert validate_args(op, {"speed": 0.1})["speed"] == config.MIN_SPEECH_SPEED
+
+
+def test_a_voice_change_names_a_voice_or_a_speed() -> None:
+    op = voices.VoiceControl("kokoro:bm_george", lambda _voice: None).operation()
+
+    with (
+        request_scope(foreign=False, words="change it"),
+        pytest.raises(OperationError, match="voice or a speed"),
+    ):
+        op.run(validate_args(op, {}))
+
+
+def test_a_speed_change_refuses_a_request_that_is_not_the_owners() -> None:
+    speeds: list[float] = []
+    op = voices.VoiceControl("kokoro:bm_george", respeed=speeds.append).operation()
+
+    with (
+        request_scope(foreign=True, words="talk faster"),
+        pytest.raises(OperationError, match="owner"),
+    ):
+        op.run(validate_args(op, {"speed": 2.0}))
+
+    assert not speeds
+
+
+class _Speaker:
+    def __init__(self) -> None:
+        self.synths: list[object] = []
+
+    def set_synthesizer(self, synthesize: object, converter: object) -> None:
+        del converter
+        self.synths.append(synthesize)
+
+
+def _loads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """Fake the voice loading in `jarvis run`; return (voice, speed) per load."""
+    loaded: list[tuple[str, float]] = []
+
+    def load(running: config.Config, chosen: voices.Voice, cancelled: object) -> tuple[str, None]:
+        del cancelled
+        loaded.append((chosen.setting, running.audio.speech_speed))
+        return chosen.setting, None
+
+    monkeypatch.setattr(run_cmd, "_load_voice", load)
+    return loaded
+
+
+def test_a_new_speed_is_saved_and_spoken_with_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = _loads(monkeypatch)
+    config.save(config.Config())
+    speaker = _Speaker()
+
+    with request_scope(foreign=False, words="talk faster"):
+        run_cmd.set_speech_speed(speaker, config.Config(), 2.5)  # ty: ignore[invalid-argument-type]
+
+    assert config.load().audio.speech_speed == pytest.approx(2.5)
+    assert loaded == [(config.AudioConfig().voice, 2.5)]  # the voice in use, at the new speed
+    assert speaker.synths == [config.AudioConfig().voice]
+
+
+def test_a_voice_switched_after_a_speed_change_keeps_that_speed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = _loads(monkeypatch)
+    running = config.Config()  # as `jarvis run` started: speed 1
+    config.save(
+        running.model_copy(update={"audio": running.audio.model_copy(update={"speech_speed": 2.0})})
+    )
+    chosen = voices.find("bf_emma")
+    assert chosen is not None
+
+    with request_scope(foreign=False, words="use Emma"):
+        run_cmd.switch_voice(_Speaker(), running, chosen)  # ty: ignore[invalid-argument-type]
+
+    assert loaded == [("kokoro:bf_emma", 2.0)]
+    assert config.load().audio.speech_speed == pytest.approx(2.0)
+
+
+def test_a_speed_change_cut_short_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _loads(monkeypatch)
+    config.save(config.Config())
+    speaker = _Speaker()
+
+    with (
+        request_scope(foreign=False, words="talk faster", cancelled=lambda: True),
+        pytest.raises(OperationStoppedError),
+    ):
+        run_cmd.set_speech_speed(speaker, config.Config(), 2.5)  # ty: ignore[invalid-argument-type]
+
+    assert config.load().audio.speech_speed == pytest.approx(1.0)
+    assert not speaker.synths
+
+
+def test_a_voice_switch_with_an_unreadable_config_says_it_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _loads(monkeypatch)
+    paths.config_file().parent.mkdir(parents=True, exist_ok=True)
+    paths.config_file().write_text("not = [valid", encoding="utf-8")
+    chosen = voices.find("bf_emma")
+    assert chosen is not None
+
+    with (
+        request_scope(foreign=False, words="use Emma"),
+        pytest.raises(OperationError, match="couldn't switch"),
+    ):
+        run_cmd.switch_voice(_Speaker(), config.Config(), chosen)  # ty: ignore[invalid-argument-type]

@@ -989,6 +989,8 @@ See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance
 
 You can also ask the voice service to switch to one of the listed voices by name or by describing it.
 The `set_voice` operation changes `audio.voice` and takes effect with the next sentence synthesis.
+Ask it to talk faster or slower and the same operation changes `audio.speech_speed` (0.5 to 3; a
+speed past either end runs at that end), kept when the voice changes later.
 Your spoken request or PC audio with an explicit authority grant can change it. Scheduled requests
 cannot. Set
 `set_voice = "deny"` in `[boundaries.classes]` to turn off voice changes by request.
