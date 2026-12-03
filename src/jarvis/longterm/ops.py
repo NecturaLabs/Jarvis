@@ -240,7 +240,7 @@ class MemoryOps:
                 text,
                 # None: a correction keeps the topics it has. A list, even empty, replaces them.
                 topics=[str(topic) for topic in args["topics"]] if "topics" in args else None,
-                outside=bool(request.outside),
+                outside=bool(request.outside) or request.foreign,
                 replaces=replaces,
                 revision=args.get(REVISION) if replaces else None,
                 stamp=args.get(STAMP) if replaces else None,

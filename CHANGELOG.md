@@ -78,7 +78,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and write nothing: its default read roots held your home folder and its workspace was live's. A caller heard
   in PC audio (in live too, with no grant) cannot send a web, Reddit or picture search once the request read a
   file, a command's output or an earlier session: private text no longer goes into a query. In live the
-  one change is that last refusal.
+  one change is that last refusal. A memory a caller saves is kept as outside text, and a persona style or a note
+  left from PC audio reaches the prompt marked as theirs, no order to use a tool. A switch of environment also
+  needs your own words naming it (`sandbox` or `live`), so stored text cannot steer one. In live, after an earlier
+  session's text was read (the sandbox's included), a call that names no target (forgetting a memory by its
+  number, cancelling a reminder, a media or window call) is refused unless your words in that request ask for it.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,

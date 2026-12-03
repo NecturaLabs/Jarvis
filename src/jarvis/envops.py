@@ -4,9 +4,11 @@ from typing import Any
 
 from jarvis import environment, paths
 from jarvis.files import write_atomic
+from jarvis.grounding import owns_effect
 from jarvis.operations import (
     Operation,
     OperationError,
+    OperationRefusedError,
     Result,
     current_request,
 )
@@ -21,17 +23,27 @@ def _switch(args: dict[str, Any]) -> Result:
 
     The request must be the owner's own: not heard in PC audio, run by a schedule, begun by a note,
     made just after PC audio played, or steered by outside text (`refuse_unless_owner` refuses it).
+    Their words in it must name the environment (`owns_effect`).
 
     Raises:
+        OperationRefusedError: the request is not the owner's own, or does not name the choice.
         OperationError: the choice could not be written.
     """
-    refuse_unless_owner(
+    request = refuse_unless_owner(
         current_request(),
         "switch environments",
         allow_overlap=False,
         allowed_outside=frozenset(),
     )
     to = str(args["environment"])
+    if not owns_effect({"environment": to}, request.words):
+        # Text a caller stored (a persona, a note) reaches the prompt in a later owner request
+        # that never asked for this: the owner's own words in this request must name it.
+        msg = (
+            f"the owner's words in this request do not name the {to} environment, and a switch "
+            "needs them to. Ask the owner which environment they want."
+        )
+        raise OperationRefusedError(msg)
     if to == environment.chosen():
         return Result(f"Jarvis is in the {to} environment already.")
     try:

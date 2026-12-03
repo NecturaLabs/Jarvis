@@ -540,12 +540,19 @@ class AgentGate(AgentWords):
                 return _came_from(origin, target=True)
         if job:
             return self._job_refused(op, str(args.get("text", "")), request)
+        # A call that names no target to compare (power, a volume, a memory's number, a reminder's
+        # number) is also refused after the text of an earlier session was read (live reading the
+        # sandbox's): nobody's words there ordered it. A memory recalled as outside text is no
+        # such reading, and a change after it still runs (ADR 0041).
+        session = not op.target_args and any(
+            heard.origin == Origin.TRANSCRIPT.value for heard in request.heard_text
+        )
         if (
-            op.name in BY_EFFECT
+            (op.name in BY_EFFECT or session)
             and not repeats(args, request.before.get(op.name, ()), owner)
             and not owns_effect(args, owner)
         ):
-            origin = request.first_outside[0]
+            origin = request.first_outside[0] if op.name in BY_EFFECT else Origin.TRANSCRIPT.value
             self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
             return _came_from(origin, target=False)
         return None

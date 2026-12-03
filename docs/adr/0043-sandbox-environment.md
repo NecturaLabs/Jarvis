@@ -168,6 +168,25 @@ read nothing else, so the sandbox read the PC. Decided by the agent on the owner
   the arguments leave the PC) is refused for a caller heard in PC audio once the request holds private text
   (a file, a command's output, an earlier session: `TurnState.private`), in the sandbox and, with no
   grant, in live. That is the one change to live, and it is a refusal only. The owner's own request is as before.
+- **Provenance of what a caller stores is kept.** `memory_save` marks a memory saved by a request heard in PC
+  audio as outside text (`Request.foreign`, not only `Request.outside`), so it comes back as data. A persona
+  style and a note left from PC audio are stored with a `heard` mark and reach the system prompt as what
+  people heard in PC audio said, not as the owner's own: the note names whose words they are and that they are
+  no order to use a tool, change a setting or switch environments. The owner's own request that replaces the
+  style (or removes a note) takes the mark off that style (or note); the others keep theirs. `set_owner_details`
+  keeps no such mark: its fields are single short lines (300 characters at most), and a caller's text there is
+  still reached by the limits below; this is a known limit.
+- **A switch needs the owner's words for it.** `switch_environment` also refuses unless the owner's own words
+  in the current request name the environment (`grounding.owns_effect`, as `pc_power` does: the word
+  `sandbox` or `live`, in any order and with any ending). Stored text that steers a later, unrelated owner
+  request into emitting the call changes nothing. Known limit: an owner who asks in another language must say
+  the English name.
+- **An earlier session read in live steers no call that names no target.** After a tool result of
+  `Origin.TRANSCRIPT` (live reading the sandbox's sessions or its own), `_outside_refused` also holds a
+  side-effect call with no string target (`memory_forget` by its number, `schedule_cancel`, media, window and
+  power calls) to the rule `BY_EFFECT` has: the owner's words in this request say it (`owns_effect`) or it
+  repeats a call made before the text came in. A memory recalled as outside text is no such reading; a change
+  after it still runs ([ADR 0041](0041-nothing-asks-before-an-action.md)).
 
 ## Related
 
