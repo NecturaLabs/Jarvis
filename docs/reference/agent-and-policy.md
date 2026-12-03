@@ -42,7 +42,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/stream.py`
 
-**Owns.** `Meter`, which times `Progress` for the working line, and `ReplyStream`, which speaks an answer's finished sentences while the model still writes and holds a sentence that claims more than was done.
+**Owns.** `Meter`, which times `Progress` for the working line, and `ReplyStream`, which speaks an answer's finished sentences while the model still writes and holds a sentence that claims more than was done. For a window it also passes the answer as far as it is written to `Hooks.preview`, with every piece and from the first word that cannot be a stock interjection (`may_open_with_lead`), before the sentence checks: never words from a `<` the checks have not passed, and nothing once speaking holds back. The window puts the final reply in the preview's place.
 
 **Must not.** Speak a claim before the claim check passed it, or anything after a tool call follows.
 

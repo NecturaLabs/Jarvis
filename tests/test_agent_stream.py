@@ -4,6 +4,7 @@ made before the action, nothing twice, and nothing after the owner speaks over J
 import json
 import random
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -848,3 +849,44 @@ def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> Non
 
     assert agent.handle("tell me a joke", Ear(model).hooks()) == text
     assert "reply_repeated" not in _events(audit)
+
+
+def test_a_window_preview_gets_the_words_as_the_model_writes_them() -> None:
+    reply = "Here is what I found about the owls in the garden, and they sleep by day."
+    model = ScriptedModel([_say(reply)])
+    previews: list[str] = []
+    agent, _ = _agent(model, [])
+
+    hooks = Hooks(draft=lambda _draft: None, preview=previews.append)
+    assert agent.handle("owls", hooks) == reply
+
+    # From the first words, not once a clause or a sentence is whole.
+    assert len(previews) > 3, previews
+    assert "," not in previews[0]
+    assert all(later.startswith(earlier) for earlier, later in pairwise(previews))
+    assert previews[-1] == reply
+
+
+def test_a_window_preview_never_shows_a_call_written_as_text() -> None:
+    model = ScriptedModel([_say(f"I'll keep watch for a sale. {_CALL_TEXT}")])
+    previews: list[str] = []
+    agent, _ = _agent(model, [])
+
+    agent.handle("watch for a sale", Hooks(draft=lambda _draft: None, preview=previews.append))
+
+    assert previews
+    assert not any("<" in preview for preview in previews)
+
+
+def test_a_window_preview_moves_on_to_the_answer_after_a_tool_call() -> None:
+    counter = Counter()
+    first = _call("pause")
+    first["content"] = "Let me look into that for you, one moment while I do"
+    model = ScriptedModel([first, _say("Paused.")])
+    previews: list[str] = []
+    agent, _ = _agent(model, [counter.op("pause")])
+
+    agent.handle("pause", Hooks(draft=lambda _draft: None, preview=previews.append))
+
+    assert previews[-1] == "Paused."
+    assert not any("{" in preview or "pause" in preview for preview in previews)  # no call shown
