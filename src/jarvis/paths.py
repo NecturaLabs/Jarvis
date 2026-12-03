@@ -133,8 +133,12 @@ def strata_log_file() -> Path:
 
 
 def spotify_token_file() -> Path:
-    """Return the Spotify token file."""
-    return state_dir() / "spotify-token.json"
+    """Return the Spotify token file: live's, in the sandbox too (ADR 0043, amended).
+
+    The owner shares their Spotify sign-in with the sandbox for playback: one file, so a refresh
+    that brings a new token in either environment leaves no stale copy behind.
+    """
+    return live_state_dir() / "spotify-token.json"
 
 
 def audit_file() -> Path:

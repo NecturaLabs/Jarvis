@@ -304,3 +304,59 @@ def test_the_owner_may_still_search_after_reading_their_own_file_in_live() -> No
     agent.handle("look her up", Hooks())
 
     assert [r["op"] for r in counter.runs] == ["read_file", "web_search"]
+
+
+# --- Spotify playback in the sandbox, never its volume (the owner, 2026-12-03) ----------------
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_in_the_sandbox_pc_audio_plays_queues_and_controls_spotify(
+    sandbox: None, granted: bool
+) -> None:
+    del sandbox
+    counter = Counter()
+    names = ("spotify_play", "spotify_queue", "spotify_pause", "spotify_next")
+    script = [call(name, {"q": name}, f"c{i}") for i, name in enumerate(names)]
+    agent = _agent_over(
+        [*script, say("Done.")], *(counter.op(name) for name in names), granted=granted
+    )
+
+    _hear(agent)
+
+    assert [run["op"] for run in counter.runs] == list(names)
+
+
+@pytest.mark.parametrize("who", [None, Origin.PC_AUDIO])
+def test_in_the_sandbox_no_one_sets_spotifys_volume(sandbox: None, who: Origin | None) -> None:
+    del sandbox
+    counter, audit = Counter(), AuditLog(None)
+    agent = _agent_over(
+        [call("spotify_set_volume", {"q": "90"}), say("No.")],
+        counter.op("spotify_set_volume"),
+        granted=True,
+        audit=audit,
+    )
+
+    if who is None:
+        agent.handle("turn spotify up", Hooks())
+    else:
+        agent.handle("turn spotify up", Hooks(), origin=who)
+
+    assert counter.runs == []
+
+
+def test_in_the_sandbox_pc_audio_cannot_change_the_owners_library(sandbox: None) -> None:
+    del sandbox
+    counter = Counter()
+    agent = _agent_over(
+        [call("spotify_like", {"q": "this"}), say("No.")], counter.op("spotify_like")
+    )
+
+    _hear(agent)
+
+    assert counter.runs == []
+
+
+def test_the_sandbox_shares_lives_spotify_sign_in(sandbox: None) -> None:
+    del sandbox
+    assert paths.spotify_token_file() == paths.live_state_dir() / "spotify-token.json"

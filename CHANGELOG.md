@@ -1031,6 +1031,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The sandbox plays, queues and controls Spotify on your account, for anyone it hears, PC audio included
+  ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended); it shares your Spotify sign-in. Spotify's
+  volume is refused there for everyone, and your library stays yours.
 - Jarvis waits a little longer for the end of a request: 1.0 s of silence ends one, up from 0.7 s
   (`audio.end_silence_s`), so a pause to think no longer cuts a request short. The reply starts that much
   later.
