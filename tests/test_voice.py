@@ -4570,7 +4570,6 @@ def test_a_check_is_dropped_when_the_wake_word_is_heard() -> None:
 
 # A long wait is said once (`audio.working_line_s`): what Jarvis is doing, never over the answer.
 LONG_WAIT = CFG.model_copy(update={"working_line_s": 0.05})
-LATE_LINE = CFG.model_copy(update={"working_line_s": 0.3})  # due after a scripted answer or key
 BEYOND_THE_LINE_S = 0.25  # the request keeps on this long after the line is due
 
 
@@ -4866,17 +4865,6 @@ def test_a_pause_closes_the_pc_audio_streams_until_resume() -> None:
 
     assert seen == {"open": 0, "opened": 1}  # closed, and no stream looked for while paused
     assert pc.opened == 2  # opened again after the resume
-
-
-class OneStreamPcAudio:
-    """PC audio with one short stream, then none."""
-
-    @staticmethod
-    def sessions() -> Generator[Generator[NDArray[np.int16]]]:
-        yield (frame for frame in (SILENCE, SILENCE))
-
-    def drain(self) -> None:
-        pass
 
 
 def test_a_repeating_job_held_through_dictation_is_given_once() -> None:
