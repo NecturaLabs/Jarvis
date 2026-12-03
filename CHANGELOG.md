@@ -1549,6 +1549,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis no longer changes the language it speaks on a caller's word or a misheard one (#117). `set_persona`
+  is refused in code for any request that is not the owner's own: one heard in PC audio, granted or not, one
+  PC audio played just before, a scheduled one, and one begun by a note that a question went unanswered. This
+  replaces the style a caller under the grant could set for a call. A new reply language is taken only when the
+  owner's words in the request name it, in English, in that language or by its code in capitals; otherwise the
+  call is refused and audited, and nothing changes.
+- Speech heard as French, Portuguese, Dutch or another common Latin-letter language that is not in
+  `audio.transcribe_languages` is no longer taken as a request (#117). Qwen3-ASR takes the pinned language only
+  as a hint, so accented English could come out as French words and be answered in French. A transcript with
+  at least two of such a language's most common small words and not one word of a configured language is heard
+  again in the first language when several are configured, and dropped when it is still foreign; English that
+  names a title or a place in another language is kept. `docs/configuration.md` lists which engine hears which
+  language: Qwen3-ASR has no Hebrew, a multilingual Whisper model has.
 - `memory_search` of an empty long-term memory says so plainly and tells the model not to search again, and any
   later `memory_search` in the same request gets that answer without reading the store, whatever its words or
   page (#122). Before, the model could search an empty store a dozen times with different words, one model call
@@ -1620,9 +1633,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   player after a play no longer counts as the play failing.
 - The chat's working line shows a wake word heard in PC audio while Jarvis is idle, and ends it when no request
   follows.
-- A caller heard in PC audio can no longer change how Jarvis talks for good: with the owner's consent a
-  caller's style holds for the call only, is never saved, and ends 5 minutes after the call's last request or
-  when the owner sets their own.
+- A caller heard in PC audio can no longer change how Jarvis talks (since #117 not even for the call).
 - The owner's spoken answer to a question counts while a call or other PC audio talks beside it: only an answer
   that is PC audio played through the speakers is lost. When one is lost, Jarvis says the PC spoke over it and
   that the request can be made again once it is quiet, or in the chat window, rather than reporting a plain no.

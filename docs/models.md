@@ -588,6 +588,16 @@ daemon and never your Voxtype config or recordings. Each run is
   It always ends with a full stop: without it Whisper re-decoded short clips and took 1.8 s. A transcript that
   is only a run of the hint's own words is dropped.
 - Whisper's stock phrases on silence ("thank you for watching") are ignored.
+- **Languages:** for the GGUF engine Jarvis pins the language when one is configured, and Voxtype passes it on
+  (`gguf.language`; transcribe.cpp starts Qwen3-ASR's answer with "language English"). It is a hint, not a
+  limit. On 2026-12-03 (Voxtype 1.3.0, Qwen3-ASR 1.7B Q8_0 on the CPU, speech made with Kokoro), English
+  pinned still gave French speech as "Effacez le contexte, s'il vous plaît." and Portuguese as Portuguese,
+  and English read with a French accent as "Clé de contexte, please."; French pinned changed Portuguese
+  speech into French words, so the pin does reach the model. Whisper's list is no limit either: with
+  `["en", "he"]` and `large-v3-turbo`, French speech came out in French. A transcript in a language that is not
+  configured is therefore checked by its words too (`audio.transcribe_languages` in
+  [configuration.md](configuration.md)). Which engine knows which language, Hebrew included, is in
+  [configuration.md](configuration.md#which-engine-hears-which-language).
 - Licence: Voxtype is MIT (its Arch package), Whisper's code and weights are MIT (openai/whisper) and the
   `ggml-*.bin` conversions come from whisper.cpp, MIT; checked on 2026-11-21.
 

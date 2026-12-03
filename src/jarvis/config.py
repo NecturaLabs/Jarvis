@@ -594,8 +594,8 @@ class AudioConfig(_Section):
     transcribe_threads: int = Field(default=8, ge=1, le=256)
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
-    # The only languages speech is heard in (Voxtype's codes, the first one preferred); a
-    # transcript in a script none of them is written in is not taken (English heard as Chinese).
+    # The only languages speech is heard in (Voxtype's codes, the first preferred); a transcript in
+    # none of them, by its script or its words (`audio.stt.foreign_language`), is not taken.
     transcribe_languages: list[SpeechLanguage] = Field(
         default_factory=lambda: ["en"], min_length=1, max_length=10
     )
