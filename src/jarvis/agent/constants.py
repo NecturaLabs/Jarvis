@@ -40,6 +40,23 @@ SWITCH_MODEL = "switch_model"
 SANDBOX_CALLER_READS = frozenset(
     {"calculate", "time_now", "weather", "stay_quiet", "pc_stats", "pc_volume"}
 )
+# Spotify playback in the sandbox, on the owner's account, for anyone it hears (the owner,
+# 2026-12-03): playing, queueing and controlling it, never its volume or the owner's library.
+SANDBOX_PLAYBACK = frozenset(
+    {
+        "spotify_play",
+        "spotify_queue",
+        "spotify_pause",
+        "spotify_resume",
+        "spotify_next",
+        "spotify_previous",
+        "spotify_seek",
+        "spotify_shuffle",
+        "spotify_repeat",
+        "spotify_now_playing",
+    }
+)
+SANDBOX_NEVER = frozenset({"spotify_set_volume", "spotify_change_volume"})  # for no one there
 
 
 # What a remembered turn keeps of its look-ups, so a follow-up can go back to the same page.

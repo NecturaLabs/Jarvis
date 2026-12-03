@@ -252,6 +252,18 @@ temperatures, memory, disks, specs) and `pc_volume` read join `SANDBOX_CALLER_RE
 set the volume is still refused before (`HEARD_NEVER_CHANGES`), and a bare `pc_volume` call is a look-up
 (`HEARD_READS_BARE`), so it needs no grant, in live too (ADR 0031: PC audio may look things up).
 
+## Amendment (2026-12-03): Spotify playback in the sandbox
+
+The owner decided the sandbox may play, queue and control Spotify on their account, never its volume.
+
+- The Spotify sign-in is shared: `paths.spotify_token_file()` is live's in both environments, one file, so a
+  refresh that brings a new token leaves no stale copy. It is the second thing of live's the sandbox uses,
+  after the model server's key.
+- Anyone the sandbox hears, PC audio included and with no grant, may use `SANDBOX_PLAYBACK` (play, queue,
+  pause, resume, next, previous, seek, shuffle, repeat, now playing). Liking a song and reading the library
+  or playlists stay the owner's.
+- `SANDBOX_NEVER` (Spotify's volume) is refused in the sandbox for everyone, the owner included.
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that

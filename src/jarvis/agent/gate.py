@@ -16,6 +16,8 @@ from jarvis.agent.constants import (
     NO_ACTION,
     PATH_ARG,
     SANDBOX_CALLER_READS,
+    SANDBOX_NEVER,
+    SANDBOX_PLAYBACK,
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
@@ -179,6 +181,9 @@ def _came_from(origin: str, *, target: bool) -> Result:
     )
 
 
+_SANDBOX_NEVER = Result(
+    "Refused: this is not available in the sandbox. Say so in a few words.", ok=False
+)
 _SANDBOX_CALLER = Result(
     "Refused: PC audio can use only what stays inside the sandbox, and this tool reaches the PC. "
     "Say that only the owner can ask for this.",
@@ -471,11 +476,15 @@ class AgentGate(AgentWords):
         operations and `SANDBOX_CALLER_READS`: read-only or not, nothing else reaches the PC's
         files, windows or programs. That is no question of a side effect or of a grant.
         """
+        if paths.environment() == paths.SANDBOX and op.name in SANDBOX_NEVER:
+            self._audit.record("tool_denied", op=op.name, reason="not available in the sandbox")
+            return _SANDBOX_NEVER
         if (
             paths.environment() != paths.SANDBOX
             or not turn.foreign
             or op.contained
             or op.name in SANDBOX_CALLER_READS
+            or op.name in SANDBOX_PLAYBACK
         ):
             return None
         self._audit.record(
@@ -487,9 +496,12 @@ class AgentGate(AgentWords):
         """Whether the request was heard in PC audio, and the owner has not granted PC audio.
 
         In the sandbox, a contained operation counts as granted: that is the one difference
-        from live (ADR 0043), and `contained_call` lets the operation act on it.
+        from live (ADR 0043), and `contained_call` lets the operation act on it. So does Spotify
+        playback there (`SANDBOX_PLAYBACK`, the owner's choice): never its volume.
         """
         if self._grants_contained(op):
+            return False
+        if op.name in SANDBOX_PLAYBACK and paths.environment() == paths.SANDBOX:
             return False
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
