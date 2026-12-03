@@ -110,5 +110,5 @@ class VoiceLoop(VoiceScreens):
         self._keep_clip(wake_at)
         self._serve_if_admitted(functools.partial(self.handle_wake, wake_at))
         self._end_clip("cut_off")  # a request not admitted never ran
-        self._lead_ins.pop(wake_at, None)
+        self._close_recording(wake_at)  # one not admitted: cut off
         self._mic.drain()

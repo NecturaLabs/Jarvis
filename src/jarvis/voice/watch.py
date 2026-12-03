@@ -226,7 +226,7 @@ class VoiceWatch(VoiceHearing):
                         "wake word" if lead is None else "speech",
                         "speaking" if speaking else "working",
                     )
-                    heard = self._hear_over_held(frames, lead)
+                    heard = self._hear_over_held(self._recorded(wake_at, frames), lead)
                 finally:
                     # Speech that held it is not yet a request: a cough or a word to someone
                     # else lets the reply go on; more speech after it makes it one.
@@ -250,8 +250,11 @@ class VoiceWatch(VoiceHearing):
         """End the clip of a wake whose held speech brought no request."""
         if heard is None:  # dictation took what was said: its audio is dictation
             self._drop_clip(wake_at)
+            self._drop_recording(wake_at)
         else:
-            self._end_clip("no_request" if isinstance(heard, Utterance) else "cut_off", wake_at)
+            outcome = "no_request" if isinstance(heard, Utterance) else "cut_off"
+            self._end_clip(outcome, wake_at)
+            self._close_recording(wake_at, outcome)
 
     def _take_held_request(
         self,

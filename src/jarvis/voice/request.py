@@ -36,7 +36,6 @@ from jarvis.voice.parts import (
     AudioSample,
     MicWake,
 )
-from jarvis.voicelibrary import Recording, RequestEnd
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
@@ -44,8 +43,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.audio import Detection
     from jarvis.schedule import Outcome
+    from jarvis.voicelibrary import Recording, RequestEnd
 
 log = logging.getLogger(__name__)
 
@@ -105,10 +104,10 @@ class VoiceRequest(VoiceAcknowledge):
                     commands=commands,
                 )
         finally:
+            self._close_recording(wake_at)  # the activation is over, however it ended
             self._mic_wake = None
             self._wake_audio = None
             self._end_clip(wake.outcome, wake_at)
-            self._lead_ins.pop(wake_at, None)  # a lead-in no request took
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
         threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
@@ -120,6 +119,7 @@ class VoiceRequest(VoiceAcknowledge):
         self.state = State.CAPTURE
         started = time.perf_counter()
         frames, lead = with_lead(self._wake, self._mic.frames())
+        frames = self._recorded(wake_at, frames)  # the request recording: every frame read
         listen, greet_s = self._cfg, self._cfg.wake_greeting_s
         if line is not None:
             # The line's sound is cut from what is heard, the wait for the request is that much
@@ -137,7 +137,7 @@ class VoiceRequest(VoiceAcknowledge):
                 rest = self._cfg.model_copy(
                     update={"no_speech_timeout_s": self._cfg.no_speech_timeout_s - greet_s}
                 )
-                heard = self._hear_request(self._mic.frames(), 0, rest)
+                heard = self._hear_request(self._recorded(wake_at, self._mic.frames()), 0, rest)
             else:
                 # The wake word came alone and the owner is waiting to be answered: say so
                 # aloud, then hear the request without another wake word. Words begun as the
@@ -149,7 +149,9 @@ class VoiceRequest(VoiceAcknowledge):
                     return
                 self.state = State.CAPTURE
                 started = time.perf_counter()
-                heard = self._hear_request(self._mic.frames(), 0, self._cfg)
+                heard = self._hear_request(
+                    self._recorded(wake_at, self._mic.frames()), 0, self._cfg
+                )
         if heard is None:
             self.state = State.IDLE
             return
@@ -314,18 +316,21 @@ class VoiceRequest(VoiceAcknowledge):
         capture_s: float = 0.0,
         follow_up: bool = False,
         commands: Reach = Reach.NONE,
-        lead_in: Detection | None = None,
+        recording: Recording | None = None,
     ) -> None:
         """Transcribe one captured request and speak the agent's reply.
 
         A `follow_up` request (heard without the wake word) that cannot be made out is dropped
         without a word: it may not have been meant for Jarvis. `commands` is how far the way it
         was heard lets it take a plain command (`Hooks.commands`). With the voice library on, the
-        request is kept there once it ended, however it ended, led by `lead_in`, what PC audio's
-        wake word scored, or for a microphone wake what its detector did (`_keep_clip`).
+        activation's recording is labelled with what was heard and how it ended: `recording`, a
+        PC-audio one, kept here once answered, or the microphone's, which its activation's end
+        keeps.
         """
         self._reply_origin = origin
-        kept = self._recording(samples, origin, wake_at, follow_up=follow_up, lead_in=lead_in)
+        kept = recording
+        if kept is None and origin is Origin.OWNER_SPEECH and wake_at is not None:
+            kept = self._recordings.get(wake_at)  # a follow-up without the keyword has none
         try:
             self._reply(
                 samples,
@@ -338,46 +343,8 @@ class VoiceRequest(VoiceAcknowledge):
             )
         finally:
             self._reply_origin = None
-            if kept is not None and self._library is not None:
-                if kept.source == "mic" and wake_at is not None and self._heard_on_pc(wake_at):
-                    kept.heard_in_pc_audio = True
-                self._library.keep(kept)  # written on the library's own thread
-
-    def _recording(
-        self,
-        samples: NDArray[np.int16],
-        origin: Origin,
-        wake_at: float | None,
-        *,
-        follow_up: bool,
-        lead_in: Detection | None,
-    ) -> Recording | None:
-        """Start the voice library's recording of a request; None when the library is off.
-
-        PC audio names its app when one alone is listened to (`audio.pc_audio_apps`).
-        """
-        if self._library is None:
-            return None
-        if origin is Origin.PC_AUDIO:
-            apps = self._cfg.pc_audio_app_names
-            return Recording(
-                "pc",
-                samples,
-                lead_in=lead_in,
-                wake_at=wake_at,
-                app=apps[0] if len(apps) == 1 else None,
-                origin=origin.value,
-            )
-        if wake_at is not None and not follow_up:
-            lead_in = self._lead_ins.pop(wake_at, None)
-        return Recording(
-            "mic",
-            samples,
-            lead_in=lead_in,
-            wake_at=None if follow_up else wake_at,
-            follow_up=follow_up,
-            origin=origin.value,
-        )
+            if recording is not None and self._library is not None:
+                self._library.keep(recording)  # written on the library's own thread
 
     def _ended(self, kept: Recording | None, outcome: RequestEnd) -> None:
         """Note how a request ended, for its wake clip and its recording in the voice library."""

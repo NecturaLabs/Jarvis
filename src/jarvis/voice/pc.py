@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jarvis import modes
-from jarvis.audio import KeepsDetections
+from jarvis.audio import NotesDetections
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis.voice.capture import (
@@ -36,6 +36,7 @@ from jarvis.voice.parts import (
     PcRequest,
 )
 from jarvis.voice.serve import VoiceServe
+from jarvis.voicelibrary import Recording
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.audio import Detection
+    from jarvis.voicelibrary import RequestEnd
 
 
 log = logging.getLogger(__name__)
@@ -58,9 +59,9 @@ class _PcCapture:
 class VoicePc(VoiceServe):
     """Listens to PC audio beside the microphone and answers the requests said in it."""
 
-    # What PC audio's last wake word scored, by its time, for the voice library: set and taken
-    # on the PC-audio watcher's thread alone (`_note_pc_lead_in`, `_take_pc_lead_in`).
-    _pc_lead_in: tuple[float, Detection] | None = None
+    # The recording of PC audio's activation being captured, for the voice library: opened,
+    # filled and handed on or kept on the PC-audio watcher's thread alone (`_open_pc_recording`).
+    _pc_recording: Recording | None = None
 
     def _watch_pc(self, should_stop: Callable[[], bool]) -> None:
         """Listen to PC audio for the wake word, restarting after a failure, until stopped."""
@@ -111,6 +112,7 @@ class VoicePc(VoiceServe):
         """
         paused = False
         echo = self._pc_echo
+        lead_in = self._pc_lead_in()  # a lead-in is one stream's unbroken run of frames
         try:
             for frame in frames:
                 if self._paused():
@@ -119,6 +121,7 @@ class VoicePc(VoiceServe):
                         paused = True
                 else:
                     paused = False
+                    lead_in(frame)  # the voice library's wake recordings
                     busy = self._speaker.busy
                     if hearing is not None and hearing.wants and not busy:
                         hearing.feed(frame)
@@ -136,12 +139,22 @@ class VoicePc(VoiceServe):
             if echo is not None:
                 echo.end()
 
+    def _pc_lead_in(self) -> Callable[[NDArray[np.int16]], None]:
+        """Empty the PC ring of lead-in frames, and return what adds a frame to it (or nothing)."""
+        ring = self._pc_ring
+        if ring is None:
+            return lambda _frame: None
+        ring.clear()
+        return ring.append
+
     def _forget_pc_audio(self, hearing: HearingSource | None) -> None:
         """Drop what `hearing` and the echo check's ring hold (Jarvis was paused)."""
         if hearing is not None:
             hearing.forget()
         if self._pc_echo is not None:
             self._pc_echo.forget()
+        if self._pc_ring is not None:
+            self._pc_ring.clear()
 
     def _watch_session(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], should_stop: Callable[[], bool]
@@ -164,7 +177,7 @@ class VoicePc(VoiceServe):
             if not pc.wake.heard(frame):
                 continue
             wake_at = self._clock()
-            self._note_pc_lead_in(pc, wake_at)
+            self._open_pc_recording(pc, wake_at)
             self.note_pc_wake(wake_at)
             log.debug("wake word in PC audio")  # the detector logged it, with its score, at INFO
             mic = self._mic_wake
@@ -187,17 +200,45 @@ class VoicePc(VoiceServe):
                 self._pc_capture_ended.set()  # after the request is queued, if it was
         return False
 
-    def _note_pc_lead_in(self, pc: PcListener, wake_at: float) -> None:
-        """Hold what PC audio's wake word at `wake_at` scored, when the voice library is on."""
-        if self._library is None or not isinstance(pc.wake, KeepsDetections):
-            return
-        detection = pc.wake.take_detection()
-        self._pc_lead_in = None if detection is None else (wake_at, detection)
+    def _open_pc_recording(self, pc: PcListener, wake_at: float) -> None:
+        """Start the recording of PC audio's activation at `wake_at`, when the library is on.
 
-    def _take_pc_lead_in(self, wake_at: float) -> Detection | None:
-        """Return, once, what the wake word at `wake_at` scored; None when it was not held."""
-        held, self._pc_lead_in = self._pc_lead_in, None
-        return held[1] if held is not None and held[0] == wake_at else None
+        Its lead-in is the ring of the stream's last frames (`_heard`); one still open is kept.
+        """
+        if self._library is None:
+            return
+        self._close_pc_recording()
+        wake = pc.wake
+        apps = self._cfg.pc_audio_app_names
+        self._pc_recording = Recording(
+            "pc",
+            [] if self._pc_ring is None else list(self._pc_ring),
+            detection=wake.take_detection() if isinstance(wake, NotesDetections) else None,
+            wake_at=wake_at,
+            app=apps[0] if len(apps) == 1 else None,
+            origin=Origin.PC_AUDIO.value,
+        )
+
+    def _pc_recorded(
+        self, wake_at: float, frames: Iterator[NDArray[np.int16]]
+    ) -> Iterator[NDArray[np.int16]]:
+        """Pass on `frames`, each one read also kept as the PC activation's request recording."""
+        recording = self._pc_recording
+        if recording is not None and recording.wake_at != wake_at:
+            recording = None
+        for frame in frames:  # a plain loop: closing this closes nothing else
+            if recording is not None:
+                recording.request.append(frame)
+            yield frame
+
+    def _close_pc_recording(self, outcome: RequestEnd | None = None) -> None:
+        """Keep the PC activation's recording that no request took (or `outcome` says why)."""
+        recording, self._pc_recording = self._pc_recording, None
+        if recording is None or self._library is None:
+            return
+        if outcome is not None:
+            recording.outcome = outcome
+        self._library.keep(recording)
 
     def _pc_can_interrupt(self, state: State) -> bool:
         """Allow named app streams to interrupt a PC reply or announcement."""
@@ -246,6 +287,8 @@ class VoicePc(VoiceServe):
         try:
             handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
         finally:
+            if self._pc_recording is not None and self._pc_recording.wake_at == wake_at:
+                self._close_pc_recording()  # the activation ended without a request: cut off
             if shown and not handed:
                 self._note_pc(State.IDLE)
 
@@ -294,12 +337,13 @@ class VoicePc(VoiceServe):
     ) -> bool:
         """`_capture_pc`'s work; whether the loop now has it (a request, or a greeting).
 
-        A request carries what its wake word scored (`PcRequest.lead_in`), for the voice library.
+        A request carries its activation's recording (`PcRequest.recording`), for the library.
         """
         threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
         tap, lead = (tapped, 0) if prompted else with_lead(pc.wake, tapped)
+        tap = self._pc_recorded(wake_at, tap)  # the request recording: every frame read
         wake_window_s = 0.0 if lead else self._cfg.no_speech_timeout_s
         heard = capture_utterance(
             tap, pc.vad, self._cfg, lead_frames=lead, wake_window_s=wake_window_s
@@ -325,6 +369,7 @@ class VoicePc(VoiceServe):
             return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", why_no_request(heard))
+            self._close_pc_recording("no_request")
             if self._cues_on() and self._pc_may_chime():
                 # As at the microphone: nothing was taken. Its own thread, so the watcher reads on.
                 threading.Thread(
@@ -334,10 +379,12 @@ class VoicePc(VoiceServe):
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")
             self.hush()
-        lead_in = self._take_pc_lead_in(wake_at)
-        return self._queue_pc(
-            PcRequest(heard.samples, wake_at, capture.generation, lead_in=lead_in)
-        )
+        recording, self._pc_recording = self._pc_recording, None
+        request = PcRequest(heard.samples, wake_at, capture.generation, recording=recording)
+        queued = self._queue_pc(request)
+        if not queued:
+            self._keep_pc_unanswered(request)
+        return queued
 
     def _pc_tap(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], capture: _PcCapture
@@ -425,7 +472,7 @@ class VoicePc(VoiceServe):
             Origin.PC_AUDIO,
             wake_at=request.wake_at,
             commands=Reach.ANY,
-            lead_in=request.lead_in,
+            recording=request.recording,
         )
 
     def _serve_queued_pc(self) -> bool:
@@ -436,8 +483,10 @@ class VoicePc(VoiceServe):
                 return False
             request = self._pc_heard.get_nowait()
             if request.generation != self._pc_generation:
+                self._keep_pc_unanswered(request)
                 return True
             if self._ignored_while_locked("a PC-audio request"):
+                self._keep_pc_unanswered(request)
                 if request.answered is not None:
                     request.answered.set()
                 return True
