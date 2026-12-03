@@ -1705,6 +1705,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply asked for many times over that did not fit the 2,000-character spoken limit was refused, and the
+  model sent the same reply again and again until the request ran out of steps, saying nothing. Jarvis now
+  says it as many times as fit and tells the model how many.
 - While the voice spoke a reply, the chat window showed only "Speaking" until it had played. The reply's
   words are now typed out there as they are said, and the whole reply replaces them when it ends.
 - The calculator refused a big number a result had just printed in scientific notation, such as

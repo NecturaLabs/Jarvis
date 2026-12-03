@@ -299,16 +299,48 @@ def test_words_asked_for_by_count_are_said_that_many_times_even_a_stock_opener(w
 
 
 def test_expanded_spoken_repetitions_obey_the_reply_character_limit() -> None:
+    # Over the limit, the reply is said as often as fits and the model is told so. A refusal
+    # made the model send the same call again and again until the request ran out of steps.
     config = Config()
     limits = channel_limits(config, "voice")
     op = channel_registry(config, [], limits, "voice").get(NO_ACTION)
     assert op is not None
     max_chars = min(op.parameters["properties"]["reply"]["maxLength"], MAX_SPOKEN_CHARS)
     word = "x" * 49
-    args = validate_args(op, {"reply": word, "repeat": (max_chars + 1) // (len(word) + 1) + 1})
+    fits = (max_chars + 1) // (len(word) + 1)
+    args = validate_args(op, {"reply": word, "repeat": fits + 1})
 
-    with pytest.raises(OperationError, match="spoken reply limit"):
-        op.run(args)
+    result = op.run(args)
+
+    assert result.spoken == " ".join([word] * fits)
+    assert len(result.spoken) <= max_chars
+    assert f"{fits} times" in result.text
+    assert str(fits + 1) in result.text
+
+
+def test_a_reply_too_long_to_repeat_at_all_is_said_once() -> None:
+    op = no_action_operation(allow_repeat=True)
+    reply = "y" * (MAX_SPOKEN_CHARS - 10)
+
+    result = op.run({"reply": reply, "repeat": 3})
+
+    assert result.spoken == reply
+
+
+def test_a_repeat_past_the_limit_is_answered_in_one_call() -> None:
+    config = Config()
+    limits = channel_limits(config, "voice")
+    registry = channel_registry(config, [], limits, "voice")
+    call = _tool(NO_ACTION, {"reply": "word " * 140, "repeat": 100})
+    model = _Model([call, call, call])
+    agent = Agent(
+        model, registry, system_prompt(config, "voice"), AuditLog(None), {}, limits=limits
+    )
+
+    reply = agent.handle("Say it until I stop you", Hooks(speak=lambda _words: None))
+
+    assert len(model.seen) == 1
+    assert 0 < len(reply) <= MAX_SPOKEN_CHARS
 
 
 def test_the_repeat_count_is_capped_as_a_count_not_as_characters() -> None:
