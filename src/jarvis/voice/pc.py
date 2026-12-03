@@ -170,11 +170,13 @@ class VoicePc(VoiceServe):
             if self._pc_capture_blocked(state):
                 continue
             self._pc_capture_at = wake_at
+            self._pc_capture_ended.clear()
             try:
                 self._capture_pc(pc, frames, wake_at, barge=self._pc_can_interrupt(state))
             finally:
                 self._pc_capture_at = None
                 self._pc_captured_at = self._clock()
+                self._pc_capture_ended.set()  # after the request is queued, if it was
         return False
 
     def _pc_can_interrupt(self, state: State) -> bool:

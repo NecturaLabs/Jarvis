@@ -60,7 +60,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/request.py`
 
-**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
+**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the drop of a microphone copy of a PC capture (`_pc_capture_holds`, #115), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
 
 **Must not.** Keep the loop's queue of requests, or decide what an operation may do (that is `policy.py`).
 
@@ -72,7 +72,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/pc.py`
 
-**Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply.
+**Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts; `_pc_capture_ended` tells a microphone request taken as PC audio when a capture still going is over), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply.
 
 **Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
 
@@ -338,6 +338,13 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `Origin.OWNER_SPEECH`; speech captured from PC audio is tagged `Origin.PC_AUDIO`, and the same
    request heard on both is counted as PC audio: a wake word both heard within `WAKE_DEDUPE_S` (2 s), or
    a microphone request `echo.echo_of` finds in the last 10 s of PC audio (`_beside_pc`, #86).
+   One utterance both heard is answered once (#115): a microphone request so taken is dropped,
+   before the agent, when a queued PC capture holds it (`_pc_capture_holds`), and the capture is
+   answered, whole, as PC audio. A capture still going is waited for, `PC_LINK_WAIT_S` (3 s) at
+   most. The link needs both signals: the two spans (wake time to wake time plus the samples'
+   length) overlap, and `echo_of` finds the request in the capture's own samples; never their
+   words. With either unsure, or the check failing, both are answered. The drop is audited as
+   `pc_duplicate_dropped` (`overlap_s`, `peak`, `share`, `lag_s`, numbers only) and logged at info.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
    listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread

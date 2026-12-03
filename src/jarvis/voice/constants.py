@@ -87,4 +87,7 @@ GREETINGS = (
     "Hi, I'm listening.",
 )
 PC_PROMPT_WAIT_S = 10.0
+# How long a microphone request taken as PC audio waits for a PC capture still going, to see
+# whether it holds the same words (#115): about a request's trailing silence and a little more.
+PC_LINK_WAIT_S = 3.0
 MAX_PC_REQUESTS = 16  # bound the RAM held by requests from outside the microphone

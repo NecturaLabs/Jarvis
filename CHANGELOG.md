@@ -1473,6 +1473,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- One utterance both the microphone and a named app's PC audio heard is answered once (#115): the
+  microphone's copy, already PC audio, is dropped and the PC capture, which holds the caller's whole
+  words, is answered. The two are linked only when their times overlap and the echo check finds the
+  request in the capture's own samples; when that is unsure both are answered, as before. Each drop is
+  audited as `pc_duplicate_dropped`, numbers only ([ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md), amended).
 - With every PC output listened to, a wake word the microphone heard first and PC audio finished a few
   frames later is noticed again: the frame that cut a PC capture short was dropped, and with it that wake
   word, so the request stayed the owner's.
