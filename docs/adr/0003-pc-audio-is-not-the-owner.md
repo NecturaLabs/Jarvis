@@ -1,6 +1,6 @@
 # ADR: Treat speech heard in PC audio as someone else's
 
-**Status:** accepted; amended 2026-11-30, 2026-12-02 and 2026-12-03 (below): a microphone request the speakers played is PC audio; amended 2026-12-03: one utterance both the microphone and PC audio heard is answered once, by the PC capture; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended 2026-11-30, 2026-12-02 and 2026-12-03 (below): a microphone request the speakers played is PC audio; amended 2026-12-03: one utterance both the microphone and PC audio heard is answered once, by the PC capture; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0044](0044-voice-library.md) (2026-12-03): with `audio.keep_request_audio` on, PC-audio requests are kept on disk in the voice library
 **Date:** 2026-11-21
 
 ## Context and problem statement

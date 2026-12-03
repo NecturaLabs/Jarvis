@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A voice library to train on (#125, [ADR 0044](docs/adr/0044-voice-library.md)): with `audio.keep_request_audio`
+  on (off by default), every request said to Jarvis, at the microphone or in PC audio, is kept as one WAV from
+  the wake through what was transcribed, with a JSON file beside it (where it was heard, the wake word and its
+  scores, where the wake ends, the time, the session, how it ended and the transcript as its label) and a line in
+  that day's `index.jsonl`, in `~/.local/state/jarvis/voice-library/`. Follow-ups are kept too, marked. It is
+  written on a thread of its own after each request and never slows it, is capped at
+  `audio.request_audio_max_gb` (5 GiB, the oldest go first), is not expired by `privacy.keep_days`, and
+  `/forget all` and `jarvis forget --everything` delete it. A request heard in PC audio is still never written to
+  a transcript. `tools/voice_library.py` exports wake positives, hard negatives in your voice and a
+  speech-to-text set from it, in the wake retrain's layout.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,

@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.rvc import RvcSpeech
     from jarvis.voice import Acknowledgements, VoiceLoop
+    from jarvis.voicelibrary import VoiceLibrary
     from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
@@ -602,6 +603,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)
     clips = _wake_clips(cfg.audio, jarvis.audit)
+    library = _voice_library(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -637,6 +639,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         clips=clips,
         songs=songs,
         acknowledgements=_acknowledgements(cfg, speaker),
+        library=library,
     )
     start.phase("loop")
     handler = control.Controls(
@@ -678,7 +681,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         stop_requested.set()
         stopping.join()
         _let_go(pinned)
-        _close_wake_clips(clips)
+        _close_kept(clips, library)
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -870,10 +873,21 @@ def _wake_clips(audio: config.AudioConfig, audit: AuditLog) -> WakeClips | None:
     return WakeClips(paths.wake_clips_dir(), audit=audit)
 
 
-def _close_wake_clips(clips: WakeClips | None) -> None:
-    """Write the wake clips still held, when any are kept."""
-    if clips is not None:
-        clips.close()
+def _voice_library(audio: config.AudioConfig) -> VoiceLibrary | None:
+    """Return what keeps every request (`audio.keep_request_audio`, ADR 0044); None when off."""
+    if not audio.keep_request_audio:
+        return None
+    from jarvis.voicelibrary import GIB, VoiceLibrary  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    log.info("keeping the audio of every request (audio.keep_request_audio)")
+    return VoiceLibrary(paths.voice_library_dir(), round(audio.request_audio_max_gb * GIB))
+
+
+def _close_kept(*keepers: WakeClips | VoiceLibrary | None) -> None:
+    """Write the wake clips and the requests still held, for those that are kept."""
+    for keeper in keepers:
+        if keeper is not None:
+            keeper.close()
 
 
 def _let_go(pinned: PinOnThread | None) -> None:

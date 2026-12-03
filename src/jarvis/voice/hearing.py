@@ -63,8 +63,8 @@ class VoiceHearing(VoiceBase):
                 log.info("the PC slept in the follow-up window; it is over")
                 return None, None
             if window.woke_at is not None:
-                if self._pc_speech == pc_speech:  # else PC audio may be what said it
-                    self._keep_clip(window.woke_at)
+                # PC audio may be what said it when it held speech: no clip then.
+                self._keep_clip(window.woke_at, clip=self._pc_speech == pc_speech)
                 return window.woke_at, None
             if heard.samples is None:
                 return None, None

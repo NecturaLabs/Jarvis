@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from jarvis.audio import Detection
     from jarvis.wakeclips import WakeEnd
 
 
@@ -161,6 +162,7 @@ class PcRequest:
     wake_at: float
     generation: int  # the listening period that heard this request
     answered: threading.Event | None = None  # set once that answer has been said
+    lead_in: Detection | None = None  # what the wake word scored, for the voice library
 
 
 @dataclass(slots=True)

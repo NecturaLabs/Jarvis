@@ -80,14 +80,15 @@ class TappedMic:
     def __init__(
         self,
         mic: _Mic,
-        clips: WakeClips,
+        clips: WakeClips | None,
         forget: Callable[[], None],
         dictating: Callable[[], bool | None],
     ) -> None:
-        """Read `mic`, showing each frame to `clips`.
+        """Read `mic`, showing each frame to `clips` (None: no clips, only `forget` is called).
 
         `forget` drops the audio the detector kept: it is called where the audio so far must not
-        lead a later wake's clip, at a drain, a failed capture and while and after `dictating`.
+        lead a later wake's clip or recording (`jarvis.voicelibrary`), at a drain, a failed
+        capture and while and after `dictating`.
         """
         super().__init__()
         self._mic = mic
@@ -108,7 +109,8 @@ class TappedMic:
                 yield frame
         except AudioError:
             self._forget()
-            self._clips.cut()
+            if self._clips is not None:
+                self._clips.cut()
             raise
 
     def _show(self, frame: NDArray[np.int16]) -> None:
@@ -116,6 +118,8 @@ class TappedMic:
         if dictated or self._dictated:
             self._forget()
         self._dictated = dictated
+        if self._clips is None:
+            return
         if dictated:
             self._clips.cut()
         else:
@@ -124,7 +128,8 @@ class TappedMic:
     def drain(self) -> None:
         """Drop the frames captured so far, which no clip is given."""
         self._forget()
-        self._clips.cut()
+        if self._clips is not None:
+            self._clips.cut()
         self._mic.drain()
 
 
