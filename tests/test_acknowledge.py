@@ -16,6 +16,7 @@ from test_voice import (
     REQUEST,
     SILENCE,
     SPEECH,
+    WAIT_S,
     WAKE,
     Agent,
     Clock,
@@ -342,6 +343,61 @@ def test_the_taken_line_is_skipped_when_the_answer_is_ready_first() -> None:
     _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
 
     assert len(lines.played) == 1  # the wake line only
+    assert speaker.said == ["Here it is."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_taken_line_is_skipped_once_the_model_writes_the_answer() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        hooks.answering()  # the answer's words are on their way, not yet a whole piece
+        threading.Event().wait(SLOW_S)  # well past the taken line's moment
+        return "Here it is."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1  # the wake line only
+    assert speaker.said == ["Here it is."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_answer_is_made_while_the_taken_line_plays_and_heard_after_it() -> None:
+    lines = Lines()
+    playing, release = threading.Event(), threading.Event()
+    handed: list[bool] = []  # whether the answer reached the speaker while the line played
+    gate_held: list[bool] = []  # whether the speaker's gate waited for the line
+
+    def play(pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        lines.play(pcm, rate, started)
+        if lines.played[-1] in TAKEN_LINES:
+            playing.set()
+            release.wait(WAIT_S)
+
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        assert playing.wait(WAIT_S)
+        hooks.speak("Here it is.")  # returns at once: the speaker may make it meanwhile
+        handed.append(speaker.said == ["Here it is."] and not release.is_set())
+        gate = threading.Thread(target=speaker.gates[0], daemon=True)
+        gate.start()
+        gate.join(0.05)
+        gate_held.append(gate.is_alive())
+        release.set()
+        gate.join(WAIT_S)
+        gate_held.append(gate.is_alive())
+        return ""  # the fake agent would say a returned reply again
+
+    acks = Acknowledgements(lines.render, play, voice=int, name=lambda: "Alex")
+    until(acks.refresh)()
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, acks))
+
+    assert lines.played[1] in TAKEN_LINES
+    assert handed == [True]
+    assert gate_held == [True, False]  # played only once the line had ended
     assert speaker.said == ["Here it is."]
 
 

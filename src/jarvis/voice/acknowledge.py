@@ -7,9 +7,11 @@ keeps only the wake chime. A wake line plays at once: what the microphone hears 
 and `LINE_TAIL_S` after, is made silent before speech detection and transcription, and the wait
 for the request grows by as much. The wake word said over Jarvis's own speech keeps the chime. The
 line for a request taken is said on the waiting ladder's thread (`VoiceSpeech._progress_ladder`),
-`TAKEN_LINE_S` into the agent's work, and only while nothing was said and nothing plays, so a quick
-answer is never held back for it. PC audio gets a wake line that names nobody (whoever spoke is not
-known) and no line when its request is taken; a scheduled request gets neither.
+`TAKEN_LINE_S` into the agent's work, and only while nothing was said, nothing plays and the model
+has not begun writing the answer, so a quick answer is never held back for it; an answer whose
+words come while the line plays is made meanwhile and follows it. PC audio gets a wake line that
+names nobody (whoever spoke is not known) and no line when its request is taken; a scheduled
+request gets neither.
 """
 
 import logging
@@ -105,6 +107,9 @@ class VoiceAcknowledge(VoiceSpeech):
     def _say_taken(self) -> None:
         """Say the line for a request taken, unless words are on their way or anything plays.
 
+        Words are on their way once the model has begun writing the answer's, even before a
+        piece of it is whole (`_note_answering`): the answer itself then tells the owner.
+
         Called on the waiting ladder's thread; it returns once the line has played. The answer's
         words wait for it (`_begin_speaking`), as they wait for a cue.
         """
@@ -113,7 +118,11 @@ class VoiceAcknowledge(VoiceSpeech):
             return
         with self._words_lock:
             chiming = self._chiming
-            if not self._still_quiet() or (chiming is not None and chiming.is_alive()):
+            if (
+                self._answering
+                or not self._still_quiet()
+                or (chiming is not None and chiming.is_alive())
+            ):
                 return
             clip = acks.taken_line()
             if clip is None:

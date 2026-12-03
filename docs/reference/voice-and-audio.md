@@ -54,13 +54,13 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/speech.py`
 
-**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvis hush`, a stay-quiet request; it also drops the songs a chat handed over that wait, and counts the stop) and the cue hooks the agent calls.
+**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request, never waiting on the agent's thread for a cue or line still playing: the speaker follows it; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvis hush`, a stay-quiet request; it also drops the songs a chat handed over that wait, and counts the stop) and the cue hooks the agent calls.
 
 **Must not.** Decide whether a request may be spoken at all beyond the loop's own checks, or open a microphone.
 
 ### `voice/acknowledge.py`
 
-**Owns.** `VoiceAcknowledge`: how a wake word and a request taken are acknowledged (`audio.acknowledge`, #119). With `"spoken"` and the lines made, a wake word at the microphone, or in the follow-up window, gets a wake line in place of the chime, naming the owner unless PC audio said it too (`_start_wake_ack`), and `WakeLine.cut` makes what the microphone hears while it plays, and `LINE_TAIL_S` (0.25 s) after, silent before speech detection and transcription, while the wait for the request grows by as much and no greeting follows; a wake word in PC audio gets a line with no name (`_pc_wake_ack`). A request taken at the microphone gets a line on the waiting ladder's thread `TAKEN_LINE_S` (0.5 s) into the agent's work (`_say_taken`), only while `_still_quiet` holds and no cue plays, and the answer's words wait for it as they wait for a cue. Otherwise, and until the lines are made, the cues play; `"off"` keeps only the wake chime, and the wake word said over Jarvis's own speech keeps it too. `say_progress` queues a line about the work while the request may say working lines and its answer has not started: the seam for the model's own narration (#120).
+**Owns.** `VoiceAcknowledge`: how a wake word and a request taken are acknowledged (`audio.acknowledge`, #119). With `"spoken"` and the lines made, a wake word at the microphone, or in the follow-up window, gets a wake line in place of the chime, naming the owner unless PC audio said it too (`_start_wake_ack`), and `WakeLine.cut` makes what the microphone hears while it plays, and `LINE_TAIL_S` (0.25 s) after, silent before speech detection and transcription, while the wait for the request grows by as much and no greeting follows; a wake word in PC audio gets a line with no name (`_pc_wake_ack`). A request taken at the microphone gets a line on the waiting ladder's thread `TAKEN_LINE_S` (0.5 s) into the agent's work (`_say_taken`), only while `_still_quiet` holds, no cue plays and the model has not begun writing the answer's words (`Hooks.answering`, `_note_answering`): a quick answer is never held back for it. An answer whose words come while the line or a cue plays is made meanwhile and played once it ends (`Speaker.queue`'s `after`). Otherwise, and until the lines are made, the cues play; `"off"` keeps only the wake chime, and the wake word said over Jarvis's own speech keeps it too. `say_progress` queues a line about the work while the request may say working lines and its answer has not started: the seam for the model's own narration (#120).
 
 **Must not.** Make a line on the wake word's path, or speak for a request heard in PC audio or a scheduled one beyond the wake line.
 
@@ -102,7 +102,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `audio/speaker.py`
 
-**Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it; a line made ahead in the voice in use, `render`, played later on a player of its own like a cue, `play_clip`; `voice` changes with the voice), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+**Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it; once the voice's rate is known, a new player is started as the sentence it is for begins to be made, so its start-up overlaps the synthesis; a sentence queued with `after` is made at once and handed to the player once `after` returns, when the cue or line it follows has ended; a line made ahead in the voice in use, `render`, played later on a player of its own like a cue, `play_clip`; `voice` changes with the voice), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
 
 **Must not.** Capture audio, or score the wake word itself: a check it is given does (`own_wake`). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
@@ -220,7 +220,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `sentences.py`
 
-**Owns.** Where a sentence of a reply ends (`sentence_end`, `split_sentences`), so speech starts before the reply is whole; every end is also one for `agent.claims_action`. `first_clause_end` finds the first comma, semicolon or colon (at least 24 characters in) of a first sentence still being written, which the reply stream speaks from at once unless that clause says something was done.
+**Owns.** Where a sentence of a reply ends (`sentence_end`, `split_sentences`), so speech starts before the reply is whole; every end is also one for `agent.claims_action`. `first_clause_end` finds the first comma, semicolon or colon, or a dash that sets off a clause (an em dash, or an en dash with space on both sides, once a word follows; never one beside a figure, which is a range), at least 24 characters in, of a first sentence still being written, which the reply stream speaks from at once unless that clause says something was done.
 
 **Must not.** Decide what may be spoken; the agent's reply stream does.
 
@@ -442,7 +442,9 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    status text stays trusted.
 7. The reply is streamed (`StrataModel.chat` with `on_delta`): `agent._ReplyStream` passes each
    finished sentence (`sentences.sentence_end`) of the message's text, or of a first `no_action`
-   call's `reply`, to `Hooks.speak` while the model writes on. It holds a sentence claiming an
+   call's `reply`, to `Hooks.speak` while the model writes on; before anything is said, a long first
+   sentence goes from its first clause (`sentences.first_clause_end`). `Hooks.answering` is told once
+   as the answer's words begin, so the voice skips its line for a request taken. It holds a sentence claiming an
    action before any succeeded, and stops once a tool call follows: sentences of the text already
    passed on play out, unless one claims an action; then, as for a `no_action` reply that is not the
    answer, the speaker is hushed (what is playing ends, the rest is dropped).
@@ -451,4 +453,5 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    end cleanly, `Result.acted`, does); it challenges the model once, then speaks a plain "I didn't
    manage that". `Agent._deliver` speaks
    what was not streamed yet. `voice.speakable` turns each part into plain words and
-   `audio.Speaker` synthesizes each sentence while the one before plays, through one `pw-play`.
+   `audio.Speaker` synthesizes each sentence while the one before plays, through one `pw-play`,
+   started while the first sentence is made.

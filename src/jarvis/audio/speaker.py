@@ -303,6 +303,7 @@ class _Playback:
     sound: _Sound | None = None
     track_reply: bool = False
     heard: bool = False  # stays counted if the same sentence is replayed after a hold
+    after: Callable[[], object] | None = None  # waited for once made, before it plays
 
 
 @dataclass(slots=True)
@@ -349,8 +350,12 @@ class Speaker:
     """Speaks through `pw-play` with a synthesizer from `make_synthesizer`.
 
     Sentences are queued and spoken in order by one worker thread, each synthesized while the
-    one before it plays, through one player for as long as sentences keep coming. A sound made
-    elsewhere (a song) takes its place in the same queue (`queue_sound`) and plays the same way.
+    one before it plays, through one player for as long as sentences keep coming. Once the
+    voice's rate is known, a new player is started as the sentence it is for begins to be made,
+    so its start-up does not wait for the synthesis. A sentence may follow a sound played apart
+    (`queue`'s `after`): it is made meanwhile and handed to the player once that has ended. A
+    sound made elsewhere (a song) takes its place in the same queue (`queue_sound`) and plays the
+    same way.
     `hush` drops what has not been heard yet, so the owner can speak over Jarvis. `hold` stops
     the playing at once but keeps what was not heard, from the start of the sentence it cut;
     `resume` plays that on, or a `hush` drops it. `take_heard` says which sentences began to
@@ -403,6 +408,7 @@ class Speaker:
         self._proc: subprocess.Popen[bytes] | None = None  # the open player
         self._rate = 0
         self._player_run = 0  # the run the open player was started for
+        self._last_rate = 0  # the rate the voice made its last sound at; 0 before any
         self._opened = 0.0
         self._written_s = 0.0
         # Every cue player running: cues can overlap (a wake chime from the PC-audio watcher's
@@ -475,13 +481,21 @@ class Speaker:
         pcm, rate = synthesize(text)
         if pcm and converter is not None:
             pcm, rate = converter.convert(pcm, rate, self._stopped.is_set)
+        self._last_rate = rate
         return trim_silence(pcm, rate, lead_s=LEAD_KEEP_S, tail_s=TAIL_KEEP_S), rate
 
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
-        """Have `text` spoken after what is already queued, and return at once."""
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
+        """Have `text` spoken after what is already queued, and return at once.
+
+        `after` is called once the sentence is made and before it is handed to the player, and
+        waits for a sound playing apart (a cue, a line) to end, so the sentence follows it
+        without waiting for its own synthesis.
+        """
         if not text.strip():
             return
-        self._put(_Playback(text, track_reply=track_reply))
+        self._put(_Playback(text, track_reply=track_reply, after=after))
 
     def queue_sound(
         self,
@@ -677,17 +691,32 @@ class Speaker:
             return converter.convert(pcm, rate, lambda: not self._current(run))
         return pcm, rate
 
+    def _made(self, run: int, text: str) -> tuple[bytes, int]:
+        """Return `text` synthesized; once the rate is known, a new player starts meanwhile."""
+        if self._proc is None and self._last_rate:
+            self._open(self._last_rate, run)
+        pcm, rate = self._speech_pcm(run, text)
+        self._last_rate = rate
+        return pcm, rate
+
+    @staticmethod
+    def _follow(speech: _Playback) -> None:
+        """Wait for what `speech` follows (`queue`'s `after`), once: said again, it waits not."""
+        if speech.after is not None:
+            speech.after()
+            speech.after = None
+
     def _speak(self, run: int, speech: _Playback) -> None:
         text, sound = speech.text, speech.sound
         if not self._current(run):
             return
-        pcm, rate = (sound.pcm, sound.rate) if sound is not None else self._speech_pcm(run, text)
+        pcm, rate = (sound.pcm, sound.rate) if sound is not None else self._made(run, text)
         if not self._current(run):
             return
         if self._proc is not None and (rate != self._rate or self._player_run != run):
             self._close()  # another rate, or a player a hush has ended
         if sound is None:  # a sentence's padding is the voice's; a sound's silence is its own
-            first = self._proc is None
+            first = self._proc is None or not self._written_s  # nothing given to the player yet
             lead_s = LEAD_KEEP_S if first else None
             pcm = trim_silence(pcm, rate, lead_s=lead_s, tail_s=TAIL_KEEP_S)
         if not pcm:
@@ -698,13 +727,15 @@ class Speaker:
             if sound is not None
             else self._sentence_spans(pcm, rate, text)
         )
+        self._follow(speech)
         with self._lock:
             if run != self._run:  # hushed during the check: it will not be played
                 return
-            # It plays once what the open player already holds has played; a new player starts
-            # it now. Kept before the player opens, so the guard is never late.
+            # It plays once what the open player already holds has played; a new player, or one
+            # started ahead and given nothing yet, starts it now. Kept before the player opens,
+            # so the guard is never late.
             now = self._clock()
-            start = max(now, self._ends if self._proc is not None else 0.0)
+            start = max(now, self._ends if self._proc is not None and self._written_s else 0.0)
             self._ends = start + times * len(pcm) / (2 * rate)
             self._guards.extend((start + a, start + b + GUARD_TAIL_S) for a, b in spans)
             # From here a hold finds it among what was handed to the player, not as being made.

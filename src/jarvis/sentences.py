@@ -12,7 +12,10 @@ MAX_SPOKEN_CHARS = 2000
 MIN_FIRST_CLAUSE_CHARS = 24  # a clause shorter than this is not worth a sound of its own
 
 _END = re.compile(r"(?<=[.!?])\s+|\n+")
-_CLAUSE_END = re.compile(r"[,;:](?=\s)")  # "1,000" and "7:30" have no space after
+# A comma, semicolon or colon with space after ("1,000" and "7:30" have none), or a dash that
+# sets off a clause: an em dash, or an en dash with space on both sides, once the word after it
+# has begun. An unspaced en dash, or one before a figure, is a range said "to" (`speakable`).
+_CLAUSE_END = re.compile(r"[,;:](?=\s)|(?:\u2014|(?<=\s)\u2013(?=\s))(?=\s*[^\W\d_])")
 _WORD_BEFORE = re.compile(r"(\S+)$")
 _ABBREVIATIONS = frozenset(
     {
@@ -92,16 +95,17 @@ def _opened(text: str) -> bool:
 def first_clause_end(text: str, start: int = 0) -> int | None:
     """Return the index just past the first clause break at or after `start`, or None.
 
-    A clause break is a comma, semicolon or colon followed by white space, once at least
-    `MIN_FIRST_CLAUSE_CHARS` of text precede it. Not right after a digit (a list of figures),
-    and not inside brackets or quotes. A reply's first sentence can be long; spoken from its
-    first clause, the first words start sooner. `text[start:end]` ends with the break.
+    A clause break is a comma, semicolon or colon followed by white space, or a dash that sets
+    off a clause (`_CLAUSE_END`), once at least `MIN_FIRST_CLAUSE_CHARS` of text precede it. Not
+    right after a digit (a list of figures, a range), and not inside brackets or quotes. A
+    reply's first sentence can be long; spoken from its first clause, the first words start
+    sooner. `text[start:end]` ends with the break.
     """
     for match in _CLAUSE_END.finditer(text, start):
         before = text[start : match.start()]
         if (
             len(before.strip()) + 1 >= MIN_FIRST_CLAUSE_CHARS
-            and not before[-1:].isdigit()
+            and not before.rstrip()[-1:].isdigit()
             and not _opened(before)
         ):
             return match.end()

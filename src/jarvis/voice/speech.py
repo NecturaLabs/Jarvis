@@ -32,12 +32,19 @@ log = logging.getLogger(__name__)
 class VoiceSpeech(VoiceWatch):
     """Says the words and plays the sounds of a request, and the lines about its progress."""
 
-    def _begin_speaking(self) -> None:
+    def _begin_speaking(self, *, wait: bool = True) -> threading.Thread | None:
+        """Move to speaking; return the cue or line still playing, which the speech must follow.
+
+        With `wait` it is waited for here and None is returned; without, the caller hands it to
+        the speaker, which makes the speech meanwhile and plays it once the cue has ended.
+        """
         chiming, self._chiming = self._chiming, None
-        if chiming is not None:
+        if chiming is not None and wait:
             chiming.join()
+            chiming = None
         self.state = State.SPEAK
         self._watch()
+        return chiming
 
     def _speak(self, words: str) -> None:
         if self._silent():
@@ -52,6 +59,11 @@ class VoiceSpeech(VoiceWatch):
         with self._words_lock:
             if self._first_words is None:
                 self._first_words = time.perf_counter()
+
+    def _note_answering(self) -> None:
+        """Note that the model began writing the answer's words (the agent's `answering` hook)."""
+        with self._words_lock:
+            self._answering = True
 
     def _note_told(self) -> None:
         """Note that Jarvis said a line or was asked for quiet, so the working line is not said."""
@@ -161,14 +173,20 @@ class VoiceSpeech(VoiceWatch):
                 sound_at = time.monotonic() + THINKING_EVERY_S
 
     def _utter(self, text: str) -> None:
-        """Queue part of a reply while the agent works on (the agent's `speak` hook)."""
+        """Queue part of a reply while the agent works on (the agent's `speak` hook).
+
+        A cue or line still playing is not waited for here: the speaker makes the words
+        meanwhile and plays them once it has ended.
+        """
         words = speakable(text)
         if not words or self._silent():
             return
         self._note_first_words()
-        self._begin_speaking()
+        chiming = self._begin_speaking(wait=False)
+        after = None if chiming is None else chiming.join
         for sentence in split_sentences(words):
-            self._speaker.queue(sentence, track_reply=True)
+            self._speaker.queue(sentence, track_reply=True, after=after)
+            after = None  # the rest follow the first in the queue
         if self._silent():  # spoken over or hushed while these were being queued
             self._speaker.hush()
 

@@ -960,6 +960,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The spoken reply starts sooner ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md), amended).
+  A dash that sets off a clause (an em dash, or an en dash with spaces round it, before a word) now ends a
+  long first sentence's first clause as a comma does, so a shorter first piece is made and heard first; a
+  dash beside a figure stays a range. The line for a request taken ("Sure, on it.") is not said once the
+  model has begun writing the answer, and an answer that arrives while a line or cue plays is made
+  meanwhile and follows it at once, where it used to wait for the line before it was made. The player starts
+  while the first sentence is made rather than after. `tools/voice_first_audio.py` times the voice from the
+  model's first token to the first sample played, with a paced stand-in model and player and the real voice:
+  with spoken acknowledgements and the first token 0.35 s into the work, the median fell from 1.40 to 0.83 s
+  for a short reply, 2.14 to 1.17 s for a long one and 0.97 to 0.87 s after a tool (the ADR has the table).
 - Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
   [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh
   --ungated` and `tools/wake_ungated.py` are removed; a `WORK` an old `--ungated` run marked is still refused.

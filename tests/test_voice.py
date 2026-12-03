@@ -9,6 +9,7 @@ import signal
 import stat
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -43,7 +44,7 @@ from jarvis.voice import capture as voice_capture
 from jarvis.voice import speech as voice_speech
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
+    from collections.abc import Collection, Generator, Iterable, Iterator, Sequence
     from pathlib import Path
     from typing import BinaryIO
 
@@ -247,14 +248,20 @@ class Speaker:
     heard: list[str] = field(default_factory=list[str])  # what `take_heard` gives next
     cues: list[str] = field(default_factory=list[str])  # every chime, in order
     first_audio: float | None = None  # what `take_first_audio` gives next
+    # What each queued line was told to wait for before it plays (`queue`'s `after`).
+    gates: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
     _failed: bool = False
 
     def say(self, text: str) -> None:
         self.queue(text)
         self.wait()
 
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
         del track_reply
+        if after is not None:
+            self.gates.append(after)
         if self.broken:
             self._failed = True
             return
@@ -1344,8 +1351,10 @@ class Playing(Speaker):
     _over: threading.Event = field(default_factory=threading.Event)
 
     @override
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
-        super().queue(text, track_reply=track_reply)
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
+        super().queue(text, track_reply=track_reply, after=after)
         self.queued.append(text)
         self.busy = True
 

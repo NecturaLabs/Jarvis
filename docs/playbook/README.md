@@ -61,6 +61,9 @@ worth depends on the model's speed, so only the owner measures it, with the mode
   - "Before" is `done` of the same streamed run, not a separate run without streaming.
   - Only the warm state is measured: the model is already loaded. The cold case (a model that must load first)
     stays open in #12 for the owner.
+- The voice's own part, from the model's first token to the first sample played, needs no model server:
+  `uv run tools/voice_first_audio.py` times it with a paced scripted model, the real voice and a stand-in player
+  (the voice-latency skill says how to read it).
 - The request-to-first-audio figure is `first` plus the voice's time for one sentence (Kokoro: a median 0.24 s,
   [models.md](../models.md)) and the player's start; the before figure is `done` plus the same. Record both
   medians and the 90th percentiles in #12, with those limits.

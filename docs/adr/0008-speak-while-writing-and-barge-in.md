@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; the first sound sooner
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -181,3 +181,58 @@ that fails on a concurrent read cover a wake that cancels the work, a wake alone
 it, and the hand-back (`tests/test_voice.py`, `CheckingMic`). The owner's 2026-12-01 decision stands: a
 wake word heard while Jarvis works holds the work to listen; a request ends it and is answered, and a wake
 word with nothing after it within `RESUME_AFTER_S` lets the work go on.
+
+## Amendment (2026-12-03): the first sound as soon as it can be
+
+The owner asked for the spoken reply to start as soon as it logically can. Measured with
+`tools/voice_first_audio.py` (a paced scripted model at 60 tokens a second, the owner's median decode rate in
+the audit log; the real agent, voice loop, Kokoro voice and own-voice check; a stand-in player that notes its
+first byte), the wait from the model's first token to the first sample played was made of: the text up to the
+end of the first piece; the line for a request taken (said 0.5 s into the work), when the answer's first piece
+was ready while it played, since the answer was only synthesized after the line; the synthesis of the first
+piece (on this PC about 0.11 s plus 5 ms a phoneme, so its length matters most); the own-voice wake check
+(25 to 100 ms by length); and the player's start. What changed:
+
+- A dash that sets off a clause (an em dash, or an en dash with space on both sides, once a word follows it)
+  ends the first clause as a comma, semicolon or colon does; one beside a figure is a range and does not.
+  Over the owner's 832 spoken replies, the 90th percentile of the first piece fell from 78 to 62 characters
+  and the 99th from 151 to 114.
+- The line for a request taken is not said once the model has begun writing the answer's words
+  (`Hooks.answering`, told once per answer by the reply stream). An answer whose first piece comes while a
+  line or cue plays is synthesized meanwhile and handed to the player as it ends (`Speaker.queue`'s `after`).
+- Once the voice's rate is known, a new player is started as the sentence it is for begins to be
+  synthesized, so its start-up overlaps the synthesis.
+
+Kept, as what the first sound logically waits for:
+
+- The white space after a sentence's end, which tells "3." from "3.5" (one token), and at least 24 characters
+  before a first clause, so a first piece is worth a sound of its own.
+- The own-voice check before a sentence plays: moving it after the first half second of playback would save
+  its 25 to 100 ms but leave the guard to come after the sound has started.
+- No cut at a conjunction ("and", "because"): after the dash rule, 29 of the 832 first pieces were still
+  over 80 characters, 6 of them with such a word to cut at, and the cut can split a phrase ("their eyes |
+  and ears").
+- No player kept open between requests: an open `pw-play` keeps PipeWire's graph running, which uses CPU
+  while idle (the product rule).
+
+Measured on 2026-12-03 with `tools/voice_first_audio.py`, interleaving the code before and after the change
+(4 rounds of 2 runs of 3 replies each, 24 requests a row; other work loaded the CPU, a load average of 5 to 21,
+so absolute times are high), from the model's first token to the first sample, median and 95th percentile, in
+seconds:
+
+| First token after | Acknowledge | Reply | Before | After |
+|---|---|---|---|---|
+| 0.35 s | spoken | short | 1.40, 2.04 | 0.83, 1.01 |
+| 0.35 s | spoken | long | 2.14, 2.46 | 1.17, 1.90 |
+| 0.35 s | spoken | after a tool | 0.97, 1.58 | 0.87, 1.07 |
+| 0.8 s | spoken | short | 0.99, 1.52 | 0.87, 1.01 |
+| 0.8 s | spoken | long | 1.74, 2.46 | 1.11, 1.88 |
+| 0.8 s | spoken | after a tool | 0.65, 1.07 | 0.59, 0.93 |
+| 0.35 s | sounds | short | 0.78, 1.03 | 0.75, 1.05 |
+| 0.35 s | sounds | long | 1.51, 2.19 | 1.08, 2.11 |
+| 0.35 s | sounds | after a tool | 0.64, 1.05 | 0.64, 1.05 |
+
+With sounds, a short reply and one after a tool are unchanged within the noise: what remains is the text of
+the first piece, its synthesis and the own-voice check. The stand-in player starts in about as long as the
+synthesis hides, so the gain of starting `pw-play` early, whose start-up was not measured (it would need the
+owner's audio), is not in these figures.

@@ -89,8 +89,10 @@ class Speaker:
     def say(self, text: str) -> None:
         self.said.append(text)
 
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
-        del track_reply
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
+        del track_reply, after
         self.said.append(text)
 
     def queue_sound(
