@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A web page Jarvis reads keeps its tables, written as rows of text, so the figures a page is often read for
+  (sizes, prices, results) reach the answer. Before, every table was dropped. Rows a browser hides are still left
+  out.
 - A Spotify track that started as another copy of the same recording (Spotify's relinking) is taken as playing,
   matched by its ISRC. Since Spotify's February 2026 changes a track no longer says what it was relinked from,
   so such a play was sent twice and reported as not started.

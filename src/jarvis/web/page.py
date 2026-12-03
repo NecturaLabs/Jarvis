@@ -448,7 +448,9 @@ def _extract(html: str, url: str) -> tuple[str, str, str]:
         tree if tree is not None else html,
         url=url,
         include_comments=False,
-        include_tables=False,
+        # Tables hold the figures a page is often read for (sizes, prices, results); trafilatura
+        # writes them as rows of text. Hidden rows are already gone (`_without_hidden_and_excess`).
+        include_tables=True,
         include_links=False,
         include_images=False,
         favor_precision=True,
