@@ -34,6 +34,10 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
+### `logfiles.py`
+
+**Owns.** The diagnostic log files (#126): `LogFiles`, a `logging.Handler` that writes each record where it is logged, as one JSON line (`ts` local with its offset, `level`, `logger`, `msg`, `process`, `pid`, `thread`, the request labels, `exc`, `extra=` keys; masked by `redact.py`) to `<state>/logs/<local date>/<HH-MM-SS>-<process>.jsonl`, folders 0700, files 0600, created with `O_EXCL` (a second file begun in the same second is `<HH-MM-SS>.001-...`). A file rolls over at `logging.max_file_mb` and when the local date changes; `prune` deletes the date folders `logging.keep_days` or more days before today (never today's, never a link or a folder that is not a date) when a process starts writing and at each rollover. `request_labels` and `label` hold a request's id, channel (`voice`, `chat`, `acp`, `ask`), source (`mic`, `pc`, `typed`, `job`) and session in a context variable, set where `Agent.handle` starts one. `read` and `render` serve `jarvis logs --files`. `cli.common.setup_logging(process)` installs it for `run`, `chat`, `acp` and `ask`; `privacy.forget_logs` deletes the folder and lets go of the open file. **Must not** start a thread, a timer or a queue (nothing may run while idle), raise from a failed write (it says so once on standard error), or keep the audit log's job: the audit log stays the security record.
+
 ### `jsonutil.py`
 
 **Owns.** `obj` and `objs`: typed access to JSON from outside.
@@ -153,6 +157,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `SingOps._lock` (`sing/ops.py`) | The singer, made on first use and again when the voice changes. |
 | `_hashed_lock` (`sing/soulx.py`) | The kept sha256 of each runner file. |
 | `AuditLog._lock` (`audit.py`) | This process's writes to the log and the list of watchers; watchers are called after it is released. |
+| `LogFiles.lock` (`logfiles.py`, the handler's own) | A record's write, a rollover and `reopen`; no thread waits on it beyond the logging call. |
 | `Transcript._lock` (`transcript.py`) | Appending a record to the session's file, or to memory. |
 | `ChatArchive._lock` (`chat/archive.py`) | The archive: the current conversation, its unwritten events and its files. |
 | `ChatApp._lock` (`chat/app.py`) | The running request, the queued ones and whether the window is closing. |

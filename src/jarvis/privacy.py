@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from jarvis import acpstore, paths
+from jarvis import acpstore, logfiles, paths
 from jarvis.audit import GENERATIONS, AuditLog
 from jarvis.session import Session
 from jarvis.statefile import set_aside_copies
@@ -246,6 +246,7 @@ def kept() -> list[Kept]:
         ),
         Kept("your Spotify login", _with_lock(paths.spotify_token_file())),
         Kept("the model server's log", (paths.strata_log_file(),)),
+        Kept("the diagnostic logs", (paths.logs_dir(),)),
     ]
     return [Kept(item.what, _with_copies(item.places)) for item in items]
 
@@ -293,6 +294,24 @@ def forget_voice_library(root: Path) -> int:
         return 0
     count = sum(1 for _ in root.glob("*/*.json"))  # one sidecar an activation
     shutil.rmtree(root)
+    return count
+
+
+def forget_logs(root: Path) -> int:
+    """Delete the diagnostic logs (#126); return how many log files they held.
+
+    A link in its place is removed and never followed. The file this process has open is let go,
+    so what it logs next starts a new one. It is here, not beside the writer, so the chat's
+    `/forget all` loads nothing to delete them.
+    """
+    if root.is_symlink():
+        root.unlink()
+        return 0
+    if not root.is_dir():
+        return 0
+    count = sum(1 for _ in root.glob("*/*.jsonl"))
+    shutil.rmtree(root)
+    logfiles.reopen()
     return count
 
 

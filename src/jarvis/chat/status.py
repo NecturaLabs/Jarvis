@@ -89,13 +89,13 @@ class ChatStatus(ChatFeed):
         try:
             mode = self._services.mode()
         except Exception:
-            log.info("the mode could not be read for the footer", exc_info=True)
+            log.debug("the mode could not be read for the footer", exc_info=True)
             mode = known
         try:
             choices = self._services.model_choices() if self._services.model_choices else {}
             name = choices.get(mode, ("", ""))[0]
         except Exception:
-            log.info("the models could not be read for the footer", exc_info=True)
+            log.debug("the models could not be read for the footer", exc_info=True)
             name = named if mode == known else ""
         effort = self._read_effort(mode)
         self._from_worker(self._set_who, read, (mode, name), effort)
@@ -105,7 +105,7 @@ class ChatStatus(ChatFeed):
             try:
                 project = self._services.project()
             except Exception:
-                log.info("the project could not be read for the footer", exc_info=True)
+                log.debug("the project could not be read for the footer", exc_info=True)
                 return
         self._from_worker(self._set_project, read, project)
 
@@ -117,7 +117,7 @@ class ChatStatus(ChatFeed):
         try:
             return effort(mode, self._settings)
         except Exception:
-            log.info("the effort could not be read for the footer", exc_info=True)
+            log.debug("the effort could not be read for the footer", exc_info=True)
             return ""
 
     def _set_who(self, read: int, who: tuple[str, str], effort: str) -> None:

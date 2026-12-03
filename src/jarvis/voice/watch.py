@@ -337,7 +337,7 @@ class VoiceWatch(VoiceHearing):
             return
         missed = self._wake.closest_miss()
         if missed is not None and self._barged_at is None:
-            log.info("no wake word while speaking; the closest was %s", missed)
+            log.debug("no wake word while speaking; the closest was %s", missed)
 
     def _end_speaking(self) -> None:
         """Wait for the speech to finish (or be spoken over), then put the mic back to rest.

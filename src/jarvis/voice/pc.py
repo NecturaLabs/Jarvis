@@ -179,7 +179,7 @@ class VoicePc(VoiceServe):
             wake_at = self._clock()
             self._open_pc_recording(pc, wake_at)
             self.note_pc_wake(wake_at)
-            log.info("wake word in PC audio")
+            log.debug("wake word in PC audio")  # the detector logged it, with its score, at INFO
             mic = self._mic_wake
             if (
                 state in {State.CAPTURE, State.TRANSCRIBE}

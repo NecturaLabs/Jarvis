@@ -464,7 +464,7 @@ def voice_service_lock() -> int | None:
 
 def cmd_run(_args: argparse.Namespace) -> int:
     """Run the voice loop until stopped; a second voice service refuses to start."""
-    setup_logging()
+    setup_logging("run")
     try:
         lock = voice_service_lock()
     except OSError as exc:

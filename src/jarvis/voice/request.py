@@ -276,7 +276,8 @@ class VoiceRequest(VoiceAcknowledge):
         except Exception:
             log.exception("the echo check failed; the request stays as heard, beside PC audio")
             return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
-        log.info(
+        log.log(
+            logging.INFO if found.echo or overlap else logging.DEBUG,  # a clean check is routine
             "echo check: %s (peak %.1f, share %.2f, lag %.3f s); PC audio within %g s: %s",
             "echo" if found.echo else "none",
             found.peak,

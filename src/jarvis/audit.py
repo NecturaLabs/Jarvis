@@ -211,6 +211,11 @@ class AuditLog:
         self.events: list[dict[str, object]] = []
         self._watchers: list[Callable[[dict[str, object]], None]] = []
 
+    @property
+    def tags(self) -> Mapping[str, str]:
+        """The tags on every event of this log: where its requests come from, and the session."""
+        return self._tags
+
     @contextlib.contextmanager
     def watching(self, watcher: Callable[[dict[str, object]], None] | None) -> Generator[None]:
         """Pass `watcher` a copy of every event recorded until the block ends (None: nothing)."""

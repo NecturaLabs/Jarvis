@@ -8,6 +8,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
+  `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
+  each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its
+  offset, the level, logger, message, command, process and thread, and, inside a request, its id, session,
+  channel (`voice`, `chat`, `acp`, `ask`) and source (`mic`, `pc`, `typed`, `job`); a traceback and any extra
+  field are kept as keys, and token-shaped secrets are masked as in the audit log. A file rolls over at
+  `logging.max_file_mb` (10) and at a new local date; the date folders older than `logging.keep_days` (3, today's
+  included) are deleted when a command starts logging and at each rollover, never on a timer, and no thread is
+  added. `logging.level` and `JARVIS_LOG_LEVEL` set the level. `jarvis logs --files` reads them (`--since`,
+  `--level`, `--request`, `--limit`; with `--agent` one line of JSON), and `jarvis forget --everything` and
+  `/forget all` delete them. The audit log is unchanged. What they hold is in docs/privacy.md.
 - A voice library to train on (#125, [ADR 0044](docs/adr/0044-voice-library.md)): with `audio.keep_request_audio`
   on (off by default), every activation keyword heard at the microphone or in PC audio is kept as a wake
   recording and a request recording sharing one id (see Changed), with a JSON file beside them (where it was
@@ -944,6 +955,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Fewer INFO lines in the service log (#126): the voice loop's and the PC-audio watcher's own "wake word" lines
+  (the detector's line, with the score, stays), the echo check when it found none and no PC audio was near, and
+  the closest missed wake word while Jarvis speaks are DEBUG now; the chat footer's failed reads are DEBUG too,
+  and a PipeWire graph that cannot be followed is a warning. About a fifth of the INFO lines of a day go.
 - The voice library records only from an activation keyword, at the microphone and in PC audio alike, as two
   files sharing one id (#125, [ADR 0044](docs/adr/0044-voice-library.md) amended): `<id>.wake.wav` holds about
   5 s before the keyword, the keyword and about a second after it, from a ring of the frames already read, and
