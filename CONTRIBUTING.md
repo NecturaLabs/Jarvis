@@ -152,8 +152,10 @@ and personal data. Record each owner decision with its date, answer and alternat
 that remain unresolved.
 
 Write direct statements. Progress notes name the commit, the checks actually run and the remaining gaps.
-Close compound issues only when every criterion is verified; put independent follow-ups in linked issues. For
-an exact duplicate, link the canonical issue, add `duplicate` and close it.
+Use acceptance criteria contributors can verify. An issue or criterion must never require the owner to test,
+listen, run a command or approve something. Close the issue when the work and its verification are complete.
+The owner reports problems as they find them. Put independent follow-ups in linked issues. For an exact
+duplicate, link the canonical issue, add `duplicate` and close it.
 
 ### Labels and triage
 
@@ -167,7 +169,6 @@ issue except a closed duplicate has exactly one type:
 | `maintenance` | Internal upkeep, refactoring, tooling or process work |
 | `documentation` | Documentation changes without product behaviour changes |
 | `verification` | Checks of implemented behaviour, with recorded evidence |
-| `owner-action` | Maintainer decisions, legal information or external-account tasks |
 
 Apply one `area:*` label for the main affected area. The form's Area answer maps to these labels:
 
@@ -196,7 +197,7 @@ for duplicates, confirms actionable scope and acceptance criteria, applies the a
 size, then removes `needs-triage`.
 
 `good first issue` and `help wanted` mark open work that has checkable acceptance criteria and needs no
-maintainer decision. `needs-verification` means live, hardware or owner acceptance checks remain, and
+maintainer decision. `needs-verification` means evidence for the issue's acceptance criteria is still missing, and
 `security` marks credential, trust, privacy or command-execution risks. `dependencies`, `github_actions` and
 `python` are automation labels for dependency pull requests, not issue types.
 
@@ -211,10 +212,6 @@ A pull request is one focused change (a refactor goes apart from a behaviour cha
 reviewable work in atomic commits. Contribute to the existing branch or pull request for the work; do not
 open a duplicate. CI must pass on a branch that is up to date with `dev`. Keep **Allow edits by maintainers**
 on so the maintainer can update it for you. Wait for the maintainer's approval before merging.
-
-A new feature area starts after the previous area's owner run in
-[docs/playbook/owner-runs.md](docs/playbook/owner-runs.md) is recorded or waived there: what is built stays
-ahead of what the owner has checked only by the area in progress.
 
 Security-sensitive areas (the policy engine and its refusals, the Spotify login, the PC-operation tools
 and the web tools) get a security pass and a review before they merge; [CODEOWNERS](.github/CODEOWNERS) lists

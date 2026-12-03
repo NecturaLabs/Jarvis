@@ -584,8 +584,8 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
   stays stopped, and nothing starts while a switch of modes holds the mode lock.
 - Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
   leaves that file, and `strata serve` refuses to start beside one.
-- These options were checked with transient units on this PC (`systemd-run --user`), not with the model loaded
-  on the GPU; [the playbook](playbook/README.md#owner-runs-for-the-service-units-33) lists what the owner still runs.
+- These options were checked with transient units (`systemd-run --user`). For optional checks with the model
+  loaded on the GPU, see [Service units](playbook/README.md#service-units).
 
 ### Keeping the model loaded
 

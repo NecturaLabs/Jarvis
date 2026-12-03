@@ -210,9 +210,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   were only prose into checks on every Bash call: no process stopped by name, no sweeping git commands, no
   `--no-verify`, no `jarvis` command that acts on the owner's services, and the silent audio environment added to
   the audio commands it allows.
-- `docs/playbook/owner-runs.md`: the owner's ten-minute checks in order (voice latency, wake feedback,
-  interruption, confirmation, then the hardware checks the roadmap lists as open), and a rule in CONTRIBUTING.md
-  that a new feature area starts after the previous area's run is recorded or waived.
 - The practices audit (`docs/playbook/practices-audit.md`) is now run at each release, has a result column so
   its last cell is always the date, and names the sources for voice experience, agent evaluation, coding-agent
   setup, retention and releases; the areas the 2026-12-01 audit covered carry that date.
@@ -960,6 +957,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
 - Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
   [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh
   --ungated` and `tools/wake_ungated.py` are removed; a `WORK` an old `--ungated` run marked is still refused.

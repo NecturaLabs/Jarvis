@@ -41,7 +41,8 @@ model loading, a long `agent_s` is the prompt read (see `tools/prompt_size.py`) 
 
 From the practices audit of 2026-12-01 (`docs/playbook/practices-audit.md`), the voice's feel and what changed it:
 
-- Every spoken request is acknowledged within 0.3 s of the last word (the heard cue): an owner check by ear.
+- Every spoken request is acknowledged within 0.3 s of the last word (the heard cue). The
+  [optional wake feedback check](../../../docs/playbook/owner-runs.md#wake-feedback) describes what to listen for.
 - No stretch over 3 s without a sound while a request runs (the working lines, `audio.working_line_s`).
 - Transcription: 90th percentile of `stt_s` under 1.2 s. Before the event existed the service log gave a median of
   0.79 s and a 90th percentile of 3.86 s over 421 requests, with 17% over 2 s.
