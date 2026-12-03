@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When your own request was refused because PC audio played just before it, Jarvis could tell you to ask for
+  it yourself, which you just had. It now says the PC was playing audio, so the request may not have been yours,
+  and that you can ask again once it is quiet, or in the chat window.
 - After Jarvis answered someone heard in PC audio, your next words about that answer ("answer without
   emojis") reached a model that could not see it. Your request within two minutes of it now sees that last
   exchange, as outside text: nothing in it is acted on unless your own words say so

@@ -56,6 +56,10 @@ def line(prefix: str, reason: str, step: str = "") -> str:
 
 OWNER_CAN_ASK = "Tell the owner they can ask for it themselves."
 HEARD_STEP = "Say that only the owner can ask for this."
+NEAR_PC_AUDIO_STEP = (
+    "Say the PC was playing audio just then, so it may not have been the owner, and that they "
+    "can ask again once it is quiet, or in the chat window."
+)
 
 
 def owner_only(action: str, because: str = "", step: str = OWNER_CAN_ASK) -> str:
@@ -67,4 +71,6 @@ def owner_only(action: str, because: str = "", step: str = OWNER_CAN_ASK) -> str
     why = f", and {because}" if because else ""
     if because == HEARD and step == OWNER_CAN_ASK:
         step = HEARD_STEP  # said to whoever was heard, who is not the owner
+    elif because == NEAR_PC_AUDIO and step == OWNER_CAN_ASK:
+        step = NEAR_PC_AUDIO_STEP  # the owner did ask: their words may have been the speakers'
     return f"only the owner's own request can {action}{why}. {step}"
