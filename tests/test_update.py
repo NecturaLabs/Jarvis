@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from strata_fixture import engine_run_config
 
-from jarvis import cli, config, modes, paths, ramguard, services, update
+from jarvis import cli, config, installed, modes, paths, ramguard, services, update
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 
@@ -300,12 +300,18 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert str(local / ".venv" / "bin" / "jarvis") in text
     assert "update --apply --quiet" in text
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
+    record = installed.read()
+    assert record is not None
+    assert record.units == (update.TIMER, update.JOB)  # so `jarvis uninstall` removes them
 
     assert cli.main(["update", "--auto", "off"]) == 0
 
     assert not config.load().update.auto
     assert not timer.exists()
     assert not service.exists()
+    record = installed.read()
+    assert record is not None
+    assert record.units == ()
     assert _results() == ["auto on", "auto off"]
 
 
@@ -432,8 +438,13 @@ def test_apply_does_not_restart_a_stale_strata_into_too_little_memory(
     assert "was not restarted" in capsys.readouterr().err
 
 
-def _strata_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
-    """Install a Strata whose feed offers a newer engine; route `strata` to a scripted one."""
+def _strata_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, installs: Mapping[str, object] | None = None
+) -> list[tuple[str, ...]]:
+    """Install a Strata whose feed offers a newer engine; route `strata` to a scripted one.
+
+    `installs` is what `strata update --yes --json` answers, instead of a successful install.
+    """
     cfg = config.Config(
         strata=config.StrataConfig(
             home=tmp_path / "strata",
@@ -456,7 +467,7 @@ def _strata_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tupl
                        "status": "available"},
             "control": {"installed": "0.1.70", "offered": "0.1.70", "status": "current"},
         },
-        "update --yes": {"ok": True, "results": [
+        "update --yes": installs or {"ok": True, "results": [
             {"component": "engine", "status": "updated", "test_start": {"mode": "full"},
              "installed_after": {"version": "0.1.69", "folder": "0.1.69-x"}},
         ]},
@@ -537,6 +548,46 @@ def test_a_request_in_flight_holds_off_the_strata_update(
         assert cli.main(["update", "--apply"]) == 75
     assert all(call[:2] != ("update", "--yes") for call in strata_calls)
     assert not called
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_spoken_request_holds_off_the_strata_update_through_playback(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    with modes.voice_request() as admitted:
+        assert admitted
+        assert cli.main(["update", "--apply"]) == 75
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert not called
+    assert _results() == ["busy"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_that_refuses_its_update_keeps_its_engine_files_and_services(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    refusal = {"ok": False, "error": "test start of the new engine failed"}
+    strata_calls = _strata_behind(tmp_path, monkeypatch, installs=refusal)
+    profile = services.strata_profile_file().read_bytes()
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert "Strata not updated" in capsys.readouterr().err
+    assert services.strata_profile_file().read_bytes() == profile  # still the old engine's
+    assert all(call[:2] != ("components", "engines") for call in strata_calls)  # none removed
+    assert {a[3] for a in called if a[2] == "start"} == {"jarvis.service", "jarvis-strata.service"}
+    assert [row["result"] for row in _events("strata-update")] == ["failed"]
 
 
 def _crowded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gib_free: int) -> None:

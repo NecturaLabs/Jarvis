@@ -171,6 +171,64 @@ scale. Write the rule down before you read the results, and apply it as written:
   wake test) with the intended microphone and speakers before changing the defaults. The synthetic voices and
   the media are not your room.
 
+## Retrain on your own clips
+
+With `audio.keep_wake_clips` on, Jarvis keeps what a retrain needs from your own microphone
+([ADR 0038](../adr/0038-keep-wake-clips.md)): the wakes (`wake-*`, with how each ended) and the tries before a
+wake that fell short of the score (`near-*`, `kind: "near_miss"`, the model, the peak score, the threshold and the
+seconds before the wake). Say the phrase as you do in daily use for a week or two, then:
+
+1. **Read the score distribution.** The audit log counts every try, numbers only, so no audio is needed to see
+   where your real tries land against the threshold: `jq -r 'select(.event=="wake_near_miss") | "\(.model) \(.score)"' ~/.local/state/jarvis/audit.jsonl`
+   (one event per 5 s at most, `skipped` says how many more). A threshold pick or a retrain target starts there.
+2. **List and copy the clips**, onto the training machine's own disk, never into a repository:
+
+   ```sh
+   uv run python tools/wake_clips_export.py                    # every clip: time, kind, model, score/threshold
+   uv run python tools/wake_clips_export.py --kind near_miss   # the tries that fell short
+   uv run python tools/wake_clips_export.py ~/wake-retrain/clips --kind near_miss
+   ```
+
+   The copy is a folder only you can open, with each WAV and JSON file. The originals stay where Jarvis keeps them.
+3. **Label by ear.** A near miss is a try that scored under the threshold, not proof it was you saying the
+   phrase: a sung line, a video or a call scores the same. Keep as positives the ones where you said the phrase
+   to Jarvis. A `wake` clip whose `outcome` is `no_request` or that you did not mean is a hard negative, as the
+   ADR says. Tries heard in the wake clip's own audio are also in it.
+4. **Train** as above, adding the labelled clips to the trainer's positives and negatives for the phrase, and
+   **benchmark** the result as below, on the synthetic and media sets too: your clips are not a test set for the
+   model trained on them. Keep some aside to check it at your own threshold.
+
+Your clips are your voice and your room: keep them off the repository, off the Jarvis PC's shared folders and off
+anything that uploads, and delete the copy when the run is done.
+
+## Train on the voice library
+
+With `audio.keep_request_audio` on, Jarvis keeps every request said to it, from the microphone and from PC
+audio, each from the wake through what was transcribed, with the transcript as its label
+([ADR 0044](../adr/0044-voice-library.md)). `tools/voice_library.py` cuts training sets from it, onto the training
+machine's own disk, never into a repository:
+
+```sh
+uv run python tools/voice_library.py                                  # counts only
+uv run python tools/voice_library.py ~/wake-retrain/library           # positive/, negative/, stt/, manifest.jsonl
+uv run python tools/voice_library.py ~/wake-retrain/library --asr-filter
+```
+
+- **`positive/`** holds the wake segment of each microphone request Jarvis took as yours (PC audio did not hear
+  that wake too) that was answered or cut off, labelled with the wake phrase. The request's transcript starts
+  after the wake, so it cannot say the wake was the phrase: `--asr-filter` runs each wake segment through
+  Jarvis's own speech-to-text (written to `voxtype-library.toml` in Jarvis's config folder) and drops one whose
+  transcript does not start with a wake phrase. The phrases are the wake word models' names (`yo_jarvis` is
+  "yo jarvis"); `--phrase` adds one.
+- **`negative/`** holds your requests with the wake cut away, follow-ups included, as hard negatives in your own
+  voice; one whose transcript holds a wake phrase is left out.
+- **`stt/`** holds each request, yours and PC audio's, that was answered or cut off, with its transcript: an
+  evaluation set for speech to text. The label is what Jarvis heard, so correct it by ear before you score
+  against it.
+
+`manifest.jsonl` has one line per file: its set, file, label and the recording it came from. Label by ear as for
+the clips above, and keep the export as private as the clips.
+
 ## Deploy
 
 1. Keep the files you replace: copy `<data_dir>/wake/` and `config.toml` aside first.

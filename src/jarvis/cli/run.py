@@ -34,6 +34,7 @@ from jarvis.cli.units import (
 )
 from jarvis.files import write_atomic
 from jarvis.operations import OperationError, OperationStoppedError, current_request
+from jarvis.owner import OwnerDetails
 from jarvis.pc.hearing import Listening, PcHearing
 from jarvis.persona import PersonaStore
 from jarvis.recording import OutputRecorder
@@ -53,7 +54,8 @@ if TYPE_CHECKING:
     from jarvis.audio import AppAudio, FallbackWake, PinOnThread, Speaker, VoxtypeWatch, WakeWord
     from jarvis.model import StrataModel
     from jarvis.rvc import RvcSpeech
-    from jarvis.voice import VoiceLoop
+    from jarvis.voice import Acknowledgements, VoiceLoop
+    from jarvis.voicelibrary import VoiceLibrary
     from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
@@ -354,6 +356,26 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
     )
 
 
+def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
+    """Return the spoken acknowledgements, already being made on their own thread when on.
+
+    They are made in the voice in use and the language it speaks, for the owner's name, and made
+    again once any of these changed (`Acknowledgements.refresh`).
+    """
+    from jarvis.voice import Acknowledgements  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
+
+    owner, persona = OwnerDetails(), PersonaStore(paths.persona_file())
+    acknowledgements = Acknowledgements(
+        speaker.render,
+        speaker.play_clip,
+        voice=lambda: (speaker.voice, persona.language()),
+        name=lambda: owner.details().name,
+    )
+    if cfg.audio.acknowledge == "spoken":
+        acknowledgements.refresh()
+    return acknowledgements
+
+
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
     controls = control.ControlServer(handler, audit=audit, songs=handler.play_song)
@@ -580,7 +602,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     sweep()  # song files a chat left behind when it died mid-handover
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)
-    clips = _wake_clips(cfg.audio)
+    clips = _wake_clips(cfg.audio, jarvis.audit)
+    library = _voice_library(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -615,6 +638,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         notices=notices.take,
         clips=clips,
         songs=songs,
+        acknowledgements=_acknowledgements(cfg, speaker),
+        library=library,
     )
     start.phase("loop")
     handler = control.Controls(
@@ -656,7 +681,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         stop_requested.set()
         stopping.join()
         _let_go(pinned)
-        _close_wake_clips(clips)
+        _close_kept(clips, library)
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -838,20 +863,31 @@ def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice ser
     return 0
 
 
-def _wake_clips(audio: config.AudioConfig) -> WakeClips | None:
+def _wake_clips(audio: config.AudioConfig, audit: AuditLog) -> WakeClips | None:
     """Return what keeps the microphone's wakes (`audio.keep_wake_clips`); None when off."""
     if not audio.keep_wake_clips:
         return None
     from jarvis.wakeclips import WakeClips  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     log.info("keeping the audio of each microphone wake (audio.keep_wake_clips)")
-    return WakeClips(paths.wake_clips_dir())
+    return WakeClips(paths.wake_clips_dir(), audit=audit)
 
 
-def _close_wake_clips(clips: WakeClips | None) -> None:
-    """Write the wake clips still held, when any are kept."""
-    if clips is not None:
-        clips.close()
+def _voice_library(audio: config.AudioConfig) -> VoiceLibrary | None:
+    """Return what keeps every request (`audio.keep_request_audio`, ADR 0044); None when off."""
+    if not audio.keep_request_audio:
+        return None
+    from jarvis.voicelibrary import GIB, VoiceLibrary  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    log.info("keeping the audio of every request (audio.keep_request_audio)")
+    return VoiceLibrary(paths.voice_library_dir(), round(audio.request_audio_max_gb * GIB))
+
+
+def _close_kept(*keepers: WakeClips | VoiceLibrary | None) -> None:
+    """Write the wake clips and the requests still held, for those that are kept."""
+    for keeper in keepers:
+        if keeper is not None:
+            keeper.close()
 
 
 def _let_go(pinned: PinOnThread | None) -> None:

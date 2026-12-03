@@ -37,6 +37,7 @@ class VoiceServe(VoiceRequest):
         while request is not None:
             self._answered = False
             self._muted = False
+            self._failed_cue = False  # armed by the request itself, if it is the owner's own
             self._note_activity()
             try:
                 request()
@@ -47,12 +48,14 @@ class VoiceServe(VoiceRequest):
             except Exception:
                 log.exception("the request failed")
                 if not self._cancelled():
+                    self._play_failed()  # the failed cue, then the apology
                     self._try_say(SORRY_INTERNAL)
             finally:
                 self.state = State.IDLE
                 self._note_activity()
             request = self._next_request()
         self._end_clip("cut_off")  # a wake whose request was dropped
+        self._refresh_acknowledgements()  # a voice or name the request changed
 
     def _next_request(self) -> Callable[[], None] | None:
         """Return the request that follows the last one: spoken over it, or in the follow-up."""

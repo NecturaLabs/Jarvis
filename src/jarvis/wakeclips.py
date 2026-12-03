@@ -3,8 +3,12 @@
 Off by default, since it records the microphone. A clip is what the detector scored up to a wake
 (`audio.Detection`) and about a second of the microphone after it, as a WAV file with a JSON file
 beside it: the wake word, its score, the score it needed, the time and how the wake ended. The
-newest `KEPT` stay. A wake PC audio heard too is dropped, never written. Clips are written on a
-thread of their own, and a failure is logged and goes no further.
+newest `KEPT` stay. The tries before a wake that fell short of its score (`audio.NearMiss`) are
+written beside it as `near-` clips with `kind: "near_miss"`, the newest `NEAR_KEPT` of them. A wake
+PC audio heard too is dropped, never written, with its tries. Clips are written on a thread of
+their own, and a failure is logged and goes no further.
+
+Each try heard while idle is also counted for the audit (`WakeClips.peak`), numbers only.
 """
 
 import io
@@ -43,6 +47,12 @@ AFTER_FRAMES = math.ceil(RATE / FRAME)  # the microphone kept after a wake: abou
 # (`voice.WAKE_DEDUPE_S`) can still drop it.
 SETTLE_S = 2.0
 MAX_PENDING = 8  # the most wakes held in memory at once
+NEAR_KEPT = 200  # the newest near-miss clips kept, counted apart from the wakes
+NEAR_AUDIT_S = 5.0  # a try is audited at most this often
+
+
+class _Audit(Protocol):
+    def record(self, event: str, **fields: object) -> None: ...
 
 
 class _Mic(Protocol):
@@ -70,14 +80,15 @@ class TappedMic:
     def __init__(
         self,
         mic: _Mic,
-        clips: WakeClips,
+        clips: WakeClips | None,
         forget: Callable[[], None],
         dictating: Callable[[], bool | None],
     ) -> None:
-        """Read `mic`, showing each frame to `clips`.
+        """Read `mic`, showing each frame to `clips` (None: no clips, only `forget` is called).
 
         `forget` drops the audio the detector kept: it is called where the audio so far must not
-        lead a later wake's clip, at a drain, a failed capture and while and after `dictating`.
+        lead a later wake's clip or recording (`jarvis.voicelibrary`), at a drain, a failed
+        capture and while and after `dictating`.
         """
         super().__init__()
         self._mic = mic
@@ -98,7 +109,8 @@ class TappedMic:
                 yield frame
         except AudioError:
             self._forget()
-            self._clips.cut()
+            if self._clips is not None:
+                self._clips.cut()
             raise
 
     def _show(self, frame: NDArray[np.int16]) -> None:
@@ -106,6 +118,8 @@ class TappedMic:
         if dictated or self._dictated:
             self._forget()
         self._dictated = dictated
+        if self._clips is None:
+            return
         if dictated:
             self._clips.cut()
         else:
@@ -114,7 +128,8 @@ class TappedMic:
     def drain(self) -> None:
         """Drop the frames captured so far, which no clip is given."""
         self._forget()
-        self._clips.cut()
+        if self._clips is not None:
+            self._clips.cut()
         self._mic.drain()
 
 
@@ -127,12 +142,22 @@ class WakeClips:
         *,
         settle_s: float = SETTLE_S,
         wait: Callable[[threading.Event, float], bool] = _wait,
+        audit: _Audit | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Keep clips in `folder`, each written `settle_s` after its wake ended."""
+        """Keep clips in `folder`, each written `settle_s` after its wake ended.
+
+        Tries heard while idle (`peak`) are recorded to `audit`, at most one every
+        `NEAR_AUDIT_S` of `clock`'s seconds.
+        """
         super().__init__()
         self._folder = folder
         self._settle_s = settle_s
         self._wait = wait
+        self._audit = audit
+        self._clock = clock
+        self._audited_at: float | None = None  # when the last try was audited
+        self._skipped = 0  # tries not audited since
         self._lock = threading.Lock()
         self._clips: list[_Clip] = []  # not yet written, oldest first
         self._closing = threading.Event()
@@ -146,6 +171,22 @@ class WakeClips:
     ) -> TappedMic:
         """Return `mic` with its frames shown to these clips too (`TappedMic`)."""
         return TappedMic(mic, self, forget, dictating)
+
+    def peak(self, model: str, score: float) -> None:
+        """Count a try at the wake word that fell short while idle: numbers only, rate-limited.
+
+        One `wake_near_miss` audit event for the first, then for the first `NEAR_AUDIT_S` later,
+        with how many tries were left out since the last (`skipped`).
+        """
+        if self._audit is None:
+            return
+        now = self._clock()
+        with self._lock:
+            if self._audited_at is not None and now - self._audited_at < NEAR_AUDIT_S:
+                self._skipped += 1
+                return
+            skipped, self._skipped, self._audited_at = self._skipped, 0, now
+        self._audit.record("wake_near_miss", model=model, score=round(score, 2), skipped=skipped)
 
     def heard(self, wake_at: float, detection: Detection) -> None:
         """Hold the wake at `wake_at` until `end` says how it ended."""
@@ -224,23 +265,49 @@ def _private(folder: Path) -> None:
 
 
 def _save(folder: Path, clip: _Clip) -> None:
-    """Write the clip's WAV file and the JSON file beside it, both 0600, or neither.
+    """Write the clip's WAV file and JSON file, then those of its near misses."""
+    _private(folder)
+    _write_pair(
+        folder / f"wake-{clip.ns}.wav",
+        np.concatenate(clip.frames),
+        {
+            "wake_word": clip.detection.model,
+            "score": clip.detection.score,
+            "threshold": clip.detection.threshold,
+            "time": _iso(clip.ns),
+            "outcome": clip.outcome,
+        },
+    )
+    for near in clip.detection.near_misses:
+        ns = clip.ns - round(near.seconds_before * 1e9)
+        _write_pair(
+            folder / f"near-{ns}.wav",
+            np.concatenate(near.frames),
+            {
+                "kind": "near_miss",
+                "wake_word": near.model,
+                "score": near.score,
+                "threshold": near.threshold,
+                "seconds_before": near.seconds_before,
+                "time": _iso(ns),
+                "wake_outcome": clip.outcome,
+            },
+        )
+
+
+def _iso(ns: int) -> str:
+    return datetime.fromtimestamp(ns / 1e9, UTC).isoformat(timespec="milliseconds")
+
+
+def _write_pair(wav: Path, samples: NDArray[np.int16], about: dict[str, object]) -> None:
+    """Write `samples` as `wav` and `about` as the JSON file beside it, both 0600, or neither.
 
     Raises:
         OSError: one of them could not be written.
     """
-    _private(folder)
     audio = io.BytesIO()
-    write_wav(audio, np.concatenate(clip.frames))
-    wav = folder / f"wake-{clip.ns}.wav"
+    write_wav(audio, samples)
     write_atomic_bytes(wav, audio.getvalue(), 0o600)
-    about = {
-        "wake_word": clip.detection.model,
-        "score": clip.detection.score,
-        "threshold": clip.detection.threshold,
-        "time": datetime.fromtimestamp(clip.ns / 1e9, UTC).isoformat(timespec="milliseconds"),
-        "outcome": clip.outcome,
-    }
     try:
         write_private(wav.with_suffix(".json"), json.dumps(about))
     except OSError:
@@ -249,9 +316,12 @@ def _save(folder: Path, clip: _Clip) -> None:
 
 
 def _prune(folder: Path) -> None:
-    """Delete all but the newest `KEPT` clips, each with its JSON file."""
+    """Delete all but the newest `KEPT` wake and `NEAR_KEPT` near-miss clips, with their JSON."""
     # The names sort by time: `time_ns` has the same number of digits until the year 2262.
-    names = sorted({p.stem for p in folder.glob("wake-*") if p.suffix in {".wav", ".json"}})
-    for name in names[:-KEPT]:
-        for suffix in (".wav", ".json"):
-            (folder / f"{name}{suffix}").unlink(missing_ok=True)
+    for prefix, kept in (("wake", KEPT), ("near", NEAR_KEPT)):
+        names = sorted(
+            {p.stem for p in folder.glob(f"{prefix}-*") if p.suffix in {".wav", ".json"}}
+        )
+        for name in names[:-kept]:
+            for suffix in (".wav", ".json"):
+                (folder / f"{name}{suffix}").unlink(missing_ok=True)

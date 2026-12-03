@@ -4,9 +4,9 @@
 
 """Print the tests changed paths or the Git index can affect, from the repository root.
 
-A test is affected when it imports a changed file directly or through the imports of the package,
-the tools and the test helpers, or names a changed data file or tool. A fixed set of fast contract
-tests is added to every selection. The count goes to stderr, the names to stdout.
+A test is affected when it imports a changed file or reaches it through another module. Modules
+can also depend on packaged data, test fixtures and tools they name by path. A fixed set of fast
+contract tests is added to every selection. The count goes to stderr, the names to stdout.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 TESTS = Path("tests")
+FIXTURES = TESTS / "fixtures"
 TOOLS = Path("tools")
 PACKAGE = Path("src/jarvis")
 CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
@@ -107,9 +108,8 @@ def _loaders(root: Path, assets: set[Path]) -> set[str]:
 def _graph(root: Path) -> dict[Path, tuple[set[str], set[str], str]]:
     """Return each Python file of the package, tools and tests with its names, imports and text.
 
-    A file's names are the dotted forms another file may import it by: `jarvis.pc.watch` for
-    `src/jarvis/pc/watch.py`, `check_docs` for `tools/check_docs.py`, and `tests.helper` and
-    `helper` for `tests/helper.py` (the tests folder is also on the path).
+    Package files use their `jarvis.*` name. Tools and test helpers can be imported from the
+    repository root or with their own folder on the import path.
     """
     graph: dict[Path, tuple[set[str], set[str], str]] = {}
     for folder, base in ((PACKAGE, Path("src")), (TOOLS, TOOLS), (TESTS, TESTS)):
@@ -118,9 +118,10 @@ def _graph(root: Path) -> dict[Path, tuple[set[str], set[str], str]]:
             if path in CI_ONLY or not file.is_file() or file.is_symlink():
                 continue
             source = file.read_text(encoding="utf-8")
-            anchored = path if base == TESTS else path.relative_to(base)
-            names = {_module(path.relative_to(base))}
-            if base == TESTS:
+            relative = path.relative_to(base)
+            anchored = relative if folder == PACKAGE else path
+            names = {_module(relative)}
+            if folder != PACKAGE:
                 names.add(_module(path))
             names.discard("")
             graph[path] = (names, _imports(anchored, source), source)
@@ -142,6 +143,23 @@ def _reaching(graph: dict[Path, tuple[set[str], set[str], str]], changed: set[st
         changed |= {name for path in more for name in graph[path][0]}
 
 
+def _filename_patterns(names: Iterable[str]) -> list[re.Pattern[str]]:
+    return [
+        re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)") for name in sorted(set(names))
+    ]
+
+
+def _fixture_patterns(fixtures: set[Path]) -> list[re.Pattern[str]]:
+    """Match files and fixture directories that a test or its helper can read."""
+    patterns = _filename_patterns(path.name for path in fixtures)
+    # The config migration tests glob a directory built with pathlib's slash operator.
+    separator = r"""(?:/|["']\s*/\s*["'])"""
+    for folder in sorted({path.parent.relative_to(TESTS) for path in fixtures}):
+        name = separator.join(map(re.escape, folder.parts))
+        patterns.append(re.compile(rf"""["'](?:tests/)?{name}(?=["'/])"""))
+    return patterns
+
+
 def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     """Return the tests the changed files can affect, and the contract tests with them."""
     if not changed:
@@ -156,23 +174,25 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     packages = {".".join(path.parent.parts) for path in assets}
     modules.update(packages)
     modules.update(_loaders(root, assets))
-    # A file named as a string, not imported, is read by path: a packaged data file, a tool or a
-    # hook that a test runs.
     named = {path.name for path in assets} | {
         path.name for path in changed if path.is_relative_to(TOOLS)
     }
     mentions = [re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)") for name in sorted(packages)]
-    mentions.extend(
-        re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)") for name in sorted(named)
-    )
-    selected = {
-        path for path in _reaching(graph, modules) | (changed & graph.keys()) if _is_test(path)
-    }
-    selected.update(
+    mentions.extend(_filename_patterns(named))
+    fixtures = _fixture_patterns({path for path in changed if path.is_relative_to(FIXTURES)})
+    # A helper that reads data or runs a script carries that dependency to its importers.
+    readers = {
         path
         for path, (_names, _imports, source) in graph.items()
-        if _is_test(path) and any(pattern.search(source) for pattern in mentions)
-    )
+        if any(pattern.search(source) for pattern in mentions)
+        or (path.is_relative_to(TESTS) and any(pattern.search(source) for pattern in fixtures))
+    }
+    modules.update(name for path in readers for name in graph[path][0])
+    selected = {
+        path
+        for path in _reaching(graph, modules) | (changed & graph.keys()) | readers
+        if _is_test(path)
+    }
     if (
         any(path.is_relative_to(WORKFLOWS) for path in changed)
         and (root / WORKFLOW_CHECKS).is_file()

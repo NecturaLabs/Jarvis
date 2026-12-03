@@ -1,6 +1,6 @@
 # ADR: Nothing asks before an action
 
-**Status:** accepted; amended 2026-12-03 (below): a serious call from the microphone is refused while other audio plays when PC audio is not listened to
+**Status:** accepted; amended 2026-12-03 (below): a serious call from the microphone is refused while other audio plays when PC audio is not listened to; amended by [ADR 0042](0042-outside-text-steers-no-side-effect.md) (2026-12-03): a side effect that outside text steered is refused
 **Date:** 2026-12-02
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0003](0003-pc-audio-is-not-the-owner.md),
 [ADR 0009](0009-lookups-without-a-yes-and-searxng-idle.md), [ADR 0016](0016-headless-browser.md),

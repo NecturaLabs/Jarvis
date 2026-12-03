@@ -229,8 +229,7 @@ class ChatConfig(AgentConfig):
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
 
-# Keys the model's own Strata run config replaced (its model, tokenizer, name, prompt chunk and
-# picture reader).
+# Keys the model's Strata run config replaced: model, tokenizer, name, prompt chunk, picture reader.
 _REPLACED_BY_RUN_CONFIG = frozenset(
     {"model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"}
 )
@@ -547,9 +546,10 @@ class AudioConfig(_Section):
     wake_thresholds: dict[WakeWordName, WakeThreshold] = Field(
         default_factory=dict[str, float], max_length=32
     )
-    # Keep the audio of each microphone wake and how it ended, to retrain the wake word later
-    # (`jarvis.wakeclips`). Off: recording the microphone is the owner's choice.
-    keep_wake_clips: bool = False
+    # Off by default: recording the microphone, and PC audio, is the owner's choice.
+    keep_wake_clips: bool = False  # each microphone wake, to retrain the wake word (`wakeclips`)
+    keep_request_audio: bool = False  # every request, PC audio's too, to train on (`voicelibrary`)
+    request_audio_max_gb: float = Field(default=5.0, gt=0, le=10_000)  # its cap; oldest go first
     vad_threshold: float = Field(default=0.5, gt=0, lt=1)
     # Once speech has started it goes on while the probability stays above this; 0 means
     # `vad_threshold` less VAD_EXIT_MARGIN (Silero's own rule), never below VAD_EXIT_FLOOR.
@@ -573,13 +573,13 @@ class AudioConfig(_Section):
     # Seconds of silence after a wake word at the microphone before Jarvis greets aloud ("Yes?")
     # and goes on listening; 0, or a value not below `no_speech_timeout_s`, keeps only the chime.
     wake_greeting_s: float = Field(default=1.5, ge=0, le=30)
-    # Seconds into a request with nothing said yet after which Jarvis says what it is doing; it
-    # says so again 7 and 22 seconds later while still nothing was said, and at once when an
-    # operation known to be slow starts. 0 turns the lines off.
+    # Seconds into a request with nothing said yet after which Jarvis says what it is doing, again
+    # 20 and 40 s later, and at once when a slow operation starts. 0 turns the lines off.
     working_line_s: float = Field(default=3.0, ge=0, le=60)
-    # A soft falling chime once a request said at the microphone is taken, before it is answered,
-    # and one low note when a wake word there ends with no request.
-    heard_cue: bool = True
+    # Spoken: a line on the wake word and when a request is taken. Sounds: the chimes (taken, no
+    # request, failed). Off: the wake chime only. `thinking_sound`: a soft repeating sound.
+    acknowledge: Literal["spoken", "sounds", "off"] = "spoken"
+    thinking_sound: bool = False
     cue_level: int = Field(default=5, ge=1, le=10)  # how loud the cues play; 5 is as made
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file

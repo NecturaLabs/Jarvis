@@ -300,6 +300,8 @@ def test_everyday_work_the_stricter_reading_keeps(command: str) -> None:
         "jarvis consent off",
         "jarvis tools memory_forget off",
         "jarvis pc-audio on",
+        "jarvis uninstall --yes --remove-data",
+        "jarvis language remove fr",
     ],
 )
 def test_jarvis_run_from_its_own_shell_is_serious(command: str) -> None:
@@ -458,6 +460,8 @@ def test_a_jarvis_command_that_only_reports_is_not_serious(command: str) -> None
         'env tools/"jarvis" forget',
         "env tools/jarvis -- forget",
         "env tools/jarvis --ag memory",
+        "env tools/jarvis uninstall --yes",
+        "timeout 60 tools/jarvis language add es",
         # The price (ADR 0033, 2026-12-03): a `jarvis` folder followed by a folder named like
         # one of Jarvis's commands reads as a run of it.
         "timeout 60 ruff check src/jarvis tools",

@@ -388,6 +388,16 @@ def test_a_wake_word_ignored_during_dictation_shows_as_a_note() -> None:
     assert (shown.kind, shown.text) == ("note", "Ignored the wake word: you were dictating")
 
 
+def test_a_count_of_a_try_at_the_wake_word_is_no_row() -> None:
+    entry: dict[str, object] = {
+        "ts": "2026-12-03T10:00:00+00:00",
+        "event": "wake_near_miss",
+        "score": 0.4,
+    }
+
+    assert describe(entry) is None
+
+
 def test_a_request_dropped_when_dictation_started_shows_as_a_note() -> None:
     shown = describe(
         {

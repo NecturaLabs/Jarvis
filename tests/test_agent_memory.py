@@ -178,7 +178,7 @@ def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
 def test_a_close_marked_memory_shown_by_a_save_taints_the_request(tmp_path: Path) -> None:
     replies = [
         call("memory_save", {"text": MAY_4}),
-        call("memory_save", {"text": MAY_4, "separate": True}, "c2"),
+        call("memory_save", {"text": "Ann's birthday is 4 May", "separate": True}, "c2"),
         say("Kept both."),
     ]
     agent, model, audit, store = _built(tmp_path, replies)
@@ -214,6 +214,34 @@ def test_a_close_memory_of_the_owners_own_leaves_the_request_clean(tmp_path: Pat
     kept = store.get(2)
     assert kept is not None
     assert not kept.outside
+
+
+# --- a search of an empty store ---------------------------------------------------------------
+
+
+def test_searches_of_an_empty_store_with_other_words_read_it_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queries = ["bike", "sister", "birthday", "flat", "work"]
+    replies = [call("memory_search", {"query": q}, f"c{n}") for n, q in enumerate(queries)]
+    agent, model, audit, store = _built(tmp_path, [*replies, say("Nothing is kept.")])
+    reads: list[str] = []
+    count = store.count
+
+    def counting() -> int:
+        reads.append("count")
+        return count()
+
+    monkeypatch.setattr(store, "count", counting)
+
+    agent.handle("what do you remember about me", Hooks())
+
+    assert reads == ["count"]  # the first search read the store; the other four did not
+    assert len(_calls(audit, "memory_search")) == len(queries)  # each was weighed and audited
+    answers = [m["content"] for m in model.seen[-1] if m["role"] == "tool"]
+    assert len(answers) == len(queries)
+    assert len(set(answers)) == 1  # the model read the same result five times
+    assert "nothing" in answers[0].lower()
 
 
 # --- the audit log ----------------------------------------------------------------------------

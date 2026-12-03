@@ -409,8 +409,9 @@ def _speech(seconds: float, seed: int) -> NDArray[np.float64]:
 class WakeOnMarkKept(WakeOnMark):
     """The marked wake word, keeping its audio for a wake clip."""
 
-    def keep_audio(self) -> None:
-        pass
+    @staticmethod
+    def keep_audio(on_peak: Callable[[str, float], None] | None = None) -> None:
+        del on_peak
 
     @staticmethod
     def take_detection() -> Detection:

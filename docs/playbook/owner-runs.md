@@ -43,10 +43,13 @@ For comparison, the 2026-12-01 audit found a median of 5.2 s and a 90th percenti
 
 ## 2. Wake feedback
 
-1. Say the wake word, then nothing. Expect the chime at once and, after `audio.wake_greeting_s` (1.5 s), a short
-   spoken greeting, then your request taken without the wake word.
-2. Say the wake word and a request. Expect the chime, then, as soon as you stop speaking, the soft falling
-   "heard" cue (`audio.heard_cue`) before any answer.
+1. Say the wake word, then nothing. With `audio.acknowledge = "spoken"` (the default), expect a short line
+   that names you at once ("Yes, …?"), then the low note once nothing came. With `"sounds"`, expect the chime
+   at once and, after `audio.wake_greeting_s` (1.5 s), a short spoken greeting, then your request taken
+   without the wake word.
+2. Say the wake word, wait for the line, then ask something that takes a few seconds. Expect a short "Sure,
+   on it." line before the answer, and none for a quick answer. With `"sounds"`, expect the chime, then, as
+   soon as you stop speaking, the soft falling "heard" cue before any answer.
 3. Ask something slow (a search). Expect one spoken progress line after `audio.working_line_s` (3 s), and none
    once words are on their way.
 4. Say the wake word ten times from your usual seat. Count misses.

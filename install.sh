@@ -184,7 +184,7 @@ main() {
   if [[ -z ${run_config} && ${has_config} == 0 ]]; then
     choose_run_config
   fi
-  local -a setup=(setup --update-branch "${branch}")
+  local -a setup=(setup --update-branch "${branch}" --from-installer)
   if [[ -n ${run_config} ]]; then
     run_config=$(absolute "${run_config}")
     [[ ${dry} == 1 || -r ${run_config} ]] || die "cannot read the Strata run config: ${run_config}"
@@ -231,13 +231,19 @@ main() {
     run "${jarvis}" setup --enable
     run "${jarvis}" doctor --wait --essential
   fi
+  # `jarvis setup --from-installer` links the command into ~/.local/bin, on Omarchy's PATH.
+  local command=${jarvis} link="${HOME}/.local/bin/jarvis"
+  if [[ -L ${link} && ${link} -ef ${jarvis} ]]; then
+    command=jarvis
+  fi
   printf '\nJarvis checkout: %s\n' "${checkout}"
   if [[ ${enable} == 1 ]]; then
-    printf 'Say “Hey Jarvis” once it is listening. Check with %q status.\n' "${jarvis}"
+    printf 'Say “Hey Jarvis” once it is listening. Check with %q status.\n' "${command}"
   else
-    printf 'When ready, run %q setup --enable, then %q doctor.\n' "${jarvis}" "${jarvis}"
+    printf 'When ready, run %q setup --enable, then %q doctor.\n' "${command}" "${command}"
   fi
-  printf 'Optional: run %q spotify-login after setting a client ID, or %q update --auto on.\n' "${jarvis}" "${jarvis}"
+  printf 'Optional: run %q spotify-login after setting a client ID, or %q update --auto on.\n' "${command}" "${command}"
+  printf 'To remove Jarvis later: %q uninstall (your config, data and models stay).\n' "${command}"
 }
 
 (main "$@")

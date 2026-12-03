@@ -1,6 +1,6 @@
 # ADR: How Jarvis installs and updates from a release branch
 
-**Status:** accepted (2026-11-26)
+**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -31,7 +31,9 @@ active voice request, including capture or playback, defers the update. A runnin
 keeps its model loaded when its settings stay the same.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
-and restores generated service files and prior running services. This covers a failed sync,
+and restores generated service files and prior running services. A failed sync of the old
+environment does not stop that: each service that ran is still started, and the result and the audit
+record both failures. This covers a failed sync,
 essential local checks and failed service startup. Concurrent checkout edits can prevent rollback of the checkout, but not of the services: an update that stopped
 before it moved HEAD or wrote a generated file (a merge an edit blocked) only brings the stopped services back.
 A power loss or forced kill can leave an incomplete update. `jarvis doctor` reports the most
@@ -66,3 +68,28 @@ would let a new installation change code and restart without a separate choice.
 - Confirm whether the release needs a maintained SSH signer policy and how users bootstrap it.
 - Confirm `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/checkout` for the checkout and adjacent
   `jarvis/models` for new installations.
+
+## Amendment (2026-12-03): uninstall removes what install and setup recorded
+
+The owner asked for installing and removing Jarvis to be as easy as can be (#118). `jarvis uninstall`
+stops and disables Jarvis's user units, then removes their files, the `.venv` the installer synced and
+the `jarvis` link it made in `~/.local/bin` (the installer now makes that link, where no file of the name
+is, so a fresh install needs no path). What goes is what an install record lists: `jarvis setup` records
+the units it writes and a model folder it had to make, `jarvis update --auto on` the timer, and the
+installer (through `jarvis setup --from-installer`) its environment and link. The record is a private
+file in the state folder; one that is not the owner's own private file is not trusted. Units are named
+there, never matched by pattern, and only Jarvis's own unit names are acted on. An install from before
+the record goes by those unit names and the installer's default checkout, each printed before it goes,
+and keeps a `jarvis` link nothing recorded.
+
+The owner's data stays by default, because removing it cannot be undone: the config, the state
+(memory, transcripts, the audit log, keys) and the model files each go only with their own flag, and a
+model folder that is not Jarvis's own loses only Jarvis's folders in it. The source checkout, the
+workspace, Strata and its model, the speech, RVC and Azure models the config names by path and
+Voxtype's settings are never touched. It prints everything first and asks for a typed `yes` at a
+terminal, or takes `--yes`; this is a command-line question to the owner, not a confirmation inside
+Jarvis's tools, so [ADR 0041](0041-nothing-asks-before-an-action.md) does not apply. A unit that does not
+stop leaves everything in place, and a second run changes nothing.
+
+Alternatives: removing by the known names only would also remove a unit or link someone else made under
+the same name; a package manager would need the separate release process this record rejected.
