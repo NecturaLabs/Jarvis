@@ -344,8 +344,8 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
 
 
 def _interpreter(name: str) -> str:
-    """Return a program's name without a version: `python3.14` and `python3.14t` are `python`."""
-    return re.sub(r"[\d.]+t?$", "", name)
+    """Return a program's name without a version: `python3.14t` and `python3.14d` are `python`."""
+    return re.sub(r"[\d.]+[td]*$", "", name)
 
 
 def _braced(bare: str) -> bool:
@@ -581,20 +581,32 @@ def _python_module(rest: list[_Word]) -> str | None:
 
 
 def _mise(rest: list[_Word]) -> str:
-    """Return why the command `mise exec` (or `x`) starts is serious: after `--` or in `-c`."""
+    """Return why the command `mise exec` (or `x`) starts is serious.
+
+    The command is what follows the first `--`, or the text of `-c` or `--command` wherever it
+    stands: an option's value (`-j 4`) or a tool word (`node`) before them is neither. Without
+    either, any word that is no option and no `tool@version` could start the command, so each is
+    judged as where it could start (fail closed, as for a runner's unknown options).
+    """
     at = next((i for i, word in enumerate(rest) if word.text in {"exec", "x"}), None)
     if at is None or any(word.expanded or word.globbed for word in rest[:at]):
         return _UNREADABLE if _changed_through_subcommand(rest) else ""
     words = rest[at + 1 :]
     for index, word in enumerate(words):
-        if word.text == "--":
-            return _serious_words(words[index + 1 :], guessed=True)
         if word.text in {"-c", "--command"} and index + 1 < len(words):
-            return serious_command(words[index + 1].text)
-        if word.text.startswith("--command="):
-            return serious_command(word.text.partition("=")[2])
-        if not word.text.startswith("-") and "@" not in word.text:  # not a tool@version
-            return _serious_words(words[index:], guessed=True)
+            if why := serious_command(words[index + 1].text):
+                return why
+        elif word.text.startswith("--command=") and (
+            why := serious_command(word.text.partition("=")[2])
+        ):
+            return why
+    dashes = next((i for i, word in enumerate(words) if word.text == "--"), None)
+    if dashes is not None:
+        return _serious_words(words[dashes + 1 :], guessed=True)
+    for index, word in enumerate(words):
+        starts = not word.text.startswith("-") and "@" not in word.text
+        if starts and (why := _serious_words(words[index:], guessed=True)):
+            return why
     return ""
 
 

@@ -282,10 +282,11 @@ The price: `rm file{1,2}.txt` and `systemctl status a{,b}` are read as unreadabl
 `pdm run`, `hatch run` (also its `env:command` form and `+filter` words), `conda run`, `mamba run`,
 `micromamba run`, `pipenv run`, `rye run`, `volta run`, `fnm exec`, `asdf exec`, `pnpm exec` and `dlx`,
 `npm exec` and `x`, `yarn exec` and `dlx`, `bun x` and `bun run` (which runs any program on `PATH`), `mise
-exec` and `x` (the command after `--`, or after its tool words, or in `-c`), `corepack` (a wrapper: the
+exec` and `x` (the command after the first `--`, or in `-c` wherever it stands; with neither, every word
+that is no option and no `tool@version` is judged as where the command could start), `corepack` (a wrapper: the
 tool it names is read as that tool) and, with the command as their first word, `npx` and `bunx`; also
 `python -m` of the Python ones (`python3 -m uv run sudo reboot`, also `python3.14t`, the free-threaded
-build). The command after the subcommand and the tool's options is judged
+build, and `python3.14d`, the debug build). The command after the subcommand and the tool's options is judged
 like any other, and an unknown option of theirs is handled as `uv run`'s are (`_RUNNER_FLAGS`): the word after
 it may be its value or already the command, so it is judged as a command and the reading goes on, which fails
 closed exactly where the next word could be the command. An option's value that is a whole command line
@@ -300,7 +301,7 @@ and reads as serious (`pnpm --filter ./pkg/* test`, `npm --prefix $DIR test`, `n
 value judged as a command word may be a program's name by chance (`conda run -p /opt/env pytest tests/*.py`:
 `/opt/env` is `env`, whose arguments include a glob). Not read: a script a project defines (`npm run
 build`, `yarn run`, `poetry run my-script`) runs what the project's files say, as `make` does; `bundle exec`,
-`nix-shell --run`, `direnv exec` and the like are not read yet.
+`nix-shell --run`, `direnv exec`, `asdf env` and the like are not read yet.
 
 ## Amendment (2026-12-02): with consent bypassed, nothing is asked
 
