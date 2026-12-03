@@ -198,6 +198,7 @@ class AgentMemory(AgentBase):
             request, reply = turn.messages(work=False)
             transcript.append(f"Owner: {request['content']}\nAssistant: {reply['content']}")
         words = SUMMARY_TOKENS * 2 // 3
+        self._primed = ""  # the server's cache now holds the summary's prompt
         try:
             message = self._model.chat(
                 [
@@ -230,6 +231,7 @@ class AgentMemory(AgentBase):
         self._follow_style()  # the prompt the first request sends, style note and all
         self._follow_index()
         self._read_digest = self._prompt_digest()
+        self._primed = ""
         began = self._clock()
         try:
             with self._modes.answering():  # no mode switch restarts the model under this call

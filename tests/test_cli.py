@@ -2371,7 +2371,9 @@ def _cmd_run(
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
 
-    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
+    agent = SimpleNamespace(
+        prime=run.primed.set, prime_if_changed=lambda: False, prime_conversation=lambda: None
+    )
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,

@@ -776,6 +776,86 @@ def test_a_hint_no_command_line_can_carry_is_an_audio_error() -> None:
         transcribe(SILENCE, prompt="Glass\x00Harbor")
 
 
+# A transcription stopped from another thread ends at once, with the worker it started (#91).
+_WORKER = "sh -c 'echo $$ > \"$0\"; exec sleep 30' {pidfile} & echo started; wait"
+
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` runs: a process that ended (a zombie too) does not."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="ascii").split()[2] != "Z"
+    except FileNotFoundError, ProcessLookupError:
+        return False
+
+
+def test_a_stopped_transcription_ends_with_the_worker_it_started(tmp_path: Path) -> None:
+    pidfile = tmp_path / "worker.pid"
+    stop = audio_stt.StopRun()
+    out: list[object] = []
+
+    def run() -> None:
+        with audio_stt.stoppable(stop):
+            try:
+                out.append(
+                    audio_stt.run_stoppable(
+                        ["sh", "-c", _WORKER.format(pidfile=pidfile)],
+                        capture_output=True,
+                        timeout=30,
+                        check=False,
+                    )
+                )
+            except AudioError as exc:
+                out.append(exc)
+
+    began = time.monotonic()
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert wait_until(lambda: pidfile.exists() and pidfile.read_text().strip()), "worker started"
+    worker = int(pidfile.read_text())
+
+    stop.stop()
+    thread.join(5)
+
+    assert not thread.is_alive()
+    assert time.monotonic() - began < 5  # not the worker's 30 s
+    assert isinstance(out[0], audio_module.AudioProgramStoppedError)
+    assert wait_until(lambda: not _alive(worker)), "the worker ended too"
+
+
+def test_a_transcription_stopped_before_it_starts_never_runs() -> None:
+    stop = audio_stt.StopRun()
+    stop.stop()
+
+    with audio_stt.stoppable(stop), pytest.raises(audio_module.AudioProgramStoppedError):
+        audio_stt.run_stoppable(
+            ["sh", "-c", "sleep 30"], capture_output=True, timeout=30, check=False
+        )
+
+
+def test_a_transcription_runs_to_its_end_outside_a_stoppable_block() -> None:
+    done = audio_stt.run_stoppable(
+        ["sh", "-c", "echo heard; echo note >&2"], capture_output=True, timeout=10, check=False
+    )
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"heard\n", b"note\n")
+
+
+def test_a_transcription_past_its_time_is_ended_with_its_worker(tmp_path: Path) -> None:
+    pidfile = tmp_path / "worker.pid"
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        audio_stt.run_stoppable(
+            ["sh", "-c", f"sh -c 'echo $$ > \"$0\"; exec sleep 30' {pidfile} & wait"],
+            capture_output=True,
+            timeout=0.5,
+            check=False,
+        )
+
+    assert wait_until(lambda: pidfile.read_text().strip()), "the worker started"
+    worker = int(pidfile.read_text())
+    assert wait_until(lambda: not _alive(worker)), "the worker ended too"
+
+
 VOICE = np.full(2400, 1000, dtype=np.int16).tobytes()  # 0.1 s of sound (silence is trimmed)
 
 
@@ -2449,6 +2529,30 @@ def test_a_warmer_without_a_file_starts_nothing() -> None:
         raise AssertionError
 
     assert FileWarmer(None, unread).start() is None
+
+
+def test_whether_a_file_is_in_memory_is_asked_without_waiting_for_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "speech.gguf"
+    model.write_bytes(b"x" * 65536)
+    answers: list[Exception | None] = [None]
+
+    def preadv(_fd: int, _buffers: list[bytearray], _offset: int, flags: int) -> int:
+        assert flags == audio_warm.RWF_NOWAIT  # never waits for the disk
+        if answers[0] is not None:
+            raise answers[0]
+        return 1
+
+    monkeypatch.setattr(audio_warm.os, "preadv", preadv)
+
+    assert audio_warm.in_memory(model) is True
+    answers[0] = BlockingIOError()
+    assert audio_warm.in_memory(model) is False  # on the disk
+    answers[0] = OSError(95, "not supported")
+    assert audio_warm.in_memory(model) is None  # this file system cannot say
+    assert audio_warm.in_memory(tmp_path / "missing.gguf") is None
+    assert audio_warm.in_memory(tmp_path) is None  # not a file
 
 
 def test_wpctl_runs_with_a_fixed_argument_list_and_returns_its_output(
