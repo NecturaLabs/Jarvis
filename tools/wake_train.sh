@@ -1,19 +1,18 @@
 #!/bin/bash
 # Train and score one LiveKit wake phrase on the training machine (a CUDA GPU or Apple silicon).
 #
-#   tools/wake_train.sh KEY_FILE "PHRASE" [--ungated]
+#   tools/wake_train.sh KEY_FILE "PHRASE"
 #
 # KEY_FILE holds only LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET (NAME=value lines; blank
 # lines and # comments are fine) for a LiveKit Cloud project; its free credit pays for the generated
 # speech. It must be mode 0600 or stricter, is read as data, never run, and its values reach only
 # the trainer's setup and train. TRAINER is the folder of the trainer's virtual environment (default
-# ./.venv, with livekit-wakeword[train]); WORK is where configs, speech, models and the log go
-# (default ./work, created private). Relative paths are taken from where you run the script.
-# --ungated runs through tools/wake_ungated.py until the gated test sets are approved; it marks WORK,
-# and a full run refuses a WORK that holds the reduced test set: use a fresh WORK for it. The model
-# is WORK/<phrase as the trainer names it>.onnx and the scores are WORK/eval-<name>.json, written
-# only when the eval succeeds. Exit 3 when the credit ran out during setup: rerun with another
-# project's key, the clips made so far are cached.
+# ./.venv, with livekit-wakeword[train] 2.1.4, which needs no gated test set); WORK is where configs,
+# speech, models and the log go (default ./work, created private). Relative paths are taken from
+# where you run the script. A WORK marked .ungated by an older run of this script holds a reduced test
+# set and is refused: use a fresh WORK. The model is WORK/<phrase as the trainer names it>.onnx and
+# the scores are WORK/eval-<name>.json, written only when the eval succeeds. Exit 3 when the credit
+# ran out during setup: rerun with another project's key, the clips made so far are cached.
 set -euo pipefail
 umask 077
 shopt -s extglob
@@ -30,17 +29,12 @@ fail() {
   exit "${status}"
 }
 
-if [[ $# -lt 2 || $# -gt 3 ]] || [[ -n ${3:-} && ${3} != --ungated ]]; then
+if [[ $# -ne 2 ]]; then
   usage
 fi
 phrase=$2
-ungated=0
-if [[ ${3:-} == --ungated ]]; then
-  ungated=1
-fi
 
 # Every path is made absolute here, before the script moves into WORK.
-here=$(cd "$(dirname "$0")" && pwd)
 key=$(realpath -m -- "$1")
 trainer=$(realpath -m -- "${TRAINER:-.venv}")
 work=$(realpath -m -- "${WORK:-work}")
@@ -86,21 +80,14 @@ done <"${key}"
 [[ -n ${livekit_key} ]] || fail 2 "the key file ${key} has no LIVEKIT_API_KEY value"
 [[ -n ${livekit_secret} ]] || fail 2 "the key file ${key} has no LIVEKIT_API_SECRET value"
 
-if ((ungated)); then
-  run=("${trainer}/bin/python" "${here}/wake_ungated.py")
-else
-  run=("${trainer}/bin/livekit-wakeword")
-fi
+run=("${trainer}/bin/livekit-wakeword")
 [[ -x ${run[0]} ]] || fail 2 "the trainer is not installed: ${run[0]} is missing (set TRAINER to its virtual environment)"
-if ((! ungated)) && [[ -e ${work}/.ungated ]]; then
-  fail 2 "${work} holds the reduced test set of an --ungated run: use a fresh WORK for a full run"
+if [[ -e ${work}/.ungated ]]; then
+  fail 2 "${work} holds the reduced test set of an older --ungated run: use a fresh WORK"
 fi
 
 mkdir -p "${work}"
 cd "${work}"
-if ((ungated)); then
-  : >.ungated
-fi
 log=${work}/train-${name}.log
 tmpdir=$(mktemp -d "${work}/.run.XXXXXX")
 trap 'rm -rf -- "${tmpdir}"' EXIT

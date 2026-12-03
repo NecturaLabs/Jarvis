@@ -54,7 +54,13 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig, ConfigError
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
 from jarvis.operations import Lyric, Notice, OperationError, Sound
-from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
+from jarvis.paths import (
+    acp_sessions_dir,
+    logs_dir,
+    state_dir,
+    transcripts_dir,
+    voice_library_dir,
+)
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
 from jarvis.sysinfo import Gpu, Stats
@@ -3670,6 +3676,40 @@ def test_forget_all_deletes_the_session_transcripts() -> None:
 
     _run(test, app)
     assert list(folder.glob("*.jsonl")) == []
+
+
+def test_forget_all_deletes_the_voice_library() -> None:
+    day = voice_library_dir() / "2026-12-01"
+    day.mkdir(parents=True)
+    for name in ("request-1.wav", "request-1.json", "request-2.wav", "request-2.json"):
+        (day / name).write_bytes(b"x")
+    session = FakeSession()
+    session.memory.add(Turn("forget me", "Gone.", "", "", 1.0))
+    app = _app(session=session)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "Deleted 2 voice library recordings"))
+
+    _run(test, app)
+    assert not voice_library_dir().exists()
+
+
+def test_forget_all_deletes_the_diagnostic_logs() -> None:
+    day = logs_dir() / "2026-12-01"
+    day.mkdir(parents=True)
+    for name in ("10-00-00-run.jsonl", "10-00-00-chat.jsonl"):
+        (day / name).write_text('{"msg": "x"}\n', encoding="utf-8")
+    session = FakeSession()
+    session.memory.add(Turn("forget me", "Gone.", "", "", 1.0))
+    app = _app(session=session)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "Deleted 2 log files"))
+
+    _run(test, app)
+    assert not logs_dir().exists()
 
 
 def test_forget_all_deletes_the_conversations_set_aside_earlier() -> None:

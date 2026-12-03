@@ -1,6 +1,6 @@
 # ADR: Watch a window or the screen and say when something shows up, with one no-tool check by the same model
 
-**Status:** proposed (the owner confirms the model check, the cost of a check and the limits below)
+**Status:** accepted 2026-12-03 as built: the model check, its cost and the limits stand as described
 **Date:** 2026-11-26
 
 ## Context and problem statement

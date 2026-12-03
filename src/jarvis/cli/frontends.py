@@ -74,6 +74,7 @@ log = logging.getLogger(__name__)
 
 def cmd_ask(args: argparse.Namespace) -> int:
     """Answer one typed request and print the reply."""
+    setup_logging("ask", stderr="warnings")
     try:
         jarvis = build(load_config(), via="ask", session=secrets.token_hex(8), units=StrataUnits())
     except SetupError as exc:
@@ -487,7 +488,7 @@ class _CodingSession:
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, for a coding app."""
     cfg = load_config()
-    setup_logging()
+    setup_logging("acp")
     first = _CodingFirst()
     default: modes.Mode = "coding" if args.coding else "normal"
 
@@ -604,6 +605,7 @@ def _run_chat_window() -> int:
     """Run the chat and its spoken handoff listener with its conversation locked."""
     from jarvis.chat.app import ChatApp, Services
 
+    setup_logging("chat", stderr="none")  # the window draws on the terminal: no log lines there
     cfg = load_config()
     session_id = secrets.token_hex(8)
     agent = None

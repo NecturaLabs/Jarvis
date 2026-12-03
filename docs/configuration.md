@@ -46,19 +46,22 @@ and each start of the voice service make `~/.config/jarvis` 0700 and the files J
 left. `jarvis doctor` fails with the `chmod` command to run when other users can still read any of them. Your
 own skills in `skills/` are yours: Jarvis never changes their modes.
 
-The service log (`jarvis logs`) is at INFO: what Jarvis heard, each wake word's score, what it decided
-and why, and any warnings. The environment variable `JARVIS_LOG_LEVEL` sets another level. `DEBUG`
-adds each request's sound levels and timings. Set it for the service with
+The service log (`jarvis logs`, the journal) is at INFO: what Jarvis heard, each wake word's score, what it
+decided and why, and any warnings. Beside it Jarvis writes the same records as JSON lines to log files with
+request labels, and keeps them for three days (`[logging]` below; `jarvis logs --files` reads them). The
+environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
+request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean
+echo check, the closest missed wake word while Jarvis speaks). Set it for the service with
 `systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvis restart`.
-An unknown level logs a warning and keeps INFO. HTTP request lines and wake model loads from the libraries
-Jarvis uses are left out at every level; their warnings and errors still show.
+An unknown level logs a warning and keeps the configured one. HTTP request lines and wake model loads from the
+libraries Jarvis uses are left out at every level; their warnings and errors still show.
 
 ## Which changes need a restart
 
 Jarvis reads the file when a command starts, so `jarvis ask`, `status`, `unload` and `doctor` always see the
 current file. The running voice service reads it once, when it starts.
 
-- `audio`, `persona`, `boundaries`, `privacy`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
+- `audio`, `persona`, `boundaries`, `privacy`, `logging`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
   run `jarvis restart`.
 - `strata` keys: run `jarvis restart`. It writes Strata's profile and unit from the config, restarts
   Strata when either changed since Strata started, and otherwise leaves a running Strata, and its loaded
@@ -858,6 +861,8 @@ account's app settings, then run `jarvis spotify-login` again.
 | `wake_threshold` | `0.5` | above 0, below 1 | LiveKit's wake word score needed. Higher means fewer false wakes and more misses. The service log shows each wake's score. |
 | `wake_thresholds` | empty | up to 32 wake word names, each with a score above 0, below 1 | A wake word's own score needed, in place of `wake_threshold`, as a table: `[audio.wake_thresholds]` then `jarvis = 0.85`. Each model scores on its own scale, so one that wakes too often at the shared score can be given a higher one; [Models](models.md#wake-word-and-end-of-speech) has the measured figures. A name that is not in `wake_words` is kept but does nothing; `jarvis doctor` notes it, so a misspelling shows. `jarvis wake` shows each own score beside the model's name and in its first line. When several models pass in one frame, the log names each with its score and threshold. |
 | `keep_wake_clips` | `false` | true or false | Keep the audio of each wake at the microphone, to retrain the wake word with your own false wakes. Off by default, since it records the microphone. A clip is up to 3 s of what the wake word model scored, and about a second after the wake, as a 16-bit mono WAV, with a JSON file beside it: the model's name, its score, the score it needed, the time (UTC) and how the wake ended: `no_request` (nothing was made out after it), `cut_off` (the request or its reply was interrupted, dropped or failed) or `answered`. The newest 200 stay in `~/.local/state/jarvis/wake-clips/`, for `privacy.keep_days` at most. While Jarvis listens idle it also follows each wake word's score: a try that peaks between 0.15 and the threshold is a near miss, and the up to three highest from 1 to 15 s before a wake are saved beside its clip as `near-*` files (about 2 s of audio around the peak, a JSON file with `kind` `near_miss`, the model, the peak score, the threshold and the seconds before the wake), the newest 200 of them apart from the wakes. Each near miss is also logged at debug level (`wake near miss: <model> <score>`) and counted in the audit log (`wake_near_miss`: model, score and the number left out, at most one every 5 s), numbers only. `tools/wake_clips_export.py` lists the clips and copies them for a retrain ([wake training](playbook/wake-training.md#retrain-on-your-own-clips)). Speaker sound the microphone picks up around a wake is saved with it, with `listen_to_pc` on too. Not kept: a wake PC audio heard too or whose request your speakers played (its near misses with it), a near miss with no wake after it, one said while you dictate or whose request dictation takes, one not yet 2 s past its end when Jarvis stops, one ignored while Jarvis is idle at the lock screen, and one the Azure model heard. See [Privacy](privacy.md). `jarvis restart` applies a change. |
+| `keep_request_audio` | `false` | true or false | Keep every activation said to Jarvis, at the microphone and in PC audio, as a library to train the wake word and check speech to text on ([ADR 0044](adr/0044-voice-library.md)). Off by default, since it records the microphone and other people's voices in PC audio. Only an activation keyword records; a follow-up without one is not recorded. Each activation is two 16 kHz mono WAV files sharing one id in `~/.local/state/jarvis/voice-library/YYYY-MM-DD/` (the UTC day): `<id>.wake.wav`, about 5 s before the keyword, the keyword and about a second after it, and `<id>.request.wav`, from the end of the keyword to the end of what was said; with `<id>.json` beside them and a line in that day's `index.jsonl`: `source` (`mic` or `pc`), `app` (the PC-audio app when only one is listened to), `origin` (`owner_speech` or `pc_audio`), the wake word, its score and the score it needed, the lengths (`lead_s`, `wake_s`, `request_s`), `time` (UTC), the transcript `session`, `outcome` (`answered`, `cut_off`, `no_request` or `duplicate`), `text` (the transcript, the label) and `heard_in_pc_audio`. The 5 s before the keyword are the frames already read, held by reference, so idle listening does no more work. Written on a thread of its own, 2 s after the activation, never slowing it. Folders 0700, files 0600. `privacy.keep_days` does not expire it; `request_audio_max_gb` caps it, and `jarvis forget --everything` and `/forget all` delete it. `tools/voice_library.py` exports training sets from it, pairing the files by id ([wake training](playbook/wake-training.md#train-on-the-voice-library)). See [Privacy](privacy.md). `jarvis restart` applies a change. |
+| `request_audio_max_gb` | `5` | over 0, up to 10000 | The most the voice library (`keep_request_audio`) holds, in GiB; past it the oldest recordings are deleted first. About 31 KiB a second of audio, so 5 GiB holds about 46 hours of requests. `jarvis restart` applies a change. |
 | `wake_engine` | `livekit` | `livekit` or `azure` | Which wake word model listens. `azure` uses your Azure custom keyword model; see [Azure wake word](#azure-wake-word). `jarvis wake livekit\|azure`. |
 | `azure_keyword_model` | empty | path to a `.table` file | The Azure custom keyword model. `jarvis wake azure --model FILE`. |
 | `azure_python` | empty | path to a Python | The Python that has the Speech SDK. Empty means `<data_dir>/azure-wake/venv/bin/python`. |
@@ -884,7 +889,7 @@ account's app settings, then run `jarvis spotify-login` again.
 | `transcribe_model` | `small.en` | text | Voxtype `--model`: a model name or a full path to a model file. Empty means Voxtype's own. For `parakeet`, `cohere` and `gguf`, a full path to a `.gguf` file goes in Jarvis's own Voxtype config instead, in the section Voxtype reads it from; the `gguf` engine is also told the architecture the file names. The vocabulary hint goes only to Whisper, the one engine that reads it. The model must already be downloaded; `jarvis doctor` checks Whisper models and model files. Voxtype's CPU build runs every engine on the CPU; its GPU build is chosen system-wide (`voxtype setup gpu`). |
 | `transcribe_threads` | `8` | 1 to 256 | CPU threads for speech-to-text, written to Jarvis's own Voxtype settings file for Whisper and for the GGUF engine (`transcribe_engine = "gguf"`). Fewer threads leave more of the CPU to a game but transcribe more slowly; Voxtype's GPU build needs few either way. |
 | `transcribe_backend` | `""` | `""`, `auto`, `cpu`, `cpu_accel`, `vulkan` | Where the GGUF engine runs, written as its `gguf_backend`; empty leaves it to Voxtype (its GPU build uses the graphics card). `cpu` keeps speech-to-text off the card on the GPU build, for a game that fills it: measured on the reference machine, no VRAM instead of about 3 GB for each request, but 7 to 8 CPU-seconds instead of 0.35 and about a second longer, with the same transcript. Other engines ignore it. |
-| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred. One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows, so a transcript in a script none of them is written in (English heard as Chinese) is transcribed again in the first language. One still in another script is dropped, as if nothing was said. Latin-letter languages cannot be told apart this way. |
+| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred; see [which engine hears which language](#which-engine-hears-which-language). One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows. A pinned language is only a hint to Qwen3-ASR (the GGUF engine): speech that sounds French still comes out in French words. So Jarvis checks each transcript: one in a script none of the languages is written in (English heard as Chinese), or clearly in English, French, Spanish, Portuguese, Italian, German or Dutch when that language is not listed (two or more of that language's most common small words, and not one word of a listed language), is transcribed again in the first language when several are listed. One still foreign is dropped, as if nothing was said. English that names a song, a place or a person in another language keeps its English words and is heard; a reply that is only a title in another language can be dropped. With a Latin-letter language listed that this check does not know (Polish, say), Latin text is not judged. |
 | `transcribe_short_window` | `true` | true or false | Size Whisper's window to the clip (`context_window_optimization`); much faster for short commands. |
 | `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, other audio plays or PC audio held speech, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvis setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. Only for a model Jarvis can find as a file (the same ones `jarvis doctor` checks). |
@@ -894,6 +899,28 @@ account's app settings, then run `jarvis spotify-login` again.
 | `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvis pc-audio on --apps discord` for Discord only. |
 | `pc_audio_cooldown_s` | `5.0` | 0 to 600 | Legacy setting accepted for older config files. Requests now use a queue without a cooldown. |
 | `pc_audio_recall_s` | `0.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused or speaks, and a pause or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
+
+### Which engine hears which language
+
+`transcribe_languages` takes only languages the engine's model knows. Read from each model's own file
+(`general.languages`) and from Whisper's language list, 2026-12-03:
+
+| Engine and model | Languages | Hebrew |
+|---|---|---|
+| `gguf`, Qwen3-ASR 0.6B and 1.7B | 30: Chinese, English, Cantonese, Arabic, German, French, Spanish, Portuguese, Indonesian, Italian, Korean, Russian, Thai, Vietnamese, Japanese, Turkish, Hindi, Malay, Dutch, Swedish, Danish, Finnish, Polish, Czech, Filipino, Persian, Greek, Romanian, Hungarian, Macedonian | No. Voxtype refuses `language = "he"` for it ("language 'he' is unsupported"), and Hebrew speech comes out in Latin letters ("Shalom, mashalom"), which no check can tell from misheard English |
+| `whisper`, a multilingual model (`large-v3-turbo`, `small`, `medium`; not the `.en` ones) | Whisper's own list of about 100, Hebrew among them | Yes: pinned to `he`, `large-v3-turbo` wrote a Hebrew clip in Hebrew script |
+| `whisper`, a `.en` model (`small.en`, the default) | English only | No |
+| `cohere`, Cohere Transcribe | 14: English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic, Japanese, Chinese, Vietnamese, Korean | No |
+| `parakeet`, Parakeet TDT 0.6B v2 | English only | No |
+| `parakeet`, Parakeet Ultra (a Parakeet TDT 0.6B) | 25 European languages | No |
+
+To have Hebrew understood, use a multilingual Whisper model and list it second:
+`transcribe_engine = "whisper"`, `transcribe_model = "large-v3-turbo"` (or `small`, faster and less
+accurate), `transcribe_languages = ["en", "he"]`. Whisper then detects which of the two was spoken. The
+clips these rows were checked with were made with Kokoro and espeak-ng (2026-12-03): with `["en", "he"]` the
+Hebrew one, said in an English voice, came out in Latin letters, so only your own Hebrew speech shows how
+well it is told from English. Jarvis still speaks only the languages it has a voice for
+(`set_persona`), so it answers a Hebrew request in English unless you ask for another one.
 
 Captured PC-audio requests run in order as Jarvis becomes free. Up to 16 requests can wait in memory.
 Named apps can submit requests while Jarvis is busy. Jarvis names the monitored apps when saying where
@@ -1072,7 +1099,10 @@ Esc keeps the old one, and a value over its limit is refused on the row in plain
 reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
 A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
-language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so.
+language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so. Only your
+own request changes the style or the language, never a caller heard in PC audio (granted or not) or a scheduled
+one, and the language changes only when your words name it: in English, in that language, or by its code in
+capitals (`FR`).
 
 ## `[owner]`: who you are
 
@@ -1269,11 +1299,31 @@ the hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`). Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
+| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`), never the voice library (`audio.keep_request_audio`). Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
 | `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked, without requests heard in PC audio or what a tool heard there. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvis forget --everything` delete them. `false` keeps none and turns the search and the list off. |
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
 `jarvis forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
+
+## `[logging]`: the log files
+
+Jarvis writes what it logs, as one JSON object a line, to `~/.local/state/jarvis/logs/<YYYY-MM-DD>/<HH-MM-SS>-<command>.jsonl`
+(local date and time; folders 0700, files 0600), beside the journal, which stays as it was. One file for each
+run of `run` (the voice service), `chat`, `acp` or `ask`. A record has `ts` (local time, with its offset, to the
+millisecond), `level`, `logger`, `msg`, `process` (the command), `pid` and `thread`; inside a request also
+`request` (an id), `session` (the transcript's), `channel` (`voice`, `chat`, `acp`, `ask`) and `source` (`mic`,
+`pc`, `typed`, `job`); `exc` holds a traceback and any `extra=` field is its own key. Token-shaped secrets are
+masked as in the audit log. The audit log is unchanged: it is the security record, these files are for finding
+out why something happened. `jarvis logs --files` reads them: `--since 2h`, `--level warning`, `--request ID`,
+`--limit N`, and with `--agent` one line of JSON. [Privacy](privacy.md) says what they hold.
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `level` | `"info"` | `"debug"`, `"info"`, `"warning"`, `"error"` | The least severe record the files (and the journal) keep. `JARVIS_LOG_LEVEL` overrides it. `jarvis restart` applies a change. |
+| `max_file_mb` | `10` | 1 to 1000 | A file is closed at this size and the next record starts a new one, named for its time, in the same folder. A new local date starts a new folder and file too. |
+| `keep_days` | `3` | 1 to 365 | How many date folders stay: today's and the ones before it. The older folders are deleted when a command starts logging and at each rollover, never on a timer. |
+
+`jarvis forget --everything` and the chat's `/forget all` delete the log folder.
 
 ## `[boundaries]`: what Jarvis may do
 
@@ -1576,10 +1626,7 @@ Omarchy's bar is part of `omarchy-shell` (Quickshell), not Waybar. It takes a cu
 "command"`: it runs the `exec` command through `bash -lc` every `interval` seconds, shows the `text` of the
 Waybar-style JSON line the command prints, shows its `tooltip` on hover, highlights the module when its `class`
 includes `active`, and runs `onClick`, `onRightClick` and `onMiddleClick` through bash. `tools/bar_status.py`
-is that command for Jarvis. Nothing here edits your Omarchy files: you add the two things below. It is a command
-module and not a Quickshell plugin because its click actions are static and a command module needs no plugin install;
-the cost is that it cannot turn the clicks off while Jarvis is unavailable (the not-running tooltip leaves the click
-hint out, but a click still runs `jarvis pause` or `jarvis resume`, which then says Jarvis is not running).
+is that command for Jarvis.
 
 1. Link the script where Omarchy's bar documentation keeps its scripts (any path works; use your clone's):
 
@@ -1601,13 +1648,17 @@ hint out, but a click still runs `jarvis pause` or `jarvis resume`, which then s
      "exec": "~/.config/omarchy/bar/scripts/jarvis-status",
      "interval": 5,
      "tooltip": "Jarvis",
-     "onClick": "jarvis pause",
-     "onRightClick": "jarvis resume"
+     "onClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis pause; fi",
+     "onRightClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis resume; fi"
    }
    ```
 
-Remove the entry (and the link) to take the module away. The only actions it offers are the two fixed ones:
-a left click runs `jarvis pause` and a right click `jarvis resume`; the tooltip says so.
+If you already set up the module, replace both click commands with the ones above. Remove the entry and link
+to take the module away.
+
+Left click runs `jarvis pause` and right click runs `jarvis resume`. Each click checks Jarvis's current status
+and skips the action if Jarvis is stopped or unavailable, or if the status check fails. The tooltip says
+pause and resume are disabled when the bar detects any of these conditions.
 
 What the bar shows comes from one reading of Jarvis's control socket, the same `status` request `jarvis status`
 sends, which never loads the model or generates a token. The script does not start `jarvis` (see the cost below).

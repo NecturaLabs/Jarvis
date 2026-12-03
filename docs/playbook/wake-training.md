@@ -9,13 +9,17 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
   about 13 minutes.
 - **The Jarvis PC** needs no GPU for detection: three models in Jarvis's detector, fed 80 ms frames, used 1.4 %
   of one core (2026-11-22).
-- **The trainer**: a Python 3.13 virtual environment with LiveKit's trainer at the version `pyproject.toml` pins
-  for detection, and PyTorch with CUDA:
+- **The trainer**: a Python 3.13 virtual environment with LiveKit's trainer 2.1.4 (it installs
+  `livekit-wakeword-bench` 0.1.2) and PyTorch with CUDA:
 
   ```sh
   uv venv --python 3.13 .venv
-  uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.3"
+  uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.4" "livekit-wakeword-bench==0.1.2"
   ```
+
+  Jarvis's own runtime stays pinned at `livekit-wakeword` 2.1.3 in `pyproject.toml`. A model trained with 2.1.4
+  runs on the 2.1.3 runtime: the two score the same clips within 2.4e-7, so train with 2.1.4 and deploy to the
+  pinned runtime as it is.
 
   The trainer's `setup` step downloads about 20 GB of noise, room and speech sources into the Hugging Face cache
   in your home folder (`~/.cache/huggingface`), and keeps generated speech under `WORK/.cache/lkwb`. Log in to
@@ -34,10 +38,10 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
 
 ## Train a phrase
 
-From a folder on the training machine holding the trainer's `.venv` (`--ungated` is explained below):
+From a folder on the training machine holding the trainer's `.venv`:
 
 ```sh
-TRAINER=.venv WORK=work tools/wake_train.sh keys/project-1.env "jarvis" --ungated
+TRAINER=.venv WORK=work tools/wake_train.sh keys/project-1.env "jarvis"
 ```
 
 It runs `setup --wakeword "<phrase>" --plan build --eval`, `train --type standard` and `eval --json`, and writes
@@ -61,20 +65,17 @@ clock.
   Run it again, same `WORK`, with another project's key file. Every clip is cached by its request, so only the
   missing ones are paid for. Only the current run's output is checked, so an earlier failure in the log does not
   stop the retry.
-- **`GatedRepoError` in setup:** two test-only sources, ESC-50 and GTZAN, need approved Hugging Face access
-  (#37). `--ungated` runs the trainer through `tools/wake_ungated.py`, which leaves them out of the test set
-  without changing the installed package. It checks the trainer is 2.1.3 and that both sources are still listed
-  under the names it expects, and stops otherwise. Training uses neither source, so the recipe is the same; only
-  the test set's music and everyday-sound false alarms are missing.
-- **After access is granted**, train or score the full test set in a fresh `WORK`. A `WORK` used with `--ungated`
-  is marked (`WORK/.ungated`) and a full run refuses it, because the trainer would reuse the reduced test set.
+- **Setup needs no gated dataset.** Trainer 2.1.4 with bench 0.1.2 loads only sources that need no approved
+  Hugging Face access (ESC-50 comes from an open mirror, and MUSAN music replaces GTZAN), so the `--ungated`
+  option that 2.1.3 needed is gone. A `WORK` an old `--ungated` run marked
+  (`WORK/.ungated`) holds the reduced test set it built, and the script refuses it: use a fresh `WORK`.
 
 ### Rules
 
 - One run per GPU at a time. Queue the next phrase behind the running one (wait on its PID) rather than
   starting both.
-- Both gated sets carry research or non-commercial terms: keep them and their clips out of the repository and
-  off the Jarvis PC; record only the scores.
+- Several test sources (ESC-50, WHAM!, Treble10) carry non-commercial terms: keep them and their clips out of
+  the repository and off the Jarvis PC; record only the scores.
 - The log and eval JSON hold absolute paths, which name your account: copy only the figures into the repository.
 
 ## Benchmark before deploying
@@ -87,11 +88,10 @@ as the baseline.
 1. **The trainer's test set**, per model, on its own phrase:
 
    ```sh
-   .venv/bin/python tools/wake_ungated.py eval --wakeword "hey jarvis" --model hey_jarvis_retrained.onnx --json
+   .venv/bin/livekit-wakeword eval --wakeword "hey jarvis" --model hey_jarvis_retrained.onnx --json
    ```
 
-   (`.venv/bin/livekit-wakeword eval …` once #37 is granted.) `hey_jarvis_retrained.onnx` is
-   `work/hey_jarvis.onnx` renamed, so it is not confused with the pinned release.
+   `hey_jarvis_retrained.onnx` is `work/hey_jarvis.onnx` renamed, so it is not confused with the pinned release.
 2. **About 24 hours of real media** (TV and YouTube from AudioSet, music with vocals from FMA, parliament speeches
    from VoxPopuli; all test-only, built once with the trainer's `lkwb` tool): `.venv/bin/lkwb media -o media/`
    (5 minutes, 1.7 GB; step 3 reuses these files), then run the step 1 command with `--media media/` added, for
@@ -155,6 +155,21 @@ from different files, or partly written.
 The voices are local Kokoro and Piper ones, independent of LiveKit's speech service but still synthetic speech
 from two engines; the accented Kokoro voices speak from American English phonemes.
 
+## What moved real-speaker recall
+
+The 2026-12-03 round (trainer 2.1.4) trained the same phrases with extra data, and two sources moved recall on
+real speakers:
+
+- **More voices in the training speech.** Adding Gemini text-to-speech voices to the training speech, with
+  30 % of the voices held out of training and used only for scoring, so recall is measured on voices the model
+  did not hear. A model trained on one engine's voices scores well on that engine's test voices and worse
+  on people.
+- **Larger noise and room pools.** Extending the noise and room-impulse-response pools the training clips are
+  mixed with, so each clip is heard in more rooms and under more kinds of background.
+
+Judge any new source the same way: hold some of it out of training, and compare models at the same false-wake
+rate on the benchmark below, not on the trainer's own test set. The figures are in [models.md](../models.md).
+
 ## Decide
 
 Compare models at the same false-wake rate, not at the same threshold: two models' scores are not on the same
@@ -200,6 +215,36 @@ seconds before the wake). Say the phrase as you do in daily use for a week or tw
 
 Your clips are your voice and your room: keep them off the repository, off the Jarvis PC's shared folders and off
 anything that uploads, and delete the copy when the run is done.
+
+## Train on the voice library
+
+With `audio.keep_request_audio` on, Jarvis keeps every activation, at the microphone and in PC audio, as two
+recordings sharing one id ([ADR 0044](../adr/0044-voice-library.md)): `<id>.wake.wav`, about 5 s before the
+keyword, the keyword and about a second after it, and `<id>.request.wav`, from the end of the keyword to the end
+of what was said, with the transcript as its label. `tools/voice_library.py` pairs them by id and cuts training
+sets from them, onto the training machine's own disk, never into a repository:
+
+```sh
+uv run python tools/voice_library.py                                  # counts only
+uv run python tools/voice_library.py ~/wake-retrain/library           # positive/, negative/, stt/, manifest.jsonl
+uv run python tools/voice_library.py ~/wake-retrain/library --asr-filter
+```
+
+- **`positive/`** holds the wake file of each microphone activation Jarvis took as yours (PC audio did not hear
+  that wake too) whose request was answered or cut off, labelled with the wake phrase. The 5 s before the keyword
+  are in it, so a trainer that wants the keyword alone cuts it out. `--asr-filter` runs each wake file through
+  Jarvis's own speech-to-text (written to `voxtype-library.toml` in Jarvis's config folder) and drops one in which
+  no wake phrase is heard. The phrases are the wake word models' names (`yo_jarvis` is "yo jarvis"); `--phrase`
+  adds one.
+- **`negative/`** holds the request files of the same activations, the wake left out by construction, as hard
+  negatives in your own voice; one whose transcript holds a wake phrase is left out.
+- **`stt/`** holds the request file of each activation, yours and PC audio's, that was answered or cut off, with
+  its transcript: an evaluation set for speech to text. The label is what Jarvis heard, so correct it by ear
+  before you score against it.
+
+`manifest.jsonl` has one line per file: its set, the activation's id, file, label and the recording it came
+from. Recordings kept before the library split each activation are split where their wake ended. Label by ear as
+for the clips above, and keep the export as private as the clips.
 
 ## Deploy
 

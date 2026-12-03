@@ -154,6 +154,14 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 
+Whether a transcript is in none of `audio.transcribe_languages` is `foreign_language`: by its script (`foreign_script`), or for Latin letters by its words (`textlang.py`). The voice service hears such a transcript again pinned to the first language when several are configured, and drops it when it is still foreign. A pinned language is only a hint to Qwen3-ASR: with `language = "en"` it still wrote French, Portuguese and Dutch speech in those languages (checked 2026-12-03, Voxtype 1.3.0, Kokoro-made speech), while pinning French changed what it wrote, so the pin does reach the model.
+
+### `audio/textlang.py`
+
+**Owns.** `other_language`: which of English, French, Spanish, Portuguese, Italian, German and Dutch a Latin-letter transcript is clearly in when it is none of the configured ones: at least two of that language's most common small words, not counting one that is also English, and not one word of a configured language. English keeps a wider list (its function words and most common verbs), so English that names a title or a place in another language stays English.
+
+**Must not.** Hold the owner's phrases or commands; judge text when a configured Latin-letter language is one it does not know.
+
 ### `azure_wake_helper.py`
 
 **Owns.** MIT. A separate program, run with its own Python, that feeds audio from standard input to an Azure custom keyword model and prints `wake`, with 1.5 s of silence put into the engine's stream first and after each keyword ([ADR 0010](../adr/0010-azure-keyword-wake-word.md)).
@@ -165,6 +173,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) wake clips stay, and the newest `NEAR_KEPT` (200) near-miss clips apart from them. Near misses are the owner's likely missed tries: while idle, `WakeWord._track` follows each model's score, a run of frames from `IDLE_PEAK_FLOOR` (0.15) up to its threshold is one try with its peak (nothing is followed while Jarvis speaks), every ended try is logged at debug level and passed to `WakeClips.peak`, which writes one `wake_near_miss` audit event (model, score, `skipped`) at most every `NEAR_AUDIT_S` (5 s), and `keep_audio` holds the last `PEAK_WINDOW_FRAMES` (250, 20 s) of frames and the peaks in them, dropped by `forget_audio` like the lead-in. At a wake the up to `MAX_NEAR_MISSES` (3) highest peaks from `NEAR_MISS_GAP_FRAMES` (1 s) to `NEAR_MISS_OLDEST_FRAMES` (15 s) before it, a clip's span apart, ride in `Detection.near_misses` (`audio.NearMiss`: the audio from 19 frames before the peak to 7 after) into the wake's `_Clip`, and `_save` writes each as `near-<time>.wav` and `.json` (`kind: "near_miss"`) after the wake clip, so a wake that is dropped (PC audio heard it too) or never settles takes its tries with it. `tools/wake_clips_export.py` lists and copies the clips. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
 
 **Must not.** Take audio from the PC-audio stream or keep a wake the PC wake word heard or whose request the speakers played (`echo.py`); raise into the voice loop or make it wait for the disk.
+
+### `voicelibrary.py`
+
+**Owns.** The voice library of `audio.keep_request_audio` (off by default, [ADR 0044](../adr/0044-voice-library.md)): each activation keyword heard, at the microphone or in PC audio, as two recordings sharing one id. With the setting on, `VoiceBase` keeps a ring of the last `LEAD_FRAMES` (75, 6 s) frames read at the microphone, in `wakeclips.TappedMic` (`_mic_ring`), and `VoicePc._heard` one of each PC stream (`_pc_ring`): references to frames already read, one append a frame, emptied at a drain, a failed capture, dictation, a pause and a stream's end, never by a wake word model's reset. The detectors report each detection's scores without holding audio (`WakeWord.note_detections`). At a microphone activation `_keep_clip` opens a `Recording` with the ring as its lead-in (`_open_recording`, kept in `_recordings` by the wake's time, at most `MAX_OPEN`); `_recorded` adds every frame the request's capture reads (`_capture_mic`, a greeting's second capture, `_hold_for_request` over held speech) to it; `_answer` labels it with the transcript and how Jarvis took it, `Hooks.session` with the session; and the activation's end keeps it (`_close_recording`: `handle_wake`, a request not admitted, one heard over held speech that brought nothing, the end of `_serve`), unless dictation took the request (`_drop_recording`). A follow-up without the keyword has none. In PC audio `_open_pc_recording` opens one at the wake, `_pc_recorded` fills it from the capture, `PcRequest.recording` carries it to `_answer`, and one no request took is kept by `_close_pc_recording`; a queued request dropped before its answer keeps its recording too (`_keep_pc_unanswered`). `VoiceLibrary.keep` returns at once: its writer, one `ThreadPoolExecutor` thread (`jarvis-voice-library`) made at the first recording, waits `SETTLE_S` (2 s), meanwhile `note_pc_wake` marks a microphone recording PC audio heard too (`heard_in_pc`), then `save` writes `<id>.wake.wav` (the lead-in and the first `AFTER_FRAMES`, about 1 s, read after the keyword), `<id>.request.wav` (what the capture read), `<id>.json` and a line in the day's `index.jsonl`, and `prune` deletes the oldest activations, their files together, past the cap. At most `MAX_PENDING` (8) wait; one more is dropped with a warning. `close` writes what is held. Folders are 0700 and must be the owner's, never a link; files 0600.
+
+**Must not.** Write on the request path or make it wait; copy frames while idle; record a follow-up without the keyword, or a request dictation took; expire with `privacy.keep_days`.
 
 ### `echo.py`
 
@@ -288,7 +302,8 @@ changes as one request moves through.
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
 | `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
-| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word cancels the current request and starts the next. |
+| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word holds the work (`_hold_for_request`, `Speaker.hold`) and a request heard after it cancels the current request and starts the next. |
+| `THINK` | `THINK` | The wake word with no request after it (nothing within `RESUME_AFTER_S`, or too little speech): the hold ends (`Speaker.resume`) and the request goes on; a later wake can hold it again. |
 | `SPEAK` | `IDLE` | The reply was spoken, or the request failed after an apology (`_serve`). |
 | `SPEAK` | `FOLLOW_UP` | The reply to your own voice was spoken and `audio.follow_up_s` is above 0, and Voxtype is not dictating or in a meeting (or its status cannot be read). |
 | `FOLLOW_UP` | `TRANSCRIBE` | Speech in the window: a request without the wake word. Unclear speech is dropped silently (`TRANSCRIBE` to `IDLE`). |
@@ -325,6 +340,9 @@ follow-up window starts none for speech it would drop.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
+The watcher reads the microphone from one frame after the work starts (`_watch_work`) until
+`_end_speaking` sets its `done` event and joins it; the loop reads the microphone only outside that
+span, so no frame is read by two threads (`CheckingMic` in `tests/test_voice.py` fails on a concurrent read).
 The voice service owns `PcAudioAuthority`, the grant the owner can enable by microphone
 ([ADR 0031](../adr/0031-pc-audio-authority.md)). The grant is saved privately for the
 configured sources and only applies to requests heard after it started. The request keeps its

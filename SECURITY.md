@@ -63,8 +63,9 @@ refusal below says otherwise. What exists today and what is in scope:
 - **Whose speech is whose.** Speech from the microphone is the owner's. Speech heard in PC audio (a call, a
   video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, it changes
   nothing unless the owner granted PC audio authority, it may never make a serious call (a power change, a
-  scheduled request, a change to memory) or run a shell command, granted or not, and it stays out of the
-  owner's conversation history. A serious call or a shell command from a microphone request that came while
+  scheduled request, a change to memory), run a shell command or change how Jarvis talks (`set_persona`),
+  granted or not, and it stays out of the owner's conversation history. A reply language changes only when
+  the owner's own words name it. A serious call or a shell command from a microphone request that came while
   PC audio played (checked with `listen_to_pc` on), and a serious call from a scheduled request, are
   refused too. With `listen_to_pc` off there is no echo check, so a serious call from a microphone request
   made while another program plays audio, or when that cannot be told, is refused instead (ADR 0041,

@@ -98,7 +98,7 @@ class _Peak:
 
 @runtime_checkable
 class KeepsDetections(Protocol):
-    """A wake word that can keep the audio of a detection (`jarvis.wakeclips`)."""
+    """A wake word that can keep the audio of a detection (wake clips, the voice library)."""
 
     def keep_audio(self, on_peak: Callable[[str, float], None] | None = None) -> None:
         """Keep the last seconds scored from now on, to hand them over with a detection.
@@ -113,6 +113,19 @@ class KeepsDetections(Protocol):
 
     def forget_audio(self) -> None:
         """Drop the audio kept so far, and a detection not taken: it leads to no later wake."""
+        ...
+
+
+@runtime_checkable
+class NotesDetections(Protocol):
+    """A wake word that can say what each detection scored, without audio (the voice library)."""
+
+    def note_detections(self) -> None:
+        """Keep each detection's model, score and threshold from now on, and no audio."""
+        ...
+
+    def take_detection(self) -> Detection | None:
+        """Return, once, the last detection; None when none was kept."""
         ...
 
 
@@ -164,6 +177,7 @@ class WakeWord:
         self._peaks: collections.deque[_Peak] = collections.deque(maxlen=PEAK_WINDOW_FRAMES)
         self._rising: dict[str, _Peak] = {}  # each model's try in progress
         self._on_peak: Callable[[str, float], None] | None = None
+        self._noting = False  # keep each detection, with or without audio (`note_detections`)
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame; return True when any of the wake phrases was detected."""
@@ -193,6 +207,14 @@ class WakeWord:
         """
         self._scored = collections.deque(maxlen=PEAK_WINDOW_FRAMES)
         self._on_peak = on_peak
+        self._noting = True
+
+    def note_detections(self) -> None:
+        """Keep each detection's model, score and threshold, holding no audio for it.
+
+        With `keep_audio` too, a detection also carries its audio and tries.
+        """
+        self._noting = True
 
     @property
     def kept_frames(self) -> int:
@@ -236,13 +258,13 @@ class WakeWord:
             for name in sorted(over, key=over.__getitem__, reverse=True)
         )
         log.info("wake word %s", heard)
-        if self._scored is not None:
+        if self._noting:
             best = max(over, key=over.__getitem__)
             needed = self._needed(best, speaking=speaking)
-            held = list(self._scored)
-            self._detection = Detection(
-                best, over[best], needed, held[-CLIP_LEAD_FRAMES:], self._near_misses(held)
-            )
+            held = [] if self._scored is None else list(self._scored)
+            misses = self._near_misses(held) if held else ()
+            self._detection = Detection(best, over[best], needed, held[-CLIP_LEAD_FRAMES:], misses)
+        if self._scored is not None:
             self._scored.clear()
             self._peaks.clear()
             self._rising.clear()
@@ -528,6 +550,7 @@ class FallbackWake:
         self._backup: _WakeModel | None = None
         self._keep = False  # keep the audio of LiveKit's detections
         self._on_peak: Callable[[str, float], None] | None = None
+        self._noting = False  # keep LiveKit's detections without audio (`note_detections`)
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame to whichever model listens; True when it heard the wake word."""
@@ -542,6 +565,8 @@ class FallbackWake:
             self._backup = self._make()
             if self._keep and isinstance(self._backup, KeepsDetections):
                 self._backup.keep_audio(self._on_peak)
+            elif self._noting and isinstance(self._backup, NotesDetections):
+                self._backup.note_detections()
         return self._backup.heard(frame)
 
     def keep_audio(self, on_peak: Callable[[str, float], None] | None = None) -> None:
@@ -550,6 +575,12 @@ class FallbackWake:
         self._on_peak = on_peak
         if isinstance(self._backup, KeepsDetections):
             self._backup.keep_audio(on_peak)
+
+    def note_detections(self) -> None:
+        """Keep what LiveKit's detections scored, without audio; Azure's report no score."""
+        self._noting = True
+        if isinstance(self._backup, NotesDetections):
+            self._backup.note_detections()
 
     def take_detection(self) -> Detection | None:
         """Return, once, LiveKit's last detection (None while Azure listens)."""
