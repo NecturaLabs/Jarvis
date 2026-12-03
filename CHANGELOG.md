@@ -935,6 +935,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The local chat singing test uses the shared wait helper to check that the voice service removes
+  the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
+
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
@@ -1519,6 +1522,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that. A paste is your own words at any length.
 
 ### Fixed
+
+- Affected-test selection follows qualified tool imports and finds tests whose helpers read changed
+  fixtures or run changed tools. Fixture directory readers are included (#94).
 
 - A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
   stopped off. The rollback still tries to start every service that ran before the update, and says both the

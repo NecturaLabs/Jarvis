@@ -263,6 +263,55 @@ def test_a_changed_tool_selects_the_tests_that_import_or_run_it(tmp_path: Path) 
     assert selected == ["tests/test_check.py", "tests/test_helper.py", "tests/test_runs_it.py"]
 
 
+def test_a_changed_tool_selects_qualified_importers(tmp_path: Path) -> None:
+    changed = "tools/check_docs.py"
+    files = {
+        changed: "",
+        "tools/driver.py": "from . import check_docs\n",
+        "tests/test_direct.py": "from tools import check_docs\n",
+        "tests/test_driver.py": "from tools.driver import run\n",
+        "tests/test_unrelated.py": "from tools import check_docs_extra\n",
+    }
+
+    selected, _ = _select(tmp_path, files, changed)
+
+    assert selected == ["tests/test_direct.py", "tests/test_driver.py"]
+
+
+def test_a_tool_run_by_a_helper_selects_the_helpers_importers(tmp_path: Path) -> None:
+    changed = "tools/check_docs.py"
+    files = {
+        changed: "",
+        "tests/runner.py": 'SCRIPT = ROOT / "tools" / "check_docs.py"\n',
+        "tests/test_runner.py": "from runner import run\n",
+        "tests/test_unrelated.py": "import other_runner\n",
+    }
+
+    selected, _ = _select(tmp_path, files, changed)
+
+    assert selected == ["tests/test_runner.py"]
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ['"fixture.json"', '"tests/fixtures/config"', 'ROOT / "fixtures" / "config"'],
+    ids=["file", "directory", "joined-directory"],
+)
+def test_a_changed_fixture_selects_the_tests_that_load_it(tmp_path: Path, reference: str) -> None:
+    changed = "tests/fixtures/config/fixture.json"
+    files = {
+        changed: "{}",
+        "tests/helper.py": f"FIXTURE = {reference}\n",
+        "tests/test_direct.py": f"FIXTURE = {reference}\n",
+        "tests/test_helper.py": "from helper import read_fixture\n",
+        "tests/test_unrelated.py": 'FILES = ["fixture.json.bak", "fixtures/config_extra"]\n',
+    }
+
+    selected, _ = _select(tmp_path, files, changed)
+
+    assert selected == ["tests/test_direct.py", "tests/test_helper.py"]
+
+
 def test_a_changed_hook_selects_the_tests_that_name_it(tmp_path: Path) -> None:
     files = {
         "tools/hooks/pre-commit": "",
