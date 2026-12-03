@@ -296,10 +296,10 @@ and the work goes on. At the microphone, a wake word followed by `audio.wake_gre
 greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
 another wake word. A request said at the microphone or heard in PC audio is acknowledged with a soft
 falling chime (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word that
-ends with no request gets one low note. A wake word heard in PC audio while Jarvis is idle plays the
+ends with no request gets one low note. A request that fails gets the `failed` cue, a lower falling pair, just before the apology (also with `audio.heard_cue`; `VoiceSpeech._play_failed`): on the agent's `model_error` event (`_work_event`), on any other failure of the request (`_serve`), and when transcription fails for a request said at the microphone with no follow-up window open; never for a request heard in PC audio, a scheduled one, or one cut short by a lost microphone or speaker. A wake word heard in PC audio while Jarvis is idle plays the
 wake chime, as at the microphone. PC audio's wake chime and low note play only where the microphone's
 wake word would be taken (not while paused, dictating, at the lock screen or during an update), and
-not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues are rendered once, at `audio.cue_level`. Each spoken
+not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues (`listening`, `heard`, `dropped`, `failed`, `thinking`) are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the
@@ -327,6 +327,7 @@ waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`
 in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
 operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
 line back. They are skipped after a waiting line or a request for silence.
+With `audio.thinking_sound` (off by default) the same ladder thread also plays the `thinking` cue, a soft note, from `THINKING_FIRST_S` (1 s) and each `THINKING_EVERY_S` (2.5 s) after, but only while `_still_quiet` holds: no words on their way, no waiting line, not hushed or paused and nothing playing, so it waits while a working line plays and goes on after it. It waits on the ladder's event between notes, so an idle loop runs nothing for it, and its thread ends with the request. It is not played for PC-audio or scheduled requests, nor while every PC output is listened to.
 Every capture has a timeout, and a failed request ends in `IDLE`.
 
 ## One request, from wake word to spoken reply

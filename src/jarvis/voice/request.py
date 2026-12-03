@@ -359,6 +359,8 @@ class VoiceRequest(VoiceSpeech):
         except AudioError as exc:
             log.warning("transcription failed: %s", exc)
             if origin is Origin.OWNER_SPEECH and not follow_up:
+                self._arm_failed(origin)
+                self._play_failed()
                 self._say("I couldn't make that out.")
                 self._answered = True
             return
@@ -500,6 +502,7 @@ class VoiceRequest(VoiceSpeech):
             return " ".join(heard) if cut else None
 
         self._work_label, self._work_topic, self._told = None, "", False
+        self._arm_failed(origin, scheduled=scheduled)
         self._watch_work()
         working = self._working_timer(origin, scheduled=scheduled)
         try:

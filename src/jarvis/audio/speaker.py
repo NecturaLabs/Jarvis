@@ -23,15 +23,19 @@ from jarvis.audio.base import AudioError, AudioProgramStoppedError
 
 log = logging.getLogger(__name__)
 
-type Cue = Literal["listening", "heard", "dropped"]
+type Cue = Literal["listening", "heard", "dropped", "failed", "thinking"]
 # The notes of each cue: frequency (Hz), seconds and level at `audio.cue_level` 5. "listening"
 # rises after the wake word; "heard" falls, softer, once a request is taken; "dropped" is one low
 # note when a wake word ends with no request (the owner, 2026-12-01: silence after a request made
-# it seem unheard).
+# it seem unheard); "failed" is a lower falling pair when a request failed (the model or agent
+# errored, or the words could not be made out); "thinking" is one soft, short note, repeated while a
+# request works and nothing was said yet (`audio.thinking_sound`).
 CUES: dict[Cue, tuple[tuple[float, float, float], ...]] = {
     "listening": ((880.0, 0.10, 0.25), (1320.0, 0.15, 0.25)),
     "heard": ((1320.0, 0.06, 0.16), (990.0, 0.10, 0.16)),
     "dropped": ((392.0, 0.20, 0.18),),
+    "failed": ((311.0, 0.12, 0.2), (233.0, 0.22, 0.2)),
+    "thinking": ((660.0, 0.12, 0.06),),
 }
 CUE_RATE = 24000
 DEFAULT_CUE_LEVEL = 5  # `audio.cue_level` that plays each cue at its own level in `CUES`
@@ -903,7 +907,8 @@ class Speaker:
 
         "listening" rises after the wake word (about 0.25 s); "heard", softer and falling, says a
         request was taken while the answer is worked out; "dropped", one low note, says a wake
-        word ended with no request. `started` is called as the player starts.
+        word ended with no request; "failed", a low falling pair, a request failed; "thinking", one
+        soft note, Jarvis is still working. `started` is called as the player starts.
         """
         self._play(self._cues[kind], CUE_RATE, started)
 
