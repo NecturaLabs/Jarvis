@@ -270,13 +270,16 @@ class Notice:
     went unanswered. `origin` says whose words they are (Jarvis's own status text unless it
     passes on outside text) and `kind` names what happened, for the audit log. The agent shows
     them to the model but never counts them as the owner's words (`Request.words`), except `words`:
-    what the owner typed under Other, which is theirs.
+    what the owner typed under Other, which is theirs. `outside` holds the origins of the outside
+    text a question was written after (`Question.outside`): the request the notice starts or joins
+    counts as holding it, as the request that wrote the question did.
     """
 
     text: str
     kind: str
     origin: Origin = Origin.TOOL_STATUS
     words: str = ""
+    outside: frozenset[str] = frozenset()
 
 
 _CURRENT: ContextVar[Request | None] = ContextVar("jarvis_request", default=None)

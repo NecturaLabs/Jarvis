@@ -24,6 +24,7 @@ from jarvis.agent.constants import (
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
 from jarvis.agent.endings import missed_actions, out_of_time, stopped_words, too_many_steps
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
+from jarvis.agent.turn import hold_outside
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import NOTED, STEERED, tokens
 from jarvis.operations import Result
@@ -141,7 +142,9 @@ class AgentSteps(AgentCalls):
                 kind=notice.kind,
                 origin=notice.origin.value,
                 text=notice.text[:MAX_AUDIT_TEXT],
+                **({"outside": sorted(notice.outside)} if notice.outside else {}),
             )
+            hold_outside(turn, notice.outside)  # a question written after outside text
             turn.messages.append({"role": "user", "content": f"{NOTED} {notice.text}"})
             if self._transcript is not None:  # kept as the model read it; `words` are the owner's
                 self._transcript.user(

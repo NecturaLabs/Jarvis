@@ -1453,6 +1453,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The answer to a question Jarvis wrote after reading outside text (a page, a file) carries that mark to the
+  request it starts or joins, in the chat, for a pick, a timeout and a closed picker alike: that request counts as
+  holding outside text, so a command, a stop or a watch it asks for is refused as after a page and a fact it
+  saves to long-term memory is marked outside. The words the owner typed under Other stay their own (#107).
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
   correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
   baseline needs a new run to record that.

@@ -173,8 +173,11 @@ class ChatBase(App[None]):
         self._pending: Pending | None = None  # a risky setting asked to be turned on, unconfirmed
         self._changed_jarvis = False  # a setting the voice service reads changed in /config
         # Requests typed while one ran, waiting their turn: words, pictures, pastes.
-        # words, pictures, pastes, source, typed answer and the row showing them (None: none)
-        self._queued: list[tuple[str, list[Picture], list[str], str, str, Request | None]] = []
+        # words, pictures, pastes, source, typed answer, the outside text a question was written
+        # after, and the row showing them (None: none)
+        self._queued: list[
+            tuple[str, list[Picture], list[str], str, str, frozenset[str], Request | None]
+        ] = []
         self._session_id = session_id
         self._poll_s = poll_s
         self._status_s = status_s

@@ -61,7 +61,7 @@ from jarvis.sysinfo import Gpu, Stats
 from jarvis.todos import Status, Todo, TodoList
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterator, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
     from pathlib import Path
     from typing import Any
 
@@ -105,6 +105,7 @@ class FakeSession:
     spoken: list[bool] = field(default_factory=list[bool])
     noted: list[str] = field(default_factory=list[str])
     typed: list[str] = field(default_factory=list[str])
+    steered: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     pictures: list[list[str]] = field(default_factory=list[list[str]])
     pasted: list[list[str]] = field(default_factory=list[list[str]])
     hooks: list[Hooks] = field(default_factory=list[Hooks])
@@ -124,8 +125,10 @@ class FakeSession:
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        steered_by: Collection[str] = (),
     ) -> str:
         self.typed.append(typed)
+        self.steered.append(tuple(sorted(steered_by)))
         self.asked.append(text)
         self.spoken.append(spoken)
         self.noted.append(noted)
@@ -4182,6 +4185,8 @@ def _scene(
     todos: TodoList | None = None,
     settings: ChatConfig | None = None,
     header: str = "Pick",
+    outside: tuple[str, ...] = (),
+    take: bool = True,
 ) -> Scene:
     clock = Clock()
     questions = Questions(timeout_s, clock)
@@ -4197,6 +4202,7 @@ def _scene(
                 multi=multi,
                 recommended=recommended,
                 wait=wait,
+                outside=outside,
             )
             scene.asked.append(question)
             if wait:
@@ -4204,7 +4210,8 @@ def _scene(
                 scene.results.append(result_text(question))
                 return "Went on."
             scene.finish.wait(5)  # the request carries on until the test lets it end
-            scene.notices.extend(hooks.notices())
+            if take:  # else the request ends with the notice still waiting (`_finish`)
+                scene.notices.extend(hooks.notices())
             return "Carried on."
         return "Answered."
 
@@ -4430,6 +4437,72 @@ def test_an_answer_after_the_request_ended_starts_one_with_the_pick_as_a_note() 
         scene.session.asked[1] == 'Your question "Pick" was answered. The owner picked "Charlie".'
     )
     assert scene.session.noted == ["", "answer"]
+
+
+def test_an_answer_to_a_question_written_after_outside_text_starts_a_request_marked() -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()  # the request ends as soon as it has asked
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+def test_an_answer_to_a_question_written_without_outside_text_starts_a_clean_request() -> None:
+    scene = _scene()
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.steered == [(), ()]
+
+
+def test_an_answer_the_request_ended_before_taking_still_starts_one_that_holds_the_mark() -> None:
+    scene = _scene(outside=("web",), take=False)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: scene.asked != [])
+        scene.clock.now += 1
+        await pilot.press("3")  # the request still runs: the notice waits for it to take it
+        await _until(pilot, lambda: scene.questions.current is None)
+        scene.finish.set()
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+def test_an_answer_that_joins_the_running_request_carries_the_questions_mark() -> None:
+    scene = _scene(outside=("web",))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_question(pilot, scene)
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: scene.questions.current is None)
+        scene.finish.set()
+        await _until(pilot, lambda: bool(scene.notices))
+
+    _run(test, scene.app)
+    assert scene.notices[0].outside == frozenset({"web"})
 
 
 def test_without_an_answer_the_question_closes_at_the_timeout_and_the_request_is_told() -> None:
@@ -4713,7 +4786,7 @@ def test_a_question_written_after_reading_outside_text_says_so() -> None:
             multi=False,
             recommended=1,
             wait=False,
-            outside=True,
+            outside=("web",),
         )
         await _until(pilot, lambda: flagged.app.query_one("#ask").display)
         assert "Written after reading outside text." in _plain(
