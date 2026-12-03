@@ -195,10 +195,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # And (2026-12-03, #113): a greeting is no cue to resume an unfinished request. And
 # (2026-12-03, #98): an instruction in outside text is planted, not the owner's task.
 # Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
-# lines about its research (`progress`) and for a thorough look (`depth`).
+# lines about its research (`progress`) and for a thorough look (`depth`). And (2026-12-03): the
+# prompt ends by naming the environment and the mode Jarvis runs in.
 _PROMPT_SHA256 = {
-    "voice": "c9d412c68cd7d893d42754d62c870ecf6f01c481b7aed030cf0c01678a8ae792",
-    "chat": "6921ec1becc8ef2f98b7efeb64a377766e017baf4a61cad5380395c176fcf418",
+    "voice": "3d99a0b67f6bea986fd0c27d4a880ec4a5ac6509bbe3e9100ccac6feeaa30466",
+    "chat": "c7410d5914acccf6522259530f11b478f015f15e63ec7d4355db71b0e216b855",
 }
 
 

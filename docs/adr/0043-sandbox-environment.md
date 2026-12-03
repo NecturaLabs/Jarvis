@@ -245,6 +245,13 @@ into the sandbox is no longer refused for following PC audio or other audio. It 
 request naming the environment (`refuse_unless_owner`), so PC audio, granted or not, and a scheduled job still
 cannot switch in either direction.
 
+## Amendment (2026-12-03): PC audio may read the PC's stats and volume in the sandbox
+
+The owner decided that read-only looks at the PC are fine for PC audio in the sandbox: `pc_stats` (load,
+temperatures, memory, disks, specs) and `pc_volume` read join `SANDBOX_CALLER_READS`. A heard call that would
+set the volume is still refused before (`HEARD_NEVER_CHANGES`), and a bare `pc_volume` call is a look-up
+(`HEARD_READS_BARE`), so it needs no grant, in live too (ADR 0031: PC audio may look things up).
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that

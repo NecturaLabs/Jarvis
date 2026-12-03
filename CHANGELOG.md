@@ -1031,6 +1031,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis knows the environment and mode it runs in without asking a tool: the prompt now says so.
+- Someone heard in PC audio may ask for the PC's load, temperatures, memory, disks, specs and volume in the
+  sandbox too, read-only ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended); reading the volume no
+  longer needs your grant anywhere. Changing the volume from PC audio is still refused.
 - Jarvis waits a little longer for the end of a request: 1.0 s of silence ends one, up from 0.7 s
   (`audio.end_silence_s`), so a pause to think no longer cuts a request short. The reply starts that much
   later.

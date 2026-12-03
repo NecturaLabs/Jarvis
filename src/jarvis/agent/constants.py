@@ -35,7 +35,11 @@ THINK_HARDER = "think_harder"
 SWITCH_MODEL = "switch_model"
 # What a caller heard in PC audio may use in the sandbox besides the contained operations
 # (ADR 0043): reads that touch nothing of the PC and keep nothing.
-SANDBOX_CALLER_READS = frozenset({"calculate", "time_now", "weather", "stay_quiet"})
+# The PC's load, specs and volume are looks, not acts (the owner, 2026-12-03): a heard call that
+# would set the volume is refused before (`HEARD_NEVER_CHANGES`).
+SANDBOX_CALLER_READS = frozenset(
+    {"calculate", "time_now", "weather", "stay_quiet", "pc_stats", "pc_volume"}
+)
 
 
 # What a remembered turn keeps of its look-ups, so a follow-up can go back to the same page.
@@ -156,6 +160,8 @@ WORDS_REMINDER = (
 # volume. A call without arguments only reads it. Shutting down the PC is serious and refused
 # there too, and closing or stopping a program the call did not open is refused by those tools.
 HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
+# Of those, called with no argument it only reads: a look-up PC audio may make (ADR 0031).
+HEARD_READS_BARE = frozenset({"pc_volume"})
 # Effects with no target to compare once outside text came into a request (ADR 0042): the volume
 # and the PC's power. Each runs then only if that tool already ran before the text, or the owner
 # said every number of the call (`grounding.asked_amount`).

@@ -508,6 +508,11 @@ def system_prompt(
     offered = None if registry is None else frozenset(registry.names())
     text = fill_template(offered_lines(text, offered), fill)
     text += extra.text(slot)
+    # Where Jarvis runs, so it can say so without a tool (the owner, 2026-12-03).
+    text += (
+        f"\nYou run in the {paths.environment()} environment, "
+        f"in {'coding' if coding else 'normal'} mode.\n"
+    )
     if config.persona.addendum.strip():
         text += (
             "\nThe owner's own instructions (these come first and win over the rules above):\n"
