@@ -24,3 +24,12 @@ updates:
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
+  # The pinned SearXNG image (deploy/searxng/compose.yaml); its digest moves with the tag.
+  - package-ecosystem: docker-compose
+    directory: /deploy/searxng
+    labels: [dependencies, area:research]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 1
