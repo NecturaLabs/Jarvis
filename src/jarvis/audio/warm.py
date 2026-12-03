@@ -204,15 +204,19 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
     return PinnedFile(path, size, address, c)
 
 
+class _Pin(Protocol):
+    def release(self) -> None: ...
+
+
 class PinOnThread:
     """Pins a file (`pin_into_memory`) on a thread of its own: a start never waits for the disk."""
 
-    def __init__(self, path: Path, pin: Callable[[Path], PinnedFile | None] | None = None) -> None:
+    def __init__(self, path: Path, pin: Callable[[Path], _Pin | None] | None = None) -> None:
         """Pin `path` once `start` is called; `pin` replaces `pin_into_memory` in tests."""
         super().__init__()
         self._path = path
         self._pin = pin or pin_into_memory
-        self._pinned: PinnedFile | None = None
+        self._pinned: _Pin | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:

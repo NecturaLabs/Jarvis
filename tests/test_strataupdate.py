@@ -228,7 +228,7 @@ def test_a_run_config_path_into_a_removed_version_moves_to_the_one_in_use(
     reader.touch()
     shape = root / "shapes" / "inkling2" / "engine" / "0.1.70-linux-x86_64-hip-rx7900"
     shape.mkdir(parents=True)
-    current = services._current_path  # pyright: ignore[reportPrivateUsage] - the mapping itself
+    current = services._current_path  # the mapping itself
 
     assert current(cfg, f"{root}/control/0.1.66/data/profile.bin") == str(
         root / "control" / "0.1.70" / "data" / "profile.bin"
@@ -249,7 +249,7 @@ def test_a_scaled_vector_in_a_removed_version_moves_with_its_scale(cfg: config.C
     vector = root / "control" / "0.1.70" / "data" / "v.gguf"
     vector.touch()
     old = f"{root}/control/0.1.66/data/v.gguf"
-    current = services._current_path  # pyright: ignore[reportPrivateUsage] - the mapping itself
+    current = services._current_path  # the mapping itself
 
     assert current(cfg, f"{old}:1.0") == f"{vector}:1.0"
     assert current(cfg, f"{old}:1.0,{old}:-0.5") == f"{vector}:1.0,{vector}:-0.5"
@@ -264,7 +264,7 @@ def test_the_picture_reader_comes_from_the_highest_version_not_the_last_in_text_
         (root / folder).mkdir(parents=True)
         (root / folder / services.READER).touch()
 
-    found = services._reader(cfg)  # pyright: ignore[reportPrivateUsage] - the choice itself
+    found = services._reader(cfg)  # the choice itself
 
     assert found.parent.name == "0.1.100-linux-x86_64-hip-rx7900"
 

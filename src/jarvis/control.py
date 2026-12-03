@@ -294,7 +294,7 @@ class Controls:
         # order would deadlock, and would hold requests off for the length of a model load.
         while pause == self._pauses and self._mic.paused:
             with self._model_turn, self._nobody_answering() as free:
-                if free and pause == self._pauses and self._mic.paused:
+                if free and pause == self._pauses and self._mic.paused:  # ty: ignore[redundant-condition-strict] - the mic can resume while acquiring the locks
                     log.info("paused: unloading the model")
                     self._model.unload()
                     return

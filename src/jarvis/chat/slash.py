@@ -507,7 +507,7 @@ class ChatSlash(ChatPrompt):
         stamp = datetime.now().astimezone().strftime("%Y-%m-%d-%H%M%S")
         folder = self._services.export_dir
         path = folder / f"jarvis-chat-{stamp}.md"
-        parts = [f"# {self._name} chat, {stamp}\n"]
+        parts = [f"# {self._persona_name} chat, {stamp}\n"]
         for who, words in self._exchanges:
             label = {"you": "**You:** ", "pc": "**PC audio:** "}.get(who, "")
             parts.append(f"{label}{words}\n")

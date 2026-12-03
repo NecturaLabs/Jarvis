@@ -15,7 +15,7 @@ def test_every_caller_holds_the_lock_pipers_own_voices_hold() -> None:
     """Espeak is not safe from two threads: a Piper voice and Jarvis must share one lock."""
     from piper import voice as piper_voice
 
-    lock = piper_voice._ESPEAK_PHONEMIZER_LOCK  # pyright: ignore[reportPrivateUsage] - the lock Piper's voices take
+    lock = piper_voice._ESPEAK_PHONEMIZER_LOCK  # the lock Piper's voices take
 
     assert espeak.lock() is lock
 

@@ -147,7 +147,7 @@ def _parse(raw: str) -> dict[str, object] | None:
         return None
     if not isinstance(value, dict):
         return None
-    items: dict[object, object] = value  # pyright: ignore[reportUnknownVariableType] - JSON's own
+    items: dict[object, object] = value  # JSON's own
     return {str(key): item for key, item in items.items()}
 
 

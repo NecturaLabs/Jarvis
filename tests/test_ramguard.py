@@ -791,7 +791,10 @@ def test_a_request_during_a_load_that_is_under_way_is_not_refused() -> None:
     requests: list[str] = []
     model = _client(_short(), requests)
 
-    with model._loads.asking(), pytest.raises(ModelError, match="without a message") as raised:  # pyright: ignore[reportPrivateUsage] - a load of this client that waits for its answer
+    with (
+        model._loads.asking(),
+        pytest.raises(ModelError, match="without a message") as raised,
+    ):  # a load of this client that waits for its answer
         model.chat([], [], load_s=60.0)
 
     assert not isinstance(raised.value, ModelMemoryError)
@@ -801,7 +804,7 @@ def test_a_load_that_joins_one_under_way_is_not_refused() -> None:
     requests: list[str] = []
     model = _client(_short(), requests)
 
-    with model._loads.asking():  # pyright: ignore[reportPrivateUsage] - a load of this client that waits for its answer
+    with model._loads.asking():  # a load of this client that waits for its answer
         assert model.load() is True
 
     assert _asked(requests) == []
@@ -1063,7 +1066,7 @@ def test_a_switch_after_a_killed_one_restarts_and_asks_even_with_the_same_files(
 ) -> None:
     cfg = _alike_coding_config(tmp_path)
     _install(cfg)
-    modes._write_state(  # pyright: ignore[reportPrivateUsage] - what a switch killed halfway leaves
+    modes._write_state(  # what a switch killed halfway leaves
         replace(modes.read_state(), pending="coding")
     )
     asked: list[str] = []
@@ -1117,7 +1120,16 @@ def test_the_wrapper_lets_only_the_checks_own_refusal_skip_the_start(
     check.chmod(0o755)
 
     done = subprocess.run(
-        ["/bin/sh", "-c", services._FAIL_OPEN, "sh", str(check), "-I", "-m", "jarvis.ramguard"],  # pyright: ignore[reportPrivateUsage] - the wrapper the unit runs
+        [
+            "/bin/sh",
+            "-c",
+            services._FAIL_OPEN,
+            "sh",
+            str(check),
+            "-I",
+            "-m",
+            "jarvis.ramguard",
+        ],  # the wrapper the unit runs
         check=False,
         timeout=10,
     )
@@ -1127,7 +1139,13 @@ def test_the_wrapper_lets_only_the_checks_own_refusal_skip_the_start(
 
 def test_the_wrapper_lets_the_server_start_when_the_check_is_not_there(tmp_path: Path) -> None:
     done = subprocess.run(
-        ["/bin/sh", "-c", services._FAIL_OPEN, "sh", str(tmp_path / "gone")],  # pyright: ignore[reportPrivateUsage] - the wrapper the unit runs
+        [
+            "/bin/sh",
+            "-c",
+            services._FAIL_OPEN,
+            "sh",
+            str(tmp_path / "gone"),
+        ],  # the wrapper the unit runs
         check=False,
         capture_output=True,
         timeout=10,
@@ -1144,7 +1162,7 @@ def test_the_wrapper_passes_a_path_with_spaces_whole(tmp_path: Path) -> None:
     check.chmod(0o755)
 
     done = subprocess.run(
-        ["/bin/sh", "-c", services._FAIL_OPEN, "sh", str(check)],  # pyright: ignore[reportPrivateUsage] - the wrapper the unit runs
+        ["/bin/sh", "-c", services._FAIL_OPEN, "sh", str(check)],  # the wrapper the unit runs
         check=False,
         timeout=10,
     )

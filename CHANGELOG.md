@@ -973,6 +973,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Use ty 1.0.0 for Python type checking in local lint and CI. The test guard counts private
+  member accesses with Ruff and checks private imports, including imports used only in annotations.
+
 - The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
 - The chat window reads more like Claude Code's: a long tool result shows its first two rows and "… +N lines
   (ctrl+o to expand)" until every detail is shown; a failed call's result sits under its step's elbow, in yellow,

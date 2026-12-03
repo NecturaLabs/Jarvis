@@ -1863,8 +1863,10 @@ def started_processes(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[
     started: list[subprocess.Popen[bytes]] = []
     real_init: Callable[..., None] = subprocess.Popen.__init__
 
-    def recording_init(self: subprocess.Popen[bytes], *args: object, **kwargs: object) -> None:
-        real_init(self, *args, **kwargs)
+    def recording_init(
+        self: subprocess.Popen[bytes], args: list[str], *, stdout: int, stderr: int
+    ) -> None:
+        real_init(self, args, stdout=stdout, stderr=stderr)
         started.append(self)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", recording_init)
@@ -1941,9 +1943,15 @@ def test_a_stop_between_the_two_halves_of_a_start_does_not_touch_the_new_capture
     real_thread = threading.Thread
 
     class StopsWhileStarting(real_thread):
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            super().__init__(*args, **kwargs)  # pyright: ignore[reportArgumentType] - passes Thread's own arguments through untyped
-            target = kwargs.get("target")
+        def __init__(
+            self,
+            *,
+            target: Callable[..., object] | None = None,
+            args: tuple[object, ...] = (),
+            name: str | None = None,
+            daemon: bool | None = None,
+        ) -> None:
+            super().__init__(target=target, args=args, name=name, daemon=daemon)
             if getattr(target, "__name__", "") == "_read":
                 mic.stop()
 
@@ -3006,7 +3014,7 @@ class _UnmappableLibc(_RefusingLibc):
     @override
     def mmap(self, *_args: object) -> int:
         self.calls.append("mmap")
-        return audio_warm._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
+        return audio_warm._MAP_FAILED or 0  # the C library's own failure value
 
 
 def test_a_file_that_cannot_be_mapped_is_not_locked(tmp_path: Path) -> None:
@@ -3031,7 +3039,9 @@ def test_pinning_on_a_thread_releases_what_it_pinned(tmp_path: Path) -> None:
             self.times += 1
             released.append(True)
 
-    pinner = audio_module.PinOnThread(tmp_path / "model.bin", lambda _path: Pinned())  # pyright: ignore[reportArgumentType] - a stand-in with release()
+    pinner = audio_module.PinOnThread(
+        tmp_path / "model.bin", lambda _path: Pinned()
+    )  # a stand-in with release()
     pinner.start()
     pinner.release()
     pinner.release()  # once only

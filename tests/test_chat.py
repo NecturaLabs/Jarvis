@@ -264,6 +264,17 @@ def _app(
 # A request and its reply
 
 
+def test_the_persona_name_does_not_set_the_textual_app_name() -> None:
+    app = _app(name="Test Assistant")
+
+    async def check(pilot: Pilot[None]) -> None:
+        await pilot.pause()
+        assert "Test Assistant" in _plain(app.query_one("#welcome", Static).content)
+        assert app.name is None
+
+    _run(check, app)
+
+
 def test_a_typed_request_runs_and_its_reply_is_shown_once() -> None:
     tail = FakeTail()
 
@@ -2870,9 +2881,9 @@ def test_timers_that_come_while_the_window_closes_do_nothing() -> None:
         tail.entries.append({"event": "reply", "text": "Paused.", "session": "other"})
         await app.screen.remove_children()  # as when the window is taken down
         # The timers' own calls:
-        app._tick()  # pyright: ignore[reportPrivateUsage] - the timer callback, run by hand
-        app._poll()  # pyright: ignore[reportPrivateUsage] - the poll callback, run by hand
-        app._refresh_stats()  # pyright: ignore[reportPrivateUsage] - the stats callback, run by hand
+        app._tick()  # the timer callback, run by hand
+        app._poll()  # the poll callback, run by hand
+        app._refresh_stats()  # the stats callback, run by hand
 
     _run(test, app)
 
@@ -4281,7 +4292,9 @@ def _ask_rows(app: ChatApp) -> list[str]:
 
 def _ask_title(app: ChatApp) -> str:
     """Return the picker's title as drawn, in plain words."""
-    title = app.query_one("#ask")._border_title  # pyright: ignore[reportPrivateUsage] - the stored title; the public getter turns it back into markup
+    title = app.query_one(
+        "#ask"
+    )._border_title  # the stored title; the public getter turns it back into markup
     assert title is not None
     return title.plain
 
@@ -4726,7 +4739,9 @@ def test_an_earlier_conversation_shows_a_note_as_a_note_and_never_as_the_owners_
         assert not any(NOTED in line or "(Jarvis's note" in line for line in _shown(app))
         assert _has(app, 'Your question "Pick" was answered. The owner picked "Alpha".')
         assert _has(app, "No answer came after 5 minutes.")
-        assert [who for who, _words in app._exchanges if who == "you"] == ["you"] * 3  # pyright: ignore[reportPrivateUsage] - what /export would write
+        assert [who for who, _words in app._exchanges if who == "you"] == [
+            "you"
+        ] * 3  # what /export would write
 
     _run(test, app)
 
@@ -4762,7 +4777,7 @@ def test_ctrl_c_with_a_question_that_does_not_wait_only_clears_the_input() -> No
 def test_an_answer_that_finds_the_window_taken_waits_its_turn_and_is_not_dropped() -> None:
     scene = _scene()
     scene.finish.set()
-    real_start = scene.app._start  # pyright: ignore[reportPrivateUsage] - the window's own gate, made to lose a race
+    real_start = scene.app._start  # the window's own gate, made to lose a race
     lost = [False]
 
     def start(label: str, *, warn: bool = True) -> bool:
@@ -4771,7 +4786,7 @@ def test_an_answer_that_finds_the_window_taken_waits_its_turn_and_is_not_dropped
             return False
         return real_start(label, warn=warn)
 
-    scene.app._start = start  # pyright: ignore[reportPrivateUsage] - as above
+    scene.app._start = start  # as above
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "sort it out")
@@ -4782,7 +4797,7 @@ def test_an_answer_that_finds_the_window_taken_waits_its_turn_and_is_not_dropped
         await pilot.pause(0.05)
         assert len(scene.session.asked) == 1  # not started, and not shown as a warning
         assert not _has(scene.app, "still working")
-        scene.app._next_queued()  # pyright: ignore[reportPrivateUsage] - what the end of the other request does
+        scene.app._next_queued()  # what the end of the other request does
         await _until(pilot, lambda: len(scene.session.asked) == 2)
 
     _run(test, scene.app)

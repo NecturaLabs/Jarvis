@@ -99,7 +99,9 @@ def _entry(value: object) -> tuple[str, tuple[str, ...]] | None:
     text, pasted = fields.get("text"), fields.get("pasted", [])
     if not isinstance(text, str) or not isinstance(pasted, list):
         return None
-    marks = cast("list[object]", pasted)
-    if not all(isinstance(mark, str) for mark in marks):
-        return None
-    return text, tuple(cast("list[str]", marks))
+    marks: list[str] = []
+    for mark in pasted:
+        if not isinstance(mark, str):
+            return None
+        marks.append(mark)
+    return text, tuple(marks)

@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 from test_agent import Clock, ScriptedModel
 from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timers
+from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation, preview_page
@@ -72,8 +73,8 @@ class Setup:
             tmp_path / "browser",
             idle_close_s=60,
             run=self.fake,
-            proxy=FakeProxy,  # pyright: ignore[reportArgumentType] - a stand-in
-            timer=self.timers,  # pyright: ignore[reportArgumentType] - a stand-in
+            proxy=FakeProxy,  # a stand-in
+            timer=self.timers,  # a stand-in
         )
         nothing = cast("Any", object())  # the gate never reaches a service
         self.web = WebOps(Config(), Clients(nothing, nothing, nothing, nothing))
@@ -324,7 +325,7 @@ def _garbled(setup: Setup) -> None:
         out = real(argv, stdin=stdin, env=env, cwd=cwd, timeout=timeout)
         return "not json" if '"click"' in stdin else out
 
-    setup.browser._run = answer  # pyright: ignore[reportPrivateUsage] - the runner, faked
+    setup.browser._run = answer  # the runner, faked
 
 
 def _enter_fails(setup: Setup) -> None:
@@ -366,7 +367,7 @@ def test_a_browser_that_times_out_before_acting_says_nothing_was_done(tmp_path: 
             raise BrowserTimeoutError("the browser took too long")
         return real(argv, stdin=stdin, env=env, cwd=cwd, timeout=timeout)
 
-    setup.browser._run = slow_look  # pyright: ignore[reportPrivateUsage] - the runner, faked
+    setup.browser._run = slow_look  # the runner, faked
 
     with pytest.raises(OperationError) as raised:
         setup.ops.act(bound)
@@ -557,8 +558,8 @@ class Previews:
             tmp_path / "preview",
             idle_close_s=60,
             run=self.fake,
-            proxy=FakeProxy,  # pyright: ignore[reportArgumentType] - a stand-in
-            timer=Timers(),  # pyright: ignore[reportArgumentType] - a stand-in
+            proxy=FakeProxy,  # a stand-in
+            timer=Timers(),  # a stand-in
             origin=PREVIEW,
         )
 

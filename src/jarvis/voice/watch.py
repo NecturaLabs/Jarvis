@@ -240,7 +240,11 @@ class VoiceWatch(VoiceHearing):
             if self._barged_request is not None or heard is None:
                 self._speaker.hush()
             else:
-                why = why_no_request(heard) if isinstance(heard, Utterance) else "microphone failed"
+                why = (
+                    why_no_request(heard)
+                    if isinstance(heard, Utterance)  # ty: ignore[redundant-condition-strict] - the finally also runs on a failed read
+                    else "microphone failed"
+                )
                 what = "wake" if lead is None else "speech over Jarvis"
                 log.info("%s without a request (%s): going on", what, why)
                 self._speaker.resume()

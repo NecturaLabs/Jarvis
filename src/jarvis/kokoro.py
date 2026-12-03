@@ -11,7 +11,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -20,7 +20,7 @@ from jarvis import espeak, speechlang, voices
 from jarvis.phonemes import trained_phonemes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -102,6 +102,10 @@ class Timed:
     lead: int
 
 
+class _Inference(Protocol):
+    def run(self, outputs: None, feed: dict[str, Any], /) -> Sequence[object]: ...
+
+
 class Kokoro:
     """One Kokoro model and voice pack; `synthesize` returns int16 PCM at 24 kHz."""
 
@@ -129,8 +133,9 @@ class Kokoro:
                 name.
         """
         super().__init__()
-        self._session = _session(str(model_path))
-        inputs = {item.name: str(item.type) for item in self._session.get_inputs()}
+        session = _session(str(model_path))
+        self._session: _Inference = session
+        inputs = {item.name: str(item.type) for item in session.get_inputs()}
         names = [name for name in TOKEN_INPUTS if name in inputs]
         if not names or not {"style", "speed"} <= inputs.keys():
             msg = (
@@ -140,7 +145,7 @@ class Kokoro:
             raise ValueError(msg)
         self._tokens_input = names[0]
         self._speed_type = np.int32 if inputs["speed"] == "tensor(int32)" else np.float32
-        meta = self._session.get_modelmeta().custom_metadata_map
+        meta = session.get_modelmeta().custom_metadata_map
         self._vocab = cast("dict[str, int]", json.loads(meta["kokoro_config"])["vocab"])
         with np.load(voices_path) as pack:
             if voice not in pack.files:
@@ -219,8 +224,10 @@ class Kokoro:
         """Return the whole utterance as int16 PCM at SAMPLE_RATE."""
         parts: list[NDArray[np.float32]] = []
         for ids in self.tokens(text):
-            audio = self._session.run(None, self._feed(ids, self._speed))[0].reshape(-1)
-            parts.extend((audio, np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32)))
+            audio = self._session.run(None, self._feed(ids, self._speed))[0]
+            # Kokoro's first output is its float32 audio tensor.
+            samples = cast("NDArray[np.float32]", audio).reshape(-1)
+            parts.extend((samples, np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32)))
         if not parts:
             return np.zeros(0, dtype=np.int16)
         audio = np.clip(np.concatenate(parts) * self._gain, -1.0, 1.0)

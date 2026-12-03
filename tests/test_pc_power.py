@@ -236,10 +236,10 @@ class FakeSystemd:
     was made with `--collect`. One `stop` of several units fails whole when any is not loaded.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, service: str = "") -> None:
         super().__init__()
         self.timer = False
-        self.service = ""  # "" (not loaded), "inactive" or "failed"
+        self.service = service  # "" (not loaded), "inactive" or "failed"
         self.collect = False
         self.calls: list[list[str]] = []
 
@@ -293,8 +293,7 @@ def test_a_refused_power_change_does_not_block_the_next_one() -> None:
 
 
 def test_cancel_clears_a_failed_change_left_from_before_and_stops_each_unit_on_its_own() -> None:
-    systemd = FakeSystemd()
-    systemd.service = "failed"  # left by a build without --collect
+    systemd = FakeSystemd(service="failed")  # left by a build without --collect
 
     said = _set(PowerOps(systemd), {"action": "cancel"})
 

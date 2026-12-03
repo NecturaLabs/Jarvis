@@ -233,7 +233,7 @@ def test_the_doctor_checks_the_file_of_each_wake_word_that_is_on(tmp_path: Path)
     cfg = config.Config(data_dir=tmp_path)
     cfg = cfg.model_copy(update={"audio": cfg.audio.model_copy(update={"wake_words": ["jarvis"]})})
 
-    roles = cli_doctor._model_files(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's file list
+    roles = cli_doctor._model_files(cfg)  # the doctor's file list
 
     assert ("wake", tmp_path / "wake" / "jarvis.onnx") in roles
     assert not any(path.name == "hey_jarvis.onnx" for _role, path in roles)
@@ -311,7 +311,7 @@ def test_the_doctor_passes_with_one_wake_word_file_and_notes_the_untrained_one(
     _models(cfg.data_dir, "hey_jarvis")
 
     _fake_loader(monkeypatch)
-    (check, *_), notes = cli_doctor._wake_checks(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's wake check
+    (check, *_), notes = cli_doctor._wake_checks(cfg)  # the doctor's wake check
 
     assert check[0]
     assert check[1] == "wake word files (hey_jarvis)"
@@ -322,7 +322,7 @@ def test_the_doctor_passes_with_one_wake_word_file_and_notes_the_untrained_one(
 
 
 def test_the_doctor_fails_when_no_wake_word_that_is_on_has_a_file() -> None:
-    (check, *_), _notes = cli_doctor._wake_checks(config.load())  # pyright: ignore[reportPrivateUsage] - the doctor's wake check
+    (check, *_), _notes = cli_doctor._wake_checks(config.load())  # the doctor's wake check
 
     assert not check[0]
     assert check[1] == f"wake word files: none found in {config.load().data_dir / 'wake'}"
@@ -366,7 +366,7 @@ def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
     monkeypatch.setattr(jarvis.audio, "Speaker", speaker)
     cfg = _cfg(monkeypatch, tmp_path, wake_words=["yo_jarvis"], barge_in=True)
 
-    cli_run._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - builds the barge-in check
+    cli_run._speaker(cfg)  # builds the barge-in check
 
     assert detectors == [cfg]
     assert checks == ["the wake models"]
@@ -420,7 +420,7 @@ def test_the_doctor_fails_a_wake_word_file_that_does_not_load(
     _models(cfg.data_dir, "hey_jarvis", "yo_jarvis")
     _fake_loader(monkeypatch, yo_jarvis=ValueError("not a streaming model"))
 
-    checks, _notes = cli_doctor._wake_checks(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's wake check
+    checks, _notes = cli_doctor._wake_checks(cfg)  # the doctor's wake check
 
     assert [c[0] for c in checks] == [True, False]
     assert checks[1][1].startswith("wake word yo_jarvis does not load: ")
@@ -434,7 +434,7 @@ def test_the_doctor_does_not_try_to_load_a_wake_word_that_has_no_file(
     cfg = config.load()
     _fake_loader(monkeypatch)
 
-    checks, _notes = cli_doctor._wake_checks(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's wake check
+    checks, _notes = cli_doctor._wake_checks(cfg)  # the doctor's wake check
 
     assert len(checks) == 1
     assert not _Loader.loaded
@@ -449,7 +449,9 @@ def test_the_doctor_notes_a_threshold_for_a_name_that_is_not_a_wake_word(
     )
     _fake_loader(monkeypatch)
 
-    _checks, notes = cli_doctor._wake_checks(cfg.model_copy(update={"audio": audio}))  # pyright: ignore[reportPrivateUsage] - the doctor's wake check
+    _checks, notes = cli_doctor._wake_checks(
+        cfg.model_copy(update={"audio": audio})
+    )  # the doctor's wake check
 
     flagged = [n for n in notes if "jarivs" in n]
     assert len(flagged) == 1

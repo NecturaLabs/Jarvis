@@ -751,7 +751,7 @@ class SpotifyOps:
             return best, best
         good = best is not None and self._alike(best, query, artist)
         mine_by = mine is not None and self._score(mine.item, query, mine.kind, artist)[0]
-        if mine is not None and mine_by and (not good or best is None or mine.score > best.score):
+        if mine is not None and mine_by and (not good or mine.score > best.score):
             return mine, mine
         return (best if good else None), best
 

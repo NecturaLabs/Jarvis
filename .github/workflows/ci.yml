@@ -90,7 +90,7 @@ jobs:
       - name: Sync the locked environment
         run: uv sync --locked
 
-      - name: Lint and type check
+      - name: Lint and type check with ty
         run: uv run .lint/check.sh
 
       # Branch coverage, and the 25 slowest tests so a test that grows slow shows up; nothing is uploaded, the

@@ -3986,7 +3986,7 @@ def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_act
     assert [e["event"] for e in audit.events].count("request") == 1
 
 
-def test_a_glance_holds_the_mode_mark_like_a_request() -> None:
+def test_a_glance_holds_the_mode_mark_like_a_request(monkeypatch: pytest.MonkeyPatch) -> None:
     marks: list[str] = []
 
     class Mark:
@@ -4001,7 +4001,7 @@ def test_a_glance_holds_the_mode_mark_like_a_request() -> None:
 
     model = ScriptedModel([_answer("NO")], during=lambda: marks.append("call"))
     agent, _ = _agent(model, [], pictures=True)
-    agent._modes.answering = answering  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(agent._modes, "answering", answering)
 
     agent.glance(SHOT, "x")
 

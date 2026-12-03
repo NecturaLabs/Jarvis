@@ -9,7 +9,7 @@ caret, the owner's requests, and the option the keyboard is on.
 
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast, override
+from typing import TYPE_CHECKING, ClassVar, Protocol, TypedDict, Unpack, cast, override
 from urllib.parse import urlsplit
 
 from PIL import Image as PillowImage
@@ -354,7 +354,7 @@ def link_opens(href: str) -> bool:
 class ReplyMarkdown(Markdown):
     """A reply's Markdown, set as Claude Code sets it: dashes for lists, numbers at the edge."""
 
-    BULLETS: ClassVar[list[str]] = ["- "]
+    BULLETS = ["- "]  # ruff: ignore[mutable-class-default] - Textual reads the shared list
 
     def __init__(self, markdown: str | None = None, *, classes: str | None = None) -> None:
         """Set `markdown`; Textual's own link opening is off, `on_markdown_link_clicked` opens."""
@@ -365,7 +365,7 @@ class ReplyMarkdown(Markdown):
         """Open a clicked web link in the browser; any other kind of link stays shut."""
         href = event.href.strip()
         if link_opens(href):
-            app = cast("_Opener", self.app)  # pyright: ignore[reportUnknownMemberType] - App[Unknown]
+            app = cast("_Opener", self.app)
             app.open_url(href)
 
     @override
@@ -1148,12 +1148,21 @@ def todo_panel(items: Sequence[Todo], width: int, rows: int) -> Text:
     return text
 
 
+class _TodoOptions(TypedDict, total=False):
+    expand: bool
+    shrink: bool
+    name: str | None
+    id: str | None
+    classes: str | None
+    disabled: bool
+
+
 class TodoPanel(Static):
     """The conversation's todo list above the input: all of it, or one line; hidden when empty."""
 
-    def __init__(self, **kwargs: object) -> None:
+    def __init__(self, **kwargs: Unpack[_TodoOptions]) -> None:
         """Start hidden and empty."""
-        super().__init__("", markup=False, **kwargs)  # pyright: ignore[reportArgumentType]
+        super().__init__("", markup=False, **kwargs)
         self.items: tuple[Todo, ...] = ()
         self.folded: bool | None = None  # the owner's choice (ctrl+t); None: the window decides
         self.expanded = False

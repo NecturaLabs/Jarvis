@@ -26,7 +26,7 @@ class ChatAsking(ChatConfigure):
         The window keeps the question only once the picker is drawn, so a failure here leaves
         the input as it was.
         """
-        self.query_one("#ask").border_title = Text(f"{self._name} asks: {question.header}")
+        self.query_one("#ask").border_title = Text(f"{self._persona_name} asks: {question.header}")
         words = Text(question.text, style="bold")
         if question.outside:
             words.append("\nWritten after reading outside text.", style="bright_black")
