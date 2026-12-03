@@ -102,7 +102,8 @@ class Agent(AgentSteps):
         came ("answer", "timed_out", "closed"): the words are shown to the model as Jarvis's
         own note and are none of the owner's own words (`Request.words`), but for `typed`, what
         the owner typed under Other. One begun by "timed_out" or "closed" is not the owner's own
-        request (`Request.owner_asked`).
+        request (`Request.owner_asked`). With `steered_by` too, the note answers a question the
+        model wrote after outside text: the request holds that text, and `typed` stays the owner's.
 
         With `hooks.speak` the reply is also spoken through it, the first sentences while the
         model still writes the rest. A request cut short (`hooks.cancelled`) returns only what
@@ -135,7 +136,7 @@ class Agent(AgentSteps):
         self._scheduled = scheduled
         text = f"{NOTED} {text}" if noted else text
         handed_over = foreign or bool(steered_by) or scheduled or noted
-        if noted and not (foreign or steered_by or scheduled):
+        if noted and not (foreign or scheduled):
             own = typed  # what the owner typed under Other is theirs; the note around it is not
         elif handed_over:
             own = ""
@@ -212,6 +213,8 @@ class Agent(AgentSteps):
         started = self._begin(hooks, pictures=bool(pictures))
         foreign = origin not in TRUSTED_ORIGINS
         shown: dict[str, object] = {"pictures": [p.name for p in pictures]} if pictures else {}
+        if source[2]:  # outside text the request began with: a note's question, a scheduled job
+            shown["steered_by"] = sorted(source[2])
         self._audit.record(
             "request",
             text=text,

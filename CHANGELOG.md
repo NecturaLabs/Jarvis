@@ -1465,6 +1465,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pdm run`, `hatch run`, `conda run`, `npx`, `pnpm exec`, `npm exec`, `yarn dlx`, `bunx`, `bun run`,
   `corepack`, `mise exec` and `python -m uv run` have the command they start judged as `uv run`'s is (`poetry run sudo reboot` is serious, `poetry run
   pytest` and `npm test` are not) ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #110).
+- The answer to a question Jarvis wrote after reading outside text (a page, a file) carries that mark to the
+  request it starts or joins, in the chat, for a pick, a timeout and a closed picker alike: that request counts as
+  holding outside text, so a command, a stop or a watch it asks for is refused as after a page and a fact it
+  saves to long-term memory is marked outside. The words the owner typed under Other stay their own, and the
+  audit log's `request` and `notice` events list the origins (#107).
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
   correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
   baseline needs a new run to record that.

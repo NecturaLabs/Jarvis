@@ -26,9 +26,10 @@ log = logging.getLogger(__name__)
 
 
 def count_steered(turn: TurnState, steered_by: frozenset[str]) -> None:
-    """Count the outside text a request was handed over with as in its conversation from the start.
+    """Count outside text a request holds that its conversation does not: from the start or later.
 
-    Any origin counts, "memory" too (outside text the conversation remembered then).
+    Any origin counts, "memory" too (outside text the conversation remembered then). A notice of a
+    question written after outside text brings it in the same way while the request runs.
     """
     carried = sorted(steered_by)
     if not carried:
@@ -36,6 +37,14 @@ def count_steered(turn: TurnState, steered_by: frozenset[str]) -> None:
     turn.outside = turn.outside or carried[0]
     private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
+
+
+def hold_outside(turn: TurnState, origins: frozenset[str]) -> None:
+    """Count outside text that came into a running request as in it, in its turn and its request."""
+    count_steered(turn, origins)
+    if turn.request is not None:
+        for seen in sorted(origins):
+            turn.request.saw(seen)
 
 
 _HEARD = f'<data origin="{Origin.PC_AUDIO.value}">'

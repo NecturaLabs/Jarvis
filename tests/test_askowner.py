@@ -33,6 +33,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -561,6 +562,7 @@ def _probe(seen: dict[str, Any], *, name: str = "probe") -> Operation:
     def run(_args: dict[str, Any]) -> Result:
         request = current_request()
         seen["words"] = None if request is None else request.words
+        seen["outside"] = set() if request is None else set(request.outside)
         seen["ran"] = seen.get("ran", 0) + 1
         return Result(f"{name} done")
 
@@ -894,3 +896,182 @@ def test_an_answer_with_nothing_in_it_still_says_so() -> None:
     question = _ask(questions)
 
     assert answer_text(question) == "The owner gave an empty answer."
+
+
+# The mark a question carries to what its answer starts or joins (#107)
+
+
+def _ask_after(questions: Questions, *origins: str) -> Question:
+    """Open a question the way the operation does, in a request that read `origins`."""
+    op = operation(questions)
+    with request_scope(foreign=False) as request:
+        for origin in origins:
+            request.saw(origin)
+        assert op.run(validate_args(op, _args())).ok
+    question = questions.current
+    assert question is not None
+    return question
+
+
+@pytest.mark.parametrize("how", ["answer", "typed", "timeout", "close"])
+def test_every_notice_of_a_question_written_after_outside_text_carries_the_mark(how: str) -> None:
+    questions, view, clock = _setup()
+    question = _ask_after(questions, "web", "file")
+
+    match how:
+        case "answer":
+            questions.answer(question, [0])
+        case "typed":
+            questions.answer(question, [], "my own words")
+        case "timeout":
+            clock.now += 301
+            questions.expire()
+        case _:
+            questions.dismiss(question)
+
+    (notice,) = view.notices
+    assert notice.outside == frozenset({"web", "file"})
+    assert notice.origin is Origin.MODEL  # the header and labels are the model's words
+    assert notice.words == ("my own words" if how == "typed" else "")  # the owner's stay theirs
+
+
+def test_a_notice_of_a_question_written_without_outside_text_is_unmarked() -> None:
+    questions, view, _ = _setup()
+    question = _ask_after(questions)
+
+    questions.answer(question, [0], "https://example.com/x")
+
+    (notice,) = view.notices
+    assert not notice.outside
+    assert notice.origin is Origin.TOOL_STATUS
+    assert notice.words == "https://example.com/x"
+
+
+def test_a_notice_that_joins_a_running_request_marks_it_as_holding_outside_text() -> None:
+    questions = Questions(300.0, Clock())
+    window = Window(questions)
+    window.pending.append(
+        Notice(
+            'Your question "Pick" was answered. The owner picked "Alpha".',
+            "answer",
+            Origin.MODEL,
+            outside=frozenset({"web"}),
+        )
+    )
+    seen: dict[str, Any] = {}
+    model = ScriptedModel([call("probe"), say("Done.")])
+    agent, audit = _agent(model, questions, [_probe(seen)])
+
+    agent.handle("sort it out", window.hooks())
+
+    assert seen["outside"] == {"web"}
+    (event,) = [e for e in audit.events if e["event"] == "notice"]
+    assert event["outside"] == ["web"]
+
+
+def test_a_notice_without_the_mark_leaves_the_running_request_clean() -> None:
+    questions = Questions(300.0, Clock())
+    window = Window(questions)
+    window.pending.append(Notice('Your question "Pick" was answered.', "answer"))
+    seen: dict[str, Any] = {}
+    model = ScriptedModel([call("probe"), say("Done.")])
+    agent, audit = _agent(model, questions, [_probe(seen)])
+
+    agent.handle("sort it out", window.hooks())
+
+    assert seen["outside"] == set()
+    (event,) = [e for e in audit.events if e["event"] == "notice"]
+    assert "outside" not in event
+
+
+def test_a_request_begun_by_a_marked_answer_holds_outside_text_and_keeps_the_typed_words() -> None:
+    questions = Questions(300.0, Clock())
+    seen: dict[str, Any] = {}
+    model = ScriptedModel([call("probe"), say("Done.")])
+    agent, _ = _agent(model, questions, [_probe(seen)])
+
+    agent.handle("note", Hooks(), noted="answer", steered_by={"web"}, typed="https://example.com/x")
+
+    assert seen["outside"] == {"web"}
+    assert seen["words"] == "https://example.com/x"  # what the owner typed is still theirs
+
+
+def _owner_only(seen: dict[str, Any]) -> Operation:
+    """An operation only the owner's own request may use, as a process stop or a shell command."""
+
+    def run(_args: dict[str, Any]) -> Result:
+        seen["ran"] = seen.get("ran", 0) + 1
+        refuse_unless_owner(current_request(), "stop a program", allowed_outside=frozenset())
+        return Result("stopped")
+
+    return Operation("stopper", "stop", {"type": "object", "properties": {}}, run)
+
+
+def _tool_results(model: ScriptedModel) -> list[str]:
+    return [str(m["content"]) for m in model.seen[-1] if m["role"] == "tool"]
+
+
+@pytest.mark.parametrize(("marked", "refused"), [(True, True), (False, False)])
+def test_the_request_an_answer_begins_refuses_an_owner_only_call_when_the_question_was_marked(
+    *, marked: bool, refused: bool
+) -> None:
+    questions = Questions(300.0, Clock())
+    seen: dict[str, Any] = {}
+    model = ScriptedModel([call("stopper"), say("Done.")])
+    agent, _ = _agent(model, questions, [_owner_only(seen)])
+
+    agent.handle("note", Hooks(), noted="answer", steered_by={"web"} if marked else ())
+
+    assert any("only" in result for result in _tool_results(model)) is refused
+
+
+@pytest.mark.parametrize(("marked", "refused"), [(True, True), (False, False)])
+def test_the_request_an_answer_joins_refuses_an_owner_only_call_when_the_question_was_marked(
+    *, marked: bool, refused: bool
+) -> None:
+    questions = Questions(300.0, Clock())
+    window = Window(questions)
+    window.pending.append(
+        Notice(
+            "answered",
+            "answer",
+            Origin.MODEL if marked else Origin.TOOL_STATUS,
+            outside=frozenset({"web"}) if marked else frozenset(),
+        )
+    )
+    seen: dict[str, Any] = {}
+    model = ScriptedModel([call("stopper"), say("Done.")])
+    agent, _ = _agent(model, questions, [_owner_only(seen)])
+
+    agent.handle("stop the thing", window.hooks())
+
+    assert any("only" in result for result in _tool_results(model)) is refused
+
+
+def test_the_request_event_records_the_outside_text_a_note_began_it_with() -> None:
+    questions = Questions(300.0, Clock())
+    model = ScriptedModel([say("Done.")])
+    agent, audit = _agent(model, questions)
+
+    agent.handle("note", Hooks(), noted="answer", steered_by={"web", "file"})
+    agent.handle("note", Hooks(), noted="answer")
+
+    marked, plain = [e for e in audit.events if e["event"] == "request"]
+    assert marked["steered_by"] == ["file", "web"]
+    assert marked["source"] == "note"
+    assert "steered_by" not in plain
+
+
+def test_a_question_takes_its_origins_as_a_set_and_not_a_bare_string() -> None:
+    questions, _, _ = _setup()
+
+    with pytest.raises(TypeError):
+        questions.ask(
+            header="Pick",
+            text="Which one?",
+            options=[Choice("A", ""), Choice("B", "")],
+            multi=False,
+            recommended=None,
+            wait=False,
+            outside="web",  # pyright: ignore[reportArgumentType] - a string would split into letters
+        )

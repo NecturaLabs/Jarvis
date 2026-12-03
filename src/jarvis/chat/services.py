@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
 
     from jarvis.agent import ContextUse, Hooks
     from jarvis.announce import Announcement
@@ -47,12 +47,14 @@ class Session(Protocol):
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        steered_by: Collection[str] = (),
     ) -> str:
         """Answer one request, with any pictures the owner attached, and return the reply.
 
         `spoken` marks words the voice service handed over: the owner's, said aloud. `noted`
         names Jarvis's own note of an answer to a question it put to the owner, or of none
-        ("answer", "timed_out", "closed"); `typed` is what the owner typed under Other then.
+        ("answer", "timed_out", "closed"); `typed` is what the owner typed under Other then, and
+        `steered_by` the outside text the question was written after.
         """
         ...
 

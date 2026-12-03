@@ -32,6 +32,7 @@ from jarvis.operations import (
     one_line,
 )
 from jarvis.operations import current_request as request_now
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -77,7 +78,7 @@ class Question:
     opened: float
     deadline: float | None
     limit_s: float
-    outside: bool = False  # written after the request read outside text: the picker says so
+    outside: frozenset[str] = frozenset()  # origins read before it was written: the picker says so
     settled: threading.Event = field(default_factory=threading.Event)
     outcome: Outcome | None = None
     picks: tuple[int, ...] = ()
@@ -164,13 +165,17 @@ class Questions:
         multi: bool,
         recommended: int | None,
         wait: bool,
-        outside: bool = False,
+        outside: frozenset[str] = frozenset(),
     ) -> Question:
         """Open a question in the window and return it.
 
         Raises:
             OperationError: no window shows questions, or another question is still open.
+            TypeError: `outside` is a string (it would split into letters), not a set of origins.
         """
+        if isinstance(outside, str):
+            msg = "outside is a set of origins, not a string"
+            raise TypeError(msg)
         with self._lock:
             view = self._view
             if view is None:
@@ -340,10 +345,19 @@ def notice_of(question: Question) -> Notice:
     """Return the notice a question that did not wait gives the model when it ends."""
     heading = f'Your question "{_data(question.header)}"'
     text = result_text(question)
+    # The header and labels are the model's words, written after outside text it may have read:
+    # whatever the notice starts or joins holds that text too. `words` stay the owner's own.
+    origin = Origin.MODEL if question.outside else Origin.TOOL_STATUS
     if question.outcome is Outcome.ANSWERED:
-        return Notice(f"{heading} was answered. {text}", "answer", words=question.typed)
+        return Notice(
+            f"{heading} was answered. {text}",
+            "answer",
+            origin,
+            question.typed,
+            question.outside,
+        )
     kind = question.outcome.value if question.outcome is not None else "dropped"
-    return Notice(f"{heading} ended. {text}", kind)
+    return Notice(f"{heading} ended. {text}", kind, origin, outside=question.outside)
 
 
 def _going_on(question: Question) -> str:
@@ -435,7 +449,7 @@ def operation(questions: Questions) -> Operation:
             multi=args.get("multi_select") is True,
             recommended=recommended,
             wait=wait,
-            outside=bool(request.outside),
+            outside=frozenset(request.outside),
         )
         if not wait:
             limit = (

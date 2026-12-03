@@ -252,7 +252,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `askowner.py`
 
-**Owns.** `ask_owner` ([ADR 0026](../adr/0026-ask-the-owner-never-consent.md)) and `Questions`, the one open question, its answer and its timer (`chat.ask_timeout_s`; a clock the window ticks). A pick or a timeout reaches the model as a `Notice` (`Hooks.notices`) or, with `wait`, as the tool's result, and nowhere else: never `Request.words`, and never as permission for an action (nothing asks for one, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A waiting call tells the request how long it waited (`Request.waited`), which the agent adds to the request's time.
+**Owns.** `ask_owner` ([ADR 0026](../adr/0026-ask-the-owner-never-consent.md)) and `Questions`, the one open question, its answer and its timer (`chat.ask_timeout_s`; a clock the window ticks). A pick or a timeout reaches the model as a `Notice` (`Hooks.notices`) or, with `wait`, as the tool's result, and nowhere else: never `Request.words`, and never as permission for an action (nothing asks for one, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A question written after the request read outside text keeps those origins (`Question.outside`, shown in the picker) and its `Notice` carries them (`Notice.outside`, origin `model`): the request the notice starts or joins holds that text, as the one that wrote the question did, whether the owner picked, the time ran out or the picker was closed; the owner's typed words (`Notice.words`) stay their own. A waiting call tells the request how long it waited (`Request.waited`), which the agent adds to the request's time.
 
 **Must not.** Stand as permission for an action, or add what it holds to the owner's own words.
 
