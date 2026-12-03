@@ -2110,6 +2110,68 @@ def test_a_transcript_in_a_language_not_configured_is_not_accepted(
     assert not answer(SAMPLES)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # What Qwen3-ASR wrote with `language = "en"` pinned, for French, Portuguese and Dutch
+        # speech made with Kokoro (2026-12-03).
+        "Effacez le contexte, s'il vous plaît.",
+        "Talvez amanhã eu possa ir ao mercado.",
+        "Ik wil graaf Morgan naar de markt gaan.",
+    ],
+)
+def test_a_transcript_in_another_latin_letter_language_is_not_accepted(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Regression (#117): the pinned language is only a hint, and these were taken as requests."""
+    _transcribed(monkeypatch, text)
+    request, answer = cli_run.transcribers(config.Config(), lambda: "")
+
+    assert not request(SAMPLES)
+    assert not answer(SAMPLES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Play La Vie en Rose.",
+        "Put on something by Los Del Rio.",
+        "What's the weather in São Paulo today?",
+        "Clear the context, please.",
+    ],
+)
+def test_english_naming_something_in_another_language_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    _transcribed(monkeypatch, text)
+    request, _ = cli_run.transcribers(config.Config(), lambda: "")
+
+    assert request(SAMPLES) == text
+
+
+def test_with_several_languages_another_latin_language_is_heard_again_in_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said = iter(["Talvez amanhã eu possa ir ao mercado.", "Maybe tomorrow I can go to the market."])
+    used: list[Path | None] = []
+
+    def transcribe(
+        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+    ) -> str:
+        used.append(settings)
+        return next(said)
+
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    audio = config.AudioConfig(transcribe_languages=["en", "he"])
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "")
+
+    assert request(SAMPLES) == "Maybe tomorrow I can go to the market."
+    first, pinned = used  # heard, then heard again pinned
+    assert pinned is not None
+    assert pinned != first
+    assert 'language = "en"' in pinned.read_text()
+
+
 def test_with_several_languages_a_foreign_transcript_is_heard_again_in_the_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

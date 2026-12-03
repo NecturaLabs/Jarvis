@@ -886,7 +886,7 @@ account's app settings, then run `jarvis spotify-login` again.
 | `transcribe_model` | `small.en` | text | Voxtype `--model`: a model name or a full path to a model file. Empty means Voxtype's own. For `parakeet`, `cohere` and `gguf`, a full path to a `.gguf` file goes in Jarvis's own Voxtype config instead, in the section Voxtype reads it from; the `gguf` engine is also told the architecture the file names. The vocabulary hint goes only to Whisper, the one engine that reads it. The model must already be downloaded; `jarvis doctor` checks Whisper models and model files. Voxtype's CPU build runs every engine on the CPU; its GPU build is chosen system-wide (`voxtype setup gpu`). |
 | `transcribe_threads` | `8` | 1 to 256 | CPU threads for speech-to-text, written to Jarvis's own Voxtype settings file for Whisper and for the GGUF engine (`transcribe_engine = "gguf"`). Fewer threads leave more of the CPU to a game but transcribe more slowly; Voxtype's GPU build needs few either way. |
 | `transcribe_backend` | `""` | `""`, `auto`, `cpu`, `cpu_accel`, `vulkan` | Where the GGUF engine runs, written as its `gguf_backend`; empty leaves it to Voxtype (its GPU build uses the graphics card). `cpu` keeps speech-to-text off the card on the GPU build, for a game that fills it: measured on the reference machine, no VRAM instead of about 3 GB for each request, but 7 to 8 CPU-seconds instead of 0.35 and about a second longer, with the same transcript. Other engines ignore it. |
-| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred. One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows, so a transcript in a script none of them is written in (English heard as Chinese) is transcribed again in the first language. One still in another script is dropped, as if nothing was said. Latin-letter languages cannot be told apart this way. |
+| `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred; see [which engine hears which language](#which-engine-hears-which-language). One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows. A pinned language is only a hint to Qwen3-ASR (the GGUF engine): speech that sounds French still comes out in French words. So Jarvis checks each transcript: one in a script none of the languages is written in (English heard as Chinese), or clearly in English, French, Spanish, Portuguese, Italian, German or Dutch when that language is not listed (two or more of that language's most common small words, and not one word of a listed language), is transcribed again in the first language when several are listed. One still foreign is dropped, as if nothing was said. English that names a song, a place or a person in another language keeps its English words and is heard; a reply that is only a title in another language can be dropped. With a Latin-letter language listed that this check does not know (Polish, say), Latin text is not judged. |
 | `transcribe_short_window` | `true` | true or false | Size Whisper's window to the clip (`context_window_optimization`); much faster for short commands. |
 | `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, other audio plays or PC audio held speech, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvis setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. Only for a model Jarvis can find as a file (the same ones `jarvis doctor` checks). |
@@ -896,6 +896,28 @@ account's app settings, then run `jarvis spotify-login` again.
 | `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvis pc-audio on --apps discord` for Discord only. |
 | `pc_audio_cooldown_s` | `5.0` | 0 to 600 | Legacy setting accepted for older config files. Requests now use a queue without a cooldown. |
 | `pc_audio_recall_s` | `0.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused or speaks, and a pause or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
+
+### Which engine hears which language
+
+`transcribe_languages` takes only languages the engine's model knows. Read from each model's own file
+(`general.languages`) and from Whisper's language list, 2026-12-03:
+
+| Engine and model | Languages | Hebrew |
+|---|---|---|
+| `gguf`, Qwen3-ASR 0.6B and 1.7B | 30: Chinese, English, Cantonese, Arabic, German, French, Spanish, Portuguese, Indonesian, Italian, Korean, Russian, Thai, Vietnamese, Japanese, Turkish, Hindi, Malay, Dutch, Swedish, Danish, Finnish, Polish, Czech, Filipino, Persian, Greek, Romanian, Hungarian, Macedonian | No. Voxtype refuses `language = "he"` for it ("language 'he' is unsupported"), and Hebrew speech comes out in Latin letters ("Shalom, mashalom"), which no check can tell from misheard English |
+| `whisper`, a multilingual model (`large-v3-turbo`, `small`, `medium`; not the `.en` ones) | Whisper's own list of about 100, Hebrew among them | Yes: pinned to `he`, `large-v3-turbo` wrote a Hebrew clip in Hebrew script |
+| `whisper`, a `.en` model (`small.en`, the default) | English only | No |
+| `cohere`, Cohere Transcribe | 14: English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic, Japanese, Chinese, Vietnamese, Korean | No |
+| `parakeet`, Parakeet TDT 0.6B v2 | English only | No |
+| `parakeet`, Parakeet Ultra (a Parakeet TDT 0.6B) | 25 European languages | No |
+
+To have Hebrew understood, use a multilingual Whisper model and list it second:
+`transcribe_engine = "whisper"`, `transcribe_model = "large-v3-turbo"` (or `small`, faster and less
+accurate), `transcribe_languages = ["en", "he"]`. Whisper then detects which of the two was spoken. The
+clips these rows were checked with were made with Kokoro and espeak-ng (2026-12-03): with `["en", "he"]` the
+Hebrew one, said in an English voice, came out in Latin letters, so only your own Hebrew speech shows how
+well it is told from English. Jarvis still speaks only the languages it has a voice for
+(`set_persona`), so it answers a Hebrew request in English unless you ask for another one.
 
 Captured PC-audio requests run in order as Jarvis becomes free. Up to 16 requests can wait in memory.
 Named apps can submit requests while Jarvis is busy. Jarvis names the monitored apps when saying where
@@ -1074,7 +1096,10 @@ Esc keeps the old one, and a value over its limit is refused on the row in plain
 reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
 A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
-language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so.
+language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so. Only your
+own request changes the style or the language, never a caller heard in PC audio (granted or not) or a scheduled
+one, and the language changes only when your words name it: in English, in that language, or by its code in
+capitals (`FR`).
 
 ## `[owner]`: who you are
 
