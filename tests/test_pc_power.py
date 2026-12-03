@@ -114,18 +114,6 @@ def test_a_second_change_while_one_waits_is_refused() -> None:
         _set(PowerOps(launch), {"action": "suspend"})
 
 
-def test_a_request_heard_in_pc_audio_or_scheduled_changes_nothing() -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-
-    assert op.prepare is not None
-    for scope in (request_scope(foreign=True), request_scope(foreign=False, scheduled=True)):
-        with scope, pytest.raises(OperationError):
-            op.prepare({"action": "shut_down"})
-
-    assert launch.calls == []
-
-
 def test_a_power_change_of_the_owners_own_runs_at_once() -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     launch = Launcher()

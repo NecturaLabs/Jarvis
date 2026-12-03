@@ -1,4 +1,4 @@
-"""`pc_shell` with a fake runner: off by default, `strong` only, scrubbed, limited and audited."""
+"""`pc_shell` with a fake runner: off by default, owner's words only, scrubbed, limited, audited."""
 
 import json
 import os

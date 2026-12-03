@@ -162,7 +162,7 @@ def test_a_correction_runs_on_the_memory_the_owner_was_asked_about(tmp_path: Pat
     assert store.count() == 1
 
 
-def test_correcting_a_memory_that_is_not_there_fails_before_any_question(tmp_path: Path) -> None:
+def test_correcting_a_memory_that_is_not_there_fails_before_it_runs(tmp_path: Path) -> None:
     ops, _store = _ops(tmp_path)
     op = _op(ops, "memory_save")
     assert op.prepare is not None
@@ -286,7 +286,7 @@ def test_a_correction_with_its_own_topics_clears_the_mark(tmp_path: Path) -> Non
     assert not kept.outside
 
 
-def test_the_question_about_a_fact_names_its_topics(tmp_path: Path) -> None:
+def test_the_summary_of_a_fact_names_its_topics(tmp_path: Path) -> None:
     ops, _store = _ops(tmp_path)
     op = _op(ops, "memory_save")
 
@@ -299,7 +299,7 @@ def test_the_question_about_a_fact_names_its_topics(tmp_path: Path) -> None:
     assert found == f'{plain}, found by "kids" and "family"'
 
 
-def test_the_question_about_a_correction_names_what_becomes_of_the_topics(tmp_path: Path) -> None:
+def test_the_summary_of_a_correction_names_what_becomes_of_the_topics(tmp_path: Path) -> None:
     ops, store = _ops(tmp_path)
     store.save("The owner's bike is red.", topics=["cycling"])
     op = _op(ops, "memory_save")
@@ -320,7 +320,7 @@ def test_the_question_about_a_correction_names_what_becomes_of_the_topics(tmp_pa
     assert none == f"{asked}, with no topics"
 
 
-def test_a_fact_without_a_word_is_refused_before_any_question(tmp_path: Path) -> None:
+def test_a_fact_without_a_word_is_refused_before_it_runs(tmp_path: Path) -> None:
     ops, store = _ops(tmp_path)
     op = _op(ops, "memory_save")
     assert op.prepare is not None
@@ -653,7 +653,7 @@ def test_forgetting_asks_about_the_exact_text_and_deletes_it(tmp_path: Path) -> 
     assert store.count() == 1
 
 
-def test_forgetting_a_memory_changed_since_the_question_changes_nothing(tmp_path: Path) -> None:
+def test_forgetting_a_memory_changed_since_it_was_bound_changes_nothing(tmp_path: Path) -> None:
     ops, store = _ops(tmp_path)
     store.save("The owner's bike is red.")
     op = _op(ops, "memory_forget")
@@ -668,7 +668,7 @@ def test_forgetting_a_memory_changed_since_the_question_changes_nothing(tmp_path
     assert store.count() == 1
 
 
-def test_forgetting_what_is_not_there_fails_before_any_question(tmp_path: Path) -> None:
+def test_forgetting_what_is_not_there_fails_before_it_runs(tmp_path: Path) -> None:
     ops, _store = _ops(tmp_path)
     op = _op(ops, "memory_forget")
     assert op.prepare is not None

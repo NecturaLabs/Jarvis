@@ -148,29 +148,18 @@ def test_a_load_that_fits_with_the_margin_to_spare_is_allowed(
     assert not ramguard.check(ramguard.served_model(cfg), cfg.strata).short
 
 
-def test_a_load_one_byte_inside_the_margin_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("margin_mib", "available", "short"),
+    [(1024, MODEL + 1024**3 - 1, True), (1024, MODEL + GIB, False), (0, MODEL + 1, False)],
+    ids=["one-byte-inside-is-refused", "exactly-the-margin-is-allowed", "the-owner-sets-it"],
+)
+def test_a_load_must_leave_the_owners_margin_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, margin_mib: int, available: int, *, short: bool
 ) -> None:
-    cfg = local(tmp_path, min_free_ram_mib=1024)
-    meminfo(tmp_path, monkeypatch, available=MODEL + 1024**3 - 1)
+    cfg = local(tmp_path, min_free_ram_mib=margin_mib)
+    meminfo(tmp_path, monkeypatch, available=available)
 
-    assert ramguard.check(ramguard.served_model(cfg), cfg.strata).short
-
-
-def test_a_load_that_leaves_exactly_the_margin_is_allowed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg = local(tmp_path, min_free_ram_mib=1024)
-    meminfo(tmp_path, monkeypatch, available=MODEL + GIB)
-
-    assert not ramguard.check(ramguard.served_model(cfg), cfg.strata).short
-
-
-def test_the_margin_is_the_owners_to_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = local(tmp_path, min_free_ram_mib=0)
-    meminfo(tmp_path, monkeypatch, available=MODEL + 1)
-
-    assert not ramguard.check(ramguard.served_model(cfg), cfg.strata).short
+    assert ramguard.check(ramguard.served_model(cfg), cfg.strata).short is short
 
 
 def test_the_override_loads_anyway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -769,20 +758,14 @@ def test_warming_beside_a_server_that_holds_the_model_is_not_refused() -> None:
     assert "/v1/load" in _asked(requests)
 
 
-def test_a_cold_request_at_a_server_that_holds_the_model_is_not_refused() -> None:
+@pytest.mark.parametrize("state", ["loaded", "loading"])
+def test_a_cold_request_at_a_server_that_holds_or_is_loading_the_model_is_not_refused(
+    state: str,
+) -> None:
     requests: list[str] = []
 
     with pytest.raises(ModelError, match="without a message") as raised:
-        _client(_short(), requests, state="loaded").chat([], [], load_s=60.0)
-
-    assert not isinstance(raised.value, ModelMemoryError)
-
-
-def test_a_request_while_the_server_says_loading_is_not_refused() -> None:
-    requests: list[str] = []
-
-    with pytest.raises(ModelError, match="without a message") as raised:
-        _client(_short(), requests, state="loading").chat([], [], load_s=60.0)
+        _client(_short(), requests, state=state).chat([], [], load_s=60.0)
 
     assert not isinstance(raised.value, ModelMemoryError)
 

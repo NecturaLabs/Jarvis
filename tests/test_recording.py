@@ -180,7 +180,7 @@ def test_a_saved_recording_keeps_its_path_in_the_note_not_the_text(tmp_path: Pat
     assert str(tmp_path / "recordings") in result.note
 
 
-def test_the_questions_read_as_sentences(tmp_path: Path) -> None:
+def test_the_summaries_read_as_sentences(tmp_path: Path) -> None:
     op = OutputRecorder(tmp_path / "recordings").operation()
 
     assert op.spoken_summary({"action": "start"}) == (

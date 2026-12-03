@@ -26,7 +26,7 @@ def _say(text: str) -> dict[str, Any]:
 
 
 def _granted(model: ScriptedModel, counter: Counter, names: list[str]) -> tuple[Agent, AuditLog]:
-    """An agent whose owner granted PC audio their tool access, with consent bypassed."""
+    """An agent whose owner granted PC audio their tool access."""
     audit = AuditLog(None)
     agent = Agent(
         model,
