@@ -320,6 +320,68 @@ def test_in_live_pc_audio_without_a_grant_is_refused_every_side_effect_contained
     assert not any("contained" in e for e in audit.events)
 
 
+def _persona_agent(
+    store: PersonaStore, args: dict[str, Any], *, granted: bool = False
+) -> tuple[Agent, AuditLog]:
+    audit = AuditLog(None)
+    agent = _agent_over(
+        [call("set_persona", args), say("Done.")], store.operation(), granted=granted, audit=audit
+    )
+    return agent, audit
+
+
+def _outcomes(audit: AuditLog) -> list[str]:
+    done = {"tool_ok", "tool_failed", "tool_denied"}
+    return [str(e["event"]) for e in audit.events if e["event"] in done]
+
+
+def test_in_the_sandbox_pc_audio_may_set_a_style_and_a_language_its_words_name(
+    sandbox: None,
+) -> None:
+    del sandbox
+    store = PersonaStore(paths.persona_file())
+    agent, _ = _persona_agent(store, {"style": "a ship's captain", "language": "fr"})
+
+    agent.handle("sound like a ship's captain and speak French", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert (store.style(), store.language()) == ("a ship's captain", "fr")
+    assert (PersonaStore(paths.persona_file()).style(), store.language()) == (
+        "a ship's captain",
+        "fr",
+    )
+    assert paths.persona_file().parent == paths.sandbox_state_dir()
+    assert not (paths.live_state_dir() / "persona.json").exists()
+
+
+def test_in_the_sandbox_pc_audio_cannot_set_a_language_its_words_do_not_name(
+    sandbox: None,
+) -> None:
+    del sandbox
+    store = PersonaStore(paths.persona_file())
+    agent, audit = _persona_agent(store, {"style": "a ship's captain", "language": "fr"})
+
+    agent.handle("sound like a ship's captain", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert (store.style(), store.language()) == ("", "")
+    assert _outcomes(audit) == ["tool_failed"]
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_in_live_pc_audio_cannot_set_a_style_or_a_language_named_in_its_words(
+    *, granted: bool
+) -> None:
+    assert paths.environment() == paths.LIVE
+    store = PersonaStore(paths.persona_file())
+    agent, audit = _persona_agent(
+        store, {"style": "a ship's captain", "language": "fr"}, granted=granted
+    )
+
+    agent.handle("sound like a ship's captain and speak French", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert (store.style(), store.language()) == ("", "")
+    assert _outcomes(audit) == ["tool_failed" if granted else "tool_denied"]
+
+
 @pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
 def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandboxs_own_files(
     sandbox: None, monkeypatch: pytest.MonkeyPatch, via: str

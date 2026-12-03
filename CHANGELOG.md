@@ -42,8 +42,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   refuses requests until it is opened again. New: `Operation.contained`, declared on web search and read,
   Reddit, image search and show, the memory tools, notes and reminders, persona, voice and owner-detail
   changes, `think_harder`, `sing`, `read_skill` and the plain reply. In the sandbox a request heard in PC audio
-  with no grant runs those; everything else, and every serious call, is refused to it as in live, and in live
-  nothing changes. A caller's words that reach a web search in the sandbox leave the PC as any search does
+  with no grant runs those, `set_persona` included: a caller may set the sandbox's own style, and a language
+  only when the words of that request name it (#117's rule, read from what the request said); everything
+  else, and every serious call, is refused to it as in live, and in live nothing changes, PC audio still
+  cannot change how Jarvis talks. A caller's words that reach a web search in the sandbox leave the PC as any search does
   ([privacy](docs/privacy.md)). The new tool adds 173 tokens (measured, with its description) to the tool list when its group is loaded
   (the voice's first call grows by 173, 17,544 to 17,717; see `tests/test_prompt_size.py`).
 - The sandbox's memory and past sessions are its own, and live can read them (#116, ADR 0043): the sandbox

@@ -9,7 +9,9 @@ An empty style is Jarvis's own `[persona]` again.
 Only the owner's own request changes it (#117): never a caller heard in PC audio, granted or not,
 a scheduled job, a request PC audio played just before, or one a note began. A language changes
 only when the owner's words name it (`speechlang.named_in`), so a misheard word the model reads as
-another language changes nothing.
+another language changes nothing. In the sandbox a call from PC audio is a contained one
+(ADR 0043): it changes the sandbox's own persona, and the language must be named in that request's
+own words (`Request.asked_words`). In live nothing is different.
 """
 
 import logging
@@ -107,9 +109,9 @@ class PersonaStore:
         # Left out, the style and the language each stay as they are; "" ends them.
         style = str(args["style"]).strip() if "style" in args else self.style()
         language = str(args["language"]) if "language" in args else self.language()
-        if language and language != self.language() and not named_in(request.words, language):
+        if language and language != self.language() and not named_in(request.asked_words, language):
             msg = (
-                f"the owner's words in this request do not name {language_name(language)}, and "
+                f"the words of this request do not name {language_name(language)}, and "
                 "the language changes only when they name one. Leave the language out."
             )
             raise OperationRefusedError(msg)

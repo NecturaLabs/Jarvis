@@ -1,6 +1,6 @@
 # ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
 
-**Status:** proposed
+**Status:** proposed; amended 2026-12-03 (below): a persona set from PC audio in the sandbox
 **Date:** 2026-12-03
 **Amends:** [ADR 0031](0031-pc-audio-authority.md)
 
@@ -125,6 +125,31 @@ index of earlier sessions (`TranscriptSearch.here`, `transcript.index_note`):
 - **Unmeasured:** the time from the spoken switch to the first request in the other environment; the
   prompt grows by the one tool (see `CHANGELOG.md`).
 
+## Amendment (2026-12-03): a persona set from the sandbox's PC audio
+
+**Context.** Issue #117 made `set_persona` change the style and the language only on the owner's own request
+(`Request.owner_asked`), never for PC audio, granted or not, because in live the persona is the owner's own
+and a caller changing it changed it for the owner too. In the sandbox `set_persona` is contained, so a request
+heard in PC audio with no grant may run it, and the persona is the sandbox's own: a caller changing it
+changes nothing of the owner's. Decided by the agent on the owner's delegation.
+
+**Decision.**
+
+- In the sandbox a contained call from PC audio (`Request.sandboxed`) may change the sandbox's own persona,
+  style and language, and what it sets is kept in the sandbox's `persona.json`, as the owner's would be.
+- #117's rule that the language must be named still applies, with that request's own words: a PC-audio
+  request has no `words` (the owner's own), so the agent keeps what it said (`Request.said`) and a contained
+  call reads it through `Request.asked_words`. A language the request's words do not name is refused, and the
+  whole call with it. `words` itself stays the owner's alone, so the web tools' address check and the
+  grounding of ADR 0042, which read it, do not count a caller's words as the owner's.
+- A scheduled job, a request a note began and one PC audio played just before stay refused, as in the rest of
+  #117.
+- In live nothing changes: PC audio, granted or not, cannot change how Jarvis talks.
+
+**Consequences.** A visitor can make the sandbox's Jarvis talk like a pirate or in French for whoever uses it
+next, until the sandbox's persona is reset or its folder removed; live's persona is untouched
+(`tests/test_sandbox.py`, `tests/test_persona.py`).
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that
@@ -133,4 +158,4 @@ index of earlier sessions (`TranscriptSearch.here`, `transcript.index_note`):
   the serious refusals and the outside-text refusals, unchanged.
 - `src/jarvis/paths.py`, `src/jarvis/environment.py`, `src/jarvis/envops.py`, `src/jarvis/cli/env.py`,
   `src/jarvis/agent/gate.py` (`_ungranted`, `_contained_scope`), `src/jarvis/operations.py`
-  (`Operation.contained`, `Request.sandboxed`), `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.
+  (`Operation.contained`, `Request.sandboxed`, `Request.said`), `src/jarvis/persona.py`, `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.

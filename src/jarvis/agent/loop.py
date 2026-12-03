@@ -180,6 +180,7 @@ class Agent(AgentSteps):
                     and self._audio_authorized(hooks.pc_audio_at)
                 ),
                 words=own,
+                said=text if origin is Origin.PC_AUDIO and not (scheduled or noted) else "",
                 time_left=time_left,
                 cancelled=hooks.cancelled,
                 scheduled=scheduled,

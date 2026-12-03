@@ -103,4 +103,5 @@ unanswered. This replaces the owner's decision of 2026-12-02 that a caller under
 set a style held for the call only. A language changes only when the owner's own words in the
 request name it, in English, in the language itself or by its code (`speechlang.named_in`): a value
 check like the web tools' address check, with no list of how a request is phrased, so a misheard
-word the model reads as another language changes nothing.
+word the model reads as another language changes nothing. The sandbox ([ADR 0043](0043-sandbox-environment.md))
+is the one exception: its persona is its own, so a contained call from PC audio there may set it.

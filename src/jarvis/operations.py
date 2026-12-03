@@ -163,7 +163,9 @@ class Request:
     `sandboxed` marks a request heard in PC audio, while the sandbox is the environment in use
     (ADR 0043), as it is seen by an operation declared `contained`: it counts as the owner's own,
     since what the operation changes is the sandbox's and nothing of the owner's. The agent makes
-    that copy for the one call (`Request.as_contained`); no other operation sees it.
+    that copy for the one call (`Request.as_contained`); no other operation sees it. `said` is what
+    that request said, kept only to tell such an operation what its words name (`asked_words`): it
+    is no owner's words, so `words` and the checks that read them leave it out.
     `told` holds what an operation already told the model in this request, so it can answer the
     same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
@@ -190,6 +192,7 @@ class Request:
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
     unchecked_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
     sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
+    said: str = field(default="", repr=False)  # what a request heard in PC audio said (ADR 0043)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
@@ -270,6 +273,17 @@ class Request:
     def words(self) -> str:
         """The owner's own words of the request, with those typed into it while it ran."""
         return "\n".join(part for part in (self.typed, *self.steered) if part)
+
+    @property
+    def asked_words(self) -> str:
+        """The words that ask for a change: the owner's own, or in the sandbox what PC audio said.
+
+        For a contained operation whose change stays in the sandbox (`set_persona` naming a
+        language). `words` stays the owner's own: a caller's never are.
+        """
+        if self.sandboxed and self.said:
+            return "\n".join(part for part in (self.said, *self.steered) if part)
+        return self.words
 
     def unsourced(self, operands: Iterable[Fraction]) -> list[Fraction]:
         """Return the numbers among `operands` that need a source and no one gave the model.
@@ -390,11 +404,13 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     delegated: bool = False,
     pc_overlap: bool = False,
     unchecked_audio: bool = False,
+    said: str = "",
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
     request = Request(
         foreign,
         typed=words,
+        said=said,
         time_left=time_left,
         cancelled=cancelled,
         scheduled=scheduled,
