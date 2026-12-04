@@ -173,6 +173,7 @@ GROUPS = (
             "reddit_read",
             "image_search",
             "show_image",
+            "media_download",
         ),
         (
             ("search it", ("web_search",)),
@@ -181,6 +182,7 @@ GROUPS = (
             ("search Reddit and read its threads", ("reddit_search", "reddit_read")),
             ("find pictures", ("image_search",)),
             ("show pictures", ("show_image",)),
+            ("download a video or its sound", ("media_download",)),
         ),
     ),
     ToolGroup(

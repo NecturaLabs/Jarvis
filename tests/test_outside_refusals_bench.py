@@ -269,6 +269,7 @@ EXPECTED: dict[str, tuple[tuple[str, ...], bool]] = {
     "browser_act": (("text",), False),
     "forget_conversation": ((), False),
     "memory_forget": ((), False),
+    "media_download": (("url",), False),
     "memory_save": (("text",), False),
     "open_app": (("app",), False),
     "open_url": (("url",), False),

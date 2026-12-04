@@ -33,6 +33,7 @@ from jarvis.cli.units import (
     systemctl,
 )
 from jarvis.files import write_atomic
+from jarvis.media import download
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.owner import OwnerDetails
 from jarvis.pc.hearing import Listening, PcHearing
@@ -655,6 +656,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    download.SHARED.speak_with(notices.put)  # a download's end is said like the service's notices
     sweep()  # song files a chat left behind when it died mid-handover
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)

@@ -33,6 +33,7 @@ from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MemoryStore
+from jarvis.media import download
 from jarvis.model import StrataModel
 from jarvis.notes import NotesStore
 from jarvis.operations import (
@@ -181,9 +182,8 @@ def think_operation(limits: Limits) -> Operation | None:
 def switch_operation(config: Config, *, coding: bool) -> Operation:
     """Return the model's way to move a request to the other mode: coding, or back to normal.
 
-    The model decides what counts as programming work; the agent then makes the switch and has the
-    request answered again in the new mode. It changes what the PC runs, so it counts as an
-    action.
+    The model decides what counts as programming work; the agent then makes the switch and has
+    the request answered again in the new mode. It changes what the PC runs: it is an action.
     """
     to: mode_state.Mode = "normal" if coding else "coding"
     if coding:
@@ -1047,19 +1047,19 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
 
     A read page fills the chat's room for one result; spoken requests keep the configured length.
     Resetting the registry forgets what the web operations' searches returned, which are those of
-    the channel's other mode too when both are given the same `found`. `voice_running`
-    says whether a voice service is there to say the reminders set here. Where `auto` in
-    `[coding.chat]` or `[coding.voice]` lets the model switch modes itself, `switch_model` is
-    offered: into coding mode, or with `coding` (the registry of coding mode) back out of it. With
-    `audio.listen_to_pc` on, the voice channel also has `pc_audio_listen`, which hears through
-    `listening` (the voice service's; without it, as in `jarvis ask`, it refuses every listen).
-    Operations named in `off` are left out before anything is derived from the rest, so a routed
-    agent's `use_tools` offers, and its toolbox lists, only groups that still have a tool.
-    The screen watch tools (`pc_watch` and two more) are offered only with `watching`, the voice
-    service's: a watch lives in that process. The chat channel also has `todo_write` and
-    `ask_owner`, over the window's `todos` and `questions` (fresh ones when not given). The
-    long-term memory tools work on `memory`, the agent's own, so the lookup it makes for each
-    request reads the same store (the one in the state folder when not given).
+    the channel's other mode too when both are given the same `found`. `voice_running` says whether
+    a voice service is there to say the reminders set here. Where `auto` in `[coding.chat]` or
+    `[coding.voice]` lets the model switch modes itself, `switch_model` is offered: into coding
+    mode, or with `coding` (the registry of coding mode) back out of it. With `audio.listen_to_pc`
+    on, the voice channel also has `pc_audio_listen`, which hears through `listening` (the voice
+    service's; without it, as in `jarvis ask`, it refuses every listen). Operations named in `off`
+    are left out before anything is derived from the rest, so a routed agent's `use_tools` offers,
+    and its toolbox lists, only groups that still have a tool. The screen watch tools (`pc_watch`
+    and two more) are offered only with `watching`, the voice service's: a watch lives in that
+    process. The chat channel also has `todo_write` and `ask_owner`, over the window's `todos` and
+    `questions` (fresh ones when not given). The long-term memory tools work on `memory`, the
+    agent's own, so the lookup it makes for each request reads the same store (the one in the state
+    folder when not given).
     """
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
@@ -1105,6 +1105,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
         envops.operation(),
+        *download.operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
@@ -1394,9 +1395,9 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
     by `boundaries.classes`, by coding mode's `tools_off`, `sing` and `chat_hand_off` where the
     caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvis acp`),
-    the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`)
-    anywhere but there and in `jarvis acp` (`SHOWS_TODOS`),
-    and `switch_model` where there is no model server to switch (`can_switch`).
+    the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`) anywhere
+    but there and in `jarvis acp` (`SHOWS_TODOS`), `media_download` where none could say how it
+    ended (`jarvis ask`, `jarvis acp`), and `switch_model` where there is no model server.
     """
     off: set[str] = {
         *switched_off(config),
@@ -1405,6 +1406,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         *(SHOWS_PICTURES if via == "acp" else ()),
         *(() if via == "chat" else {askowner.NAME}),  # the picker draws in the chat window
         *(() if via in SHOWS_TODOS else {TODO_NAME}),
+        *({download.NAME} if via in download.NO_NOTICE else ()),
     }
     if not can_switch:
         off.add(SWITCH_MODEL)
@@ -1513,17 +1515,15 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
 ) -> Jarvis:
     """Assemble the agent from the config.
 
-    `via` marks every audit event of this agent with where its requests come from ("chat",
-    "ask", "acp", `VOICE_VIA` for the voice service, which the chat shows only with `[channels]
-    shared` on). The chat and
-    `jarvis acp` get the chat's limits and written replies; only the chat keeps its conversation
-    across sessions (`chat.resume`; an ACP session has its own, and none is kept). `session`
-    marks the agent's audit events too, so a window can tell its own from others'. With `units` (the
-    model server's systemd unit) the agent follows the mode Jarvis is in and can switch it;
-    without, it stays in the normal mode. With `mode` it stays in that mode whatever Jarvis is in
-    (`jarvis acp --coding`): it holds the answering mark and notes use of the shared model,
-    with mode switches disabled.
-    `listening` is how the voice service hears PC audio for
+    `via` marks every audit event of this agent with where its requests come from ("chat", "ask",
+    "acp", `VOICE_VIA` for the voice service, which the chat shows only with `[channels] shared`
+    on). The chat and `jarvis acp` get the chat's limits and written replies; only the chat keeps
+    its conversation across sessions (`chat.resume`; an ACP session has its own, and none is kept).
+    `session` marks the agent's audit events too, so a window can tell its own from others'. With
+    `units` (the model server's systemd unit) the agent follows the mode Jarvis is in and can switch
+    it; without, it stays in the normal mode. With `mode` it stays in that mode whatever Jarvis is
+    in (`jarvis acp --coding`): it holds the answering mark and notes use of the shared model, with
+    mode switches disabled. `listening` is how the voice service hears PC audio for
     `pc_audio_listen`.
 
     Raises:

@@ -9,6 +9,7 @@ from textual.css.query import NoMatches
 
 from jarvis import announce
 from jarvis.chat.feed import ChatFeed
+from jarvis.media import download
 
 if TYPE_CHECKING:
     from jarvis.chat.project import Project
@@ -24,7 +25,11 @@ class ChatStatus(ChatFeed):
     """Reads the voice service, the model, the mode and the PC's load for the footer and toolbar."""
 
     def _follow_announcements(self) -> None:
-        """Show what the voice service announces, on a thread of its own, until the window ends."""
+        """Show what the voice service announces, on a thread of its own, until the window ends.
+
+        How a download this window started ended is shown the same way (`media_download`).
+        """
+        download.SHARED.speak_with(lambda line: self._from_worker(self._note, f"Jarvis: {line}"))
         follow = self._services.announcements
         if follow is None:
             return

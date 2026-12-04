@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis downloads a video, or only its sound, from an address you give it (`media_download`), into
+  `~/Downloads` in the background, and says or shows when it is done. Only an address in your own words of
+  the request is taken, never one from a page, a file, PC audio or a scheduled job. The system's `yt-dlp`
+  runs in a capped scope and a sandbox with no network of its own and none of your files or settings, and
+  reaches only public addresses, through a proxy of its own with a byte cap. No playlists, live streams or
+  anything over three hours. Adapted from the shorts studio's downloader.
 - Jarvis speaks 3 dB louder while another program plays audio, so a reply is heard over music, a video or a game.
   The whole sentence is raised by one factor, less where it would clip, and other programs' volume is never
   changed. Adapted from the shorts studio's speech-over-music mixing.

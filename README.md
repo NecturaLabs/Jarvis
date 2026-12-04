@@ -143,6 +143,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   checking and finding as it goes, and digs longer when you ask for a deep look. Start the search container
   once as [`[research]`](docs/configuration.md) says. What these send, and to whom, is in
   [docs/privacy.md](docs/privacy.md).
+- **Downloads:** give it a video's address (YouTube and most video sites) and it downloads the video, or only
+  its sound, into `~/Downloads` in the background, through the system's `yt-dlp`, and says when it is done.
+  Only an address you typed or said yourself is taken, never one from a page or PC audio
+  ([privacy](docs/privacy.md)).
 - **Browser:** through [agent-browser](https://github.com/vercel-labs/agent-browser), which the installer requires, the chat opens
   pages that need a real browser (built by scripts, or used through a search box), reads them and shows you a
   picture of one. It runs headless with its own throwaway profile, reaches only public addresses, and asks

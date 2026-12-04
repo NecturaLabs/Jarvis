@@ -200,6 +200,12 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   or your network.
 - **Reddit**: thread searches go through SearXNG the same way, with `site:reddit.com` added; the
   `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads.
+- **Downloads** (`media_download`): only from an address you wrote or said yourself in that request (never
+  one in a page, a file, PC audio or a scheduled job). `yt-dlp` runs in a sandbox with no network of its own
+  and none of your files, and reaches only public addresses on ports 80 and 443, through a proxy of the
+  download's own. The site sees your public IP address and what `yt-dlp` sends, with none of your browsers'
+  cookies or logins and none of your `yt-dlp` settings. The file goes into `~/Downloads`; the audit log
+  holds the address like any tool call.
 
 Files Jarvis reads stay on the PC. Their text can go to the configured model. Nothing asks before an action
 ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)), so while a file's text, or a shell command's output,

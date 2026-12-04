@@ -131,6 +131,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/searxng.py` | The local SearXNG client. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text from the answer. |
 | `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for ids that are not plain. |
+| `media/download.py` | `media_download`: yt-dlp through its own `EgressProxy`. | Take an address the owner did not give. |
 
 ### Services and CLI
 
@@ -143,9 +144,9 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
-| `services.py` | The Strata profile and the two user units, rendered and written. | Write a control character or relative path into a unit. |
+| `services.py` | The Strata profile and the two user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and the verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `installed.py` | `jarvis update`: fast-forward, checks, rollback; the install record. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `installed.py` | `jarvis update`: fast-forward, check, roll back; the record. | Cut a request; overwrite edits; start stopped services. |
 | `strataupdate.py` | Keeping local Strata current with its own commands (ADR 0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess an unmeasured time. |
@@ -159,12 +160,12 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
-| `longterm/cli.py` | `jarvis memory`: the owner lists, searches, corrects and forgets memories at the terminal. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
-| `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, and what a request recalls (`MemoryOps.recall`). | Serve a request that is not the owner's own; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in one private SQLite file, found by shared words (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
+| `longterm/cli.py` | `jarvis memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, and each request's recall. | Serve a request that is not the owner's own; return a memory as instructions. |
+| `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
-| `transcript.py` | `Transcript`: each session kept whole as JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
+| `transcript.py` | `Transcript`: each session whole in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
 | `handoff.py` | `chat_hand_off`: the owner's words to the open chat (ADR 0028). | Send words the model wrote. |
 | `announce.py` | `Hub` and `publish`: what Jarvis says on its own, to every front end. | Notify the desktop; write to disk. |
 | `t3push.py` | `T3Push`: announcements into T3 Code through `t3`. | Run more than `t3` with fixed arguments. |
@@ -247,11 +248,11 @@ One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRI
 
 ## One request, from wake word to spoken reply
 
-Wake word, capture, transcription, the agent's model and tool calls through policy, then the reply spoken sentence by sentence as it is written. The path step by step, with timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
+Wake word, capture, transcription, the model and its tool calls through policy, then the reply spoken a sentence at a time as it is written. The path step by step, with timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
 
 ## Threads and processes
 
-Besides the voice loop's thread, short-lived workers speak, watch for barge-in, warm the speech model, transcribe early, run look-ups and keep Spotify fresh; Voxtype, `pw-record`, `pw-play` and Strata are separate processes. Every thread and lock: [threads and processes](reference/support-and-state.md#threads-and-processes).
+Beside the voice loop, short-lived threads speak, watch for barge-in, warm models, transcribe early and run look-ups; Voxtype, PipeWire's tools and Strata are processes of their own. Every thread and lock: [threads and processes](reference/support-and-state.md#threads-and-processes).
 
 ## Voice and chat as two channels
 
@@ -277,7 +278,7 @@ covers the rest). The code:
 - the environments that keep the sandbox apart: `paths.py`, `environment.py`, `envops.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`;
+  `web/browserops.py`, and downloads, `media/`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, which decodes picture bytes anyone may have made, and `chat/clipboard.py`,
   which starts `wl-paste`.

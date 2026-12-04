@@ -1609,7 +1609,7 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
 
 @pytest.mark.parametrize(
     ("channel", "prompt_chars", "schema_chars"),
-    [("voice", 12_000, 28_700), ("chat", 11_000, 29_900)],
+    [("voice", 12_000, 29_150), ("chat", 11_000, 30_350)],
 )
 def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int, schema_chars: int
@@ -1624,6 +1624,8 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # Both grew by 550 for `switch_environment` and the `contained` wording (#116): the tool's
     # schema is 519 characters, measured 28,191 on the voice and 29,832 on the chat.
     # With both: 28,678 on the voice and 29,839 on the chat, measured 2026-12-03.
+    # Both grew by 450 for `media_download` (the owner's request, 2026-12-04), its schema 436
+    # characters with the web group's line for it: measured 29,136 and 30,297 on 2026-12-04.
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

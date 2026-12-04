@@ -182,7 +182,7 @@ def spoken_date(day: date) -> str:
     return f"{day:%A}, {day.day} {day:%B}"
 
 
-def _written(request: Request | None) -> set[str]:
+def written_addresses(request: Request | None) -> set[str]:
     """Return the web addresses in the owner's own words of `request`, as they wrote them.
 
     Each is taken whole, and also without the punctuation a sentence put after it.
@@ -828,7 +828,7 @@ class WebOps:
             exact = url in self._found.urls
         if exact:
             return url
-        if url in _written(current_request()):
+        if url in written_addresses(current_request()):
             # Known from now on, like a search result, so a follow-up may read it again. As
             # written: another spelling of a search result may be another page to its site.
             self._remember(self._found.urls, url)
