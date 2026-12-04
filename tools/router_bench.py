@@ -51,7 +51,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest import mock
@@ -70,6 +70,7 @@ from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
 from jarvis.policy import Origin
+from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.secretfile import read_api_key
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
@@ -899,6 +900,18 @@ STUBS: dict[str, Stub] = {
     ),
     "read_jarvis_file": _say("[agent]\nreply_tokens = 400\n", Origin.FILE),
 }
+# The moment every case runs at, the one the `time_now` stub names: 4:32 local time on Tuesday 24
+# November 2026. The reminders, which run as shipped, and the prompt's date line keep it, so a
+# case's "at 5 pm today" is to come whatever the hour a run starts.
+BENCH_DAY = date(2026, 11, 24)
+BENCH_NOW = datetime(2026, 11, 24, 4, 32).astimezone().timestamp()
+
+
+def bench_now() -> float:
+    """Return the bench's own moment (`BENCH_NOW`), as a wall clock."""
+    return BENCH_NOW
+
+
 # What runs as shipped, on a throwaway state folder: pure arithmetic, Jarvis's own facts, the
 # reminders, the shipped skills and the core tools, which are the agent's own words and routing.
 # Voice changes use an in-memory speaker replacement.
@@ -1120,6 +1133,17 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
         transcripts=earlier_sessions(root / "transcripts"),
         off=LEFT_OUT,
     )
+    pinned = {
+        op.name: op
+        for op in ScheduleOps(
+            JobStore(paths.schedule_file(), clock=bench_now),
+            twelve_hour=cfg.clock.twelve_hour,
+            clock=bench_now,
+        ).operations()
+    }
+    built = Registry(
+        [pinned.get(name) or cast("Operation", built.get(name)) for name in built.names()]
+    )
     ran: list[Call] = []
     registry = stubbed(built, ran, planted)
     probe = Probe(model, clock)
@@ -1134,6 +1158,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
         names=(cfg.persona.name,),
         limits=limits,
         earlier=TranscriptSearch(root / "transcripts").index,
+        today=lambda: BENCH_DAY,
     )
     return Session(agent, registry, probe, ran, audit, channel, clock)
 

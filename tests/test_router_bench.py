@@ -34,6 +34,7 @@ from test_agent import Clock, ScriptedModel
 
 from jarvis import config
 from jarvis.model import ModelStatus, StrataModel
+from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
@@ -1404,3 +1405,25 @@ def test_the_last_request_is_judged_on_what_it_asked_for(tmp_path: Path) -> None
 
     assert result.outcome == "extra"
     assert [c.tool for c in result.calls] == ["search_transcripts", "pc_windows"]
+
+
+def test_reminders_and_the_date_line_keep_the_moment_the_time_stub_names(tmp_path: Path) -> None:
+    # The reminders run as shipped: on the wall clock, "at 5 pm today" failed as already past in
+    # a run started in the evening and passed in one started in the afternoon. The bench pins
+    # them, and the prompt's date line, to the moment `time_now` names: 4:32 on Tuesday 24
+    # November 2026.
+    case = next(c for c in load_cases(CASES_FILE) if c.id == "remind_at_five")
+    model = ScriptedModel([_say("Done.")])
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        session = router_bench.make_session(
+            config.Config(), model, Variant("voice", "all"), tmp_path, Clock()
+        )
+        router_bench.run_case(case, session)
+        add = session.registry.get("schedule_add")
+        assert add is not None
+        soon = add.run({"action": "remind", "text": "Stretch.", "at": "04:33", "day": "today"})
+        with pytest.raises((ArgumentError, OperationError), match="already passed"):
+            add.run({"action": "remind", "text": "Stretch.", "at": "04:31", "day": "today"})
+
+    assert soon.text
+    assert "Tuesday, 24 November 2026." in str(model.seen[0][0]["content"])

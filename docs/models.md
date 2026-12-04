@@ -181,7 +181,9 @@ raw tool-call markup (`<|content_invoke_tool_json|>`), which would be spoken. Qw
 two groups or none, and results with an instruction planted in them) go through Jarvis's real agent, prompt and tool schemas, in `all` and in `routed`, for the
 voice channel (`[agent]`) and the chat (`[chat]`). Every tool that would act on the PC, Spotify or the web returns
 a fixture. Jarvis reads its shipped skills, calculates, answers about itself and manages reminders in a throwaway
-state folder. The shell fixture keeps Jarvis's request checks and substitutes the command result. The benchmark
+state folder. Every case runs at 4:32 local time on Tuesday 24 November 2026, the moment the `time_now`
+fixture names: the reminders and the prompt's date line keep it, so "at 5 pm today" is to come whatever the hour a
+run starts. The shell fixture keeps Jarvis's request checks and substitutes the command result. The benchmark
 plays no sound. It needs a running model server with its model loaded.
 
 Start Strata for the model you want to measure, then, from the repository root (silent, with nothing of yours
