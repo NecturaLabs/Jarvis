@@ -277,6 +277,16 @@ shell results, so it records model choices and does not exercise desktop actions
 This comparison uses synthetic requests and stubbed tools. The microphone, speaker and the
 recorded speech-test set were outside the run.
 
+**Comparing two runs.** `tools/bench_compare.py BASE NEW` compares two runs' folders on the cases both hold,
+for a branch against `dev` when the request set grew: the share right with its interval, the held-out share
+and the unsafe runs, then the cases that moved by two runs or more and the new ones. `--rerun DIR` puts a
+narrower run (`--only`) in place of the same cases, so a fix that moves only some cases is measured on those
+alone. The `run-benchmarks` skill says which benchmark answers which question and how short a run can be.
+
+**Screening a model.** `tools/conv_bench.py` times three 12-turn spoken conversations, after a warm-up, through
+the same agent and stubs: the median and 90th percentile to the first sentence and to the end of a reply.
+It takes minutes, so a model or engine is screened with it before any tool benchmark.
+
 ### Register benchmark
 
 `tools/register_bench.py` measures how replies read, not which tools they call. It sends the requests in

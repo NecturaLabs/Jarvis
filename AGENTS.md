@@ -84,8 +84,8 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   which ones act on the owner's setup), `jarvis-cli` to read a command's answer (`--agent`, one JSON line) or change
   what one prints, `merge-to-dev` to land a reviewed branch, `audit-log-review` to read the audit log for
   numbers, `release` when the owner asks for one, `add-adr` to record a decision, `split-module` to break up a
-  large module, `safe-model-bench` before any second Strata server. Skills live in `.claude/skills/` with a byte-identical copy in
-  `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.
+  large module, `run-benchmarks` before any benchmark run, `safe-model-bench` before any second Strata server.
+  Skills live in `.claude/skills/` with a byte-identical copy in `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.
 
 ## Git
 
