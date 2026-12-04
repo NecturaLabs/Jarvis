@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis say` speaks text into a WAV file in a Kokoro voice or blend, and with `--timings` writes each word's
+  and sentence's time to a JSON file, from the voice's own phoneme durations: words espeak runs together, numbers
+  said as several words and contractions each keep their own time. For narration and captions made outside
+  Jarvis, such as a video's voice; it plays nothing and needs no service.
 - A blend of Kokoro voices is a voice of its own: `audio.voice = "kokoro:bf_emma*0.6+af_nicole*0.4"`, or
   `jarvis voice 'bf_emma*3+af_nicole'`, speaks with the weighted mix of two to four listed voices at their
   weighted level and with the accent of the heaviest, so Jarvis can have a voice no one else has without

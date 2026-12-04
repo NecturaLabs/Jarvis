@@ -111,7 +111,7 @@ _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 JARVIS_COMMANDS = frozenset({
     "acp", "archive", "ask", "chat", "doctor", "env", "forget", "help", "hush", "language",
     "logs", "memory", "model", "pause", "pc-audio", "plugins", "restart", "resume", "run",
-    "setup", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools",
+    "say", "setup", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools",
     "uninstall", "unload", "update", "voice", "wake",
 })  # fmt: skip
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`

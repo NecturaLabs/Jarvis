@@ -25,6 +25,7 @@ from jarvis.cli.settings import (
     cmd_wake,
 )
 from jarvis.cli.setup import cmd_setup, cmd_spotify_login
+from jarvis.cli.say import cmd_say
 from jarvis.cli.speech import cmd_speech_test
 from jarvis.cli.status import (
     cmd_hush,
@@ -86,6 +87,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "model": cmd_model,
     "env": cmd_env,
     "speech-test": cmd_speech_test,
+    "say": cmd_say,
 }
 
 # The commands that set up, start or change the model server, which the sandbox shares and never
@@ -229,6 +231,10 @@ def _agent_language(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", args.language_answer)
 
 
+def _agent_say(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", args.say_answer)
+
+
 def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", getattr(args, "uninstall_answer", {}))
 
@@ -240,6 +246,7 @@ AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "logs": _agent_logs,
     "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
+    "say": _agent_say,
     "speed": _agent_speed,
     "voice": _agent_voice,
     "tools": _agent_tools,

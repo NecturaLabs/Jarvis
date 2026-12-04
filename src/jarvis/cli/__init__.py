@@ -67,6 +67,7 @@ from jarvis.cli.shared import PERSONA as PERSONA
 from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
 from jarvis.cli.speech import LISTEN_WAIT_S as LISTEN_WAIT_S
+from jarvis.cli.say import cmd_say as cmd_say
 from jarvis.cli.speech import cmd_speech_test as cmd_speech_test
 from jarvis.cli.status import cmd_hush as cmd_hush
 from jarvis.cli.status import cmd_model as cmd_model

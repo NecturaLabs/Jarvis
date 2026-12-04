@@ -100,6 +100,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("help", "show this list"),
             ("run", "run the voice loop in this terminal (jarvis.service runs it)"),
             ("speech-test", "record your own voice and score how well it is heard"),
+            ("say", "speak text into a WAV file, with the time of each word"),
         ),
     ),
 )
@@ -509,6 +510,20 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         type=_speech_speed,
         help=f"{SPEEDS}; 1 is the voice's own pace",
     )
+    say = made["say"]
+    say.add_argument("text", nargs="?", help="the text to say (or --text-file)")
+    say.add_argument(
+        "--text-file", metavar="FILE", help="read the text from this file; - for standard input"
+    )
+    say.add_argument(
+        "--wav", required=True, metavar="FILE", help="the WAV file to write (mono, 24 kHz)"
+    )
+    say.add_argument(
+        "--timings", metavar="FILE", help="the JSON file for each word's and sentence's time"
+    )
+    say.add_argument("--voice", help="a Kokoro voice or blend; default: the speaking voice")
+    say.add_argument("--speed", type=_speech_speed, help=f"{SPEEDS}; default: audio.speech_speed")
+    say.add_argument("--force", action="store_true", help="replace files that exist")
     made["voice"].add_argument(
         "name",
         nargs="?",
