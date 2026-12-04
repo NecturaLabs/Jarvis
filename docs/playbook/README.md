@@ -95,6 +95,9 @@ writable paths nobody has listed.
   reach `dev`: rename it to a listed prefix and push again.
 
 - `.lint/check.sh` on an empty index passes without checking anything. Stage first.
+- The pre-commit hook lints and tests the files as they are on disk, not as staged: another uncommitted edit in
+  the worktree (a long line, a module over its ceiling) fails a commit it is not part of. Commit or set aside
+  the other edits first.
 - Ruff's base config ignores `PT009`/`PT027` for unittest scripts; `ruff.toml` re-selects them for pytest.
 - A test fixture that wraps its process in `sh -c` must `exec` the real program. Otherwise stopping it kills the
   shell and leaves the child running; one such child spun a CPU core and slowed the whole suite about 8 times
@@ -105,7 +108,8 @@ writable paths nobody has listed.
   `KeyError: 'brave'` (other engines refer to it); disable it in the `engines:` list instead. Brave's results come
   back as `http:///go/v1/…` links that cannot be opened. `cap_drop: ALL` needs `CHOWN`, `SETGID` and `SETUID`
   added back, and a read-only root breaks the image's certificate update at start. Without `default_lang: en`
-  the engines answer in the public IP's language.
+  the engines answer in the public IP's language. Bing (off since 2026-12-04) answered most searches with
+  unrelated pages; test a candidate engine alone with `engines=<name>` on a few queries before turning it on.
 - Reddit serves no page to Jarvis, so a Reddit link from a web search is read from the Arctic Shift archive
   (`web/ops.py`); the archive's `/api/posts/search` takes one title word, so Reddit search goes through
   SearXNG.
