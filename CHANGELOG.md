@@ -1051,6 +1051,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis answers what it knows for sure (a well-known fact, how something works, a common task) without
+  searching first, and no longer opens with a search that found nothing when it can answer anyway. A question
+  like "which is better?" gets Jarvis's view and is no longer taken as a choice to keep.
+
 - Jarvis knows the environment and mode it runs in without asking a tool: the prompt now says so.
 - Someone heard in PC audio may ask for the PC's load, temperatures, memory, disks, specs and volume in the
   sandbox too, read-only ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended); reading the volume no

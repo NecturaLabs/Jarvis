@@ -37,8 +37,11 @@ from jarvis.memory import tokens
 # voice prompt's rule for both, measured 17,794 on 2026-12-03 (dev 17,544 before: 250 more), and
 # to 18,000 with the `switch_environment` tool beside it (#116, 173 tokens, all in the tool schema):
 # measured 17,967 on 2026-12-03, the sum of both; and to 18,150 for `media_download` (the owner's
-# request, 2026-12-04; 181 tokens, in the tool schema), measured 18,148 on 2026-12-04.
-VOICE_FIRST_CALL_CEILING = 18_150
+# request, 2026-12-04; 181 tokens, in the tool schema), measured 18,148 on 2026-12-04; and to 18,350
+# for three rules from a reply audit (the owner's ask, 2026-12-04): answer settled knowledge without
+# searching, leave a fruitless search out when the answer is known, and take "which is better?" as a
+# question, not a choice to keep; measured 18,309 on 2026-12-04.
+VOICE_FIRST_CALL_CEILING = 18_350
 
 
 @pytest.fixture(scope="module")

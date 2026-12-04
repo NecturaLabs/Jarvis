@@ -197,9 +197,12 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
 # lines about its research (`progress`) and for a thorough look (`depth`). And (2026-12-03): the
 # prompt ends by naming the environment and the mode Jarvis runs in.
+# Changed on purpose again (2026-12-04, a reply audit): settled knowledge is answered without a
+# search, a fruitless search is left out when the answer is known, and "which is better?" is a
+# question, not a choice to keep.
 _PROMPT_SHA256 = {
-    "voice": "3d99a0b67f6bea986fd0c27d4a880ec4a5ac6509bbe3e9100ccac6feeaa30466",
-    "chat": "c7410d5914acccf6522259530f11b478f015f15e63ec7d4355db71b0e216b855",
+    "voice": "1ad2a50b216da025d4b5a48ec086c039e0926a9132aa14ae35e3f126b5d5656a",
+    "chat": "30f5460ec4f98944291063a9a10a41beac4af9ecf5eb440f853fa199cd86dd7a",
 }
 
 
