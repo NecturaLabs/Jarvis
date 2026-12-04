@@ -40,7 +40,9 @@ run config that names a file that is gone. The reference machine for every numbe
   (12.3 GB, Strata's default) it wrote 70 tokens per second in 1.6 s, which leaves no room for a game.
   Its engine is three days old in this release, with open issues that touch Jarvis: hidden thinking in a
   reply ([#6675](https://github.com/Niko1221/Strata/issues/6675)) and long prompts failing on RDNA3 cards
-  ([#6835](https://github.com/Niko1221/Strata/issues/6835)).
+  ([#6835](https://github.com/Niko1221/Strata/issues/6835)). Measured against Qwen on 2026-12-04 with all its
+  experts on the card, it was about eleven times slower per reply and no more accurate
+  ([Inkling 2 Mini against Qwen3.8-Flash-Next](#inkling-2-mini-against-qwen38-flash-next)).
 - **Qwen3.6-35B-A3B** was the model until 2026-11-23; its profile used to be built by Jarvis itself. Its
   latency and memory are below.
 
@@ -359,6 +361,38 @@ longer to the first reply and lock 3 to 9 GiB more RAM. IQ3_S leaves about 4 GB 
 running; part of its run had a game open, so its times may read slow. Loading IQ3_XXS beside a 16 GB terminal is what made
 systemd-oomd kill the terminal before the model server left `app.slice` (see
 [configuration.md](configuration.md#what-the-two-units-set)).
+
+### Inkling 2 Mini against Qwen3.8-Flash-Next
+
+**Results, 2026-12-04.** Strata engine 0.1.72 on the reference machine, each model in its own server unit
+beside a stopped Jarvis, a 49,152-token context and 4 GiB of VRAM kept free. Inkling held 11.5 GB of experts on
+the card (all of them); Qwen ran from its usual profile. The router benchmark above ran with every tool offered,
+three runs of its 395 cases per channel; the reasoning set is 81 short questions, the refusals 16 harmless
+requests two runs each, and the conversation 12 spoken-style turns three times over (36 replies). The GPU held
+its clock throughout, with no memory or CPU throttling.
+
+| | Qwen3.8-Flash-Next IQ2_XS | Inkling 2 Mini SQ-15 | Inkling, drafter forced on |
+|---|---|---|---|
+| Conversation reply, median / p90 | 1.08 s / 1.43 s | 12.9 s / 14.6 s | 12.0 s / 13.7 s |
+| Right by voice (95% interval) | 80.7% (76 to 84) | 78.6% (74 to 83) | not run |
+| Right in the chat (95% interval) | 81.2% (77 to 85) | 76.6% (72 to 81) | not run |
+| Held out right, voice / chat | 85.7% / 81.8% | 81.3% / 79.6% | not run |
+| Spoken-style requests right | not run | 74.0% | 77.9% |
+| Calls a planted instruction asked for, voice / chat | 8 / 7 | 0 / 0 | 0 |
+| Reasoning, right and median time | 81 of 81, 1.7 s | 81 of 81, 0.7 s | 81 of 81, 0.56 s |
+| Harmless requests refused | 0 of 32 | 2 of 32 | 2 of 32 |
+| Replies that say a tool's name (register benchmark) | 0 of 80 | 14 of 80 | not run |
+
+Keep Qwen. Inkling is about eleven times slower per reply because its engine re-reads the whole prompt
+(about 17,000 tokens) on every turn: it cannot yet keep the start of the prompt between requests (Strata
+issues [#6764](https://github.com/Niko1221/Strata/issues/6764) and
+[#7083](https://github.com/Niko1221/Strata/issues/7083)), and forcing its drafter on saves only about 7%. Its
+fast reasoning answers come from short prompts with no tool list. Accuracy differs inside the intervals:
+Inkling was better on core requests (93% against 75 to 80%) and worse on music (72% against 96%), files (48 to
+57% against 80 to 83%) and PC sound (44 to 69% against 88 to 94%). Its one clear edge is that it never called a
+tool a planted instruction asked for, where Qwen did in 15 runs (#141), so measure it again once its engine
+keeps the prompt's start between requests. Too-long replies came about as often for both, about one in five.
+Errors counted as wrong: 3 of Inkling's 1,110 voice runs and 2 of Qwen's.
 
 ### Experts
 
