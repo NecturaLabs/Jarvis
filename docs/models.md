@@ -405,6 +405,18 @@ tool a planted instruction asked for, where Qwen did in 15 runs (#141), so measu
 keeps the prompt's start between requests. Too-long replies came about as often for both, about one in five.
 Errors counted as wrong: 3 of Inkling's 1,110 voice runs and 2 of Qwen's.
 
+**On llama.cpp, 2026-12-04.** Upstream llama.cpp build b12977 (Vulkan) can reuse a prompt's start for Inkling: it
+keeps a checkpoint of the recurrent state at each user message, so each request read only its 40 to 160 new
+tokens in under a second. LM Studio's Q4_K_M file (17.5 GB) was used because its experts are Q4_K, Q5_0 and
+Q8_0: Unsloth's files keep NVFP4 experts, which Vulkan on an RDNA3 card leaves in RAM
+([llama.cpp#33326](https://github.com/ggml-org/llama.cpp/issues/33326)). The model's looped layers ask for a
+compute buffer of about 7 GB ([llama.cpp#32910](https://github.com/ggml-org/llama.cpp/issues/32910)), so with 4
+GiB of VRAM kept free `--fit` left about 3.4 GB of experts in RAM (16.5 GB of VRAM in use). The conversation
+screen (`tools/conv_bench.py`) gave a median reply of 9.7 s and a 90th percentile of 64.7 s: it wrote 32 tokens
+per second, and it thinks even at its lowest effort, which its template sets as a level from 0 to 0.99 with no
+off switch (62 tokens of thinking for a one-line sum). The longest turns ran to the 1,024-token cap. Too slow
+to run the tool benchmark on.
+
 ### Experts
 
 A mixture-of-experts model keeps some experts on the card and the rest in RAM. On an engine whose run
