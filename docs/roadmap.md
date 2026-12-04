@@ -27,14 +27,14 @@ Anyone who connects Spotify creates their own Spotify developer app (the maintai
 
 ## Not planned
 
-These are product decisions, not gaps (see [AGENTS.md](../AGENTS.md#product-rules) and
+These are product decisions, not gaps (see [AGENTS.md](../AGENTS.md#product-rules-from-the-owner-they-shape-the-code) and
 [ADR 0005](adr/0005-local-only.md)):
 
 - a hosted model backend or a paid API, even as an optional fallback;
 - sending what the owner says, or what the PC plays, to a service other than the one a feature needs;
 - subagents, delegation or a second-agent tool: one agent does all the work;
-- loading global agent instructions, skills, plugins or MCP servers at runtime; the Omarchy OS skills are the
-  only outside knowledge;
+- loading global agent instructions or executing plugin hooks, commands, agents, scripts or MCP servers;
+  explicitly enabled marketplace skills are read as text ([ADR 0027](adr/0027-skill-plugins.md));
 - desktop notifications: Jarvis replies by voice;
 - tool calls that skip the policy engine, or boundaries that are enforced only in the prompt;
 - support for operating systems or desktops other than Linux with Omarchy, PipeWire, Voxtype and Strata (a
