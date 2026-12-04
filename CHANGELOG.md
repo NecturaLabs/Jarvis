@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis speaks 3 dB louder while another program plays audio, so a reply is heard over music, a video or a game.
+  The whole sentence is raised by one factor, less where it would clip, and other programs' volume is never
+  changed. Adapted from the shorts studio's speech-over-music mixing.
 - `jarvis say` speaks text into a WAV file in a Kokoro voice or blend, and with `--timings` writes each word's
   and sentence's time to a JSON file, from the voice's own phoneme durations: words espeak runs together, numbers
   said as several words and contractions each keep their own time. For narration and captions made outside

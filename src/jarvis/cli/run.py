@@ -379,8 +379,11 @@ def set_speech_speed(speaker: Speaker, running: config.Config, speed: float) -> 
 def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Speaker:
     """Return the speaker, which hears its own wake word only when barge-in is on."""
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+        SPEECH_BOOST_DB,
         OwnVoiceCheck,
         Speaker,
+        SpeechBoost,
+        audio_playing_elsewhere,
     )
     from jarvis.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
 
@@ -400,6 +403,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
         converter=converter,
         record_output=None if recording is None else recording.feed,
         cue_level=cfg.audio.cue_level,
+        boost=SpeechBoost(SPEECH_BOOST_DB, audio_playing_elsewhere),
     )
 
 

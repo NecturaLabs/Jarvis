@@ -15,6 +15,7 @@ from jarvis.cli.frontends import cmd_acp, cmd_ask, cmd_chat
 from jarvis.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
 from jarvis.cli.parser import build_parser, cmd_help
 from jarvis.cli.run import cmd_run
+from jarvis.cli.say import cmd_say
 from jarvis.cli.settings import (
     all_tool_settings,
     cmd_language,
@@ -25,7 +26,6 @@ from jarvis.cli.settings import (
     cmd_wake,
 )
 from jarvis.cli.setup import cmd_setup, cmd_spotify_login
-from jarvis.cli.say import cmd_say
 from jarvis.cli.speech import cmd_speech_test
 from jarvis.cli.status import (
     cmd_hush,

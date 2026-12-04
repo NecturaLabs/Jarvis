@@ -354,10 +354,12 @@ def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
         converter: object,
         record_output: object,
         cue_level: int,
+        boost: object,
     ) -> object:
         assert record_output is None
         assert converter is None
         assert cue_level == config.AudioConfig().cue_level
+        assert boost is not None  # louder while other audio plays
         return own_wake
 
     monkeypatch.setattr(cli_run, "livekit_wake", livekit_wake)

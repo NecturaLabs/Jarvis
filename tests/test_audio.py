@@ -3068,3 +3068,60 @@ def test_pinning_on_a_thread_releases_what_it_pinned(tmp_path: Path) -> None:
     pinner.release()  # once only
 
     assert released == [True]
+
+
+def test_speech_is_raised_by_the_boost_while_other_audio_plays(tmp_path: Path) -> None:
+    heard = tmp_path / "heard.raw"
+    speaker = Speaker(
+        lambda _text: (VOICE, 24000),
+        player=lambda _rate: ["sh", "-c", f"cat > {heard}"],
+        grace_s=10.0,
+        boost=lambda: 2.0,
+    )
+
+    speaker.say("hello")
+    speaker.stop()
+
+    played = np.frombuffer(heard.read_bytes(), dtype=np.int16)
+    assert played.max() == 2000  # the sentence is 1000 throughout
+
+
+def test_a_boost_never_takes_a_sentence_past_its_peak_limit() -> None:
+    loud = np.array([0, 30000, -20000, 100], dtype=np.int16).tobytes()
+
+    raised = np.frombuffer(audio_module.louder(loud, 2.0), dtype=np.int16)
+
+    gain = audio_module.PEAK_LIMIT * 32767 / 30000
+    assert raised.tolist() == [0, round(30000 * gain), round(-20000 * gain), round(100 * gain)]
+    assert audio_module.louder(loud, 1.0) == loud
+    full = np.array([32767, -32768], dtype=np.int16).tobytes()
+    assert audio_module.louder(full, 2.0) == full  # no room: as it is
+
+
+def test_the_boost_applies_only_while_another_program_plays() -> None:
+    playing: list[bool | None] = [True]
+    reads: list[float] = []
+    now = [0.0]
+
+    def others() -> bool | None:
+        reads.append(now[0])
+        return playing[0]
+
+    boost = audio_module.SpeechBoost(6.0, others, fresh_s=2.0, clock=lambda: now[0])
+
+    assert boost() == pytest.approx(10 ** (6 / 20))
+    playing[0] = False
+    now[0] = 1.0
+    assert boost() == pytest.approx(10 ** (6 / 20))  # one reading lasts fresh_s
+    now[0] = 2.5
+    assert boost() == pytest.approx(1.0)
+    playing[0] = None  # PipeWire cannot be read: nothing is raised
+    now[0] = 5.0
+    assert boost() == pytest.approx(1.0)
+    assert reads == [0.0, 2.5, 5.0]
+
+
+def test_a_boost_of_nothing_never_reads_pipewire() -> None:
+    boost = audio_module.SpeechBoost(0.0, pytest.fail)
+
+    assert boost() == pytest.approx(1.0)

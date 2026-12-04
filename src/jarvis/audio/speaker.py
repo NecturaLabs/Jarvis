@@ -62,6 +62,8 @@ if TYPE_CHECKING:
 
 
 KOKORO_PREFIX = "kokoro:"
+BOOST_FRESH_S = 2.0  # how long one reading of whether other audio plays is used
+SPEECH_BOOST_DB = 3.0  # how much louder speech is while another program plays audio
 
 
 def voice_files(data_dir: Path, voice: str) -> list[Path]:
@@ -70,6 +72,62 @@ def voice_files(data_dir: Path, voice: str) -> list[Path]:
         base = data_dir / "voices" / "kokoro"
         return [base / "kokoro-v1.0.onnx", base / "voices-v1.0.bin"]
     return [data_dir / "voices" / f"{voice}.onnx", data_dir / "voices" / f"{voice}.onnx.json"]
+
+
+PEAK_LIMIT = 0.97  # of full scale: a raised sentence stays this far under clipping
+
+
+def louder(pcm: bytes, factor: float) -> bytes:
+    """Return int16 `pcm` raised by `factor`, or by less where its loudest sample would clip.
+
+    The whole sentence is raised by the one factor, so nothing in it is squashed or distorted.
+    """
+    if factor <= 1 or not pcm:
+        return pcm
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    peak = float(np.abs(samples).max())
+    gain = min(factor, PEAK_LIMIT * 32767 / peak) if peak else factor
+    if gain <= 1:
+        return pcm
+    return np.clip(np.rint(samples * gain), -32768, 32767).astype(np.int16).tobytes()
+
+
+class SpeechBoost:
+    """How much louder to speak: `boost_db` (SPEECH_BOOST_DB) while another program plays audio.
+
+    Whether one plays is read from PipeWire (`playing`, None when it cannot tell, then nothing
+    is raised) at most once per `fresh_s`, only when a sentence is spoken, so an idle Jarvis
+    reads nothing.
+    """
+
+    def __init__(
+        self,
+        boost_db: float,
+        playing: Callable[[], bool | None],
+        *,
+        fresh_s: float = BOOST_FRESH_S,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Raise by `boost_db` while `playing` says another program plays, read on `clock`."""
+        super().__init__()
+        self._factor = 10 ** (boost_db / 20)
+        self._playing = playing
+        self._fresh_s = fresh_s
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._read_at: float | None = None
+        self._others = False
+
+    def __call__(self) -> float:
+        """Return the factor to raise the next sentence by (1: as it is)."""
+        if self._factor <= 1:
+            return 1.0
+        with self._lock:
+            now = self._clock()
+            if self._read_at is None or now - self._read_at >= self._fresh_s:
+                self._others = self._playing() is True
+                self._read_at = now
+            return self._factor if self._others else 1.0
 
 
 def make_synthesizer(
@@ -376,13 +434,15 @@ class Speaker:
         clock: Callable[[], float] = time.monotonic,
         record_output: Callable[[bytes | memoryview, int], None] | None = None,
         cue_level: int = DEFAULT_CUE_LEVEL,
+        boost: Callable[[], float] | None = None,
     ) -> None:
         """Use `synthesize` for text to speech; `player` builds the playback command for a rate.
 
         `converter` turns each synthesized sentence into another voice (an RVC voice).
         `own_wake` tells whether a synthesized sentence (its sound, its rate and its text) would
         trigger the wake word itself. `clock` times when each sentence plays (tests). The cues
-        are made once, here, at `cue_level` (`audio.cue_level`).
+        are made once, here, at `cue_level` (`audio.cue_level`). `boost` gives the factor to
+        raise a sentence by, read as each is handed to the player (`speech_boost`).
         """
         super().__init__()
         self._synthesize = synthesize
@@ -393,6 +453,7 @@ class Speaker:
         self._linger_s = linger_s
         self._clock = clock
         self._record_output = record_output
+        self._boost = boost
         self._lock = threading.Condition()
         self._items: collections.deque[_Item] = collections.deque()  # waiting for the worker
         self._doing: _Item | None = None  # taken by the worker, not yet handed to the player
@@ -701,6 +762,13 @@ class Speaker:
         self._last_rate = rate
         return pcm, rate
 
+    def _sentence_sound(self, pcm: bytes, rate: int) -> bytes:
+        """Return a sentence's sound trimmed of the voice's padding, raised by the boost."""
+        first = self._proc is None or not self._written_s  # nothing given to the player yet
+        lead_s = LEAD_KEEP_S if first else None
+        pcm = trim_silence(pcm, rate, lead_s=lead_s, tail_s=TAIL_KEEP_S)
+        return pcm if self._boost is None else louder(pcm, self._boost())
+
     @staticmethod
     def _follow(speech: _Playback) -> None:
         """Wait for what `speech` follows (`queue`'s `after`), once: said again, it waits not."""
@@ -718,9 +786,7 @@ class Speaker:
         if self._proc is not None and (rate != self._rate or self._player_run != run):
             self._close()  # another rate, or a player a hush has ended
         if sound is None:  # a sentence's padding is the voice's; a sound's silence is its own
-            first = self._proc is None or not self._written_s  # nothing given to the player yet
-            lead_s = LEAD_KEEP_S if first else None
-            pcm = trim_silence(pcm, rate, lead_s=lead_s, tail_s=TAIL_KEEP_S)
+            pcm = self._sentence_sound(pcm, rate)
         if not pcm:
             return
         times = sound.times if sound is not None else 1

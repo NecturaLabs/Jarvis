@@ -54,6 +54,7 @@ from jarvis.cli.run import cmd_run as cmd_run
 from jarvis.cli.run import livekit_wake as livekit_wake
 from jarvis.cli.run import voice_service_lock as voice_service_lock
 from jarvis.cli.run import wake_word as wake_word
+from jarvis.cli.say import cmd_say as cmd_say
 from jarvis.cli.settings import cmd_pc_audio as cmd_pc_audio
 from jarvis.cli.settings import cmd_speed as cmd_speed
 from jarvis.cli.settings import cmd_tools as cmd_tools
@@ -67,7 +68,6 @@ from jarvis.cli.shared import PERSONA as PERSONA
 from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
 from jarvis.cli.speech import LISTEN_WAIT_S as LISTEN_WAIT_S
-from jarvis.cli.say import cmd_say as cmd_say
 from jarvis.cli.speech import cmd_speech_test as cmd_speech_test
 from jarvis.cli.status import cmd_hush as cmd_hush
 from jarvis.cli.status import cmd_model as cmd_model
