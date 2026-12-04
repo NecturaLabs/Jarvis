@@ -13,8 +13,12 @@ nothing about grades. The model and the owner know a voice by its plain name ("H
 The voices speak at levels up to 8 dB apart, so each has a gain that brings its speech to the
 median of all 28 (`tools/voice_loudness.py` measures them: the RMS of the 20 ms frames within
 40 dB of the loudest, over six sentences, at speed 1.0, measured 2026-11-28 on voices-v1.0.bin).
+
+A blend of listed voices (`bf_emma*0.6+af_nicole*0.4`) is a voice of its own: Kokoro speaks with
+the weighted mean of their style vectors, at their weighted gain, with the accent of the heaviest.
 """
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -67,10 +71,16 @@ class Voice:
 
     @property
     def name(self) -> str:
-        """The plain name the owner hears ("Heart" for `af_heart`); an RVC voice is its own."""
+        """The plain name the owner hears ("Heart" for `af_heart`); an RVC voice is its own.
+
+        A blend is named by its parts, heaviest first ("Emma and Nicole").
+        """
         if self.prefix == RVC:
             return self.id
-        return self.id.split("_", 1)[-1].capitalize()
+        parts = blend_parts(self.id)
+        if parts is not None:
+            return " and ".join(_plain(part) for part, _weight in parts)
+        return _plain(self.id)
 
     @property
     def summary(self) -> str:
@@ -78,6 +88,10 @@ class Voice:
         if self.prefix == RVC:
             return f"{self.about or 'an RVC voice'} (RVC)"
         return f"{self.accent} {self.gender}, {self.about}"
+
+
+def _plain(voice_id: str) -> str:
+    return voice_id.split("_", 1)[-1].capitalize()
 
 
 def _v(voice_id: str, grade: str, gain_db: float, about: str) -> Voice:
@@ -131,16 +145,73 @@ def catalogue(rvc: RvcConfig | None = None) -> tuple[Voice, ...]:
     return VOICES if rvc is None else VOICES + rvc_voices(rvc)
 
 
+MIN_BLEND = 2  # voices in one blend, at least
+MAX_BLEND = 4  # and at most
+
+
+def blend_parts(spec: str) -> tuple[tuple[str, float], ...] | None:
+    """Return a blend's listed voices with weights that add up to 1, heaviest first.
+
+    `spec` is `<id>*<weight>+<id>*<weight>...` (a weight left out is 1), with or without
+    `kokoro:`. None when `spec` is not a blend of MIN_BLEND to MAX_BLEND listed voices, each
+    named once with a positive weight.
+    """
+    text = spec.strip().lower().removeprefix(KOKORO)
+    if "+" not in text:
+        return None
+    parts: list[tuple[str, float]] = []
+    for piece in text.split("+"):
+        voice_id, _star, weight = piece.strip().partition("*")
+        try:
+            share = float(weight) if weight.strip() else 1.0
+        except ValueError:
+            return None
+        if not 0 < share < float("inf") or not any(v.id == voice_id.strip() for v in VOICES):
+            return None
+        parts.append((voice_id.strip(), share))
+    ids = [voice_id for voice_id, _share in parts]
+    if not MIN_BLEND <= len(parts) <= MAX_BLEND or len(set(ids)) != len(ids):
+        return None
+    total = sum(share for _id, share in parts)
+    weighed = [(voice_id, share / total) for voice_id, share in parts]
+    return tuple(sorted(weighed, key=lambda part: -part[1]))
+
+
+def blend_id(parts: tuple[tuple[str, float], ...]) -> str:
+    """Return the one way a blend is written, heaviest first, weights to two places."""
+    return "+".join(f"{voice_id}*{weight:.2f}" for voice_id, weight in parts)
+
+
+def _blend(parts: tuple[tuple[str, float], ...]) -> Voice:
+    listed = {v.id: v for v in VOICES}
+    heaviest = listed[parts[0][0]]
+    genders = {listed[voice_id].gender for voice_id, _weight in parts}
+    level = sum(weight * 10 ** (listed[voice_id].gain_db / 20) for voice_id, weight in parts)
+    shares = ", ".join(f"{round(w * 100)}% {_plain(voice_id)}" for voice_id, w in parts)
+    return Voice(
+        blend_id(parts),
+        heaviest.accent,
+        genders.pop() if len(genders) == 1 else "mixed",
+        "blend",
+        f"a blend of {shares}",
+        20 * math.log10(level),
+    )
+
+
 def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     """Return the catalogue voice called `name`, else None.
 
     A Kokoro voice is named by its id or its plain name ("heart"), with or without `kokoro:`;
     an RVC voice with or without `rvc:` (a Kokoro voice of the same name wins without it).
-    "female" and "male" are the default voice of each.
+    "female" and "male" are the default voice of each. A blend of listed voices
+    (`blend_parts`) is found as itself.
     """
     wanted = name.strip().lower()
     if wanted.startswith(RVC):
         return next((v for v in catalogue(rvc)[len(VOICES) :] if v.setting == wanted), None)
+    parts = blend_parts(wanted)
+    if parts is not None:
+        return _blend(parts)
     listed = VOICES if wanted.startswith(KOKORO) else catalogue(rvc)
     wanted = wanted.removeprefix(KOKORO)
     wanted = {"female": DEFAULT_FEMALE, "male": DEFAULT_MALE}.get(wanted, wanted)

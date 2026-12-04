@@ -157,13 +157,20 @@ class Kokoro:
         self._speed_type = np.int32 if inputs["speed"] == "tensor(int32)" else np.float32
         meta = session.get_modelmeta().custom_metadata_map
         self._vocab = cast("dict[str, int]", json.loads(meta["kokoro_config"])["vocab"])
+        parts = voices.blend_parts(voice) or ((voice, 1.0),)
         with np.load(voices_path) as pack:
-            if voice not in pack.files:
-                msg = f"unknown Kokoro voice {voice!r}; available: {', '.join(sorted(pack.files))}"
-                raise ValueError(msg)
-            self._style = np.asarray(pack[voice], dtype=np.float32)
-        self._gain = voices.gain(voice)  # each listed voice to the same speech level
-        self._british = voice.startswith("b")
+            for name, _weight in parts:
+                if name not in pack.files:
+                    known = ", ".join(sorted(pack.files))
+                    msg = f"unknown Kokoro voice {name!r}; available: {known}"
+                    raise ValueError(msg)
+            # A blend speaks with the weighted mean of its voices' style vectors.
+            self._style = sum(
+                (np.asarray(pack[name], dtype=np.float32) * weight for name, weight in parts),
+                np.zeros_like(np.asarray(pack[parts[0][0]], dtype=np.float32)),
+            )
+        self._gain = voices.gain(voice)  # each listed voice and blend to the same speech level
+        self._british = parts[0][0].startswith("b")  # a blend takes its heaviest voice's accent
         self._espeak_voice = "en-gb-x-rp" if self._british else "en-us"
         self._speed = speed
         self._phoneme_map = phoneme_map

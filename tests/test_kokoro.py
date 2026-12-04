@@ -471,3 +471,44 @@ def test_a_lone_capital_a_mid_sentence_is_said_as_the_letter(
 def test_the_article_a_is_left_for_espeak_to_read(text: str) -> None:
     """At a sentence's start and in a title's capitals, "A" stays the article."""
     assert letter_a(text) == text
+
+
+def test_a_blend_speaks_with_the_weighted_mean_of_its_voices_styles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The weights of `bf_emma*0.75+af_nicole*0.25` mix the two style vectors; the accent is the
+    heaviest voice's, British."""
+    session = _Session(
+        {"input_ids": "tensor(int64)", "style": "tensor(float)", "speed": "tensor(float)"}
+    )
+    monkeypatch.setattr(kokoro.ort, "InferenceSession", lambda *_a, **_k: session)
+    pack = tmp_path / "voices.bin"
+    emma = np.full((MAX_PHONEMES, 1, STYLE_WIDTH), 4.0, dtype=np.float32)
+    nicole = np.full((MAX_PHONEMES, 1, STYLE_WIDTH), 8.0, dtype=np.float32)
+    with pack.open("wb") as handle:
+        np.savez(handle, bf_emma=emma, af_nicole=nicole)
+
+    blend = "bf_emma*0.75+af_nicole*0.25"
+    session.vocab = {char: number for number, char in enumerate(sorted(V1_VOCAB))}
+    voice = Kokoro(tmp_path / "model.onnx", pack, blend)
+
+    pcm = voice.synthesize("Hello.")
+
+    assert session.feeds[0]["style"] == pytest.approx(np.full((1, STYLE_WIDTH), 5.0))
+    assert int(pcm.max()) == int(0.5 * voices.gain(blend) * 32767)  # the stand-in says 0.5
+    assert "".join(voice.symbols("tomorrow")).endswith("əʊ")  # British, not American oʊ
+
+
+def test_a_blend_with_a_voice_missing_from_the_file_is_refused_when_it_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _Session(
+        {"input_ids": "tensor(int64)", "style": "tensor(float)", "speed": "tensor(float)"}
+    )
+    monkeypatch.setattr(kokoro.ort, "InferenceSession", lambda *_a, **_k: session)
+    pack = tmp_path / "voices.bin"
+    with pack.open("wb") as handle:
+        np.savez(handle, bf_emma=np.zeros((MAX_PHONEMES, 1, STYLE_WIDTH), dtype=np.float32))
+
+    with pytest.raises(ValueError, match="af_nicole"):
+        Kokoro(tmp_path / "model.onnx", pack, "bf_emma*0.5+af_nicole*0.5")

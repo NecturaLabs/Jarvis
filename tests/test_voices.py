@@ -336,3 +336,58 @@ def test_a_voice_switch_with_an_unreadable_config_says_it_failed(
         pytest.raises(OperationError, match="couldn't switch"),
     ):
         run_cmd.switch_voice(_Speaker(), config.Config(), chosen)  # ty: ignore[invalid-argument-type]
+
+
+def test_a_blend_of_listed_voices_is_a_voice_of_its_own() -> None:
+    """A weighted blend gives a voice no one else has, at the weighted level of its parts."""
+    blend = voices.find("kokoro:af_nicole*0.4+bf_emma*0.6")
+
+    assert blend is not None
+    assert blend.setting == "kokoro:bf_emma*0.60+af_nicole*0.40"
+    assert blend.name == "Emma and Nicole"
+    assert blend.accent == "British"  # the heaviest voice's
+    assert blend.gender == "female"
+    assert blend.summary == "British female, a blend of 60% Emma, 40% Nicole"
+    emma, nicole = (voices.find(name) for name in ("bf_emma", "af_nicole"))
+    assert emma is not None
+    assert nicole is not None
+    level = 0.6 * 10 ** (emma.gain_db / 20) + 0.4 * 10 ** (nicole.gain_db / 20)
+    assert voices.gain(blend.id) == pytest.approx(level)
+
+
+def test_a_blend_without_weights_mixes_its_voices_evenly() -> None:
+    assert voices.blend_parts("am_michael+bm_george") == (
+        ("am_michael", 0.5),
+        ("bm_george", 0.5),
+    )
+    blend = voices.find("am_michael+af_heart")
+    assert blend is not None
+    assert blend.gender == "mixed"
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "af_heart",  # one voice is no blend
+        "af_heart*0.5+nobody*0.5",  # a voice not listed
+        "af_heart*0.5+af_heart*0.5",  # the same voice twice
+        "af_heart*0+bf_emma*1",  # a weight that is not positive
+        "af_heart*x+bf_emma",  # a weight that is not a number
+        "af_heart*inf+bf_emma",
+        "af_heart+bf_emma+am_puck+am_echo+bm_lewis",  # more than MAX_BLEND
+    ],
+)
+def test_a_blend_names_two_to_four_listed_voices_with_positive_weights(spec: str) -> None:
+    assert voices.blend_parts(spec) is None
+
+
+def test_voice_switches_to_a_blend(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
+
+    assert main(["voice", "bf_emma*3+af_nicole*1"]) == 0
+
+    assert config.load().audio.voice == "kokoro:bf_emma*0.75+af_nicole*0.25"
+    assert "a blend of 75% Emma, 25% Nicole" in capsys.readouterr().out

@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A blend of Kokoro voices is a voice of its own: `audio.voice = "kokoro:bf_emma*0.6+af_nicole*0.4"`, or
+  `jarvis voice 'bf_emma*3+af_nicole'`, speaks with the weighted mix of two to four listed voices at their
+  weighted level and with the accent of the heaviest, so Jarvis can have a voice no one else has without
+  another model. Singing uses it too.
 - Ask Jarvis to talk faster or slower and it changes its speaking speed (0.5 to 3 times the voice's own pace),
   saved in `audio.speech_speed` and kept when you change the voice. Before, it had no way to, and a request to
   say something "as fast as you can" was answered by repeating the words.
