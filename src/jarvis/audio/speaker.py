@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 import numpy as np
 
 from jarvis.audio.base import AudioError, AudioProgramStoppedError
+from jarvis.espeak import letter_a
 
 log = logging.getLogger(__name__)
 
@@ -102,9 +103,10 @@ def make_synthesizer(
     piper = PiperVoice.load(files[0])
     # Piper's length scale is the time per sound, so a faster speed is a shorter one.
     settings = SynthesisConfig(length_scale=piper.config.length_scale / speed)
+    english = piper.config.espeak_voice.startswith("en")
 
     def run(text: str) -> tuple[bytes, int]:
-        chunks = list(piper.synthesize(text, settings))
+        chunks = list(piper.synthesize(letter_a(text) if english else text, settings))
         rate = chunks[0].sample_rate if chunks else 22050
         return b"".join(chunk.audio_int16_bytes for chunk in chunks), rate
 

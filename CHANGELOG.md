@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A capital "A" on its own inside a sentence is said as the letter: "option A or B", "plan A" and "vitamin A"
+  were said with the article ("option uh or bee"), by the Kokoro voices and English Piper voices alike. At a
+  sentence's start and before a capitalised word ("A Day in the Life") it stays the article.
 - A web page Jarvis reads keeps its tables, written as rows of text, so the figures a page is often read for
   (sizes, prices, results) reach the answer. Before, every table was dropped. Rows a browser hides are still left
   out.

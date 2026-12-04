@@ -1370,11 +1370,13 @@ class _FakePiperVoice:
     """Stands in for `piper.PiperVoice`: notes the synthesis settings it is given."""
 
     loaded: ClassVar[list[_FakePiperVoice]] = []
+    espeak_voice: ClassVar[str] = "en-gb"
 
     def __init__(self, length_scale: float) -> None:
         super().__init__()
-        self.config = SimpleNamespace(length_scale=length_scale)
+        self.config = SimpleNamespace(length_scale=length_scale, espeak_voice=self.espeak_voice)
         self.settings: list[object] = []
+        self.texts: list[str] = []
 
     @classmethod
     def load(cls, _path: Path) -> _FakePiperVoice:
@@ -1382,7 +1384,8 @@ class _FakePiperVoice:
         cls.loaded.append(voice)
         return voice
 
-    def synthesize(self, _text: str, syn_config: object = None) -> list[object]:
+    def synthesize(self, text: str, syn_config: object = None) -> list[object]:
+        self.texts.append(text)
         self.settings.append(syn_config)
         return [SimpleNamespace(sample_rate=22050, audio_int16_bytes=b"\x00\x00")]
 
@@ -1400,6 +1403,24 @@ def test_a_piper_voice_speaks_at_the_configured_speed(
 
     (setting,) = _FakePiperVoice.loaded[0].settings
     assert getattr(setting, "length_scale", None) == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(
+    ("espeak_voice", "said"), [("en-gb", "Plan A- holds"), ("de", "Plan A holds")]
+)
+def test_an_english_piper_voice_says_a_lone_capital_a_as_the_letter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, espeak_voice: str, said: str
+) -> None:
+    """Piper phonemizes with the same espeak, which reads every lone "A" as the article."""
+    import piper
+
+    _FakePiperVoice.loaded.clear()
+    monkeypatch.setattr(_FakePiperVoice, "espeak_voice", espeak_voice)
+    monkeypatch.setattr(piper, "PiperVoice", _FakePiperVoice)
+
+    audio_module.make_synthesizer(tmp_path, "some-voice", 1.0)("Plan A holds")
+
+    assert _FakePiperVoice.loaded[0].texts == [said]
 
 
 @pytest.mark.parametrize("phoneme_map", [False, True])

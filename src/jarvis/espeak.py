@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 AMERICAN = "en-us"
 MAX_CHARS = 200  # longer than any name; bounds the time espeak holds its lock
 _LANG_SWITCH = re.compile(r"\([^)]+\)")  # "(fr)" ... "(en)" around a word read in another language
+_LONE_A = re.compile(r"(?<![\w'\u2019-])A(?![\w'\u2019-])")
+# the last character before "A" that is not a space, a quote or an opening bracket
+_BEFORE = re.compile(r"[^\s\"\u201c\u201d'\u2018\u2019(\[]")
+_NEXT_WORD = re.compile(r"\s+[\"\u201c'\u2018(\[]?([^\W\d_])")
 
 
 def lock() -> threading.Lock:
@@ -38,6 +42,29 @@ def clauses(text: str, voice: str) -> list[tuple[str, str, bool]]:
         espeakbridge.initialize(str(ESPEAK_DATA_DIR))
         espeakbridge.set_voice(voice)
         return espeakbridge.get_phonemes(text)
+
+
+def letter_a(text: str) -> str:
+    """Return English `text` with each lone capital "A" that is a letter written as espeak says it.
+
+    espeak reads every lone "A" as the article, so "Option A or B" was said "option uh or bee".
+    English writes the article in lower case inside a sentence, so a capital one there is the
+    letter, unless a capitalised word follows ("A Day in the Life", a title). At a sentence's
+    start it is the article before a word and the letter before nothing ("A." or "A, B or C").
+    The letter is written "A-", which espeak reads as the letter with no pause.
+    """
+
+    def said(match: re.Match[str]) -> str:
+        start = match.start()
+        before = _BEFORE.findall(text[:start])
+        follows = _NEXT_WORD.match(text, match.end())
+        if follows and follows.group(1).isupper():
+            return "A"  # a title's capitals, or a sentence's first word
+        if (not before or before[-1] in ".!?") and follows:
+            return "A"  # the article at a sentence's start
+        return "A-"
+
+    return _LONE_A.sub(said, text)
 
 
 def _sound(symbol: str) -> bool:

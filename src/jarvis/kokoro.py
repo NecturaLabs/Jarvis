@@ -174,9 +174,10 @@ class Kokoro:
         out: list[list[int]] = []
         for espeak_voice, piece in speechlang.runs(text, self._language(), self._espeak_voice):
             english = espeak_voice == self._espeak_voice
-            for sentence in _espeak_phonemes(
-                speechlang.prepared(piece, espeak_voice), espeak_voice
-            ):
+            text_said = (
+                espeak.letter_a(piece) if english else speechlang.prepared(piece, espeak_voice)
+            )
+            for sentence in _espeak_phonemes(text_said, espeak_voice):
                 if english:
                     said = _english_spoken(sentence)
                     spoken = (

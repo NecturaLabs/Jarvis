@@ -2,6 +2,7 @@
 """Kokoro's session settings and its own logic, against a stand-in model."""
 
 import json
+import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, override
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 from jarvis import kokoro, voices
+from jarvis.espeak import letter_a
 from jarvis.kokoro import (
     MAX_PHONEMES,
     MAX_THREADS,
@@ -423,3 +425,49 @@ def test_latin_text_is_read_in_the_language_the_owner_chose(
     voice.synthesize("Hola")
 
     assert read == ["es"]
+
+
+LETTER_A = ("ˈA", "ˈeɪ")  # the letter's name, with the phoneme map and without it
+
+
+def _lower_lone_a(text: str) -> str:
+    """Return `text` with its lone capital "A" as "a", which espeak reads as the article."""
+    return re.sub(r"\bA\b", "a", text)
+
+
+@pytest.mark.parametrize("phoneme_map", [True, False])
+@pytest.mark.parametrize("voice_name", ["af_heart", "bm_george"])
+@pytest.mark.parametrize(
+    "text",
+    ["Option A or B?", "Plan A is fine.", "Take vitamin A every day.", "Buy grade A eggs."],
+)
+def test_a_lone_capital_a_mid_sentence_is_said_as_the_letter(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    voice_name: str,
+    text: str,
+    *,
+    phoneme_map: bool,
+) -> None:
+    """espeak reads every lone "A" as the article ("option uh or bee"); mid-sentence, a capital
+    one is the letter, as English writes the article in lower case there."""
+    vocab = {char: number for number, char in enumerate(sorted(V1_VOCAB))}
+    voice, _session = _kokoro(
+        tmp_path, monkeypatch, voice=voice_name, vocab=vocab, phoneme_map=phoneme_map
+    )
+
+    said = "".join(voice.symbols(text))
+    article = "".join(voice.symbols(_lower_lone_a(text)))
+
+    assert sum(said.count(letter) for letter in LETTER_A) == 1 + sum(
+        article.count(letter) for letter in LETTER_A
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["A cat sat down.", "Playing A Day in the Life.", "It is a plan. A good one.", "a or b"],
+)
+def test_the_article_a_is_left_for_espeak_to_read(text: str) -> None:
+    """At a sentence's start and in a title's capitals, "A" stays the article."""
+    assert letter_a(text) == text
