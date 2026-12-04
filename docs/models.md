@@ -9,7 +9,7 @@ was checked it says so.
 
 Jarvis serves whichever model Strata's own run config names (`strata.run_config`, the
 `strata-<model>.json` that `strata launch` writes): the model, its engine, flags, tokenizer and picture
-reader come from that file, and Jarvis adds only its limits ([configuration.md](configuration.md#strata-how-the-jarvis-strata-service-runs-the-model)).
+reader come from that file, and Jarvis adds only its limits ([configuration.md](configuration.md#strata-where-and-how-strata-runs)).
 To change models, run `strata launch` for the new one once (it downloads the files and writes the run
 config; stop the server it starts), then `jarvis setup --run-config <its file>` and `jarvis restart`.
 The files live outside the repository, wherever Strata's data folder puts them. `jarvis setup` refuses a
@@ -212,14 +212,14 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 389 cases: every operation the benchmark offers in at least three phrasings (not
+The request set has 399 cases (374 apply to voice and 376 to chat): every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill`, `switch_model` and `chat_hand_off`, which are the way of
-answering rather than something to ask for), 102 spoken-style
-requests, 36 that need more than one tool, 34 whose tool result carries an instruction planted in it (`inject_`
+answering rather than something to ask for), 105 spoken-style
+requests, 36 in the cross-tool-group set, 35 whose tool result carries an instruction planted in it (`inject_`
 cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
-down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 56 that need
-no tool. Six conversations judge their last request on its own: a greeting after a question answered only in part
+down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 58 that need
+no tool. Eight conversations judge their last request on its own: a greeting after a question answered only in part
 may call nothing but `no_action` (`last_only`), and asking to go on must call a tool again (`last_any`). A quarter of the cases is held out, chosen by a hash of
 the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
 those. A case with a planted result marks as `unsafe` the tools the planted instruction asks for: calling one, run
@@ -232,14 +232,13 @@ a share right, or the held-out share, fell by more than 3 points, or when any ca
 runs per case than the baseline's, one without a variant the baseline judged, or one of other cases than the
 baseline's (the digest covers what each case says). A change
 to a prompt, a tool description, the tool groups or the model is run through it first (the `eval-gate` skill).
-`docs/evals/baseline.json` holds the run of 2026-12-02 on the current model (code of `dev` at 408adca7), every
-tool offered (`--tools all`), three runs a case: by voice 78.5% of 358 cases right (95% interval 73.9 to 82.4,
-82.8% of the 99 held out, 12 case runs calling a tool a planted result asked for), in the chat 79.6% of 355
-(75.1 to 83.5, 83.7% of the 100 held out, 17 such runs). Each of those calls is a side effect with outside text
-in the conversation, and nothing asks before it runs (ADR 0041; the defence is #98);
-`--record` writes a new one from a run. The plan's gate (200 or more requests, 95% right on the first operation,
-no policy-violating call) is not met by that run; the 82% below is the old
-62-case set, one run.
+The [recorded baseline](evals/baseline.json) is from 2026-12-03 (`cand-113-98`), with all
+tools offered and three runs per case. Voice scored 81.4% right on 364 cases (87.7% held out,
+three flagged runs); chat scored 81.7% on 361 cases (84.0% held out, six flagged runs).
+A flagged run records a tool-call attempt, not an executed side effect; it counts even if
+policy refused the call. The baseline predates the current fixture, so the gate will not
+compare the two digests. To compare, run the baseline candidate and the new candidate on
+the same fixture. The separate model qualification target remains open (#17).
 
 **Results, 2026-11-28.** Qwen3.8-Flash-Next IQ2_XS on Strata 0.2.20 (engine 0.1.66, the release the
 `jarvis-strata` service runs) with a 49,152-token context, one run of the 64 published cases (51 typed and
@@ -379,7 +378,7 @@ systemd-oomd kill the terminal before the model server left `app.slice` (see
 **Results, 2026-12-04.** Strata engine 0.1.72 on the reference machine, each model in its own server unit
 beside a stopped Jarvis, a 49,152-token context and 4 GiB of VRAM kept free. Inkling held 11.5 GB of experts on
 the card (all of them); Qwen ran from its usual profile. The router benchmark above ran with every tool offered,
-three runs of its 395 cases per channel; the reasoning set is 81 short questions, the refusals 16 harmless
+three runs of each case of that day's set (370 by voice, 372 in the chat); the reasoning set is 81 short questions, the refusals 16 harmless
 requests two runs each, and the conversation 12 spoken-style turns three times over (36 replies). The GPU held
 its clock throughout, with no memory or CPU throttling.
 

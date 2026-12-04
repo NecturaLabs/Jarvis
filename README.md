@@ -59,8 +59,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   audio began ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)). Say the wake word
   and wait, and it answers aloud before you ask.
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
-  (played again and again when you ask for it on a loop, up to five minutes),
-  that Jarvis sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local
+  per part. Jarvis can play parts in order for a longer song, or repeat one part when asked
+  (up to five minutes). It sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local
   singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)). In the chat window it sings
   too while the voice service runs: the service plays the song, so the wake word and `jarvis hush` stop it, and the chat shows the words.
 - **Recording:** ask Jarvis by voice to record its own output, then ask it to stop. It saves the
@@ -178,14 +178,14 @@ system Python 3.14 and [agent-browser](https://github.com/vercel-labs/agent-brow
    GPU, RAM and disk can handle. When Strata writes `strata-<model>.json`, stop the server it started
    with `strata launch --stop`. Jarvis starts its own. See [model sizes and memory](docs/models.md).
 
-Then one command installs Jarvis and starts it:
+There is no tagged release yet. Install from the development branch with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/main/install.sh | bash -s -- --enable
+curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh | bash -s -- --branch dev --enable
 ```
 
 The installer checks the required commands and prints how to install any that are missing. It clones
-the `main` release branch, syncs the locked Python environment, and runs `jarvis setup`,
+the `dev` branch, syncs the locked Python environment, and runs `jarvis setup`,
 `uv run tools/get_models.py`, has agent-browser download its Chrome when it has none (`agent-browser
 install`, into your home folder), and checks the installation with `jarvis doctor`. The tool downloads and
 checks the SHA-256 of the default wake word, Silero VAD and Kokoro files (about 347 MiB combined). It puts the
@@ -196,24 +196,23 @@ The default checkout is `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/checkout`.
 `JARVIS_INSTALL_DIR` or pass `--install-dir PATH` to choose another disk or use a clean existing checkout
 of the same repository and branch. New installs put Jarvis's model assets beside it in
 `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/models`. Use `--data-dir PATH` to change that location.
-A re-run keeps saved settings unless you pass new ones, checks for a release update, and keeps model
+A re-run keeps saved settings unless you pass new ones, checks for updates on the checkout's branch, and keeps model
 files already present.
 
 Jarvis keeps the model configured on a previous run. On first install, it uses the sole
 `strata-*.json` it finds in Strata's usual `install/` folder. If there are several, or Strata is installed
 elsewhere, use `--run-config PATH` or `JARVIS_RUN_CONFIG`. A prompt uses the terminal when one is
-available. Pass options through `bash -s --` when piping. The same options work with `bash install.sh`
-from a checkout.
+available. Pass options through `bash -s --` when piping. The same options work with `bash install.sh --branch dev` from a checkout.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/main/install.sh |
-  bash -s -- --non-interactive --run-config /path/to/strata-model.json --enable
+curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh |
+  bash -s -- --branch dev --non-interactive --run-config /path/to/strata-model.json --enable
 ```
 
 Use `--dry-run` to print the commands or `--help` for the full list of options and environment
 variables. If Strata's model is set to use all available VRAM (`--expert-cache auto`), pass
 `--strata-vram-reserve-mib MIB` to leave room for the desktop and other programs.
-[Configuration](docs/configuration.md#strata-how-the-jarvis-strata-service-runs-the-model) explains how to choose it.
+[Configuration](docs/configuration.md#strata-where-and-how-strata-runs) explains how to choose it.
 
 `--enable` starts both services now and with future desktop sessions. Without it, start them later with:
 
@@ -293,6 +292,8 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
 | `jarvis language [list\|add\|remove CODE]` | List the languages Jarvis hears, each checked against the speech model, and the ones it speaks; `add` and `remove` change the ones it hears, refusing one the model cannot hear ([languages](docs/configuration.md#languages-heard-and-spoken)). |
+| `jarvis tools [NAME on\|off]` | List tools and their settings, or switch one on or off. |
+| `jarvis speed [RATE]` | Show or set speaking speed (0.5 to 3.0; 1.0 is normal). |
 | `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry, or a blend such as `'bf_emma*0.6+af_nicole*0.4'`. |
 | `jarvis env [live\|sandbox]` | Show the environment Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-environment)). |
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
@@ -353,8 +354,8 @@ lines. Colour appears only on a terminal, and never with `NO_COLOR` set. The `ja
 ## Status
 
 Jarvis is pre-1.0 and has no tagged releases yet. It was built and measured on one machine (Omarchy, an RX
-7900 XT and 64 GB of RAM); other hardware is untested. The configuration file has one schema version and no
-migrations, so a later version may ask you to edit it. Some PC operations (workspaces, Omarchy's commands)
+7900 XT and 64 GB of RAM); other hardware is untested. Jarvis migrates supported older configuration files as it reads them; see
+[configuration](docs/configuration.md#where-things-live). Some PC operations (workspaces, Omarchy's commands)
 are not built; [docs/roadmap.md](docs/roadmap.md) lists what is planned and
 [docs/plan.md](docs/plan.md) says what is built. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
