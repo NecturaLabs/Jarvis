@@ -414,8 +414,12 @@ compute buffer of about 7 GB ([llama.cpp#32910](https://github.com/ggml-org/llam
 GiB of VRAM kept free `--fit` left about 3.4 GB of experts in RAM (16.5 GB of VRAM in use). The conversation
 screen (`tools/conv_bench.py`) gave a median reply of 9.7 s and a 90th percentile of 64.7 s: it wrote 32 tokens
 per second, and it thinks even at its lowest effort, which its template sets as a level from 0 to 0.99 with no
-off switch (62 tokens of thinking for a one-line sum). The longest turns ran to the 1,024-token cap. Too slow
-to run the tool benchmark on.
+off switch (62 tokens of thinking for a one-line sum). The longest turns ran to the 1,024-token cap. Tuned
+(`-ub 16`, which shrinks that buffer, and an 8-bit KV cache) it wrote 38 tokens per second and the median reply
+took 8.0 s (90th percentile 58 s); with a 1 GiB margin instead of 4 GiB the whole model fits (18.7 GB of VRAM)
+and writes 46 tokens per second, still below Qwen's 60 to 71. On the 27 reasoning questions of the comparison
+above it was right on all 27, with short answers (11 words median) but a 4.5 s median: about 150 hidden thinking
+tokens per answer, where Strata's engine honours thinking off. Too slow to run the tool benchmark on.
 
 ### Experts
 
