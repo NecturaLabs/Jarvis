@@ -31,6 +31,8 @@ import type {
   BusySendMode,
   ChatMessage,
   ContextState,
+  ExpandedVisualPayload,
+  LightboxState,
   PendingImage,
   Profile,
   ResponseMode,
@@ -78,7 +80,8 @@ interface ChatViewProps {
   onTogglePlayTurn: (turn: number) => void;
   onDismissSystemNote: (id: string) => void;
   onRunSlashCommand: (raw: string) => void;
-  onOpenLightbox: (src: string) => void;
+  onOpenLightbox: (state: LightboxState) => void;
+  onExpandVisual: (payload: ExpandedVisualPayload) => void;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -129,6 +132,7 @@ const MessageRow = React.memo(function MessageRow({
   onTogglePlay,
   onDismissNote,
   onOpenLightbox,
+  onExpandVisual,
 }: {
   msg: ChatMessage;
   assistantName: string;
@@ -139,7 +143,8 @@ const MessageRow = React.memo(function MessageRow({
   isLoadingAudio: boolean;
   onTogglePlay: (turn: number) => void;
   onDismissNote: (id: string) => void;
-  onOpenLightbox: (src: string) => void;
+  onOpenLightbox: (state: LightboxState) => void;
+  onExpandVisual: (payload: ExpandedVisualPayload) => void;
 }) {
   const [copied, setCopied] = React.useState(false);
 
@@ -199,7 +204,17 @@ const MessageRow = React.memo(function MessageRow({
               <button
                 key={i}
                 type="button"
-                onClick={() => onOpenLightbox(src)}
+                onClick={() =>
+                  onOpenLightbox({
+                    items: (msg.thumbs ?? []).map((thumb, idx) => ({
+                      src: thumb,
+                      caption: `Attached image ${idx + 1}`,
+                      alt: "Attached image",
+                      filename: `attached-${idx + 1}.png`,
+                    })),
+                    index: i,
+                  })
+                }
                 aria-label="View attached image full size"
                 className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
               >
@@ -241,6 +256,7 @@ const MessageRow = React.memo(function MessageRow({
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
+        onExpandVisual={onExpandVisual}
       />
 
       {msg.replyImages?.length ? (
@@ -331,6 +347,7 @@ export function ChatView({
   onDismissSystemNote,
   onRunSlashCommand,
   onOpenLightbox,
+  onExpandVisual,
   inputRef,
 }: ChatViewProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -612,6 +629,7 @@ export function ChatView({
                   onTogglePlay={onTogglePlayTurn}
                   onDismissNote={onDismissSystemNote}
                   onOpenLightbox={onOpenLightbox}
+                  onExpandVisual={onExpandVisual}
                 />
               ))}
             </ol>

@@ -242,12 +242,13 @@ def test_all_mode_prompt_bytes_are_the_ones_pinned_before_the_router(
 
 
 def test_browser_chat_gets_diagram_and_exact_image_link_instructions_only_there() -> None:
-    phrase = "fenced code block labeled ascii"
+    phrases = ("fenced `chart` JSON block", "fenced `mermaid` block", "`ascii` block")
     web = system_prompt(Config(), "chat", via="web")
-    assert phrase in web
+    for phrase in phrases:
+        assert phrase in web
+        assert phrase not in system_prompt(Config(), "chat")
+        assert phrase not in system_prompt(Config(), "chat", via="acp")
     assert "their exact Result URL" in web
-    assert phrase not in system_prompt(Config(), "chat")
-    assert phrase not in system_prompt(Config(), "chat", via="acp")
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])

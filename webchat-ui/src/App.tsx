@@ -35,6 +35,7 @@ import {
   resampleChunks,
   writeWav,
 } from "@/lib/api";
+import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
   nextTheme,
@@ -49,6 +50,8 @@ import type {
   ChatSummary,
   ContextState,
   DiagnosticsData,
+  ExpandedVisualPayload,
+  LightboxState,
   MemoryItem,
   PendingImage,
   Profile,
@@ -192,7 +195,46 @@ export function App() {
 
   // Images & Lightbox
   const [pendingImages, setPendingImages] = React.useState<PendingImage[]>([]);
-  const [lightboxSrc, setLightboxSrc] = React.useState<string | null>(null);
+  const [lightbox, setLightbox] = React.useState<LightboxState | null>(null);
+
+  const closeLightbox = React.useCallback(() => {
+    setLightbox((prev) => {
+      if (prev?.revokeOnClose) {
+        for (const item of prev.items) URL.revokeObjectURL(item.src);
+      }
+      return null;
+    });
+  }, []);
+
+  const openLightbox = React.useCallback((next: LightboxState) => {
+    setLightbox((prev) => {
+      if (prev?.revokeOnClose) {
+        for (const item of prev.items) URL.revokeObjectURL(item.src);
+      }
+      return next;
+    });
+  }, []);
+
+  const expandVisual = React.useCallback(
+    ({ title, svg }: ExpandedVisualPayload) => {
+      const { markup } = serializeThemedSvg(svg);
+      const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      openLightbox({
+        items: [
+          {
+            src: url,
+            caption: title,
+            alt: title,
+            filename: slugFilename(title, "visual", "svg"),
+          },
+        ],
+        index: 0,
+        revokeOnClose: true,
+      });
+    },
+    [openLightbox],
+  );
 
   // Audio playback & recording
   const [playingTurn, setPlayingTurn] = React.useState<number | null>(null);
@@ -2043,7 +2085,8 @@ export function App() {
             onTogglePlayTurn={handleTogglePlayTurn}
             onDismissSystemNote={handleDismissSystemNote}
             onRunSlashCommand={(raw) => void runSlashCommand(raw)}
-            onOpenLightbox={setLightboxSrc}
+            onOpenLightbox={openLightbox}
+            onExpandVisual={expandVisual}
             inputRef={inputRef}
           />
         ) : null}
@@ -2088,6 +2131,8 @@ export function App() {
               setInputValue(`Look at ${path} in my workspace: `);
               window.setTimeout(() => inputRef.current?.focus(), 0);
             }}
+            onOpenLightbox={openLightbox}
+            onExpandVisual={expandVisual}
           />
         ) : null}
 
@@ -2374,7 +2419,13 @@ export function App() {
         }}
       />
 
-      <ImageLightboxDialog src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+      <ImageLightboxDialog
+        state={lightbox}
+        onChangeIndex={(index) =>
+          setLightbox((prev) => (prev ? { ...prev, index } : null))
+        }
+        onClose={closeLightbox}
+      />
     </div>
   );
 }

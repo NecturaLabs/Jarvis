@@ -126,8 +126,9 @@ require Spotify's tester allowlist. The site's audio preference is stored for th
 
 The Files tab lists and previews files in the profile's workspace. Markdown opens as plain
 syntax-highlighted source by default, with an optional **Preview** toggle rendered through the
-same sanitized Markdown view as chat replies (no raw HTML and no remote image fetches). The
-preview accepts UTF-8 and UTF-16 files with a byte-order
+same sanitized Markdown view as chat replies (no raw HTML and no remote image fetches). Raster
+image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the browser with a
+click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 ## Page hosted apart
@@ -197,19 +198,38 @@ composer shows the context meter at the right on desktop after a chat starts. Re
 generation speed stay with the reply, not the composer. Streaming shows words as they arrive; Blocks waits for each paragraph,
 list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
-### Image result links and diagrams
+### Image result links, charts, diagrams and math
 
-When Jarvis shows a search image or takes a `browser_screenshot`, it appears under the reply. Click to enlarge it, and use
-Escape or click outside to close it. If the primary image host times out or refuses the request,
-`show_image` falls back to the search result's thumbnail URL before failing. The worker uses the
-normal web checks, and the server re-encodes the picture before serving it to that signed-in
-profile. The chat keeps up to four images per reply, 512 KiB each, and the latest 24 per profile.
-Deleting a chat removes its shown images from the chat, not the tool record in its transcript.
+When Jarvis shows a search image or takes a `browser_screenshot`, it appears in a responsive gallery under the reply. Click to
+enlarge it in the lightbox (with its caption, zoom toggle, download button, and arrow-key
+navigation when several images appear), and use Escape or click outside to close it. If the
+primary image host times out or refuses the request, `show_image` falls back to the search
+result's thumbnail URL before failing. The worker uses the normal web checks, and the server
+re-encodes the picture before serving it to that signed-in profile. The chat keeps up to four
+images per reply, 512 KiB each, and the latest 24 per profile. Deleting a chat removes its shown
+images from the chat, not the tool record in its transcript.
 
 A listed image result links to its specific source page when the search returned one. If it
 only returned a homepage or no source page, Jarvis links to the picture itself. The browser
-does not automatically fetch remote images from Markdown. Text diagrams and simple graphs
-use a left-to-right, monospaced block that keeps their spacing.
+never fetches remote images from Markdown; a Markdown image reference renders as a safe link chip
+instead.
+
+Replies render rich visuals natively in React and SVG with zero raw HTML or inline script
+injection:
+
+- **Charts** (`chart` fenced JSON blocks): interactive bar, horizontal bar, line, area, donut, and
+  scatter plots with hover/keyboard tooltips, a tabular **Data** view with CSV copy, **Source**
+  view, lightbox expansion, and PNG/SVG export.
+- **Diagrams** (`mermaid` fenced blocks): vector flowcharts, sequence diagrams, state diagrams,
+  pie charts, and timelines with **Diagram/Source** tabs, lightbox expansion, and PNG/SVG export.
+  Text trees and sketches (`ascii`, `diagram`, `tree`, or box-drawing blocks) render in a tight
+  left-to-right monospaced frame without line numbers or wrapping.
+- **Math and prose formatting**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`)
+  LaTeX formulas render as structured fractions, scripts, roots, and matrices with a **LaTeX**
+  copy button; replies also support collapsible `<details>` sections, `<kbd>` keycaps, inline hex
+  color swatches, titled links, `<https://...>` autolinks, multi-line list items, fenced code
+  inside blockquotes/callouts, and unit-aware sortable tables whose links appear in the **Sources**
+  bar.
 
 ## Persona and display
 

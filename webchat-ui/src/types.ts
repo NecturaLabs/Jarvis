@@ -61,6 +61,24 @@ export interface ReplyImageRef {
   caption: string;
 }
 
+export interface LightboxItem {
+  src: string;
+  caption?: string;
+  alt?: string;
+  filename?: string;
+}
+
+export interface LightboxState {
+  items: LightboxItem[];
+  index: number;
+  revokeOnClose?: boolean;
+}
+
+export interface ExpandedVisualPayload {
+  title: string;
+  svg: SVGSVGElement;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";

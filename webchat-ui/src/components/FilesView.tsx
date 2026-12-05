@@ -10,6 +10,7 @@ import {
   FileCode2,
   FileText,
   Folder,
+  Maximize2,
   MessageSquarePlus,
   Pencil,
   RotateCw,
@@ -21,10 +22,33 @@ import {
 import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
-import { formatBytes, formatDiskSize, NBSP } from "@/lib/api";
+import { call, formatBytes, formatDiskSize, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
-import type { WorkspaceDirData, WorkspaceEntry, WorkspaceFileData } from "@/types";
+import type {
+  ExpandedVisualPayload,
+  LightboxState,
+  WorkspaceDirData,
+  WorkspaceEntry,
+  WorkspaceFileData,
+} from "@/types";
+
+const IMAGE_PREVIEW_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+const IMAGE_PREVIEW_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/bmp",
+]);
+const MAX_WORKSPACE_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function isPreviewableImage(path: string, size: number): boolean {
+  if (size <= 0 || size > MAX_WORKSPACE_IMAGE_BYTES) return false;
+  const dot = path.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return IMAGE_PREVIEW_EXTS.has(path.slice(dot + 1).toLowerCase());
+}
 
 interface FilesViewProps {
   dirData: WorkspaceDirData | null;
@@ -45,6 +69,8 @@ interface FilesViewProps {
   onRequestRename: (file: WorkspaceFileData) => void;
   onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
   onAskJarvis: (path: string) => void;
+  onOpenLightbox: (state: LightboxState) => void;
+  onExpandVisual: (payload: ExpandedVisualPayload) => void;
 }
 
 export function FilesView({
@@ -66,6 +92,8 @@ export function FilesView({
   onRequestRename,
   onSaveFile,
   onAskJarvis,
+  onOpenLightbox,
+  onExpandVisual,
 }: FilesViewProps) {
   const [wrapped, setWrapped] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
@@ -75,6 +103,8 @@ export function FilesView({
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState("");
   const [savedFlash, setSavedFlash] = React.useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = React.useState<string | null>(null);
+  const [imagePreviewFailed, setImagePreviewFailed] = React.useState(false);
   const [cursorPos, setCursorPos] = React.useState<{
     line: number;
     col: number;
@@ -89,6 +119,9 @@ export function FilesView({
   const activeListPath = openingFilePath || selectedPath;
   const fileLang = selectedFile ? langFromPath(selectedFile.path) : "";
   const isMarkdown = fileLang === "markdown" || fileLang === "mdx";
+  const isWorkspaceImage = Boolean(
+    selectedFile?.binary && isPreviewableImage(selectedFile.path, selectedFile.size),
+  );
   const isDirty = editing && selectedFile !== null && draft !== selectedFile.content;
   const isEditable = Boolean(
     canEdit && selectedFile && !selectedFile.binary && !selectedFile.truncated && !fileError,
@@ -102,6 +135,45 @@ export function FilesView({
     setSavedFlash(false);
     setCursorPos({ line: 1, col: 1, selChars: 0, selLines: 0 });
   }, [selectedPath, selectedRevision]);
+
+  React.useEffect(() => {
+    if (!isWorkspaceImage || !selectedPath) {
+      setImagePreviewUrl(null);
+      setImagePreviewFailed(false);
+      return;
+    }
+    const abort = new AbortController();
+    let blobUrl: string | undefined;
+    setImagePreviewUrl(null);
+    setImagePreviewFailed(false);
+    void (async () => {
+      try {
+        const res = await call(`/api/download?path=${encodeURIComponent(selectedPath)}`, {
+          signal: abort.signal,
+        });
+        const mime = (res.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase();
+        if (!res.ok) throw new Error("Image unavailable");
+        const blob = await res.blob();
+        if (abort.signal.aborted) return;
+        const type = (blob.type || mime).toLowerCase();
+        if (blob.size === 0 || blob.size > MAX_WORKSPACE_IMAGE_BYTES) {
+          throw new Error("Image unavailable");
+        }
+        // Only render verified raster image types, never inline SVG or arbitrary blobs
+        if (type && type !== "application/octet-stream" && !IMAGE_PREVIEW_MIMES.has(type)) {
+          throw new Error("Unsupported image type");
+        }
+        blobUrl = URL.createObjectURL(blob);
+        setImagePreviewUrl(blobUrl);
+      } catch {
+        if (!abort.signal.aborted) setImagePreviewFailed(true);
+      }
+    })();
+    return () => {
+      abort.abort();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [isWorkspaceImage, selectedPath, selectedRevision]);
 
   const updateCursorFromElement = React.useCallback((el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -688,7 +760,50 @@ export function FilesView({
                 </p>
               ) : null}
 
-              {selectedFile.binary ? (
+              {selectedFile.binary && isWorkspaceImage && !imagePreviewFailed ? (
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto bg-code-bg p-6">
+                  {imagePreviewUrl ? (
+                    <figure className="m-0 flex max-w-full flex-col items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLightbox({
+                            items: [
+                              {
+                                src: imagePreviewUrl,
+                                caption: selectedFile.path,
+                                alt: selectedFile.name || selectedFile.path,
+                                filename: selectedFile.name || "image.png",
+                              },
+                            ],
+                            index: 0,
+                          })
+                        }
+                        aria-label={`Enlarge ${selectedFile.name || selectedFile.path}`}
+                        className="group relative overflow-hidden rounded-xl border border-border bg-surface p-2 transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <img
+                          src={imagePreviewUrl}
+                          alt={selectedFile.name || selectedFile.path}
+                          onError={() => setImagePreviewFailed(true)}
+                          className="block max-h-[65dvh] max-w-full rounded-lg object-contain"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-3 inline-grid size-8 place-items-center rounded-lg border border-border bg-surface/85 text-foreground opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                        >
+                          <Maximize2 className="size-4" />
+                        </span>
+                      </button>
+                      <figcaption className="font-mono text-xs text-muted-foreground">
+                        {selectedFile.name || selectedFile.path} · {formatBytes(selectedFile.size)}
+                      </figcaption>
+                    </figure>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Loading image preview…</span>
+                  )}
+                </div>
+              ) : selectedFile.binary ? (
                 <div className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-border bg-subtle p-7 text-center">
                   <FileText className="size-8 text-accent-text" aria-hidden="true" />
                   <strong translate="no" className="font-mono text-sm break-all text-foreground">
@@ -710,7 +825,10 @@ export function FilesView({
               ) : isMarkdown && mdPreview ? (
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-5 py-6 md:px-8">
                   <div className="mx-auto max-w-[46rem]">
-                    <ReplyContent content={editing ? draft : selectedFile.content} />
+                    <ReplyContent
+                      content={editing ? draft : selectedFile.content}
+                      onExpandVisual={onExpandVisual}
+                    />
                   </div>
                 </div>
               ) : editing ? (
