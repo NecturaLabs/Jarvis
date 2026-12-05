@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat centers the prompt text against its controls, gives the home screen more
+  room, and keeps completed reply timings out of the composer footer.
+
 - Browser chat follows a new prompt and its streaming reply, without pulling readers back
   down when they scroll up. The context meter sits at the right of the composer footer, and
   tokens per second are shown on the reply rather than repeated in the footer. The empty chat

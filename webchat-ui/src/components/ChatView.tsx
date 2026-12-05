@@ -544,7 +544,7 @@ export function ChatView({
           {chatLoading ? (
             <ChatThreadSkeleton />
           ) : isEmpty ? (
-            <div className="mx-auto my-auto flex max-w-xl flex-col items-center gap-2.5 pt-2 text-center">
+            <div className="mx-auto my-auto flex max-w-xl flex-col items-center gap-3.5 pt-2 text-center">
               <img
                 src="/mark.svg"
                 alt=""
@@ -602,7 +602,10 @@ export function ChatView({
         ) : null}
       </div>
 
-      <footer className="mx-auto w-full max-w-[48rem] px-3 pb-2.5 pt-1.5 md:px-6 md:pb-3.5">
+      <footer className={cn(
+        "mx-auto w-full max-w-[48rem] px-3 pb-2.5 md:px-6 md:pb-3.5",
+        isEmpty ? "pt-4 md:pt-5" : "pt-1.5",
+      )}>
         {errorText ? (
           <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
             {errorText}
@@ -676,7 +679,8 @@ export function ChatView({
               }}
               data-dragging={dragOver || undefined}
               className={cn(
-                "composer-field grid gap-1.5 rounded-2xl border py-2 pl-3.5 pr-2 shadow-field transition-colors",
+                "composer-field grid gap-1.5 rounded-2xl border pl-3.5 pr-2 shadow-field transition-colors",
+                isEmpty ? "py-2.5 md:pl-4 md:pr-2.5" : "py-2",
                 dragOver
                   ? "border-ring ring-1 ring-ring"
                   : "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
@@ -742,7 +746,7 @@ export function ChatView({
                   onKeyDown={handleKeyDown}
                   onPaste={handlePaste}
                   onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
-                  className="composer-textarea max-h-[26dvh] min-h-10 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[0.96rem] leading-normal text-foreground placeholder:text-foreground/75 focus:outline-none"
+                  className="composer-textarea max-h-[26dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-[0.96rem] leading-normal text-foreground placeholder:text-foreground/75 focus:outline-none"
                 />
 
                 <input
@@ -759,7 +763,7 @@ export function ChatView({
                   }}
                 />
 
-                <div className="flex items-center gap-1.5">
+                <div className={cn("flex items-center", isEmpty ? "gap-2" : "gap-1.5")}>
                   {profile.vision ? (
                     <button
                       type="button"
@@ -818,7 +822,10 @@ export function ChatView({
           </form>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1.5 text-xs text-muted-foreground">
+        <div className={cn(
+          "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground",
+          isEmpty ? "pt-2.5" : "pt-1.5",
+        )}>
           <span className="hidden md:inline">
             <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
               Enter
@@ -850,11 +857,15 @@ export function ChatView({
               </span>
             ) : null}
 
-            {hasMessages && statusText ? (
-              <span role="status" className="min-w-0 text-right tabular-nums break-words">
-                {statusText}
-              </span>
-            ) : null}
+            <span
+              role="status"
+              className={cn(
+                "min-w-0 text-right tabular-nums break-words",
+                (!statusText || statusText === "Reply ready.") && "sr-only",
+              )}
+            >
+              {statusText}
+            </span>
 
             {hasMessages && contextState?.window ? (
               <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
@@ -1005,7 +1016,7 @@ export function ChatView({
         {isEmpty ? (
           <div
             aria-label="Starter prompts"
-            className="mt-3 flex flex-wrap justify-center gap-2"
+            className="mt-4 flex flex-wrap justify-center gap-2.5 md:mt-5"
           >
             {[
               { label: "Make a plan", prompt: "Help me turn a rough idea into a plan.", Icon: ListChecks },

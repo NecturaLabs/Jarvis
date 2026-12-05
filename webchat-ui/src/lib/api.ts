@@ -121,12 +121,12 @@ export function describeTimings(t: {
   model_wait_s: number;
   reply_s: number;
   tps?: number;
-}, { includeRate = true } = {}): string {
+}): string {
   const parts: string[] = [];
   if (t.waited_s >= 0.5) parts.push(`waited ${formatSeconds(t.waited_s)} in line`);
   if (t.model_wait_s >= 0.5) parts.push(`${formatSeconds(t.model_wait_s)} for the model`);
   parts.push(`answered in ${formatSeconds(t.reply_s)}`);
-  if (includeRate && typeof t.tps === "number" && t.tps > 0) parts.push(`at ${formatRate(t.tps)}`);
+  if (typeof t.tps === "number" && t.tps > 0) parts.push(`at ${formatRate(t.tps)}`);
   return parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ".";
 }
 

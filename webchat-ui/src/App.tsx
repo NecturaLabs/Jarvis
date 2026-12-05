@@ -1478,7 +1478,6 @@ export function App() {
     let startedChat = priorChat;
     let startedTitle = activeChatTitle;
     let outcome = "";
-    let timings: TurnTimings | undefined;
     let streamBuf = "";
     let shownLen = 0;
     let rafId = 0;
@@ -1603,7 +1602,6 @@ export function App() {
           const finalText = event.text;
           const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
           doneTurn = resolvedTurn;
-          timings = event.timings;
           setLastTimings(event.timings || null);
           if (startedChat) {
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
@@ -1649,7 +1647,7 @@ export function App() {
       requestIdRef.current = null;
       setBusy(false);
       setLiveChatId(undefined);
-      setStatusText(outcome && timings ? `${outcome} ${describeTimings(timings, { includeRate: false })}` : outcome);
+      setStatusText(outcome);
 
       if (outcome === "Reply ready.") {
         if (isSameView() && speakReplies && doneTurn !== undefined) {

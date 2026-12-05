@@ -591,8 +591,15 @@
 }
 
 .composer-textarea {
+  --composer-control-height: 2.75rem;
   field-sizing: content;
+  min-block-size: var(--composer-control-height);
+  padding-block: max(0px, calc((var(--composer-control-height) - 1lh) / 2));
   caret-color: var(--focus);
+}
+
+@media (min-width: 48rem) {
+  .composer-textarea { --composer-control-height: 2.5rem; }
 }
 
 /* Compact chrome on short landscape mobile screens */

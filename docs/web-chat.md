@@ -165,8 +165,8 @@ then fails or is stopped, the page asks for them again.
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
-composer shows the context meter at the right on desktop after a chat starts. Generation speed
-stays with the reply. Streaming shows words as they arrive; Blocks waits for each paragraph,
+composer shows the context meter at the right on desktop after a chat starts. Reply timing and
+generation speed stay with the reply, not the composer. Streaming shows words as they arrive; Blocks waits for each paragraph,
 list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ## Persona and display
