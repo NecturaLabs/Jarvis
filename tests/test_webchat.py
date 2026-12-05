@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -398,6 +398,69 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
     found.urls.append("https://example.com/article")
     answer(model, [], "Hello", lambda _text: None, found=found)
 
-    assert {"browser_open", "browser_act", "browser_screenshot"} <= set(seen_tools)
+    assert {"browser_open", "browser_screenshot"} <= set(seen_tools)
+    assert "browser_act" not in seen_tools
+    assert "browser_preview" not in seen_tools
     assert closed, "browser session must be closed deterministically at turn end"
     assert "https://example.com/article" in found.urls
+
+    coding_tools: list[str] = []
+    seen_tools.clear()
+    answer(model, [], "Build a page", lambda _text: None, found=found, coding=True)
+    coding_tools.extend(seen_tools)
+    assert {"browser_open", "browser_preview", "browser_act", "browser_screenshot"} <= set(
+        coding_tools
+    )
+
+
+def test_worker_prompt_and_tool_surface_are_container_scoped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jarvis.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
+
+    ws = tmp_path / "workspace"
+    ws.mkdir(mode=0o700)
+    monkeypatch.setattr(
+        worker_mod,
+        "web_files",
+        lambda owner: owner.model_copy(
+            update={
+                "workspace": str(ws),
+                "read_roots": [str(ws)],
+                "write_roots": [str(ws)],
+                "hidden_allow": [],
+            }
+        ),
+    )
+
+    payloads: list[dict[str, object]] = []
+
+    def model_reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "fixture-model"}]})
+        payloads.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(model_reply),
+    )
+    worker_mod.answer(model, [], "Hi", lambda _text: None)
+    worker_mod.answer(model, [], "Build", lambda _text: None, workspace_shell=True, coding=True)
+    normal, coding = payloads
+    tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
+    normal_tools = {str(t["function"]["name"]) for t in tools_list}
+    assert {"about_jarvis", "set_owner_details", "remember", "set_persona"} <= normal_tools
+    assert not ({"os_skill", "read_jarvis_file", "forget_conversation"} & normal_tools)
+    normal_system = cast("list[dict[str, str]]", normal["messages"])[0]["content"]
+    assert "You run on the Jarvis server" in normal_system
+    assert "an isolated browser chat profile" in normal_system
+    assert "pc: How to answer questions about this PC" not in normal_system
+    assert "os_skill" not in normal_system
+    assert "read_jarvis_file" not in normal_system
+    list_dir = next(t for t in tools_list if t["function"]["name"] == "list_dir")
+    assert "(never ~/)" in str(list_dir)
+    coding_system = cast("list[dict[str, str]]", coding["messages"])[0]["content"]
+    assert "Before finalizing, run the project's check" in coding_system

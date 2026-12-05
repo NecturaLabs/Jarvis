@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 WORKSPACE = "/workspace"
-LIMIT = 15
+LIMIT = 30
 MAX_OUTPUT = 8192
 MAX_EGRESS_BYTES = 25_000_000
 MAX_EGRESS_CONNECTIONS = 16
@@ -196,7 +196,7 @@ def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: P
     return [
         "/usr/bin/prlimit",
         f"--cpu={LIMIT}",
-        "--nofile=128",
+        "--nofile=512",
         "--",
         BWRAP,
         *ISOLATED,
@@ -245,6 +245,24 @@ def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: P
         "--setenv",
         "TERM",
         "dumb",
+        "--setenv",
+        "CI",
+        "1",
+        "--setenv",
+        "DOTNET_CLI_HOME",
+        WORKSPACE,
+        "--setenv",
+        "DOTNET_CLI_TELEMETRY_OPTOUT",
+        "1",
+        "--setenv",
+        "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+        "1",
+        "--setenv",
+        "DOTNET_NOLOGO",
+        "1",
+        "--setenv",
+        "MSBUILDDISABLENODEREUSE",
+        "1",
         "/usr/bin/python3",
         "-I",
         "/run/egress-bridge.py",

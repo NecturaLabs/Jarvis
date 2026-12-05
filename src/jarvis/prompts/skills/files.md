@@ -1,9 +1,10 @@
 ---
 description: How to find, read and write the owner's files on this PC.
+requires: read_file
 ---
 # Working with the owner's files
 
-1. Start every path with `~/`: `~/Documents/notes.md`. {workspace_rule}
+1. {path_rule}
 2. You may read {read_folders} and write in {write_folders}. {settings_rule}
 3. When you don't know where a file is, call list_dir on the likely folder, with a pattern such as `*.md`
    or `*invoice*` to narrow it. List a subfolder rather than guessing a path.

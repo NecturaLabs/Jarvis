@@ -20,14 +20,15 @@ _TOOL_NAMES = """
     seq yes basename dirname realpath readlink pwd id whoami uname nproc du df find xargs grep
     egrep fgrep sed awk gawk diff cmp patch tar gzip gunzip zcat bzip2 bunzip2 xz unxz zstd
     unzstd unzip zip 7z 7za file less more ps kill tree which python python3 python3.14 pip pip3
-    node npm npx corepack perl ruby gem irb gcc g++ cc c++ cpp clang clang++ as ld ld.bfd ar nm
-    objdump strip ranlib make cmake git jq sqlite3 curl chromium bwrap prlimit
+    ruff ty node npm npx corepack tsc biome eslint dotnet rustc cargo rustfmt clippy-driver go
+    gofmt gcc g++ cc c++ cpp clang clang++ clang-format clang-tidy as ld ld.bfd ar nm objdump
+    strip ranlib make cmake shellcheck shfmt jq curl chromium bwrap prlimit
 """
 TOOLS = frozenset(_TOOL_NAMES.split())
 _LIBRARY_NAMES = """
-    7zip awk bash bfd-plugins chromium clang cmake coreutils gawk gcc gconv getconf git-core icu
-    krb5 ldscripts locale node_modules openssl-3 ossl-modules p11-kit perl5 pkcs11 pkgconfig
-    python3.14 ruby sasl2 tar terminfo
+    7zip awk bash bfd-plugins chromium clang cmake coreutils gawk gcc gconv getconf go icu
+    krb5 ldscripts locale node_modules openssl-3 ossl-modules p11-kit pkcs11 pkgconfig
+    python3.14 rustlib sasl2 tar terminfo
 """
 LIBRARY_FOLDERS = frozenset(_LIBRARY_NAMES.split())
 # Inside the folders above: packages the owner added, emptied again. npm and the packages the
@@ -44,8 +45,8 @@ _LINKED_NAMES = """
 """
 LINKED = frozenset(_LINKED_NAMES.split())
 _SHARED_NAMES = """
-    aclocal autoconf awk bison ca-certificates cmake file fontconfig fonts gcc-16 git-core i18n
-    iana-etc icu libtool locale mime misc perl5 pkgconfig readline terminfo zoneinfo
+    aclocal autoconf awk bison ca-certificates cmake dotnet file fontconfig fonts gcc-16 i18n
+    iana-etc icu libtool locale mime misc pkgconfig readline terminfo zoneinfo
 """
 SHARED_FOLDERS = frozenset(_SHARED_NAMES.split())
 # The packages whose headers the compilers need: the C library, the kernel's and the compilers'.
@@ -167,6 +168,9 @@ def _libraries(usr: Path, extra: tuple[Path, ...]) -> list[str]:
     programs = [path for path in programs if _is_program(Path(path))]
     for folder in (*folders, *extra):
         programs += _programs_in(folder, added)
+    dotnet = usr / "share" / "dotnet"
+    if dotnet.is_dir() and not dotnet.is_symlink():
+        programs += _programs_in(dotnet)
     for folder in kept:
         programs += _programs_in(folder)
     shown = _bind(folders)

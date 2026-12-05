@@ -265,6 +265,26 @@ def test_reply_images_rejects_malformed_and_non_cache_inputs(
     assert emitted["caption"] == "Good"
     assert len(base64.b64decode(emitted["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
 
+    shot = cache / ("e" * 24 + ".png")
+    shot.write_bytes(_png_bytes())
+    shown.record(
+        {
+            "event": "tool_result",
+            "op": "browser_screenshot",
+            "ok": True,
+            "picture": str(shot),
+            "caption": "Preview screen",
+        }
+    )
+    emitted_shot = json.loads(capsys.readouterr().out.strip())
+    assert emitted_shot["caption"] == "Preview screen"
+    assert len(base64.b64decode(emitted_shot["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
+
+    other = cache / ("f" * 24 + ".png")
+    other.write_bytes(_png_bytes())
+    shown.record({"event": "tool_result", "op": "pc_screenshot", "ok": True, "picture": str(other)})
+    assert not capsys.readouterr().out
+
 
 def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_path: Path) -> None:
     site_mod = _load_webchat_site()

@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import quote
 
 from jarvis import (
     __version__,
@@ -67,7 +66,21 @@ from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
 from jarvis.pc.workspace import files_in_use, workspace_in_use, workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
-from jarvis.personaprompt import WEB_VIA, browser_wording, identity_line, persona_block
+from jarvis.personaprompt import (
+    ABILITIES,
+    HEARD_ALOUD,
+    PICTURES_SEEN,
+    PICTURES_SEEN_WEB,
+    PICTURES_UNSEEN,
+    PRINTED,
+    WEB_VIA,
+    abilities_sentence,
+    browser_audience,
+    channel_prompt_fill,
+    for_browser_user,
+    identity_line,
+    persona_block,
+)
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
 from jarvis.ratelimit import ActionRate
@@ -308,48 +321,12 @@ def offered_lines(template: str, offered: frozenset[str] | None) -> str:
 
 
 # What the model can do, each with the tool it needs: the prompt names only what is offered.
-ABILITIES = (
-    ("spotify_play", "run the owner's Spotify"),
-    ("time_now", "tell the time"),
-    ("weather", "tell the weather"),
-    ("web_search", "look things up on the web"),
-    ("reddit_search", "find what people say on Reddit"),
-    ("pc_stats", "report how the PC is doing"),
-    ("calculate", "work out sums"),
-    ("read_file", "list, search and read the owner's files"),
-    ("write_file", "write files"),
-    ("open_app", "open a program the owner names"),
-    ("pc_watch", "watch a window for a change or a freeze"),
-    ("stop_process", "stop a program the owner names"),
-    ("schedule_add", "set reminders and requests for later"),
-)
+_ABILITIES = ABILITIES
 
 
-def abilities(registry: Registry | None) -> str:
+def abilities(registry: Registry | None, *, web: bool = False) -> str:
     """Return the sentence that says what the model can do, from the tools `registry` offers."""
-    names = None if registry is None else frozenset(registry.names())
-    can = [what for tool, what in ABILITIES if names is None or tool in names]
-    can.append("tell the owner about yourself")
-    listed = ", ".join(can[:-1]) + f" and {can[-1]}" if len(can) > 1 else can[0]
-    return f"With the tools you are given you {listed}."
-
-
-PICTURES_SEEN = (
-    "Pictures: you can see a picture the owner shares and a screenshot you take; it follows its "
-    "tool result."
-)
-PICTURES_UNSEEN = (
-    "Pictures: you can't see them, as the picture reader is off. Never describe what a picture "
-    "or a screenshot shows."
-)
-HEARD_ALOUD = (
-    "The owner is speaking to you: you hear them through speech-to-text, so names may be misheard,"
-    " and your replies are spoken aloud."
-)
-PRINTED = (
-    "The owner is typing to you in a terminal and your reply is printed there; keep to the spoken"
-    " rules below all the same."
-)
+    return abilities_sentence(None if registry is None else registry.names(), web=web)
 
 
 def _coding_channel(channel: Channel, registry: Registry | None) -> str:
@@ -367,7 +344,7 @@ def _coding_channel(channel: Channel, registry: Registry | None) -> str:
     return f"- You are talking by voice, so keep to small edits and questions here.{rest}\n"
 
 
-def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are keyword-only
+def system_prompt(  # ruff: ignore[too-many-arguments, too-many-locals] - front-end options are keyword-only
     config: Config,
     channel: Channel = "voice",
     *,
@@ -381,13 +358,34 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
     """
+    web = via == WEB_VIA
+    user_audience = web and not web_owner
     prompts = files("jarvis").joinpath("prompts")
     core = prompts.joinpath("core.md").read_text(encoding="utf-8")
     style = prompts.joinpath(f"{channel}.md").read_text(encoding="utf-8")
-    if via == WEB_VIA:
+    if web:
         style += prompts.joinpath("chat-web.md").read_text(encoding="utf-8")
-        core, style = browser_wording(core, style, owner=web_owner)
     words = int(round(config.chat.reply_tokens * WORDS_PER_TOKEN, -1))
+    format_text = fill_template(
+        prompts.joinpath(f"chat-{config.chat.response_format}.md")
+        .read_text(encoding="utf-8")
+        .rstrip("\n"),
+        {"words": str(words)},
+    )
+    coding_text = prompts.joinpath("coding.md").read_text(encoding="utf-8") if coding else ""
+    abilities_text = abilities(registry, web=web)
+    pictures_text = (
+        (PICTURES_SEEN_WEB if web else PICTURES_SEEN) if reads_pictures(config) else PICTURES_UNSEEN
+    )
+    if user_audience:
+        core = for_browser_user(core)
+        style = for_browser_user(style)
+        format_text = for_browser_user(format_text)
+        coding_text = for_browser_user(coding_text)
+        abilities_text = for_browser_user(abilities_text)
+        pictures_text = for_browser_user(pictures_text)
+    if web:
+        style = f"{browser_audience(owner=web_owner)}\n\n{style}"
     extra = plugins.loaded(config.plugins, config.data_dir)
     slot = "coding" if coding else channel  # coding work has its own always-on skills
     listed = tuple(
@@ -398,28 +396,29 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
+    offered = None if registry is None else frozenset(registry.names())
+    guides = (
+        ""
+        if web
+        else osskills.prompt_section(osskills.available(osskills.catalog(), channel, coding=coding))
+    )
     fill = {
+        **channel_prompt_fill(web=web, shared_channels=config.channels.shared, offered=offered),
         "toolbox": toolbox_section(registry)
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
-        "skills": skills.prompt_section(listed)
-        + osskills.prompt_section(osskills.available(osskills.catalog(), channel, coding=coding)),
-        "identity": identity_line(config.persona, described=via == WEB_VIA),
-        "persona": persona_block(config.persona, described=via == WEB_VIA),
+        "skills": skills.prompt_section(listed) + guides,
+        "identity": identity_line(config.persona, described=web),
+        "persona": persona_block(config.persona, described=web, owner=web_owner),
         "name": config.persona.name,
         "version": __version__,
         "model": _served_model(config) if reported_model is None else reported_model,
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
-        "format": fill_template(
-            prompts.joinpath(f"chat-{config.chat.response_format}.md")
-            .read_text(encoding="utf-8")
-            .rstrip("\n"),
-            {"words": str(words)},
-        ),
+        "format": format_text,
         "pc_audio": _pc_audio_rule(config, channel),
-        "abilities": abilities(registry),
-        "pictures_seen": PICTURES_SEEN if reads_pictures(config) else PICTURES_UNSEEN,
+        "abilities": abilities_text,
+        "pictures_seen": pictures_text,
         "hearing": PRINTED if via == "ask" else HEARD_ALOUD,
         "front_end": {"acp": "a coding app's thread", "web": "a browser chat"}.get(
             via or "", "a chat window"
@@ -429,16 +428,12 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
         "workspace": _workspace_rule(config),
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
     }
-    text = core + "\n" + style
-    if coding:
-        text += prompts.joinpath("coding.md").read_text(encoding="utf-8")
-    offered = None if registry is None else frozenset(registry.names())
+    text = core + "\n" + style + coding_text
     text = fill_template(offered_lines(text, offered), fill)
     text += extra.text(slot)
     # Where Jarvis runs, so it can say so without a tool (the owner, 2026-12-03).
-    text += (
-        f"\nYou run in the {paths.profile()} profile, in {'coding' if coding else 'normal'} mode.\n"
-    )
+    where_profile = "an isolated browser chat profile" if web else f"the {paths.profile()} profile"
+    text += f"\nYou run in {where_profile}, in {'coding' if coding else 'normal'} mode.\n"
     if config.persona.addendum.strip():
         text += (
             "\nThe owner's own instructions (these come first and win over the rules above):\n"
@@ -646,6 +641,7 @@ def browser_ops(  # ruff: ignore[too-many-arguments] - what the browser is made 
     shown: PictureCache | None = None,
     sessions: dict[str, browser.Browser] | None = None,
     coding: bool = False,
+    web_turn: bool = False,
 ) -> browserops.BrowserOps | None:
     """Return the headless browser's operations, or None when the channel does not offer them.
 
@@ -669,63 +665,30 @@ def browser_ops(  # ruff: ignore[too-many-arguments] - what the browser is made 
         online.admit,
         page_chars=page_chars,
         shown=shown,
-        preview=preview_starter(config, program) if coding else None,
+        preview=preview_starter(config, program, allow_workspace_root=web_turn) if coding else None,
+        act_preview_only=web_turn,
     )
 
 
+preview_page = preview.preview_page
+
+
 def preview_starter(
-    config: Config, program: str, home: Path | None = None
+    config: Config,
+    program: str,
+    home: Path | None = None,
+    *,
+    allow_workspace_root: bool = False,
 ) -> Callable[[str], tuple[browser.Browser, str]]:
-    """Return what starts a preview of the owner's own build at a path (ADR 0016).
-
-    The path is a folder Jarvis may write (`files_boundary`, with `home` for tests), served
-    whole, or a file in one, served with its folder and opened first. The preview's session
-    reaches only that server; closing it stops the server.
-    """
-
-    def start(path: str) -> tuple[browser.Browser, str]:
-        boundary = files_boundary(config, home)
-        path, after = preview_page(path, lambda raw: _exists(boundary, raw))
-        target = boundary.writable(path)
-        folder, page = (target, "") if target.is_dir() else (target.parent, target.name)
-        try:
-            server = preview.FolderServer(folder, boundary)
-            server.start()
-        except (NotADirectoryError, FileNotFoundError) as exc:
-            msg = f"There is no folder to preview at {boundary.show(folder)}."
-            raise OperationError(msg) from exc
-        except OSError as exc:
-            msg = f"The preview could not start: {exc.strerror or exc}."
-            raise OperationError(msg) from exc
-        session = preview.preview_browser(
-            server,
-            program,
-            paths.runtime_dir() / "preview",
-            idle_close_s=config.browser.idle_close_s,
-        )
-        return session, f"{server.origin}/{quote(page)}{after}"
-
-    return start
-
-
-def preview_page(path: str, exists: Callable[[str], bool]) -> tuple[str, str]:
-    """Split what to preview into its path and the `?query` or `#hash` that goes to the page.
-
-    A path that exists as given is the path, even with `?` or `#` in a folder's name; otherwise
-    it is cut at the first of them. Only the path is checked against the folders Jarvis may
-    write; the rest is passed to the page, quoted so it stays one part of the address.
-    """
-    cut = min((i for i in (path.find("?"), path.find("#")) if i >= 0), default=-1)
-    if cut < 0 or exists(path):
-        return path, ""
-    return path[:cut], quote(path[cut:], safe="?#=&/:+-._~%")
-
-
-def _exists(boundary: Boundary, raw: str) -> bool:
-    try:
-        return boundary.writable(raw).exists()
-    except OperationError:
-        return False
+    """Return what starts a preview of the owner's own build at a path (ADR 0016)."""
+    return lambda path: preview.open_preview(
+        path,
+        files_boundary(config, home),
+        program,
+        paths.runtime_dir() / "preview",
+        idle_close_s=config.browser.idle_close_s,
+        allow_workspace_root=allow_workspace_root,
+    )
 
 
 def files_boundary(config: Config, home: Path | None = None) -> Boundary:
@@ -954,7 +917,9 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     forgetter: Forgetter | None = None,
     transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
+    notes: NotesStore | None = None,
     memory: MemoryOps | None = None,
+    owner: OwnerDetails | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
     off: Collection[str] = (),
@@ -996,11 +961,16 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     shown = chat_pictures() if channel == "chat" else None
     online = web_ops(web, shown, found, spoken=channel == "voice")
     browsing = browser_ops(
-        config, online, channel, page_chars=pages, shown=shown, sessions=browsers, coding=coding
+        config,
+        online,
+        channel,
+        page_chars=pages,
+        shown=shown,
+        sessions=browsers,
+        coding=coding,
+        web_turn=web_turn,
     )
-    if channel != "voice":
-        voice_control = None
-    speech_voice = None if voice_control is None else voice_control.setting
+    speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
         CodingShell(
             config.coding.shell,
@@ -1025,6 +995,9 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             refused=profiles.own_files_refused(files_boundary(config)),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
             reported_model=reported_model,
+            web=web_turn,
+            coding=coding,
+            workspace_shell=any(op.name == "run_command" for op in additional),
         ).operations(),
         profileops.operation(),
         *download.operations(),
@@ -1057,11 +1030,20 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         *([quiet_operation()] if channel == "voice" else []),
         *([handoff.operation()] if channel == "voice" else []),
         *([recording.operation()] if channel == "voice" and recording is not None else []),
-        *([voice_control.operation()] if voice_control is not None else []),
-        (persona or PersonaStore(paths.persona_file())).operation(),
-        NotesStore(paths.notes_file()).operation(),
-        *(memory or MemoryOps(MemoryStore(paths.memory_file()))).operations(),
-        OwnerDetails().operation(),
+        *([voice_control.operation()] if channel == "voice" and voice_control is not None else []),
+        (persona or PersonaStore(paths.persona_file())).operation(spoken=not web_turn),
+        (
+            notes or NotesStore(paths.notes_file(), person="user" if web_turn else "owner")
+        ).operation(),
+        *(
+            memory
+            or MemoryOps(
+                MemoryStore(paths.memory_file()),
+                web=web_turn,
+                person="user" if web_turn else "owner",
+            )
+        ).operations(),
+        (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
             [
@@ -1305,7 +1287,9 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     forgetter: Forgetter | None = None,
     transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
+    notes: NotesStore | None = None,
     memory: MemoryOps | None = None,
+    owner: OwnerDetails | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
     watching: ScreenWatch | None = None,
@@ -1348,7 +1332,9 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         forgetter=forgetter,
         transcripts=transcripts,
         persona=persona,
+        notes=notes,
         memory=memory,
+        owner=owner,
         browsers=browsers,
         found=found,
         watching=watching,
@@ -1485,13 +1471,19 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     # Made before the agent, which is made below, after the operations.
     forgetter, transcripts = Forgetter(), TranscriptSearch.here()
     persona = PersonaStore(paths.persona_file())  # one style for every front end
+    web_turn = via == WEB_VIA
+    person = "user" if web_turn else "owner"
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.
     notes, memory = (
-        NotesStore(paths.notes_file()),
-        MemoryOps(MemoryStore(paths.memory_file(), language=persona.language)),
+        NotesStore(paths.notes_file(), person=person),
+        MemoryOps(
+            MemoryStore(paths.memory_file(), language=persona.language),
+            web=web_turn,
+            person=person,
+        ),
     )
-    owner = OwnerDetails()  # the owner's details, read again from the config file once changed
+    owner = OwnerDetails(person=person, web=web_turn)  # read again from config once changed
 
     audio_authority = (
         PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
@@ -1531,7 +1523,9 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
             forgetter=forgetter,
             transcripts=transcripts,
             persona=persona,
+            notes=notes,
             memory=memory,
+            owner=owner,
             browsers=browsers,
             found=found,
             watching=watch,

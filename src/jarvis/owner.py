@@ -43,13 +43,15 @@ SERIOUS = "outside text came into this request or the conversation it remembers"
 log = logging.getLogger(__name__)
 
 
-def owner_note(owner: OwnerConfig) -> str:
+def owner_note(owner: OwnerConfig, *, person: str = "owner") -> str:
     """Return the system prompt's note giving the details that are set, or "" for none."""
     given = [(field, getattr(owner, field)) for field in FIELDS]
     listed = "; ".join(f"{field}: {value}" for field, value in given if value)
     if not listed:
         return ""
-    return f"\n\nThe owner's details, as they set them (set_owner_details changes them): {listed}."
+    return (
+        f"\n\nThe {person}'s details, as they set them (set_owner_details changes them): {listed}."
+    )
 
 
 def _serious(_args: dict[str, Any]) -> str:
@@ -71,10 +73,14 @@ def _summary(args: dict[str, Any]) -> str:
 class OwnerDetails:
     """The owner's details in the config file (`details` reads them, `operation` changes them)."""
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(
+        self, path: Path | None = None, *, person: str = "owner", web: bool = False
+    ) -> None:
         """Read and write the `[owner]` section of the config file at `path` (the owner's)."""
         super().__init__()
         self._path = path or paths.config_file()
+        self._person = person
+        self._web = web
         # What the file said when last read, by its change time and size, so a request reads
         # the file again only after it changed (the chat and the voice each keep one of these).
         self._seen: tuple[int, int] | None = None
@@ -101,12 +107,12 @@ class OwnerDetails:
 
     def note(self) -> str:
         """Return the system prompt's note for the details set now (`owner_note`)."""
-        return owner_note(self.details())
+        return owner_note(self.details(), person=self._person)
 
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled:
-            raise OperationRefusedError(owner_only("change the owner's details"))
+            raise OperationRefusedError(owner_only(f"change the {self._person}'s details"))
         given = {field: str(args[field]) for field in FIELDS if field in args}
         if not given:
             return Result(line(NOT_RUN, "no detail was given", "Give one to set."), ok=False)
@@ -115,7 +121,9 @@ class OwnerDetails:
             owner = OwnerConfig.model_validate({**base.owner.model_dump(), **given})
         except config.ConfigError as exc:
             msg = (
-                "the config file is not valid, so nothing was saved. "
+                "the profile settings could not be read, so nothing was saved."
+                if self._web
+                else "the config file is not valid, so nothing was saved. "
                 "Tell the owner to run jarvis doctor."
             )
             raise OperationError(msg) from exc
@@ -127,14 +135,14 @@ class OwnerDetails:
         try:
             config.save(base.model_copy(update={"owner": owner}), self._path, base=base)
         except (OSError, TimeoutError, config.ConfigError) as exc:
-            msg = "the details could not be saved. Tell the owner in a few words."
+            msg = f"the details could not be saved. Tell the {self._person} in a few words."
             raise OperationError(msg) from exc
         self._seen = None  # read the saved file at the next request
         done = "; ".join(
             f"{field}: {getattr(owner, field)}" if getattr(owner, field) else f"{field} cleared"
             for field in given
         )
-        return Result(f"Saved the owner's details ({done}). Say so in a few words.")
+        return Result(f"Saved the {self._person}'s details ({done}). Say so in a few words.")
 
     def operation(self) -> Operation:
         """Return `set_owner_details`."""
@@ -143,8 +151,8 @@ class OwnerDetails:
         }
         return Operation(
             "set_owner_details",  # NAME, written out for the product-rule scan
-            "Save the owner's name, pronouns, birthday or a line about them, when they tell you "
-            'or ask. Give only what changes; "" clears one.',
+            f"Save the {self._person}'s name, pronouns, birthday or a line about them, when they "
+            'tell you or ask. Give only what changes; "" clears one.',
             {"type": "object", "properties": properties, "additionalProperties": False},
             self._run,
             # The details stay in the system prompt: outside text in the request or the remembered

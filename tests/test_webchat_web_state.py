@@ -12,7 +12,7 @@ from jarvis.web.arctic import ArcticShift
 from jarvis.web.openmeteo import OpenMeteo
 from jarvis.web.ops import REMEMBERED, Clients, Found, WebOps
 from jarvis.web.page import PageReader
-from jarvis.web.searxng import Searxng
+from jarvis.web.searxng import ImageHit, Searxng
 from jarvis.webchat.store import Chats
 from jarvis.webchat.web_state import (
     MAX_STATE,
@@ -122,3 +122,54 @@ def test_web_state_belongs_to_one_chat_and_profile_and_is_deleted_with_it(tmp_pa
     # A row with the same identifier cannot pick up orphaned provenance.
     alice.add(key, "new chat", "hello", "hello", 4)
     assert not alice.web_state(key)
+
+
+def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:
+    found = restore_web_state("")
+    found.listed_posts.add(["abc123", "xyz789"])
+    found.posts.extend(("abc123", "xyz789"))
+    found.post_heads["abc123"] = "r/python: Fast parsers"
+    found.image_number = 2
+    found.images["img_1"] = ImageHit(
+        "Diagram",
+        "https://img.example.test/1.png",
+        "https://docs.example.test/page",
+        800,
+        600,
+        "https://img.example.test/1-thumb.png",
+    )
+
+    saved = snapshot_web_state(found)
+    assert clean_web_state(saved) == saved
+    restored = restore_web_state(saved)
+
+    assert restored.listed_posts.last == 2
+    assert restored.listed_posts.items == {1: "abc123", 2: "xyz789"}
+    assert list(restored.posts) == ["abc123", "xyz789"]
+    assert restored.post_heads == {"abc123": "r/python: Fast parsers"}
+    assert restored.image_number == 2
+    assert restored.images["img_1"] == found.images["img_1"]
+
+
+def test_web_state_accepts_legacy_json_and_rejects_malformed_reddit_or_image_entries() -> None:
+    legacy = '{"last":1,"results":[[1,"https://docs.example.test/a"]],"owner_hashes":[],"blocked":[],"unreadable":[]}'
+    restored = restore_web_state(legacy)
+    assert restored.listed.items == {1: "https://docs.example.test/a"}
+    assert not restored.posts
+    assert not restored.images
+
+    bad_post = (
+        '{"last":0,"results":[],"owner_hashes":[],"blocked":[],"unreadable":[],'
+        '"post_last":1,"posts":[[1,"../bad"]],"post_heads":[],"image_number":0,"images":[]}'
+    )
+    bad_head = (
+        '{"last":0,"results":[],"owner_hashes":[],"blocked":[],"unreadable":[],'
+        '"post_last":0,"posts":[],"post_heads":[["abc123","orphan"]],"image_number":0,"images":[]}'
+    )
+    bad_img = (
+        '{"last":0,"results":[],"owner_hashes":[],"blocked":[],"unreadable":[],'
+        '"post_last":0,"posts":[],"post_heads":[],"image_number":1,'
+        '"images":[{"id":"img_1","title":"x","image_url":"file:///etc/passwd"}]}'
+    )
+    for invalid in (bad_post, bad_head, bad_img):
+        assert clean_web_state(invalid) is None

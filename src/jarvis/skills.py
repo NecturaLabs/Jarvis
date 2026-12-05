@@ -368,20 +368,34 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
     in_use = workspace_in_use(files_, base)
     read = [*files_.read_roots, *([files_.workspace] if in_use else [])]
     write = [*files_.write_roots, *([files_.workspace] if in_use else [])]
+    workspace_only = (
+        in_use
+        and list(dict.fromkeys(read)) == [files_.workspace]
+        and list(dict.fromkeys(write)) == [files_.workspace]
+    )
     opened = [
         f"`~/{entry}`"
         for entry in files_.hidden_allow
         if not any((base / entry).is_relative_to(folder) for folder in shut)
     ]
+    workspace_rule = (
+        f"A bare name (no `~/`) is in your workspace, `{files_.workspace}`, which you can "
+        "always write: a write to `Documents/notes.md` lands there, not in `~/Documents`."
+        if in_use
+        else "Never write a bare name: it has no place to go."
+    )
+    path_rule = (
+        f"Every path lives in `{files_.workspace}`: pass `{files_.workspace}` for the root, "
+        "or a bare name like `notes.md` or `app/index.html` inside it. Never start paths "
+        "with `~/`."
+        if workspace_only
+        else f"Start every path with `~/`: `~/Documents/notes.md`. {workspace_rule}"
+    )
     return {
         "read_folders": shown(read),
         "write_folders": shown(write),
-        "workspace_rule": (
-            f"A bare name (no `~/`) is in your workspace, `{files_.workspace}`, which you can "
-            "always write: a write to `Documents/notes.md` lands there, not in `~/Documents`."
-            if in_use
-            else "Never write a bare name: it has no place to go."
-        ),
+        "workspace_rule": workspace_rule,
+        "path_rule": path_rule,
         "settings_rule": (
             "Hidden folders are shut except the desktop settings you may read, never write: "
             + ", ".join(opened)

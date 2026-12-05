@@ -139,8 +139,18 @@ class PersonaStore:
             raise OperationError(msg) from exc
         return _changed(args, style, language)
 
-    def operation(self) -> Operation:
+    def operation(self, *, spoken: bool = True) -> Operation:
         """Return `set_persona`."""
+        codes = ", ".join(f"{code} {lang.name}" for code, lang in LANGUAGES.items())
+        lang_desc = (
+            f"The language to reply and speak in, only when the owner's words name it: {codes}; "
+            "empty for English. Leave it out to keep the current one. Another language: say you "
+            "can't speak it."
+            if spoken
+            else f"The spoken text-to-speech language, only when asked to switch to one of: "
+            f"{codes}; empty for English. Leave it out to keep the current one. For written "
+            "replies in any other language, just write in it (or note it in style)."
+        )
         return Operation(
             "set_persona",  # NAME, written out for the product-rule scan
             "Change how you talk when the owner asks you to act, talk or sound like someone or "
@@ -162,13 +172,7 @@ class PersonaStore:
                     "language": {
                         "type": "string",
                         "enum": ["", *LANGUAGES],
-                        "description": (
-                            "The language to reply and speak in, only when the owner's words "
-                            "name it: "
-                            + ", ".join(f"{code} {lang.name}" for code, lang in LANGUAGES.items())
-                            + "; empty for English. Leave it out to keep the current one. Another "
-                            "language: say you can't speak it."
-                        ),
+                        "description": lang_desc,
                     },
                 },
                 "additionalProperties": False,

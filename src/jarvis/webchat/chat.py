@@ -567,7 +567,7 @@ def _persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -
     The personality is framed as the user's description under the rules, as in the sandboxed
     agent's browser prompt (`jarvis.personaprompt.persona_block`).
     """
-    block = persona_block(persona, described=True)
+    block = persona_block(persona, described=True, owner=web_owner)
     return " ".join(
         part
         for part in (

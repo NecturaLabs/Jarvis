@@ -90,26 +90,32 @@ The Google sign-in button is from [Google's branding guidelines](https://develop
 ## Profiles and tools
 
 Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up
-to 100 conversations and 100 turns per conversation. Browser chat uses the written-agent
-instructions and skills. Web search uses the host's configured search endpoint. A follow-up
-can read a recent result from the same chat. Jarvis keeps those result links and numbers
-with that chat, not with the whole profile. Links in earlier messages do not get permission
-to open just because they appear in the conversation. Jarvis still checks the destination
-before every fetch.
+to 100 conversations and 100 turns per conversation. Browser chat uses written-agent instructions
+and container-scoped skills and `about_jarvis` facts (never exposing host paths, desktop services,
+or internal overrides). Web search uses the host's configured search endpoint. A follow-up
+can read a recent web search result, Reddit thread, or image from the same chat. Jarvis keeps those
+admitted links, post IDs, and image IDs with that chat, not with the whole profile. Links in earlier
+messages do not get permission to open just because they appear in the conversation. Jarvis still
+checks the destination before every fetch.
 
 Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
-tool budget. It uses the same loaded model. Commands have limits for time, output and memory. Proxy-aware commands such as curl can use
+tool budget, and verifies code with available lint, type, build, test, and preview checks before
+finalizing output. It uses the same loaded model. Commands have limits for time (30 seconds),
+output and memory. Proxy-aware commands such as curl can use
 public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
 and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
-programs Coding offers: the shell and common command-line tools, Python, Node and npm, Perl,
-Ruby, the C and C++ compilers, make, CMake, Git, jq, SQLite and curl, with the libraries and
-headers those use. The rest of what the PC has installed stays out of sight, and commands cannot
+programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
+Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
+and linters, jq and curl, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
+CLI). The rest of what the PC has installed stays out of sight, and commands cannot
 read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
 the chosen drive.
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
 When agent-browser and Chromium are installed, each request can use a headless browser with a
 fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's
-PATH. The browser uses Jarvis's web destination checks and closes when the turn ends.
+PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only under Jarvis's web
+destination checks and closes when the turn ends; in Coding mode, `browser_preview` and
+`browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
@@ -193,7 +199,7 @@ list, or code block to finish. Both modes handle a response delivered in one net
 
 ### Image result links and diagrams
 
-When Jarvis shows a search image, it appears under the reply. Click to enlarge it, and use
+When Jarvis shows a search image or takes a `browser_screenshot`, it appears under the reply. Click to enlarge it, and use
 Escape or click outside to close it. If the primary image host times out or refuses the request,
 `show_image` falls back to the search result's thumbnail URL before failing. The worker uses the
 normal web checks, and the server re-encodes the picture before serving it to that signed-in

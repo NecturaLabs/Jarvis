@@ -158,7 +158,7 @@ def act_summary(args: dict[str, Any]) -> str:
 class BrowserOps:
     """The browser operations over one `Browser`, opening only what `admit` allows."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments] - browser session options are keyword-only
         self,
         browser: Browser,
         admit: Callable[[str], str],
@@ -166,13 +166,16 @@ class BrowserOps:
         page_chars: int,
         shown: PictureCache | None = None,
         preview: Callable[[str], tuple[Browser, str]] | None = None,
+        act_preview_only: bool = False,
     ) -> None:
         """Drive `browser`; `admit` returns the address to open, or raises OperationError.
 
         `page_chars` is the room for one result. With `shown`, where the chat keeps the pictures it
         shows, `browser_screenshot` is offered too. With `preview`, `browser_preview` is: it starts
         a preview of the owner's own build at a path (ADR 0016) and returns its browser session
-        and first address, raising OperationError for a path that may not be served.
+        and first address, raising OperationError for a path that may not be served. With
+        `act_preview_only`, `browser_act` is offered only alongside `browser_preview` and refuses
+        public web pages (read-only on the public web, interactive on local workspace builds).
         """
         super().__init__()
         self._web = self._browser = browser
@@ -180,6 +183,7 @@ class BrowserOps:
         self._room = page_chars
         self._shown = shown
         self._start_preview = preview
+        self._act_preview_only = act_preview_only
         self._preview: Browser | None = None  # the open preview, while the model works in it
         self._preview_origin = ""  # its server's scheme and host, while it is open
 
@@ -322,17 +326,23 @@ class BrowserOps:
 
     # --- acting -----------------------------------------------------------------------------
 
+    def _check_act_allowed(self) -> None:
+        if self._act_preview_only and (self._preview is None or self._browser is not self._preview):
+            msg = "browser_act is only allowed on a local browser_preview page, not public websites"
+            raise OperationRefusedError(msg)
+
     def bind(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind a click or typing to the element the page shows now, before it runs.
 
         The call acts only if the element and its page are still there.
 
         Raises:
-            OperationRefusedError: text is to be typed into a password, hidden or file field
-                (refused before anything is done).
+            OperationRefusedError: text is to be typed into a password, hidden or file field, or
+                acting on public websites is disallowed here (refused before anything is done).
             OperationError: no page is open, the page shows no such element, or text is to be
                 typed into an element that takes none.
         """
+        self._check_act_allowed()
         view = self._browser.view
         ref = _ref(args.get("element", ""))
         element = view.element(ref) if view is not None else None
@@ -381,6 +391,7 @@ class BrowserOps:
                 the browser did not answer, or the page could not be read afterwards.
             OperationError: the page changed, or the click or typing failed.
         """
+        self._check_act_allowed()
         expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
         page, words = str(args["page"]), str(args.get("text", "")).strip()
         try:
@@ -401,12 +412,27 @@ class BrowserOps:
 
     def operations(self) -> list[Operation]:
         """Return the browser operations; `browser_screenshot` only where pictures are shown."""
+        open_desc = (
+            "Open a page in a real browser when web_read can't read it (built by scripts): a url "
+            "web_search returned or the user wrote, or a link ref the open page shows. Read-only; "
+            "returns text and element refs; part reads on."
+            if self._act_preview_only
+            else "Open a page in a real browser when web_read can't read it (built by scripts) or "
+            "to use it: a url web_search returned or the owner wrote, or a link ref the open "
+            "page shows. Returns text and element refs; part reads on."
+        )
+        act_desc = (
+            "Click an element or type into a text box on the open browser_preview page (then "
+            "Enter unless submit is false). Preview pages only; never public websites or passwords."
+            if self._act_preview_only
+            else "Click an element of the open page, or with text type into a text box (then "
+            "Enter unless submit is false). Never a password."
+        )
+        offer_act = not self._act_preview_only or self._start_preview is not None
         ops = [
             Operation(
                 "browser_open",
-                "Open a page in a real browser when web_read can't read it (built by scripts) or "
-                "to use it: a url web_search returned or the owner wrote, or a link ref the open "
-                "page shows. Returns text and element refs; part reads on.",
+                open_desc,
                 {
                     "type": "object",
                     "properties": {
@@ -454,25 +480,30 @@ class BrowserOps:
                 if self._start_preview is not None
                 else []
             ),
-            Operation(
-                "browser_act",
-                "Click an element of the open page, or with text type into a text box (then "
-                "Enter unless submit is false). Never a password.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "element": _REF,
-                        "text": {"type": "string", "maxLength": MAX_TEXT},
-                        "submit": {"type": "boolean"},
-                    },
-                    "required": ["element"],
-                    "additionalProperties": False,
-                },
-                self.act,
-                targets=("text",),  # an element is one the page itself shows
-                spoken_summary=act_summary,
-                prepare=self.bind,
-                slow=True,
+            *(
+                [
+                    Operation(
+                        "browser_act",
+                        act_desc,
+                        {
+                            "type": "object",
+                            "properties": {
+                                "element": _REF,
+                                "text": {"type": "string", "maxLength": MAX_TEXT},
+                                "submit": {"type": "boolean"},
+                            },
+                            "required": ["element"],
+                            "additionalProperties": False,
+                        },
+                        self.act,
+                        targets=("text",),  # an element is one the page itself shows
+                        spoken_summary=act_summary,
+                        prepare=self.bind,
+                        slow=True,
+                    )
+                ]
+                if offer_act
+                else []
             ),
         ]
         if self._shown is not None:

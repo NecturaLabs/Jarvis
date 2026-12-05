@@ -135,11 +135,20 @@ def _found_by(args: dict[str, Any]) -> str:
 class MemoryOps:
     """The tools over one `MemoryStore`, and the lookup the agent makes for each request."""
 
-    def __init__(self, store: MemoryStore, *, zone: tzinfo | None = None) -> None:
+    def __init__(
+        self,
+        store: MemoryStore,
+        *,
+        zone: tzinfo | None = None,
+        web: bool = False,
+        person: str = "owner",
+    ) -> None:
         """Work on `store`; dates are written in `zone` (the PC's own when none is given)."""
         super().__init__()
         self._store = store
         self._zone = zone
+        self._web = web
+        self._person = person
 
     def _line(self, memory: Memory) -> str:
         day = datetime.fromtimestamp(memory.changed, self._zone)
@@ -177,10 +186,20 @@ class MemoryOps:
         data, origin = self._shown(found)
         ids = tuple(memory.id for memory in found)
         if origin is Origin.TOOL_STATUS:
-            return Recalled(f"\n\n{RECALL_NOTE}\n{data}", ids)
+            note = (
+                RECALL_NOTE.replace("the owner's", f"the {self._person}'s")
+                if self._person != "owner"
+                else RECALL_NOTE
+            )
+            return Recalled(f"\n\n{note}\n{data}", ids)
         # Nothing wraps this for the agent: the wrapper names the outside origin here.
         data = f'<data origin="{origin.value}">{inert(data)}</data>'
-        return Recalled(f"\n\n{RECALL_NOTE_OUTSIDE}\n{data}", ids, outside=True)
+        outside_note = (
+            RECALL_NOTE_OUTSIDE.replace("the owner's", f"the {self._person}'s")
+            if self._person != "owner"
+            else RECALL_NOTE_OUTSIDE
+        )
+        return Recalled(f"\n\n{outside_note}\n{data}", ids, outside=True)
 
     # --- the tools --------------------------------------------------------------------------
 
@@ -252,10 +271,13 @@ class MemoryOps:
             )
             raise OperationRefusedError(msg) from exc
         except FullError as exc:
-            msg = (
-                f"long-term memory is full ({MAX_ITEMS:,} memories). Tell the owner; "
-                "`jarvis memory --unused 180` lists what was not used for a while."
+            hint = (
+                f"Tell the {self._person} they can remove old ones in the Memory tab."
+                if self._web
+                else "Tell the owner; `jarvis memory --unused 180` lists what was not used for a "
+                "while."
             )
+            msg = f"long-term memory is full ({MAX_ITEMS:,} memories). {hint}"
             raise OperationError(msg) from exc
         except LookupError:
             return Result(line(NOT_RUN, f"there is no memory [{replaces}]"), ok=False)

@@ -25,11 +25,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast, override
 from urllib.parse import quote, unquote, urlsplit
 
+from jarvis.operations import OperationError
 from jarvis.pc.files import FileRefusalError
 from jarvis.web.browser import Browser, run_program
 from jarvis.web.proxy import LOOPBACK, EgressProxy
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.pc.files import Boundary
     from jarvis.web.browser import Runner
 
@@ -49,14 +52,20 @@ _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
 class FolderServer:
     """Serves the regular files of one folder on 127.0.0.1, read-only, until stopped."""
 
-    def __init__(self, folder: Path, boundary: Boundary) -> None:
+    def __init__(
+        self, folder: Path, boundary: Boundary, *, allow_workspace_root: bool = False
+    ) -> None:
         """Serve `folder`, which `boundary` must let Jarvis write; a refusal raises its error.
+
+        With `allow_workspace_root`, serving `boundary.workspace` itself is also permitted (for
+        isolated webchat profiles where `/workspace` is the sole writable root).
 
         Raises:
             NotADirectoryError: it is not a folder.
         """
         super().__init__()
-        self.folder = boundary.writable(str(folder))
+        self._allow_workspace_root = allow_workspace_root
+        self.folder = self._check_folder(folder, boundary)
         if not self.folder.is_dir():
             msg = f"{boundary.show(self.folder)} is not a folder"
             raise NotADirectoryError(msg)
@@ -66,6 +75,16 @@ class FolderServer:
         self._lock = threading.Lock()
         self.header = HEADER
         self.token = secrets.token_urlsafe(24)
+
+    def _check_folder(self, folder: Path, boundary: Boundary) -> Path:
+        if (
+            self._allow_workspace_root
+            and boundary.workspace is not None
+            and not folder.is_symlink()
+            and folder.resolve() == boundary.workspace
+        ):
+            return boundary.workspace
+        return boundary.writable(str(folder))
 
     @property
     def origin(self) -> str:
@@ -162,7 +181,7 @@ class FolderServer:
             root = os.open(self.folder, _DIRECTORY)
             startup.callback(os.close, root)
             opened = Path(f"/proc/self/fd/{root}").readlink()
-            if opened != self.folder or self._boundary.writable(str(opened)) != opened:
+            if opened != self.folder or self._check_folder(opened, self._boundary) != opened:
                 msg = "the preview folder changed before it could be opened"
                 raise FileRefusalError(msg)
             made = http.server.ThreadingHTTPServer((LOOPBACK, 0), handler)
@@ -310,3 +329,64 @@ def _bounded(fd: int) -> bytes | None:
             return None
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def preview_page(path: str, exists: Callable[[str], bool]) -> tuple[str, str]:
+    """Split what to preview into its path and the `?query` or `#hash` that goes to the page.
+
+    A path that exists as given is the path, even with `?` or `#` in a folder's name; otherwise
+    it is cut at the first of them. Only the path is checked against the folders Jarvis may
+    write; the rest is passed to the page, quoted so it stays one part of the address.
+    """
+    cut = min((i for i in (path.find("?"), path.find("#")) if i >= 0), default=-1)
+    if cut < 0 or exists(path):
+        return path, ""
+    return path[:cut], quote(path[cut:], safe="?#=&/:+-._~%")
+
+
+def _preview_target(boundary: Boundary, raw: str, *, allow_workspace_root: bool) -> Path:
+    stripped = raw.strip()
+    if allow_workspace_root and boundary.workspace is not None:
+        normalized = stripped.rstrip("/") or "/"
+        if stripped in {".", "./"} or normalized == str(boundary.workspace):
+            return boundary.workspace
+    return boundary.writable(raw)
+
+
+def _exists(boundary: Boundary, raw: str, *, allow_workspace_root: bool) -> bool:
+    try:
+        return _preview_target(boundary, raw, allow_workspace_root=allow_workspace_root).exists()
+    except OperationError:
+        return False
+
+
+def open_preview(  # ruff: ignore[too-many-arguments] - preview server options are keyword-only
+    path: str,
+    boundary: Boundary,
+    program: str,
+    runtime_dir: Path,
+    *,
+    idle_close_s: float,
+    allow_workspace_root: bool = False,
+) -> tuple[Browser, str]:
+    """Start a read-only preview server and browser session for `path` within `boundary`.
+
+    Raises:
+        OperationError: the path is outside `boundary`, missing, or the server could not start.
+    """
+    path, after = preview_page(
+        path, lambda raw: _exists(boundary, raw, allow_workspace_root=allow_workspace_root)
+    )
+    target = _preview_target(boundary, path, allow_workspace_root=allow_workspace_root)
+    folder, page = (target, "") if target.is_dir() else (target.parent, target.name)
+    try:
+        server = FolderServer(folder, boundary, allow_workspace_root=allow_workspace_root)
+        server.start()
+    except (NotADirectoryError, FileNotFoundError) as exc:
+        msg = f"There is no folder to preview at {boundary.show(folder)}."
+        raise OperationError(msg) from exc
+    except OSError as exc:
+        msg = f"The preview could not start: {exc.strerror or exc}."
+        raise OperationError(msg) from exc
+    session = preview_browser(server, program, runtime_dir, idle_close_s=idle_close_s)
+    return session, f"{server.origin}/{quote(page)}{after}"

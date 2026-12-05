@@ -1,5 +1,6 @@
 ---
 description: How to answer questions about this PC's hardware, load and temperatures.
+requires: pc_stats
 ---
 # Questions about the PC
 

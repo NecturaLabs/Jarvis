@@ -498,3 +498,23 @@ def test_the_facts_say_to_give_only_what_was_asked() -> None:
     assert plain.splitlines()[-1] == (
         "Give only the facts the question asks for; leave the rest unsaid."
     )
+
+
+def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
+    ops = AboutOps(
+        Config(),
+        "chat",
+        LIMITS,
+        reported_model="fixture-model",
+        web=True,
+        coding=True,
+        workspace_shell=True,
+    )
+    assert [op.name for op in ops.operations()] == ["about_jarvis"]
+    text = ops.about({}).text
+    assert "browser chat" in text
+    assert "fixture-model" in text
+    assert "30 second limit" in text
+    assert "config.toml" not in text
+    assert "read_jarvis_file" not in text
+    assert "Boundaries:" not in text

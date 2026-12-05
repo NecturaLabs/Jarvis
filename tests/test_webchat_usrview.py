@@ -178,3 +178,61 @@ def test_worker_command_binds_agent_browser_binary_only_never_host_home(
     assert "/dev/shm" in cmd  # ruff: ignore[hardcoded-temp-file] - sandbox mount
     assert "/etc/fonts" in cmd
     assert str(tmp_path / "fake-home") not in cmd
+
+
+def test_usrview_trims_disallowed_tools_and_includes_supported_toolchains(tmp_path: Path) -> None:
+    usr, records = _usr(tmp_path)
+    for name in (
+        "git",
+        "perl",
+        "ruby",
+        "gem",
+        "sqlite3",
+        "dotnet",
+        "rustc",
+        "cargo",
+        "go",
+        "ruff",
+        "ty",
+        "tsc",
+        "shellcheck",
+        "shfmt",
+        "clang-format",
+    ):
+        (usr / "bin" / name).write_text("program")
+    (usr / "share" / "dotnet").mkdir(parents=True)
+    (usr / "lib" / "rustlib").mkdir(parents=True)
+    (usr / "lib" / "go").mkdir(parents=True)
+    (usr / "lib" / "git-core").mkdir(parents=True)
+    (usr / "lib" / "perl5").mkdir(parents=True)
+    (usr / "lib" / "ruby").mkdir(parents=True)
+
+    shown = _shown(usrview.build(usr, records))
+
+    for kept in (
+        "bin/dotnet",
+        "bin/rustc",
+        "bin/cargo",
+        "bin/go",
+        "bin/ruff",
+        "bin/ty",
+        "bin/tsc",
+        "bin/shellcheck",
+        "bin/shfmt",
+        "bin/clang-format",
+        "share/dotnet",
+        "lib/rustlib",
+        "lib/go",
+    ):
+        assert str(usr / kept) in shown
+    for trimmed in (
+        "bin/git",
+        "bin/perl",
+        "bin/ruby",
+        "bin/gem",
+        "bin/sqlite3",
+        "lib/git-core",
+        "lib/perl5",
+        "lib/ruby",
+    ):
+        assert str(usr / trimmed) not in shown

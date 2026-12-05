@@ -22,6 +22,7 @@ from jarvis.config import Config
 from jarvis.operations import (
     ArgumentError,
     OperationError,
+    OperationRefusedError,
     Registry,
     UncertainOutcomeError,
     request_scope,
@@ -716,3 +717,54 @@ def test_a_folder_named_with_a_hash_is_a_path_and_not_a_page_hash() -> None:
         "/p/C#/index.html",
         "",
     )
+
+
+def test_act_preview_only_omits_act_without_preview_and_refuses_public_web(tmp_path: Path) -> None:
+    web_fake = FakeAgentBrowser(Page(refs=dict(PAGE_REFS)))
+    web_browser = Browser(
+        "/usr/bin/agent-browser",
+        tmp_path / "web",
+        idle_close_s=60,
+        run=web_fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+    )
+    read_only = BrowserOps(web_browser, lambda url: url, page_chars=2000, act_preview_only=True)
+    assert "browser_act" not in {op.name for op in read_only.operations()}
+
+    preview_fake = FakeAgentBrowser(Page(url=f"{PREVIEW}/index.html", refs=dict(PAGE_REFS)))
+    preview_browser = Browser(
+        "/usr/bin/agent-browser",
+        tmp_path / "preview",
+        idle_close_s=60,
+        run=preview_fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+        origin=PREVIEW,
+    )
+    coding = BrowserOps(
+        web_browser,
+        lambda url: url,
+        page_chars=2000,
+        preview=lambda _path: (preview_browser, f"{PREVIEW}/index.html"),
+        act_preview_only=True,
+    )
+    assert "browser_act" in {op.name for op in coding.operations()}
+
+    coding.open({"url": "https://site.example/page"})
+    with pytest.raises(OperationRefusedError, match="browser_preview"):
+        coding.bind({"element": "e1"})
+    with pytest.raises(OperationRefusedError, match="browser_preview"):
+        coding.act(
+            {"element": "e1", "role": "button", "name": "Buy", "page": "https://site.example/page"}
+        )
+
+    coding.preview({"path": "/workspace/index.html"})
+    bound = coding.bind({"element": "e1"})
+    coding.act(bound)
+    assert any(cmd[0] == "click" for cmd in preview_fake.commands())
+
+    # Switching back to a public URL ends preview and refuses browser_act again.
+    coding.open({"url": "https://site.example/page"})
+    with pytest.raises(OperationRefusedError, match="browser_preview"):
+        coding.bind({"element": "e1"})

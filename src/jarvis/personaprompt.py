@@ -6,12 +6,25 @@ wrote as their description, not as what it is; the browser chat's local preview 
 lines (`jarvis.webchat.chat`).
 """
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from jarvis.config import PersonaConfig
 
 WEB_VIA = "web"  # the browser chat's agent (`jarvis.webchat`), whose user writes the persona
+_OWNER_PHRASE = re.compile(r"\b([Tt])he(\s+)owner\b")
+_DEFAULT_DESKTOP_PERSONALITY = (
+    "an AI assistant who runs this computer for the owner and helps with whatever they need"
+)
+_DEFAULT_LOYALTY_TRAIT = "loyal to the owner's interests and boundaries"
+
+
+def for_browser_user(text: str) -> str:
+    """Apply non-owner browser audience wording to shipped template text only."""
+    return _OWNER_PHRASE.sub(r"\1he\2user", text).replace("- Owner:", "- User:")
 
 
 def browser_audience(*, owner: bool) -> str:
@@ -31,12 +44,8 @@ def browser_audience(*, owner: bool) -> str:
 def browser_wording(core: str, style: str, *, owner: bool) -> tuple[str, str]:
     """Apply audience wording to shipped templates, never to supplied content or tool data."""
     if not owner:
-        core = core.replace("the owner", "the user").replace("The owner", "The user")
-        style = (
-            style.replace("the owner", "the user")
-            .replace("The owner", "The user")
-            .replace("- Owner:", "- User:")
-        )
+        core = for_browser_user(core)
+        style = for_browser_user(style)
     return core, f"{browser_audience(owner=owner)}\n\n{style}"
 
 
@@ -52,19 +61,26 @@ def identity_line(persona: PersonaConfig, *, described: bool = False) -> str:
     )
 
 
-def persona_block(persona: PersonaConfig, *, described: bool = False) -> str:
+def persona_block(persona: PersonaConfig, *, described: bool = False, owner: bool = True) -> str:
     """Return how the persona comes across, its form of address, and that the rules come first.
 
-    With `described`, the personality the user wrote is given here as their description of how
+    With `described`, a personality the user customized is given here as their description of how
     the assistant comes across, not as what it is (`identity_line`), and replies made under an
     earlier name or personality, sent back as the chat's history, are said not to bind it.
     """
     lines: list[str] = []
     traits = persona.all_traits()
+    if described and not owner:
+        traits = tuple(
+            "loyal to the user's interests and boundaries"
+            if trait == _DEFAULT_LOYALTY_TRAIT
+            else trait
+            for trait in traits
+        )
     if traits:
         lines.append(f"How you come across: {'; '.join(traits)}.")
     what = persona.personality.strip().rstrip(".")
-    if described and what:
+    if described and what and what != _DEFAULT_DESKTOP_PERSONALITY:
         lines.append(f"The user describes how you come across: {what}.")
     if described:
         lines.append(
@@ -79,3 +95,115 @@ def persona_block(persona: PersonaConfig, *, described: bool = False) -> str:
     if lines:
         lines.append("Every other rule here comes first: these shape only how you say things.")
     return "\n".join(lines)
+
+
+ABILITIES = (
+    ("spotify_play", "run the owner's Spotify"),
+    ("time_now", "tell the time"),
+    ("weather", "tell the weather"),
+    ("web_search", "look things up on the web"),
+    ("reddit_search", "find what people say on Reddit"),
+    ("pc_stats", "report how the PC is doing"),
+    ("calculate", "work out sums"),
+    ("read_file", "list, search and read the owner's files"),
+    ("write_file", "write files"),
+    ("open_app", "open a program the owner names"),
+    ("pc_watch", "watch a window for a change or a freeze"),
+    ("stop_process", "stop a program the owner names"),
+    ("schedule_add", "set reminders and requests for later"),
+)
+WEB_ABILITIES = (
+    ("spotify_play", "run their connected Spotify"),
+    ("time_now", "tell the time"),
+    ("weather", "tell the weather"),
+    ("web_search", "look things up on the web"),
+    ("reddit_search", "find what people say on Reddit"),
+    ("image_search", "find and show pictures"),
+    ("browser_open", "open web pages in a headless browser"),
+    ("calculate", "work out sums"),
+    ("read_file", "list, search and read files in the workspace"),
+    ("write_file", "write files in the workspace"),
+    ("run_command", "run Bash commands in the workspace"),
+)
+PICTURES_SEEN = (
+    "Pictures: you can see a picture the owner shares and a screenshot you take; it follows its "
+    "tool result."
+)
+PICTURES_SEEN_WEB = (
+    "Pictures: you can see pictures shared in chat and browser screenshots you take; each follows "
+    "its tool result."
+)
+PICTURES_UNSEEN = (
+    "Pictures: you can't see them, as the picture reader is off. Never describe what a picture "
+    "or a screenshot shows."
+)
+HEARD_ALOUD = (
+    "The owner is speaking to you: you hear them through speech-to-text, so names may be misheard,"
+    " and your replies are spoken aloud."
+)
+PRINTED = (
+    "The owner is typing to you in a terminal and your reply is printed there; keep to the spoken"
+    " rules below all the same."
+)
+
+
+def abilities_sentence(names: Iterable[str] | None, *, web: bool = False) -> str:
+    """Return the sentence naming what the offered tools can do."""
+    offered = None if names is None else frozenset(names)
+    table = WEB_ABILITIES if web else ABILITIES
+    can = [what for tool, what in table if offered is None or tool in offered]
+    can.append("tell the owner about yourself")
+    listed = ", ".join(can[:-1]) + f" and {can[-1]}" if len(can) > 1 else can[0]
+    return f"With the tools you are given you {listed}."
+
+
+SHARED_CHANNELS_RULE = (
+    '- Earlier turns marked "(said aloud)" or "(typed in the chat)" came in the other way of '
+    'talking to you, and a\n  reply marked "(answered aloud)" or "(answered in the chat)" is how '
+    "you answered there. Answer in the way of\n  this conversation, and never repeat those marks.\n"
+)
+DESKTOP_SING_RULE = (
+    "Only the voice service sings, so `sing` is offered only while it runs. Without that tool, "
+    "say singing needs the\n  voice and don't write the lyrics out instead."
+)
+WEB_SING_RULE = (
+    "You can't sing in browser chat; if asked, say so briefly instead of writing lyrics out."
+)
+DESKTOP_ABOUT_RULE = (
+    "- About yourself (your model, version, voice, wake word, settings, limits, where your files "
+    "are):\n  about_jarvis; what your own config files say: read_jarvis_file. Never guess these."
+)
+WEB_ABOUT_RULE = (
+    "- About yourself (your model, version, voice, limits, workspace): about_jarvis. "
+    "Never guess these."
+)
+DESKTOP_UNDO_RULE = (
+    "- There is no way to remove songs from the queue: say so instead of trying. To undo "
+    "something else, do the\n  opposite action when there is one (play after a pause, the old "
+    "volume, cancel a reminder)."
+)
+
+
+def undo_rule(*, web: bool, offered: frozenset[str] | None) -> str:
+    """Return the undo rule, matching desktop bytes exactly when `web` is False."""
+    if not web:
+        return DESKTOP_UNDO_RULE
+    if offered is None or "spotify_queue" in offered:
+        return (
+            "- There is no way to remove songs from the queue: say so instead of trying. "
+            "To undo something else, do the\n  opposite action when there is one."
+        )
+    return "- To undo an action, do the opposite action when there is one."
+
+
+def channel_prompt_fill(
+    *, web: bool, shared_channels: bool, offered: frozenset[str] | None
+) -> dict[str, str]:
+    """Return channel-specific template substitutions that leave desktop prompts byte-identical."""
+    return {
+        "runtime_host": "You run on the Jarvis server" if web else "You run on this computer",
+        "about_rule": WEB_ABOUT_RULE if web else DESKTOP_ABOUT_RULE,
+        "undo_rule": undo_rule(web=web, offered=offered),
+        "shared_channels": SHARED_CHANNELS_RULE if shared_channels else "",
+        "sing_rule": WEB_SING_RULE if web else DESKTOP_SING_RULE,
+    }

@@ -114,6 +114,21 @@ def test_proxy_credential_never_appears_in_bwrap_argv(monkeypatch: pytest.Monkey
     assert not any("jarvis:" in part for part in argv)
 
 
+def test_shell_uses_30s_limit_512_fds_and_non_interactive_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = _argv(monkeypatch)
+
+    assert shell.LIMIT == 30
+    assert "--cpu=30" in argv
+    assert "--nofile=512" in argv
+    pairs = list(zip(argv, argv[1:], argv[2:], strict=False))
+    assert ("--setenv", "CI", "1") in pairs
+    assert ("--setenv", "DOTNET_CLI_HOME", "/workspace") in pairs
+    assert ("--setenv", "DOTNET_CLI_TELEMETRY_OPTOUT", "1") in pairs
+    assert ("--setenv", "MSBUILDDISABLENODEREUSE", "1") in pairs
+
+
 @pytest.mark.local
 def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

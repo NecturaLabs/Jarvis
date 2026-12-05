@@ -355,6 +355,50 @@ def _t3_facts(config: Config) -> tuple[str, str]:
 _ASKED = "Give only the facts the question asks for; leave the rest unsaid."
 
 
+def web_facts(
+    config: Config,
+    limits: Limits,
+    *,
+    reported_model: str | None = None,
+    coding: bool = False,
+    workspace_shell: bool = False,
+) -> str:
+    """Return safe, container-scoped facts for browser chat without host paths or overrides."""
+    model_name = reported_model or config.model.model
+    reader = "with picture support" if config.strata.remote_pictures else "without picture support"
+    shell_state = (
+        "on (Bash in /workspace, 30 second limit, public HTTP/HTTPS egress only)"
+        if coding and workspace_shell
+        else "available in coding mode"
+    )
+    plain = [
+        (
+            f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, "
+            "local model served by Strata, no hosted model."
+        ),
+        (
+            f"This conversation: browser chat; replies are written; mode: "
+            f"{'coding' if coding else 'normal'}."
+        ),
+        f"Model: {model_name}, served by Strata, {reader}.",
+        _voice_line(config),
+        (
+            "Files: reads and writes only inside this profile's /workspace. "
+            f"Workspace shell: {shell_state}."
+        ),
+        (
+            f"Limits here: {limits.max_steps} model calls and {limits.max_tool_calls} tool calls "
+            f"per request, {limits.reply_tokens} tokens per reply."
+        ),
+        (
+            "Memory and sessions: long-term memory is managed in the Memory tab; chat transcripts "
+            "are kept for this profile and searchable with search_transcripts."
+        ),
+    ]
+    details = ["Licence: GPL-3.0-or-later."]
+    return "\n".join([*plain, _ASKED, "Details, only if asked:", *details])
+
+
 def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
     config: Config,
     channel: str,
@@ -363,13 +407,25 @@ def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
     readable: Iterable[str] | None = None,
     session_file: Path | None = None,
     reported_model: str | None = None,
+    web: bool = False,
+    coding: bool = False,
+    workspace_shell: bool = False,
 ) -> str:
     """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
 
     The details hold what only a question about the setup needs: paths, a port, setting names,
     the licence and a link. `readable` names the files `read_jarvis_file` may read (default: every
-    file `jarvis_files` names).
+    file `jarvis_files` names). For browser chat (`web`), host paths, desktop services and internal
+    overrides are never reported.
     """
+    if web:
+        return web_facts(
+            config,
+            limits,
+            reported_model=reported_model,
+            coding=coding,
+            workspace_shell=workspace_shell,
+        )
     audio, bounds, files = config.audio, config.boundaries, files_in_use(config.files)
     wake, wake_detail = _wake_lines(audio)
     overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items())) or "none"
@@ -494,6 +550,9 @@ class AboutOps:
         files: Callable[[], dict[str, Path]] | None = None,
         session_file: Callable[[], Path | None] = lambda: None,
         reported_model: str | None = None,
+        web: bool = False,
+        coding: bool = False,
+        workspace_shell: bool = False,
     ) -> None:
         """Answer for `channel` with its `limits`.
 
@@ -515,6 +574,9 @@ class AboutOps:
         self._files = files or (lambda: jarvis_files(self._config()))
         self._session_file = session_file
         self._reported_model = reported_model
+        self._web = web
+        self._coding = coding
+        self._workspace_shell = workspace_shell
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
@@ -525,6 +587,9 @@ class AboutOps:
             readable=self.readable(),
             session_file=self._session_file(),
             reported_model=self._reported_model,
+            web=self._web,
+            coding=self._coding,
+            workspace_shell=self._workspace_shell,
         )
         return Result(text, Origin.TOOL_STATUS)
 
@@ -574,14 +639,21 @@ class AboutOps:
         The file argument is one of those names: a file that is not set up or that the `[files]`
         boundary refuses is not offered, so the model cannot ask for it. Neither changes anything.
         """
+        about_desc = (
+            "Your own facts: version, model, voice, workspace, limits, memory and sessions."
+            if self._web
+            else "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
+            "Paths and settings come last, to give only if the owner asks."
+        )
         about = Operation(
             "about_jarvis",
-            "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
-            "Paths and settings come last, to give only if the owner asks.",
+            about_desc,
             {"type": "object", "properties": {}, "additionalProperties": False},
             self.about,
             side_effect=False,
         )
+        if self._web:
+            return [about]
         readable = self.readable()
         if not readable:
             return [about]

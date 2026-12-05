@@ -467,3 +467,25 @@ def test_a_preview_outside_the_write_roots_or_of_nothing_is_refused(home: Path, 
 
     with pytest.raises(OperationError, match=r"outside|no folder|not"):
         _starter(home)(str(home / where))
+
+
+def test_workspace_root_preview_allowed_only_when_opted_in(home: Path) -> None:
+    ws = home / "workspace"
+    ws.mkdir(mode=0o700)
+    (ws / "index.html").write_text("<h1>Root build</h1>", encoding="utf-8")
+    cfg = Config(files=FilesConfig(workspace=str(ws), read_roots=[str(ws)], write_roots=[str(ws)]))
+    desktop = preview_starter(cfg, "/usr/bin/agent-browser", home)
+    web = preview_starter(cfg, "/usr/bin/agent-browser", home, allow_workspace_root=True)
+
+    with pytest.raises(OperationError):
+        desktop(str(ws / "index.html"))
+    with pytest.raises(OperationError):
+        desktop(str(ws))
+
+    for target, expected in ((str(ws), "/"), (str(ws / "index.html"), "/index.html")):
+        session, address = web(target)
+        try:
+            assert address.startswith("http://127.0.0.1:")
+            assert address.endswith(expected)
+        finally:
+            session.close()

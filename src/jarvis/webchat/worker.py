@@ -30,9 +30,11 @@ if TYPE_CHECKING:
 UNAVAILABLE = frozenset(
     {
         "ask_owner",
+        "forget_conversation",
         "media_download",
         "open_app",
         "open_url",
+        "os_skill",
         "pc_media",
         "pc_power",
         "pc_screenshot",
@@ -42,6 +44,7 @@ UNAVAILABLE = frozenset(
         "pc_window_close",
         "pc_windows",
         "find_processes",
+        "read_jarvis_file",
         "stop_process",
         "schedule_add",
         "schedule_cancel",
@@ -169,8 +172,11 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
                 update={"searxng_url": search_url or saved.research.searxng_url}
             ),
             "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
-            "chat": saved.chat.model_copy(update={"tools": "all", "browser": True}),
+            "chat": saved.chat.model_copy(
+                update={"tools": "all", "browser": True, "max_seconds": 90.0}
+            ),
             "channels": saved.channels.model_copy(update={"shared": False}),
+            "plugins": config.PluginsConfig(),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
             **(

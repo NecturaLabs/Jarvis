@@ -8,6 +8,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat fixes workspace file tool schemas and guides to target `/workspace` instead of `~/`,
+  allows `browser_preview` at `/workspace` root, relays `browser_screenshot` images into chat
+  replies, persists validated Reddit thread and image search admissions across turns, aligns normal
+  turn timeouts (90s) with the worker sandbox limit, drops unavailable desktop-only tools and OS
+  skills (`pc.md`, `os_skill`, `read_jarvis_file`, `forget_conversation`) from web prompts, and
+  scopes `about_jarvis`, persona wording, and memory hints to the isolated browser profile without
+  exposing host paths or internal overrides.
+- Browser chat restricts `browser_act` to local `browser_preview` sessions in Coding mode (keeping
+  public web browsing read-only), raises workspace `run_command` timeout to 30 seconds with
+  `--nofile=512` and `CI=1`, trims `git`, `perl`, `ruby`, and `sqlite3` from the sandbox `/usr`
+  view while adding allow-listed slots for `.NET`, Rust, Go, and language linters/formatters when
+  installed under `/usr`, and instructs Coding mode to run available lint, type, build, test, and
+  preview checks before finalizing output.
 - Browser chat flips the composer and search inputs in RTL languages (such as Hebrew) so action
   buttons sit on the left opposite the cursor, applies the same softened focus ring to search and
   dialog inputs as the composer, isolates inline links with logical spacing and mirrored external

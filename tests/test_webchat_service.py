@@ -1613,18 +1613,24 @@ def _persona_settings(root: Path, text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("settings", "opening", "described"),
+    ("settings", "opening", "described", "absent"),
     [
         (
             '[persona]\nname = "Friday"\npersonality = "a quick-witted helper"\n',
             "You are Friday. ",
             "The user describes how you come across: a quick-witted helper.",
+            "",
         ),
-        ("", "You are Jarvis. ", "The user describes how you come across: an AI assistant"),
+        (
+            "",
+            "You are Jarvis. ",
+            "How you come across:",
+            "runs this computer for the owner",
+        ),
     ],
 )
 def test_the_preview_answers_as_the_profile_named_its_assistant(
-    tmp_path: Path, settings: str, opening: str, described: str
+    tmp_path: Path, settings: str, opening: str, described: str, absent: str
 ) -> None:
     root = tmp_path / "profiles" / "local"
     root.mkdir(parents=True)
@@ -1652,6 +1658,8 @@ def test_the_preview_answers_as_the_profile_named_its_assistant(
     system = cast("list[dict[str, str]]", seen[-1]["messages"])[0]["content"]
     assert system.startswith(opening)
     assert described in system
+    if absent:
+        assert absent not in system
     assert "Every other rule here comes first" in system
     assert "Earlier replies in this chat may use another name" in system
     assert "Name the model, its ID, Strata or the version only when asked about them." in system

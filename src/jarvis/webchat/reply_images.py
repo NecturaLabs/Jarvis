@@ -19,6 +19,7 @@ _MAX_CACHE_BYTES = 5 * 1024 * 1024
 MAX_ENCODED_IMAGE = (MAX_REPLY_IMAGE_BYTES + 2) // 3 * 4
 _CACHE_NAME = re.compile(r"[0-9a-f]{24}\.(png|jpg)")
 _MIMES = frozenset({"image/png", "image/jpeg"})
+_SHOWN_OPS = frozenset({"show_image", "browser_screenshot"})
 
 
 class ReplyImage(TypedDict):
@@ -66,7 +67,7 @@ def _read_cached(path: Path, folder: Path) -> bytes:
 
 
 class ShownImages:
-    """Emit only successful show_image results from the worker's own picture cache."""
+    """Emit only successful image or browser screenshot results from the worker's picture cache."""
 
     def __init__(self) -> None:
         """Start a turn without any pictures."""
@@ -76,7 +77,7 @@ class ShownImages:
         """Relay a successful image tool result, not model output or a path supplied in chat."""
         if (
             event.get("event") != "tool_result"
-            or event.get("op") != "show_image"
+            or event.get("op") not in _SHOWN_OPS
             or event.get("ok") is not True
             or len(self._seen) >= MAX_REPLY_IMAGES
         ):

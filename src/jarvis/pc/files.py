@@ -51,7 +51,12 @@ from jarvis.operations import (
     cut_inert,
     inert_chars,
 )
-from jarvis.pc.workspace import folder_problem, workspace_path, workspace_problem
+from jarvis.pc.workspace import (
+    file_ops_wording,
+    folder_problem,
+    workspace_path,
+    workspace_problem,
+)
 from jarvis.pictures import MAX_FILE_BYTES, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import Origin
@@ -1546,17 +1551,16 @@ class FileOps:
     def operations(self) -> list[Operation]:
         """Return `list_dir`, `read_file`, `search_files` and `write_file`."""
         part = self._part_chars
-        path = {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": MAX_PATH,
-            "description": "Starts with ~/",
-        }
+        ws = self._boundary.workspace
+        label = self._boundary.show(ws) if ws is not None else "/workspace"
+        path_desc, list_desc, list_note, search_path_desc = file_ops_wording(
+            ws, self._boundary.read_roots, self._boundary.write_roots, label, LIST_NOTE
+        )
+        path = {"type": "string", "minLength": 1, "maxLength": MAX_PATH, "description": path_desc}
         return [
             Operation(
                 "list_dir",
-                "List a folder on the owner's PC, with sizes and dates. Never guess a path: list "
-                "the likely folder first.",
+                list_desc,
                 {
                     "type": "object",
                     "properties": {
@@ -1577,7 +1581,7 @@ class FileOps:
                 },
                 self.list_dir,
                 side_effect=False,
-                first_note=LIST_NOTE,
+                first_note=list_note,
                 spoken_summary=lambda a: f"list {a.get('path', 'that folder')}",
             ),
             Operation(
@@ -1605,7 +1609,7 @@ class FileOps:
                 {
                     "type": "object",
                     "properties": {
-                        "path": {**path, "description": "Folder to search, such as ~/Projects"},
+                        "path": {**path, "description": search_path_desc},
                         "pattern": {
                             "type": "string",
                             "maxLength": MAX_PATTERN,

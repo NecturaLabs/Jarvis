@@ -72,6 +72,41 @@ def workspace_in_use(config: FilesConfig, home: Path) -> bool:
     return not workspace_problem(workspace_path(config, home), create=False)
 
 
+def file_ops_wording(
+    workspace: Path | None,
+    read_roots: tuple[Path, ...],
+    write_roots: tuple[Path, ...],
+    label: str,
+    default_list_note: str,
+) -> tuple[str, str, str, str]:
+    """Return `(path_desc, list_desc, list_note, search_desc)` for `FileOps`."""
+    if workspace is not None and read_roots == (workspace,) and write_roots == (workspace,):
+        list_desc = (
+            f"List a folder in the workspace ({label}), with sizes and dates. Never guess a path: "
+            "list the folder first."
+        )
+        list_note = (
+            f"Use {label} or a relative path inside it (never ~/). Narrow a big folder with "
+            "pattern, and list a subfolder rather than guess a path."
+        )
+        return (
+            f"In {label}: use {label} for the root or a relative path like notes.md (never ~/)",
+            list_desc,
+            list_note,
+            f"Folder in {label} to search, such as {label}",
+        )
+    default_list_desc = (
+        "List a folder on the owner's PC, with sizes and dates. Never guess a path: list the "
+        "likely folder first."
+    )
+    return (
+        "Starts with ~/",
+        default_list_desc,
+        default_list_note,
+        "Folder to search, such as ~/Projects",
+    )
+
+
 def _parents(path: Path) -> str:
     """Return why a folder above `path` lets someone else move or replace the workspace, or "".
 

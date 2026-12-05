@@ -72,7 +72,7 @@ HEARD_CAUTION = (
 )
 
 
-def notes_note(notes: list[str], heard: Sequence[bool] = ()) -> str:
+def notes_note(notes: list[str], heard: Sequence[bool] = (), *, person: str = "owner") -> str:
     """Return the system prompt's note listing `notes`, numbered as `remember` removes them.
 
     `heard` flags, by position, the notes a request heard in PC audio left in the sandbox
@@ -85,7 +85,7 @@ def notes_note(notes: list[str], heard: Sequence[bool] = ()) -> str:
         f"{n}. {mark}{note}" for n, (mark, note) in enumerate(zip(marks, notes, strict=True), 1)
     )
     note = (
-        "\n\nThe owner asked you to remember these, whatever the conversation holds; keep to "
+        f"\n\nThe {person} asked you to remember these, whatever the conversation holds; keep to "
         "them in every request, and use remember to change them:\n"
         f"{listed}"
     )
@@ -95,10 +95,11 @@ def notes_note(notes: list[str], heard: Sequence[bool] = ()) -> str:
 class NotesStore:
     """The owner's notes, in a private file (`notes` reads them, `save` writes them)."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, person: str = "owner") -> None:
         """Keep the notes in `path` (mode 0600)."""
         super().__init__()
         self._path = path
+        self._person = person
         self._file = StateFile(path, FILE_VERSION, "the saved notes")
 
     def _entries(self) -> list[tuple[str, bool]]:
@@ -118,7 +119,9 @@ class NotesStore:
     def note(self) -> str:
         """Return the system prompt's note for the notes kept now (`notes_note`)."""
         entries = self._entries()
-        return notes_note([text for text, _ in entries], [heard for _, heard in entries])
+        return notes_note(
+            [text for text, _ in entries], [heard for _, heard in entries], person=self._person
+        )
 
     def save(self, notes: list[str], heard: Sequence[bool] = ()) -> None:
         """Keep `notes`, the `heard` ones marked (none removes the file)."""

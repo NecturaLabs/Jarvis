@@ -1522,7 +1522,7 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
     web = system_prompt(Config(persona=persona), "chat", via="web")
     desktop = system_prompt(Config(persona=persona), "chat", via="chat")
 
-    assert web.startswith("You are Friday. You run on this computer")
+    assert web.startswith("You are Friday. You run on the Jarvis server")
     assert "The user describes how you come across: a quick-witted helper." in web
     assert "Every other rule here comes first: these shape only how you say things." in web
     assert desktop.startswith("You are Friday, a quick-witted helper. You run on this computer")
