@@ -1,6 +1,7 @@
 const byId = (id) => document.getElementById(id);
 // Where Jarvis answers: this page's own server, or the backend named when the page is hosted apart.
 const API = document.querySelector('meta[name="jarvis-api"]')?.content || "";
+const PAGE_BUILD = document.querySelector('meta[name="jarvis-build"]')?.content || "";
 const call = (path, options = {}) => fetch(API + path, { ...options, credentials: "include" });
 const input = byId("message");
 const mobileQuery = window.matchMedia("(max-width: 48rem)");
@@ -30,6 +31,14 @@ let lastTimings = null;
 let contextState = null;
 let slashItems = [];
 let slashIndex = 0;
+let initialServerBuild = null;
+let updateDetected = false;
+let updateDismissed = false;
+let lastVersionCheck = 0;
+let activeView = "chat";
+let currentFilesPath = "";
+let selectedFile = null;
+let filesLoad = 0;
 
 class SessionEndedError extends Error {}
 
@@ -80,6 +89,18 @@ const ICONS = {
     ["path", { d: "M8 2.25v11.5" }],
     ["path", { d: "M8 2.25a5.75 5.75 0 0 1 0 11.5", fill: "currentColor", stroke: "none" }],
   ], 16),
+  folder: () => svgIcon([
+    ["path", { d: "M2 4.25A1.25 1.25 0 0 1 3.25 3h3l1.35 1.5h5.15A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13H3.25A1.25 1.25 0 0 1 2 11.75Z" }],
+  ], 15),
+  file: () => svgIcon([
+    ["path", { d: "M4 2.25h5l3 3v8.5H4Z" }],
+    ["path", { d: "M9 2.25v3h3" }],
+  ], 15),
+  up: () => svgIcon([["path", { d: "M8 12.5v-9m-3.5 3.5L8 3.5l3.5 3.5" }]], 14),
+  download: () => svgIcon([
+    ["path", { d: "M8 2.5v8m-3.25-3.25L8 10.5l3.25-3.25" }],
+    ["path", { d: "M2.75 12.5h10.5" }],
+  ], 14),
 };
 
 function setButtonContent(button, iconFn, label) {
@@ -267,6 +288,20 @@ function clearSessionState({ resetUrl = false } = {}) {
   byId("assistant-name").value = "";
   byId("personality").value = "";
   byId("voice").replaceChildren();
+  filesLoad++;
+  currentFilesPath = "";
+  selectedFile = null;
+  setActiveView("chat");
+  byId("files-list").replaceChildren();
+  byId("files-crumbs").replaceChildren();
+  text("files-error", "");
+  text("files-usage", "");
+  show("files-usage", false);
+  show("file-head", false);
+  show("file-code", false);
+  text("file-content", "");
+  text("file-placeholder", "Select a file from your workspace to preview its contents.");
+  show("file-placeholder", true);
   lastTimings = null;
   updateContextMeter(null);
   closeSlashMenu();
@@ -361,6 +396,7 @@ function renderChatList(recent) {
       event.preventDefault();
       if (!request) {
         setDrawer(false);
+        setActiveView("chat");
         void openChat(id, true);
       }
     });
@@ -884,6 +920,7 @@ async function connect() {
     renderAvatar(profile.name, profile.avatar);
     show("logout", !profile.local);
     show("settings", profile.sandbox);
+    show("view-tabs", profile.sandbox);
     show("coding", profile.sandbox);
     show("diagnostics", true);
     show("mic", profile.speech && Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode));
@@ -1158,6 +1195,7 @@ function availableCommands() {
   ];
   if (profile?.sandbox) {
     list.splice(4, 0, { name: "/coding", about: "Toggle or set coding mode", hint: "[on|off]", choices: ["on", "off"] });
+    list.splice(5, 0, { name: "/files", about: "Open workspace files explorer" });
     list.splice(list.length - 1, 0, { name: "/settings", about: "Open profile and voice settings" });
   }
   if (profile?.speech) {
@@ -1427,6 +1465,10 @@ async function runSlashCommand(raw) {
     text("status", `Coding mode ${next ? "on" : "off"}.`);
     return;
   }
+  if (cmd.name === "/files") {
+    setActiveView("files");
+    return;
+  }
   if (cmd.name === "/speak") {
     const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
     setSpeakReplies(next);
@@ -1480,12 +1522,244 @@ byId("context-meter").addEventListener("click", () => {
 function startNewChat() {
   if (request) return;
   setDrawer(false);
+  setActiveView("chat");
   closeSlashMenu();
   input.value = "";
   syncComposer();
   void openChat(null, true);
   input.focus();
 }
+
+/* --- Workspace files explorer -------------------------------------------------------- */
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes}${NBSP}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}${NBSP}KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}${NBSP}MB`;
+}
+
+function setActiveView(view) {
+  const next = view === "files" && profile?.sandbox ? "files" : "chat";
+  activeView = next;
+  const isFiles = next === "files";
+  byId("chat").dataset.view = next;
+  byId("tab-chat").setAttribute("aria-selected", String(!isFiles));
+  byId("tab-files").setAttribute("aria-selected", String(isFiles));
+  show("chat-view", !isFiles);
+  show("files-view", isFiles);
+  if (isFiles) void loadWorkspaceDir(currentFilesPath);
+}
+
+function renderBreadcrumbs(path) {
+  const crumbs = byId("files-crumbs");
+  const parts = path ? path.split("/").filter(Boolean) : [];
+  const nodes = [];
+  const rootBtn = document.createElement("button");
+  rootBtn.type = "button";
+  rootBtn.className = "files-crumb";
+  rootBtn.textContent = "workspace";
+  if (!parts.length) rootBtn.setAttribute("aria-current", "location");
+  rootBtn.addEventListener("click", () => { void loadWorkspaceDir(""); });
+  nodes.push(rootBtn);
+  let accum = "";
+  parts.forEach((part, idx) => {
+    accum = accum ? `${accum}/${part}` : part;
+    const target = accum;
+    const sep = document.createElement("span");
+    sep.className = "files-sep";
+    sep.textContent = "/";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "files-crumb";
+    btn.textContent = part;
+    if (idx === parts.length - 1) btn.setAttribute("aria-current", "location");
+    btn.addEventListener("click", () => { void loadWorkspaceDir(target); });
+    nodes.push(sep, btn);
+  });
+  crumbs.replaceChildren(...nodes);
+}
+
+async function loadWorkspaceDir(path) {
+  const load = ++filesLoad;
+  const epoch = sessionEpoch;
+  text("files-error", "");
+  renderBreadcrumbs(path);
+  try {
+    const query = path ? `?path=${encodeURIComponent(path)}` : "";
+    const data = await (await api("/api/files" + query)).json();
+    if (load !== filesLoad || epoch !== sessionEpoch) return;
+    currentFilesPath = data.path || "";
+    renderBreadcrumbs(currentFilesPath);
+    if (typeof data.used === "number" && typeof data.size === "number") {
+      text("files-usage", `${size(data.used)} / ${size(data.size)}`);
+      show("files-usage", true);
+    } else {
+      show("files-usage", false);
+    }
+    const items = [];
+    if (currentFilesPath) {
+      const parent = currentFilesPath.includes("/")
+        ? currentFilesPath.slice(0, currentFilesPath.lastIndexOf("/"))
+        : "";
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "files-entry";
+      btn.dataset.kind = "dir";
+      const name = document.createElement("span");
+      name.className = "files-entry-name";
+      name.textContent = "..";
+      btn.append(ICONS.up(), name);
+      btn.addEventListener("click", () => { void loadWorkspaceDir(parent); });
+      li.append(btn);
+      items.push(li);
+    }
+    for (const entry of data.entries || []) {
+      const li = document.createElement("li");
+      li.className = "files-row";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "files-entry";
+      btn.dataset.kind = entry.kind;
+      btn.dataset.path = entry.path;
+      if (selectedFile?.path === entry.path) btn.setAttribute("aria-current", "true");
+      const name = document.createElement("span");
+      name.className = "files-entry-name";
+      name.textContent = entry.kind === "dir" ? `${entry.name}/` : entry.name;
+      name.title = entry.path;
+      btn.append(entry.kind === "dir" ? ICONS.folder() : ICONS.file(), name);
+      if (entry.kind === "file") {
+        const meta = document.createElement("span");
+        meta.className = "files-entry-size";
+        meta.textContent = formatBytes(entry.size);
+        btn.append(meta);
+        btn.addEventListener("click", () => { void openWorkspaceFile(entry.path); });
+      } else {
+        btn.addEventListener("click", () => { void loadWorkspaceDir(entry.path); });
+      }
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.className = "files-row-dl";
+      const dlLabel = entry.kind === "dir" ? `Download ${entry.name}.zip` : `Download ${entry.name}`;
+      dl.setAttribute("aria-label", dlLabel);
+      dl.title = dlLabel;
+      dl.append(ICONS.download());
+      dl.addEventListener("click", () => {
+        void downloadWorkspaceItem(
+          entry.path,
+          entry.kind === "dir" ? "zip" : "raw",
+          entry.kind === "dir" ? `${entry.name}.zip` : entry.name,
+          dl,
+        );
+      });
+      li.append(btn, dl);
+      items.push(li);
+    }
+    byId("files-list").replaceChildren(...items);
+    show("files-empty", (data.entries || []).length === 0);
+  } catch (error) {
+    if (error instanceof SessionEndedError) return;
+    if (load === filesLoad && epoch === sessionEpoch) {
+      text("files-error", error.message);
+    }
+  }
+}
+
+async function openWorkspaceFile(path) {
+  const epoch = sessionEpoch;
+  text("files-error", "");
+  for (const btn of byId("files-list").querySelectorAll(".files-entry")) {
+    if (btn.dataset.path === path) btn.setAttribute("aria-current", "true");
+    else btn.removeAttribute("aria-current");
+  }
+  show("file-head", false);
+  show("file-code", false);
+  text("file-placeholder", "Loading file…");
+  show("file-placeholder", true);
+  try {
+    const data = await (await api(`/api/file?path=${encodeURIComponent(path)}`)).json();
+    if (epoch !== sessionEpoch) return;
+    selectedFile = data;
+    text("file-name", data.path);
+    text(
+      "file-meta",
+      data.truncated
+        ? `${formatBytes(data.size)} · showing first 128${NBSP}KB`
+        : formatBytes(data.size),
+    );
+    show("file-copy", !data.binary);
+    show("file-head", true);
+    if (data.binary) {
+      show("file-code", false);
+      text("file-placeholder", "Binary file preview is not shown in the browser.");
+      show("file-placeholder", true);
+    } else {
+      show("file-placeholder", false);
+      text("file-content", data.content);
+      show("file-code", true);
+    }
+  } catch (error) {
+    if (error instanceof SessionEndedError) return;
+    if (epoch === sessionEpoch) {
+      text("file-placeholder", error.message);
+      show("file-placeholder", true);
+    }
+  }
+}
+
+async function downloadWorkspaceItem(path, format, filename, button = null) {
+  const epoch = sessionEpoch;
+  text("files-error", "");
+  if (button) button.disabled = true;
+  try {
+    const params = new URLSearchParams({ format });
+    if (path) params.set("path", path);
+    const response = await api(`/api/download?${params.toString()}`);
+    if (epoch !== sessionEpoch) return;
+    const blob = await response.blob();
+    if (epoch !== sessionEpoch) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (error instanceof SessionEndedError) return;
+    if (epoch === sessionEpoch) text("files-error", error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+byId("tab-chat").addEventListener("click", () => setActiveView("chat"));
+byId("tab-files").addEventListener("click", () => setActiveView("files"));
+byId("files-refresh").addEventListener("click", () => {
+  void loadWorkspaceDir(currentFilesPath);
+  if (selectedFile?.path) void openWorkspaceFile(selectedFile.path);
+});
+byId("files-download-zip").addEventListener("click", () => {
+  const folder = currentFilesPath ? currentFilesPath.split("/").pop() : "workspace";
+  void downloadWorkspaceItem(currentFilesPath, "zip", `${folder}.zip`, byId("files-download-zip"));
+});
+byId("file-copy").addEventListener("click", () => {
+  if (selectedFile && !selectedFile.binary) {
+    void copyText(selectedFile.content, byId("file-copy"));
+  }
+});
+byId("file-download").addEventListener("click", () => {
+  if (selectedFile?.path) {
+    void downloadWorkspaceItem(selectedFile.path, "raw", selectedFile.name || "file", byId("file-download"));
+  }
+});
+byId("file-ask").addEventListener("click", () => {
+  if (!selectedFile?.path) return;
+  const target = selectedFile.path;
+  setActiveView("chat");
+  input.value = `Look at ${target} in my workspace: `;
+  syncComposer();
+  input.focus();
+});
 
 input.addEventListener("keydown", (event) => {
   if (slashItems.length && !event.isComposing) {
@@ -1758,8 +2032,44 @@ byId("speak-replies").addEventListener("click", () => setSpeakReplies(!speakRepl
 
 /* --- Live service status ------------------------------------------------------------- */
 
+function showUpdateNotice() {
+  updateDetected = true;
+  if (!updateDismissed) show("update-banner", true);
+}
+
+async function checkFrontendUpdate({ force = false } = {}) {
+  if (!PAGE_BUILD || updateDetected) return;
+  const now = Date.now();
+  if (!force && now - lastVersionCheck < 60000) return;
+  lastVersionCheck = now;
+  try {
+    const response = await fetch("/version.json", { cache: "no-store", credentials: "same-origin" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (typeof data?.build === "string" && data.build && data.build !== PAGE_BUILD) {
+      showUpdateNotice();
+    }
+  } catch {
+    // Ignore transient network errors when checking for static site deploys.
+  }
+}
+
+byId("update-refresh").addEventListener("click", () => { window.location.reload(); });
+byId("update-dismiss").addEventListener("click", () => {
+  updateDismissed = true;
+  show("update-banner", false);
+});
+
 function applyStatus(s) {
   lastStatus = s;
+  if (typeof s?.ui_build === "string" && s.ui_build) {
+    if (initialServerBuild === null) {
+      initialServerBuild = s.ui_build;
+    } else if (s.ui_build !== initialServerBuild) {
+      if (PAGE_BUILD) void checkFrontendUpdate({ force: true });
+      else showUpdateNotice();
+    }
+  }
   let label = "Offline";
   let detail = "Jarvis isn’t answering: the PC or its connection is down.";
   let state = "down";
@@ -1799,12 +2109,16 @@ async function showStatus() {
 function startStatusPolling() {
   clearInterval(statusTimer);
   statusTimer = setInterval(() => {
-    if (!document.hidden) void showStatus();
+    if (!document.hidden) {
+      void showStatus();
+      void checkFrontendUpdate();
+    }
   }, 15000);
 }
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     void showStatus();
+    void checkFrontendUpdate({ force: true });
     void verifySessionIdentity();
   }
 });
@@ -1821,7 +2135,7 @@ function capitalize(word) {
   return word ? word[0].toUpperCase() + word.slice(1) : "Unknown";
 }
 
-function fact(list, label, value, { tone = "", numeric = false, meter = null } = {}) {
+function fact(list, label, value, { tone = "", numeric = false, meter = null, sub = "" } = {}) {
   const term = document.createElement("dt");
   term.textContent = label;
   const detail = document.createElement("dd");
@@ -1837,6 +2151,12 @@ function fact(list, label, value, { tone = "", numeric = false, meter = null } =
   if (numeric) row.classList.add("num");
   row.append(document.createTextNode(value));
   detail.append(row);
+  if (sub) {
+    const note = document.createElement("span");
+    note.className = "fact-sub";
+    note.textContent = sub;
+    detail.append(note);
+  }
   if (meter) {
     const bar = document.createElement("progress");
     bar.className = "disk-meter";
@@ -1846,6 +2166,10 @@ function fact(list, label, value, { tone = "", numeric = false, meter = null } =
     detail.append(bar);
   }
   list.append(term, detail);
+}
+
+function gib(bytes) {
+  return `${(bytes / (1024 ** 3)).toFixed(1)}${NBSP}GB`;
 }
 
 function size(bytes) {
@@ -1895,6 +2219,72 @@ async function loadDiagnostics() {
     fact(list, "Spoken replies", d.speech.speak ? "Available" : "Unavailable", {
       tone: d.speech.speak ? "good" : "bad",
     });
+    if (d.hardware) {
+      const hw = d.hardware;
+      if (hw.cpu) {
+        const pct = typeof hw.cpu.percent === "number" ? hw.cpu.percent : null;
+        const temp = typeof hw.cpu.temp_c === "number" ? ` · ${Math.round(hw.cpu.temp_c)}${NBSP}°C` : "";
+        const threads = hw.cpu.threads ? ` (${hw.cpu.threads} threads)` : "";
+        fact(
+          list,
+          "CPU",
+          pct !== null ? `${pct.toFixed(1)}%${temp}` : (hw.cpu.name || "Available"),
+          {
+            numeric: pct !== null,
+            tone: pct !== null && pct >= 90 ? "bad" : "",
+            sub: hw.cpu.name ? `${hw.cpu.name}${threads}` : "",
+            meter: pct !== null ? { value: pct, max: 100 } : null,
+          },
+        );
+      }
+      if (hw.ram && hw.ram.total) {
+        const hasUsed = typeof hw.ram.used === "number";
+        const pct = hasUsed ? Math.round((hw.ram.used / hw.ram.total) * 100) : null;
+        fact(
+          list,
+          "RAM",
+          hasUsed
+            ? `${gib(hw.ram.used)} of ${gib(hw.ram.total)} (${pct}%)`
+            : gib(hw.ram.total),
+          {
+            numeric: true,
+            tone: pct !== null && pct >= 90 ? "bad" : "",
+            meter: hasUsed ? { value: hw.ram.used, max: hw.ram.total } : null,
+          },
+        );
+      }
+      if (hw.gpu) {
+        const gpct = typeof hw.gpu.percent === "number" ? hw.gpu.percent : null;
+        const gtemp = typeof hw.gpu.temp_c === "number" ? ` · ${Math.round(hw.gpu.temp_c)}${NBSP}°C` : "";
+        fact(
+          list,
+          "GPU",
+          gpct !== null ? `${gpct}%${gtemp}` : (hw.gpu.name || "Available"),
+          {
+            numeric: gpct !== null,
+            tone: gpct !== null && gpct >= 90 ? "bad" : "",
+            sub: hw.gpu.name || "",
+            meter: gpct !== null ? { value: gpct, max: 100 } : null,
+          },
+        );
+        if (hw.gpu.vram_total) {
+          const hasVram = typeof hw.gpu.vram_used === "number";
+          const vpct = hasVram ? Math.round((hw.gpu.vram_used / hw.gpu.vram_total) * 100) : null;
+          fact(
+            list,
+            "VRAM",
+            hasVram
+              ? `${gib(hw.gpu.vram_used)} of ${gib(hw.gpu.vram_total)} (${vpct}%)`
+              : gib(hw.gpu.vram_total),
+            {
+              numeric: true,
+              tone: vpct !== null && vpct >= 90 ? "bad" : "",
+              meter: hasVram ? { value: hw.gpu.vram_used, max: hw.gpu.vram_total } : null,
+            },
+          );
+        }
+      }
+    }
     if (d.workspace) {
       fact(
         list,
@@ -1920,7 +2310,7 @@ async function loadDiagnostics() {
     list.id = "diagnostics-list";
     list.className = "facts";
     byId("diagnostics-list").replaceWith(list);
-    text("diagnostics-status", `Updated ${timeFormat.format(new Date())}.`);
+    text("diagnostics-status", `Updated ${timeFormat.format(new Date())} · refreshes every 5${NBSP}s.`);
   } catch (error) {
     if (error instanceof SessionEndedError) return;
     text("diagnostics-status", error.message);

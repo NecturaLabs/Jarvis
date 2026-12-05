@@ -12,6 +12,7 @@ origin), so it can be served apart from the PC. The output folder holds the page
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,6 +62,8 @@ def build(api: str, out: Path) -> None:
     (out / hashed["chat.js"]).write_bytes(chat_js)
 
     marker = '<meta name="jarvis-api" content="">'
+    build_marker = '<meta name="jarvis-build" content="">'
+    build_id = ""
     for name in PAGES:
         html = _rewrite((UI / name).read_text(encoding="utf-8"), hashed)
         if name == "index.html":
@@ -72,7 +75,15 @@ def build(api: str, out: Path) -> None:
                 f'<meta name="jarvis-api" content="{api}">\n'
                 f'  <link rel="preconnect" href="{api}" crossorigin>',
             )
+            build_id = hashlib.sha256(
+                ("".join(sorted(hashed.values())) + html).encode("utf-8")
+            ).hexdigest()[:8]
+            if build_marker in html:
+                html = html.replace(
+                    build_marker, f'<meta name="jarvis-build" content="{build_id}">'
+                )
         (out / name).write_text(html, encoding="utf-8")
+    (out / "version.json").write_text(json.dumps({"build": build_id}) + "\n", encoding="utf-8")
 
     csp = (
         f"default-src 'self'; connect-src 'self' {api}; img-src 'self' {AVATARS}; "

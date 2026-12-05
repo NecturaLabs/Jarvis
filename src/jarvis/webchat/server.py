@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
+from jarvis.sysinfo import Sampler
 from jarvis.webchat.auth import (
     FLOW_AGE,
     FLOW_COOKIE,
@@ -31,7 +32,15 @@ from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
 from jarvis.webchat.store import Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
-from jarvis.webchat.workspaces import WORKSPACE_BYTES
+from jarvis.webchat.workspaces import (
+    WORKSPACE_BYTES,
+    WorkspaceError,
+    WorkspaceTooLargeError,
+    download_file,
+    download_zip,
+    list_dir,
+    read_preview,
+)
 
 if TYPE_CHECKING:
     import socket
@@ -60,6 +69,83 @@ PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 25000
+
+
+def _ui_build() -> str:
+    """Fingerprint the shipped UI files so open tabs notice a newly deployed backend."""
+    digest = hashlib.sha256()
+    for name in sorted({asset[0] for asset in ASSETS.values()}):
+        path = ASSET_DIR / name
+        if path.is_file():
+            digest.update(name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:8]
+
+
+UI_BUILD = _ui_build()
+HARDWARE_TTL_S = 1.5
+
+
+class _HardwareMonitor:
+    """Cache static CPU/GPU names and throttle live `/proc` + `/sys` sampling across requests."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sampler = Sampler()
+        self._cpu_name = ""
+        self._cpu_threads = 0
+        self._gpu_name = ""
+        self._initialized = False
+        self._sampled_at = -10.0
+        self._cached: dict[str, object] | None = None
+
+    def snapshot(self) -> dict[str, object]:
+        now = time.monotonic()
+        with self._lock:
+            if self._cached is not None and now - self._sampled_at < HARDWARE_TTL_S:
+                return self._cached
+            if not self._initialized:
+                specs = self._sampler.specs()
+                self._cpu_name = specs.cpu_model
+                self._cpu_threads = specs.cpu_threads
+                self._gpu_name = self._sampler.gpu_name()
+                self._sampler.sample()  # prime CPU tick baseline
+                self._initialized = True
+            sample = self._sampler.sample()
+            gpu = sample.gpu
+            report: dict[str, object] = {
+                "cpu": {
+                    "name": self._cpu_name,
+                    "threads": self._cpu_threads,
+                    "percent": sample.cpu_percent,
+                    "temp_c": round(sample.cpu_temperature_c, 1)
+                    if sample.cpu_temperature_c is not None
+                    else None,
+                },
+                "ram": {
+                    "used": sample.ram_used,
+                    "total": sample.ram_total,
+                },
+                "gpu": (
+                    {
+                        "name": self._gpu_name,
+                        "percent": gpu.busy_percent,
+                        "vram_used": gpu.vram_used,
+                        "vram_total": gpu.vram_total,
+                        "temp_c": round(gpu.temperature_c, 1)
+                        if gpu.temperature_c is not None
+                        else None,
+                    }
+                    if gpu is not None
+                    else None
+                ),
+            }
+            self._cached = report
+            self._sampled_at = now
+            return report
+
+
+_HARDWARE = _HardwareMonitor()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         length: int | None = None,
         *,
         cookies: tuple[str, ...] = (),
-        location: str = "",
+        extra: tuple[tuple[str, str], ...] = (),
     ) -> None:
         streaming = length is None
         self.send_response_only(status)
@@ -158,8 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", self._site.page)
             self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Vary", "Origin")
-        if location:
-            self.send_header("Location", location)
+        for header_name, header_value in extra:
+            self.send_header(header_name, header_value)
         for value in cookies:
             self.send_header("Set-Cookie", value)
         if length is not None:
@@ -235,7 +321,9 @@ class Handler(BaseHTTPRequestHandler):
         return auth.store.session(self._cookie(SESSION_COOKIE))
 
     def _redirect(self, location: str, *cookies: str) -> None:
-        self._headers(HTTPStatus.SEE_OTHER, "text/plain", 0, location=location, cookies=cookies)
+        self._headers(
+            HTTPStatus.SEE_OTHER, "text/plain", 0, cookies=cookies, extra=(("Location", location),)
+        )
 
     def _login(self, path: str, query: str) -> None:
         auth = self._site.auth
@@ -296,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
             "line": {key: line[key] for key in ("slots", "running", "waiting")},
             "speech": chat.speech is not None,
             "version": __version__,
+            "ui_build": UI_BUILD,
         }
 
     def _diagnostics(self, profile: str) -> dict[str, object]:
@@ -319,6 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             "speech": chat.speech.ready() if chat.speech else {"transcribe": False, "speak": False},
             "workspace": disk,
             "recorded": {"transcripts": True, "speech": chat.speech is not None},
+            "hardware": _HARDWARE.snapshot(),
             "terms": TERMS_VERSION,
         }
 
@@ -337,7 +427,16 @@ class Handler(BaseHTTPRequestHandler):
             self._spotify(url.path, url.query)
         elif url.path == "/api/status":
             self._json(self._status())
-        elif url.path in {"/api/me", "/api/chat", "/api/chats", "/api/profile", "/api/diagnostics"}:
+        elif url.path in {
+            "/api/me",
+            "/api/chat",
+            "/api/chats",
+            "/api/profile",
+            "/api/diagnostics",
+            "/api/files",
+            "/api/file",
+            "/api/download",
+        }:
             self._read_api(url.path, url.query)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
@@ -423,6 +522,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chats":
             self._json(history.recent())
             return
+        if path in {"/api/files", "/api/file"}:
+            self._workspace_read(self._profile(user), path, query)
+            return
+        if path == "/api/download":
+            self._workspace_download(self._profile(user), query)
+            return
         key = ""
         try:
             (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
@@ -434,6 +539,74 @@ class Handler(BaseHTTPRequestHandler):
         else:
             title, messages = found
             self._json({"id": key, "title": title, "messages": messages})
+
+    def _workspace_read(self, profile: str, path: str, query: str) -> None:
+        sandbox = self._site.chat.sandbox
+        if sandbox is None:
+            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
+            return
+        try:
+            params = parse_qs(query, max_num_fields=4) if query else {}
+            (rel,) = params.get("path", [""])
+        except ValueError:
+            self._error(HTTPStatus.NOT_FOUND, "This path could not be read.")
+            return
+        try:
+            mount = sandbox.workspaces.mount(profile)
+        except WorkspaceError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
+            return
+        try:
+            data = list_dir(mount, rel) if path == "/api/files" else read_preview(mount, rel)
+        except ValueError, OSError:
+            self._error(HTTPStatus.NOT_FOUND, "This path could not be read.")
+        else:
+            if path == "/api/files":
+                data["used"] = sandbox.workspaces.used(profile)
+                data["size"] = WORKSPACE_BYTES
+            self._json(data)
+
+    def _workspace_download(self, profile: str, query: str) -> None:
+        sandbox = self._site.chat.sandbox
+        if sandbox is None:
+            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
+            return
+        try:
+            params = parse_qs(query, max_num_fields=4) if query else {}
+            (rel,) = params.get("path", [""])
+            (fmt,) = params.get("format", ["raw"])
+        except ValueError:
+            self._error(HTTPStatus.NOT_FOUND, "This path could not be downloaded.")
+            return
+        if fmt not in {"raw", "zip"}:
+            self._error(HTTPStatus.BAD_REQUEST, "Unsupported download format.")
+            return
+        try:
+            mount = sandbox.workspaces.mount(profile)
+        except WorkspaceError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
+            return
+        try:
+            name, data = download_zip(mount, rel) if fmt == "zip" else download_file(mount, rel)
+        except WorkspaceTooLargeError:
+            self._error(
+                HTTPStatus.CONTENT_TOO_LARGE,
+                "This download is too large (limit is 50 MB or 1,000 files).",
+            )
+        except ValueError, OSError:
+            self._error(HTTPStatus.NOT_FOUND, "This path could not be downloaded.")
+        else:
+            safe_name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name).strip(
+                "._"
+            ) or ("workspace.zip" if fmt == "zip" else "file")
+            mime = "application/zip" if fmt == "zip" else "application/octet-stream"
+            self._headers(
+                HTTPStatus.OK,
+                mime,
+                len(data),
+                extra=(("Content-Disposition", f'attachment; filename="{safe_name}"'),),
+            )
+            self.wfile.write(data)
 
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify

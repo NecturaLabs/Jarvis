@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f2f1ed" media="(prefers-color-scheme: light)">
   <meta name="jarvis-api" content="">
+  <meta name="jarvis-build" content="">
   <title>Jarvis Chat</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="modulepreload" href="/chat.js">
@@ -70,6 +71,16 @@
       </div>
     </aside>
     <main id="main" tabindex="-1">
+      <div id="update-banner" class="update-banner" role="status" hidden>
+        <div class="update-copy">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L13.5 5.7M13.5 2.5v3.2h-3.2"/></svg>
+          <span id="update-message">An update has been deployed. Refresh to load the latest version.</span>
+        </div>
+        <div class="update-actions">
+          <button id="update-refresh" class="update-refresh" type="button">Refresh</button>
+          <button id="update-dismiss" class="update-dismiss" type="button" aria-label="Dismiss update notice">×</button>
+        </div>
+      </div>
       <section id="gate" class="gate" hidden>
         <div class="welcome">
           <img class="emblem" src="/mark.svg" alt="" width="56" height="56">
@@ -108,6 +119,10 @@
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h11"/></svg>
             </button>
             <h1 id="chat-title" title="New chat">New chat</h1>
+            <div id="view-tabs" class="view-tabs" role="tablist" aria-label="Workspace view" hidden>
+              <button id="tab-chat" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="chat-view">Chat</button>
+              <button id="tab-files" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="files-view">Files</button>
+            </div>
           </div>
           <div class="thread-right">
             <p id="status-pill" class="status-pill" data-state="unknown" role="status"><span class="status-text">Checking…</span></p>
@@ -126,7 +141,8 @@
             </button>
           </div>
         </header>
-        <div class="stage">
+        <div id="chat-view" class="chat-view" role="tabpanel" aria-labelledby="tab-chat">
+          <div class="stage">
           <div id="scroll" class="scroll" tabindex="0" aria-label="Conversation">
             <div id="welcome" class="welcome">
               <img class="emblem" src="/mark.svg" alt="" width="48" height="48">
@@ -190,6 +206,39 @@
             </button>
           </div>
         </footer>
+        </div>
+        <section id="files-view" class="files-view" role="tabpanel" aria-labelledby="tab-files" hidden>
+          <div class="files-toolbar">
+            <nav id="files-crumbs" class="files-crumbs" aria-label="Workspace path"></nav>
+            <div class="files-toolbar-right">
+              <span id="files-usage" class="files-usage" hidden></span>
+              <button id="files-download-zip" class="plain files-refresh" type="button">Download zip</button>
+              <button id="files-refresh" class="plain files-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <p id="files-error" class="files-error" role="alert"></p>
+          <div class="files-split">
+            <div class="files-list-pane">
+              <ul id="files-list" class="files-list" aria-label="Workspace files"></ul>
+              <p id="files-empty" class="files-empty" hidden>This folder is empty.</p>
+            </div>
+            <div class="files-preview-pane">
+              <div id="file-head" class="file-head" hidden>
+                <div class="file-head-meta">
+                  <strong id="file-name" translate="no"></strong>
+                  <small id="file-meta"></small>
+                </div>
+                <div class="file-head-actions">
+                  <button id="file-copy" class="plain" type="button">Copy</button>
+                  <button id="file-download" class="plain" type="button">Download</button>
+                  <button id="file-ask" class="secondary-btn file-ask-btn" type="button">Ask Jarvis</button>
+                </div>
+              </div>
+              <p id="file-placeholder" class="file-placeholder">Select a file from your workspace to preview its contents.</p>
+              <pre id="file-code" class="file-code" hidden><code id="file-content" translate="no"></code></pre>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
   </div>

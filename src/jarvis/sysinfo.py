@@ -19,6 +19,30 @@ MILLI = 1000.0
 _CPU_SENSORS = ("k10temp", "coretemp", "zenpower")
 _CPU_LABELS = ("Tctl", "Tdie", "Package id 0")
 _GPU_LABELS = ("junction", "edge")
+_PCI_IDS = (Path("/usr/share/hwdata/pci.ids"), Path("/usr/share/misc/pci.ids"))
+
+
+def _pci_device_name(vendor: str, device: str) -> str:
+    """Resolve a PCI vendor/device hex pair from the system's `pci.ids` database, if present."""
+    ven = vendor.strip().lower().removeprefix("0x")
+    dev = device.strip().lower().removeprefix("0x")
+    if not ven or not dev:
+        return ""
+    for path in _PCI_IDS:
+        text = _read(path)
+        if not text:
+            continue
+        in_vendor = False
+        for line in text.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            if not line.startswith("\t"):
+                in_vendor = line.lower().startswith(f"{ven} ")
+            elif (
+                in_vendor and not line.startswith("\t\t") and line[1:].lower().startswith(f"{dev} ")
+            ):
+                return line[1:].split(None, 1)[1].strip()
+    return ""
 
 
 def in_unit(celsius: float, unit: TemperatureUnit) -> float:
@@ -168,3 +192,20 @@ class Sampler:
             total,
             temperature,
         )
+
+    def gpu_name(self) -> str:
+        """Return the primary graphics card's hardware model name when available."""
+        best: tuple[int, Path] | None = None
+        with contextlib.suppress(OSError):
+            for card in (self._sys / "class/drm").glob("card*/device"):
+                total = _number(card / "mem_info_vram_total")
+                if total is not None and (best is None or total > best[0]):
+                    best = (total, card)
+        if best is None:
+            return ""
+        card = best[1]
+        if product := _read(card / "product_name"):
+            return product
+        vendor = _read(card / "vendor") or ""
+        device = _read(card / "device") or ""
+        return _pci_device_name(vendor, device)

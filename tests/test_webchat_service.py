@@ -394,6 +394,8 @@ def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
     assert report["online"] is True
     assert report["model"] == {"reachable": True, "state": "loaded"}
     assert set(report["line"]) == {"slots", "running", "waiting"}
+    assert isinstance(report["ui_build"], str)
+    assert len(report["ui_build"]) == 8
     assert "fixture-model" not in body.decode()
 
 
@@ -412,6 +414,10 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     html = (tmp_path / "index.html").read_text()
     assert '<meta name="jarvis-api" content="https://chat-api.example.com">' in html
     assert '<link rel="preconnect" href="https://chat-api.example.com" crossorigin>' in html
+    version_data = json.loads((tmp_path / "version.json").read_text())
+    build_id = version_data["build"]
+    assert re.fullmatch(r"[0-9a-f]{8}", build_id)
+    assert f'<meta name="jarvis-build" content="{build_id}">' in html
     headers = (tmp_path / "_headers").read_text()
     assert "connect-src 'self' https://chat-api.example.com;" in headers
     assert "microphone=(self)" in headers
@@ -739,6 +745,9 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
             diag = client.get("/api/diagnostics").json()
             assert diag["model"]["context"] == 32768
             assert diag["line"]["last"]["tps"] == pytest.approx(60.0)
+            assert set(diag["hardware"]) == {"cpu", "ram", "gpu"}
+            assert "name" in diag["hardware"]["cpu"]
+            assert "total" in diag["hardware"]["ram"]
     finally:
         server.shutdown()
         server.server_close()
@@ -786,3 +795,139 @@ def test_voice_preview_speaks_fixed_sample_caches_and_rejects_unknown(
             "/api/voice-preview", json={"voice": "kokoro:nonexistent"}, headers={"Origin": origin}
         )
         assert bad.status_code == 400
+
+
+def _workspace_fixture(tmp_path: Path) -> tuple[Server, str]:
+    from dataclasses import dataclass  # ruff: ignore[import-outside-top-level]
+
+    ws_root = tmp_path / "ws"
+    ws_root.mkdir()
+    (ws_root / "notes.txt").write_text("hello workspace\n", encoding="utf-8")
+    (ws_root / "sub").mkdir()
+    (ws_root / "sub" / "app.py").write_text("print('ok')\n", encoding="utf-8")
+    (ws_root / "bin.dat").write_bytes(b"\x00\x01\x02\x03")
+    (ws_root / "lost+found").mkdir()
+    (ws_root / "lost+found" / "ignored.txt").write_text("hidden", encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("top-secret", encoding="utf-8")
+    (ws_root / "escape").symlink_to(outside)
+    (ws_root / "root").symlink_to(tmp_path)
+
+    @dataclass
+    class FakeWorkspaces:
+        root: Path
+
+        def mount(self, _profile: str) -> Path:
+            return self.root
+
+        @staticmethod
+        def used(_profile: str) -> int:
+            return 4096
+
+    @dataclass
+    class FakeSandbox:
+        workspaces: FakeWorkspaces
+
+    server = Server(
+        0,
+        Site(
+            "",
+            tmp_path,
+            ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox(FakeWorkspaces(ws_root)))),
+        ),
+    )
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    return server, origin
+
+
+def test_workspace_explorer_lists_and_reads_files_and_blocks_symlinks_and_traversal(
+    tmp_path: Path,
+) -> None:
+    server, origin = _workspace_fixture(tmp_path)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            assert client.get("/api/files").status_code == 403
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+                ).status_code
+                == 200
+            )
+            listing = client.get("/api/files")
+            assert listing.status_code == 200
+            body = listing.json()
+            assert [entry["name"] for entry in body["entries"]] == ["sub", "bin.dat", "notes.txt"]
+            assert body["used"] == 4096
+
+            sub_file = client.get("/api/file?path=sub/app.py")
+            assert sub_file.status_code == 200
+            assert sub_file.json()["content"] == "print('ok')\n"
+            assert sub_file.json()["binary"] is False
+
+            bin_file = client.get("/api/file?path=bin.dat")
+            assert bin_file.status_code == 200
+            assert bin_file.json()["binary"] is True
+            assert not bin_file.json()["content"]
+
+            for bad_url in (
+                "/api/file?path=escape",
+                "/api/files?path=root",
+                "/api/file?path=root/secret.txt",
+                "/api/file?path=../secret.txt",
+                "/api/files?path=/etc",
+                "/api/file?path=sub",
+            ):
+                assert client.get(bad_url).status_code == 404, bad_url
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_workspace_download_serves_raw_files_and_safe_zips_without_symlinks(
+    tmp_path: Path,
+) -> None:
+    import io  # ruff: ignore[import-outside-top-level]
+    import zipfile  # ruff: ignore[import-outside-top-level]
+
+    server, origin = _workspace_fixture(tmp_path)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+                ).status_code
+                == 200
+            )
+            for bad_url in (
+                "/api/download?path=escape&format=raw",
+                "/api/download?path=root&format=zip",
+                "/api/download?path=../secret.txt&format=raw",
+            ):
+                assert client.get(bad_url).status_code == 404, bad_url
+
+            raw = client.get("/api/download?path=sub/app.py&format=raw")
+            assert raw.status_code == 200
+            assert raw.content == b"print('ok')\n"
+            assert 'filename="app.py"' in raw.headers["Content-Disposition"]
+
+            zipped = client.get("/api/download?format=zip")
+            assert zipped.status_code == 200
+            assert zipped.headers["Content-Type"] == "application/zip"
+            assert 'filename="workspace.zip"' in zipped.headers["Content-Disposition"]
+            with zipfile.ZipFile(io.BytesIO(zipped.content)) as zf:
+                assert sorted(zf.namelist()) == ["bin.dat", "notes.txt", "sub/app.py"]
+                assert zf.read("sub/app.py") == b"print('ok')\n"
+
+            sub_zip = client.get("/api/download?path=sub&format=zip")
+            assert sub_zip.status_code == 200
+            assert 'filename="sub.zip"' in sub_zip.headers["Content-Disposition"]
+            with zipfile.ZipFile(io.BytesIO(sub_zip.content)) as zf:
+                assert zf.namelist() == ["app.py"]
+    finally:
+        server.shutdown()
+        server.server_close()
