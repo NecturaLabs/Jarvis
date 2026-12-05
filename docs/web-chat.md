@@ -59,10 +59,17 @@ isolated workspaces.
 
 ### Link sign-in methods
 
-Sign in to the profile you want both accounts to open. In **Profile settings → Connections**,
+Sign in to the profile you want both accounts to open. In **Connections** from the sidebar,
 choose **Link Google** or **Link Discord** and sign in to that account. The two verified
 accounts can use different email addresses. Once linked, both methods open the profile
 where you started. Any chats and files from a separate profile stay separate.
+
+### Owner whitelist management
+
+Signed-in owners see a **Whitelist** item in the sidebar (also `/whitelist`) to approve Google
+emails or Discord user IDs, inspect each account's invitation date, join date (first login),
+last seen time, and last activity, and revoke tester access immediately. Owner accounts can
+only be changed from the server CLI, and Google emails remain hashed on disk.
 
 The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
 
@@ -88,7 +95,7 @@ Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for iso
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
-**Profile settings** and play through their own Spotify devices. Development Mode apps also
+**Connections** in the sidebar and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
 
 ## Workspace files
@@ -154,16 +161,22 @@ for every 128 KB to arrive. The whole service decodes two images at once. When a
 be sent, the page puts its images back on it; once the server has taken them for a reply that
 then fails or is stopped, the page asks for them again.
 
-## Persona
+## Persona and display
 
-Profile settings name the assistant, describe its personality and choose its voice. The voices
-are grouped by accent and voice, and the chosen one is described under the menu: what it sounds
-like and Kokoro's quality grade. The name is
-the assistant's identity in the browser chat. The personality is given to the model as the
-tester's description of how the assistant comes across, below every other rule, never as what it
-is. The page shows the name on replies and in its status lines. Earlier replies in a chat are
-sent back as history; the model is told that replies made under an earlier name or personality
-don't bind it, so a chat carries on under the current settings.
+Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and
+choose from a curated set of top Kokoro voices with in-card audio previews (defaulting to
+Jarvis's default voice, `kokoro:af_heart`). Jarvis's name stays fixed. The personality is given
+to the model as the tester's description of how Jarvis comes across, below every other rule,
+never as what it is. Earlier replies in a chat are sent back as history; the model is told that
+replies made under an earlier personality don't bind it, so a chat carries on under the current
+settings.
+
+**Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), higher
+contrast, reduced motion, relaxed reading spacing, and always-underlined content links.
+
+The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
+with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
 speech is available, the PC's processor and graphics card by name with their load, workspace

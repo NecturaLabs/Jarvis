@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Browser chat UI rebuilt in React, TypeScript, Tailwind CSS, and shadcn/ui (`webchat-ui/`, built with
+  Bun into `src/jarvis/webchat/ui/`) with a neutral monochrome palette, centered zero-shift topbar tabs,
+  dedicated mobile navigation and bottom sheets, interactive code/table/callout/checklist reply cards,
+  configurable streamed or block-by-block reply delivery (`/display`), skeleton loading states, an
+  anchored context-window popover, a dedicated **Connections** dialog for sign-in linking and Spotify,
+  and curated top-2 female / top-2 male voice picker cards with previews.
+- Owner-only **Whitelist** management in browser chat (`/api/access`, `/api/access/allow`,
+  `/api/access/revoke`, and the sidebar **Whitelist** dialog) to approve or revoke Google emails and
+  Discord IDs and inspect each account's invitation date, join date, last seen time, and last activity.
+- Raised `persona.personality` maximum length from 2,000 to 4,000 characters and kept Jarvis's name
+  fixed in browser chat profile settings.
+
 - Browser chat approves Discord by user ID and Google by email. Matching verified emails
   allow either sign-in. Link both accounts in Connections to open the same profile.
 

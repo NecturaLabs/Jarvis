@@ -24,12 +24,14 @@ if TYPE_CHECKING:
 
 DISCORD = re.compile(r"[0-9]{1,32}")
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
 MAX_EMAIL = 254
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 SESSION_AGE = 86400
+LAST_SEEN_INTERVAL = 60
 DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 _READY_LOCK = threading.Lock()
@@ -130,16 +132,22 @@ class AuthStore:
                     db.executescript("""
                         CREATE TABLE IF NOT EXISTS email_access (
                             email TEXT PRIMARY KEY, permitted INTEGER NOT NULL,
-                            owner INTEGER NOT NULL
+                            owner INTEGER NOT NULL,
+                            invited_at INTEGER NOT NULL DEFAULT 0
                         );
                         CREATE TABLE IF NOT EXISTS discord_access (
-                            principal TEXT PRIMARY KEY, owner INTEGER NOT NULL
+                            principal TEXT PRIMARY KEY, owner INTEGER NOT NULL,
+                            invited_at INTEGER NOT NULL DEFAULT 0
                         );
                         CREATE TABLE IF NOT EXISTS email_account (
                             email TEXT NOT NULL REFERENCES email_access(email),
                             provider TEXT NOT NULL, principal TEXT NOT NULL UNIQUE,
                             profile TEXT NOT NULL,
                             name TEXT NOT NULL, avatar TEXT NOT NULL,
+                            joined_at INTEGER NOT NULL DEFAULT 0,
+                            last_seen_at INTEGER NOT NULL DEFAULT 0,
+                            last_activity_at INTEGER NOT NULL DEFAULT 0,
+                            last_activity TEXT NOT NULL DEFAULT '',
                             PRIMARY KEY (email, provider)
                         );
                         CREATE INDEX IF NOT EXISTS email_account_profile ON email_account(profile);
@@ -163,6 +171,7 @@ class AuthStore:
                             SELECT DISTINCT a.profile FROM email_account a
                             JOIN approved_email e ON e.email = a.email;
                         """)
+                    self._ensure_columns(db)
                 info = resolved.stat()
                 with _READY_LOCK:
                     _READY.add((resolved, info.st_ino))
@@ -171,16 +180,41 @@ class AuthStore:
         finally:
             db.close()
 
+    @staticmethod
+    def _ensure_columns(db: sqlite3.Connection) -> None:
+        migrations = (
+            ("email_access", "invited_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("discord_access", "invited_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("email_account", "joined_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("email_account", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("email_account", "last_activity_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("email_account", "last_activity", "TEXT NOT NULL DEFAULT ''"),
+        )
+        existing: dict[str, set[str]] = {}
+        for table, column, spec in migrations:
+            cols = existing.get(table)
+            if cols is None:
+                cols = {str(r[1]) for r in db.execute(f"PRAGMA table_info({table})").fetchall()}
+                existing[table] = cols
+            if column not in cols:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+                cols.add(column)
+
     def allow(self, email: str, *, permitted: bool, owner: bool = False) -> None:
         """Change an email's approval and revoke all its sessions on removal."""
         key = _digest(_email(email))
+        now = _now()
         with self._open() as db:
             if permitted:
                 db.execute(
-                    "INSERT INTO email_access (email, permitted, owner) VALUES (?, 1, ?) "
+                    "INSERT INTO email_access (email, permitted, owner, invited_at) "
+                    "VALUES (?, 1, ?, ?) "
                     "ON CONFLICT(email) DO UPDATE SET permitted = 1, "
-                    "owner = MAX(owner, excluded.owner)",
-                    (key, int(owner)),
+                    "owner = MAX(owner, excluded.owner), "
+                    "invited_at = CASE WHEN email_access.permitted = 0 "
+                    "OR email_access.invited_at = 0 "
+                    "THEN excluded.invited_at ELSE email_access.invited_at END",
+                    (key, int(owner), now),
                 )
             else:
                 db.execute(
@@ -196,12 +230,15 @@ class AuthStore:
         """
         if not DISCORD.fullmatch(principal):
             raise ValueError
+        now = _now()
         with self._open() as db:
             if permitted:
                 db.execute(
-                    "INSERT INTO discord_access VALUES (?, ?) "
-                    "ON CONFLICT(principal) DO UPDATE SET owner = MAX(owner, excluded.owner)",
-                    (principal, int(owner)),
+                    "INSERT INTO discord_access (principal, owner, invited_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(principal) DO UPDATE SET owner = MAX(owner, excluded.owner), "
+                    "invited_at = CASE WHEN discord_access.invited_at = 0 "
+                    "THEN excluded.invited_at ELSE discord_access.invited_at END",
+                    (principal, int(owner), now),
                 )
             else:
                 db.execute("DELETE FROM discord_access WHERE principal = ?", (principal,))
@@ -244,8 +281,8 @@ class AuthStore:
 
     def _remember_discord_email(self, db: sqlite3.Connection, principal: str, key: str) -> None:
         db.execute(
-            "INSERT OR IGNORE INTO email_access SELECT ?, 0, 0 FROM discord_access "
-            "WHERE principal = ?",
+            "INSERT OR IGNORE INTO email_access (email, permitted, owner, invited_at) "
+            "SELECT ?, 0, 0, 0 FROM discord_access WHERE principal = ?",
             (key, principal),
         )
         previous = db.execute(
@@ -275,7 +312,10 @@ class AuthStore:
                 self._remember_discord_email(db, user.principal, key)
             db.execute(
                 "INSERT OR IGNORE INTO email_account "
-                "SELECT email, ?, ?, ?, ?, ? FROM email_access WHERE email = ? AND "
+                "(email, provider, principal, profile, name, avatar, joined_at, last_seen_at, "
+                "last_activity_at, last_activity) "
+                "SELECT email, ?, ?, ?, ?, ?, ?, ?, ?, 'Signed in' FROM email_access "
+                "WHERE email = ? AND "
                 "(email IN (SELECT email FROM approved_email) OR "
                 "? IN (SELECT principal FROM discord_access))",
                 (
@@ -284,6 +324,9 @@ class AuthStore:
                     user.profile,
                     user.name,
                     user.avatar,
+                    now,
+                    now,
+                    now,
                     key,
                     user.principal,
                 ),
@@ -297,8 +340,15 @@ class AuthStore:
             if not result.rowcount:
                 return None
             db.execute(
-                "UPDATE email_account SET name = ?, avatar = ? WHERE principal = ?",
-                (user.name, user.avatar, user.principal),
+                "UPDATE email_account SET name = ?, avatar = ?, "
+                "joined_at = CASE WHEN joined_at = 0 THEN ? ELSE joined_at END, "
+                "last_seen_at = ?, "
+                "last_activity_at = CASE WHEN last_activity_at = 0 THEN ? "
+                "ELSE last_activity_at END, "
+                "last_activity = CASE WHEN last_activity = '' THEN 'Signed in' "
+                "ELSE last_activity END "
+                "WHERE principal = ?",
+                (user.name, user.avatar, now, now, now, user.principal),
             )
             db.execute(
                 "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session "
@@ -334,13 +384,34 @@ class AuthStore:
             ).fetchone()
             if paired is not None:
                 return False
-            db.execute("INSERT OR IGNORE INTO email_access VALUES (?, 0, 0)", (key,))
+            now = _now()
+            db.execute(
+                "INSERT OR IGNORE INTO email_access (email, permitted, owner, invited_at) "
+                "VALUES (?, 0, 0, 0)",
+                (key,),
+            )
             linked = db.execute(
                 "INSERT OR IGNORE INTO email_account "
-                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email, provider) DO UPDATE "
-                "SET profile = excluded.profile, name = excluded.name, avatar = excluded.avatar "
+                "(email, provider, principal, profile, name, avatar, joined_at, last_seen_at, "
+                "last_activity_at, last_activity) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Linked account') "
+                "ON CONFLICT(email, provider) DO UPDATE "
+                "SET profile = excluded.profile, name = excluded.name, avatar = excluded.avatar, "
+                "joined_at = CASE WHEN email_account.joined_at = 0 "
+                "THEN excluded.joined_at ELSE email_account.joined_at END, "
+                "last_seen_at = excluded.last_seen_at "
                 "WHERE email_account.principal = excluded.principal",
-                (key, user.provider, user.principal, source[0], user.name, user.avatar),
+                (
+                    key,
+                    user.provider,
+                    user.principal,
+                    source[0],
+                    user.name,
+                    user.avatar,
+                    now,
+                    now,
+                    now,
+                ),
             )
             if linked.rowcount:
                 db.execute("DELETE FROM email_session WHERE principal = ?", (user.principal,))
@@ -359,6 +430,7 @@ class AuthStore:
         """Check that this browser session is current and the account remains approved."""
         if not token:
             return None
+        now = _now()
         with self._open() as db:
             row = db.execute(
                 "SELECT s.principal, a.name, a.avatar, "
@@ -367,21 +439,195 @@ class AuthStore:
                 "JOIN email_access g ON g.email = p.email "
                 "WHERE p.profile = a.profile AND (d.owner = 1 OR "
                 "(p.provider = 'google' AND g.permitted = 1 AND g.owner = 1))), "
-                "a.profile FROM email_session s "
+                "a.profile, a.last_seen_at FROM email_session s "
                 "JOIN email_account a ON a.principal = s.principal "
                 "JOIN approved_profile e ON e.profile = a.profile "
                 "WHERE s.token = ? AND s.expires > ?",
-                (_digest(token), _now()),
+                (_digest(token), now),
             ).fetchone()
+            if row and now - int(row[5] or 0) >= LAST_SEEN_INTERVAL:
+                db.execute(
+                    "UPDATE email_account SET last_seen_at = ? WHERE principal = ?",
+                    (now, row[0]),
+                )
         return (
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )
+
+    def touch_activity(self, profile: str, kind: str) -> None:
+        """Record the timestamp and short label of a profile's latest user action."""
+        if not profile:
+            return
+        now = _now()
+        with self._open() as db:
+            db.execute(
+                "UPDATE email_account SET last_seen_at = ?, "
+                "last_activity_at = ?, last_activity = ? WHERE profile = ?",
+                (now, now, kind[:40], profile),
+            )
 
     def close(self, token: str) -> None:
         """Expire the browser's current session."""
         if token:
             with self._open() as db:
                 db.execute("DELETE FROM email_session WHERE token = ?", (_digest(token),))
+
+    def list_access(self) -> list[dict[str, object]]:
+        """List approved Google email hashes and Discord IDs with known activity telemetry."""
+        entries: list[dict[str, object]] = []
+        with self._open() as db:
+            profile_stats: dict[str, tuple[int, int, int, str]] = {}
+            for prof, joined, seen, act_at, act_kind in db.execute(
+                "SELECT profile, "
+                "COALESCE(MIN(NULLIF(joined_at, 0)), 0), "
+                "COALESCE(MAX(last_seen_at), 0), "
+                "COALESCE(MAX(last_activity_at), 0), "
+                "COALESCE((SELECT a2.last_activity FROM email_account a2 "
+                "WHERE a2.profile = email_account.profile AND a2.last_activity <> '' "
+                "ORDER BY a2.last_activity_at DESC LIMIT 1), '') "
+                "FROM email_account GROUP BY profile"
+            ).fetchall():
+                profile_stats[str(prof)] = (
+                    int(joined or 0),
+                    int(seen or 0),
+                    int(act_at or 0),
+                    str(act_kind or ""),
+                )
+
+            email_rows = db.execute(
+                "SELECT e.email, e.owner, e.invited_at, a.name, a.avatar, a.profile "
+                "FROM email_access e "
+                "LEFT JOIN email_account a ON a.email = e.email "
+                "AND a.rowid = (SELECT a2.rowid FROM email_account a2 "
+                "WHERE a2.email = e.email "
+                "ORDER BY CASE a2.provider WHEN 'google' THEN 0 ELSE 1 END, a2.rowid ASC LIMIT 1) "
+                "WHERE e.permitted = 1"
+            ).fetchall()
+            for email_hash, is_owner, invited_at, name, avatar, prof in email_rows:
+                joined, seen, act_at, act_kind = profile_stats.get(str(prof or ""), (0, 0, 0, ""))
+                entries.append(
+                    {
+                        "provider": "google",
+                        "id": str(email_hash),
+                        "label": str(name) if name else "",
+                        "avatar": str(avatar) if avatar else "",
+                        "owner": bool(is_owner),
+                        "active": name is not None,
+                        "invited_at": int(invited_at) if invited_at else None,
+                        "joined_at": joined or None,
+                        "last_seen_at": seen or None,
+                        "last_activity_at": act_at or None,
+                        "last_activity": act_kind,
+                    }
+                )
+            discord_rows = db.execute(
+                "SELECT d.principal, d.owner, d.invited_at, a.name, a.avatar, a.profile "
+                "FROM discord_access d "
+                "LEFT JOIN email_account a ON a.principal = d.principal"
+            ).fetchall()
+            for principal, is_owner, invited_at, name, avatar, prof in discord_rows:
+                joined, seen, act_at, act_kind = profile_stats.get(str(prof or ""), (0, 0, 0, ""))
+                entries.append(
+                    {
+                        "provider": "discord",
+                        "id": str(principal),
+                        "label": str(name) if name else "",
+                        "avatar": str(avatar) if avatar else "",
+                        "owner": bool(is_owner),
+                        "active": name is not None,
+                        "invited_at": int(invited_at) if invited_at else None,
+                        "joined_at": joined or None,
+                        "last_seen_at": seen or None,
+                        "last_activity_at": act_at or None,
+                        "last_activity": act_kind,
+                    }
+                )
+        entries.sort(
+            key=lambda item: (
+                not bool(item["owner"]),
+                not bool(item["active"]),
+                -(int(item["last_seen_at"]) if isinstance(item["last_seen_at"], int) else 0),
+                str(item["label"]).lower() or str(item["id"]),
+            )
+        )
+        return entries
+
+    def approve_entry(self, provider: str, account: str) -> str:
+        """Approve a tester Google email or Discord ID without granting owner status.
+
+        Raises:
+            ValueError: the provider or account format is invalid.
+        """
+        cleaned = account.strip()
+        if provider == "google":
+            address = _email(cleaned)
+            self.allow(address, permitted=True, owner=False)
+            return _digest(address)
+        if provider == "discord":
+            self.allow_discord(cleaned, permitted=True, owner=False)
+            return cleaned
+        raise ValueError
+
+    def revoke_entry(self, provider: str, target: str, *, caller_profile: str = "") -> list[str]:
+        """Revoke a non-owner tester entry and return affected profile keys to stop.
+
+        Raises:
+            ValueError: the provider or target format is invalid.
+        """
+        cleaned = target.strip()
+        if provider == "google":
+            return self._revoke_google(cleaned, caller_profile)
+        if provider == "discord":
+            return self._revoke_discord(cleaned, caller_profile)
+        raise ValueError
+
+    def _revoke_google(self, target: str, caller_profile: str) -> list[str]:
+        key = target if EMAIL_HASH.fullmatch(target) else _digest(_email(target))
+        with self._open() as db:
+            row = db.execute(
+                "SELECT owner FROM email_access WHERE email = ? AND permitted = 1", (key,)
+            ).fetchone()
+            if row is None:
+                return []
+            if bool(row[0]):
+                msg = "Owner accounts can only be changed from the server CLI."
+                raise PermissionError(msg)
+            profiles = [
+                str(item[0])
+                for item in db.execute(
+                    "SELECT DISTINCT profile FROM email_account WHERE email = ?", (key,)
+                ).fetchall()
+            ]
+            if caller_profile and caller_profile in profiles:
+                msg = "You cannot revoke your own access from the browser."
+                raise PermissionError(msg)
+            db.execute("UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?", (key,))
+            self._end_email_sessions(db, key)
+            return profiles
+
+    def _revoke_discord(self, target: str, caller_profile: str) -> list[str]:
+        if not DISCORD.fullmatch(target):
+            raise ValueError
+        with self._open() as db:
+            row = db.execute(
+                "SELECT owner FROM discord_access WHERE principal = ?", (target,)
+            ).fetchone()
+            if row is None:
+                return []
+            if bool(row[0]):
+                msg = "Owner accounts can only be changed from the server CLI."
+                raise PermissionError(msg)
+            acc = db.execute(
+                "SELECT email, profile FROM email_account WHERE principal = ?", (target,)
+            ).fetchone()
+            profiles = [str(acc[1])] if acc else []
+            if caller_profile and caller_profile in profiles:
+                msg = "You cannot revoke your own access from the browser."
+                raise PermissionError(msg)
+            db.execute("DELETE FROM discord_access WHERE principal = ?", (target,))
+            if acc:
+                self._end_email_sessions(db, str(acc[0]))
+            return profiles
 
 
 @dataclass(frozen=True, slots=True)

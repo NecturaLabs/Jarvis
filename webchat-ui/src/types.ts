@@ -1,0 +1,239 @@
+export type ThemeMode = "system" | "dark" | "light";
+export type TextSizeMode = "default" | "lg" | "xl";
+export type ResponseMode = "streamed" | "blocks";
+export type ActiveView = "chat" | "files" | "memory";
+
+export interface AccessibilityPrefs {
+  theme: ThemeMode;
+  textSize: TextSizeMode;
+  responseMode: ResponseMode;
+  highContrast: boolean;
+  reduceMotion: boolean;
+  relaxedSpacing: boolean;
+  underlineLinks: boolean;
+}
+
+export interface ServiceStatus {
+  model?: {
+    reachable: boolean;
+    state: string;
+    name?: string;
+    latency_ms?: number;
+    context?: number;
+    vision?: boolean;
+  };
+  line?: {
+    running: number;
+    waiting: number;
+    slots: number;
+    mine_running?: boolean;
+    place?: number;
+    last?: TurnTimings;
+  };
+  version?: string;
+  ui_build?: string;
+}
+
+export interface TurnTimings {
+  waited_s: number;
+  model_wait_s: number;
+  reply_s: number;
+  tps?: number;
+}
+
+export interface ContextState {
+  used: number;
+  window: number;
+  turns: number;
+  estimated?: boolean;
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  turn?: number;
+  thumbs?: string[];
+  timings?: TurnTimings | null;
+  streaming?: boolean;
+  systemTitle?: string;
+  systemRows?: [string, string][];
+}
+
+export interface ChatDetail {
+  id: string;
+  title: string;
+  messages: { role: "user" | "assistant"; content: string; images?: string[] }[];
+}
+
+export interface Profile {
+  subject: string | null;
+  name: string | null;
+  avatar?: string;
+  owner?: boolean;
+  local?: boolean;
+  login?: {
+    discord?: boolean;
+    google?: boolean;
+  };
+  linked_signins?: string[];
+  sandbox?: boolean;
+  speech?: boolean;
+  vision?: boolean;
+  spotify?: boolean;
+  file_rename?: boolean;
+  terms?: string;
+  consented?: boolean;
+  assistant?: string;
+  context_window?: number;
+  status?: ServiceStatus;
+  chats?: ChatSummary[];
+  active?: ChatDetail | null;
+}
+
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  group?: string;
+  about?: string;
+  grade?: string;
+}
+
+export interface ProfileSettingsData {
+  name: string;
+  personality: string;
+  voice: string;
+  voices: VoiceInfo[];
+  spotify: boolean;
+  spotify_linked: boolean;
+}
+
+export interface DiagnosticsData {
+  model: {
+    reachable: boolean;
+    name?: string;
+    state: string;
+    latency_ms?: number;
+    context?: number;
+    vision?: boolean;
+  };
+  line: {
+    running: number;
+    waiting: number;
+    slots: number;
+    mine_running?: boolean;
+    place?: number;
+    last?: TurnTimings;
+  };
+  speech: {
+    transcribe: boolean;
+    speak: boolean;
+  };
+  hardware?: {
+    cpu?: { name?: string; percent?: number; temp_c?: number; cores?: number; threads?: number };
+    ram?: { used?: number; total?: number };
+    gpu?: { name?: string; percent?: number; temp_c?: number; vram_used?: number; vram_total?: number };
+  };
+  workspace?: {
+    used: number | null;
+    size: number;
+  };
+  recorded: {
+    images?: boolean;
+    speech?: boolean;
+  };
+  terms: string;
+  version: string;
+}
+
+export interface WorkspaceEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "file";
+  size: number;
+}
+
+export interface WorkspaceDirData {
+  path: string;
+  entries: WorkspaceEntry[];
+  used?: number;
+  size?: number;
+}
+
+export interface WorkspaceFileData {
+  path: string;
+  name: string;
+  size: number;
+  binary: boolean;
+  truncated: boolean;
+  revision?: string;
+  content: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  stamp: string;
+  text: string;
+  topics: string[];
+  saved: string;
+  changed: string;
+  recalled: number;
+  outside: boolean;
+}
+
+export interface PendingImage {
+  localId: string;
+  id: string;
+  name: string;
+  url: string;
+  width: number;
+  height: number;
+  uploading: boolean;
+}
+
+export interface SlashCommand {
+  name: string;
+  about: string;
+  hint?: string;
+  choices?: string[];
+}
+
+export interface AccessEntry {
+  provider: "google" | "discord";
+  id: string;
+  label: string;
+  avatar: string;
+  owner: boolean;
+  active: boolean;
+  invited_at: number | null;
+  joined_at: number | null;
+  last_seen_at: number | null;
+  last_activity_at: number | null;
+  last_activity: string;
+}
+
+export interface AccessData {
+  entries: AccessEntry[];
+  providers: {
+    google: boolean;
+    discord: boolean;
+  };
+}
+
+export interface StreamEvent {
+  type: "queued" | "waiting" | "started" | "draft" | "text" | "done" | "stopped" | "error" | "ping";
+  place?: number;
+  id?: string;
+  title?: string;
+  text?: string;
+  turn?: number;
+  timings?: TurnTimings;
+  context?: ContextState;
+  error?: string;
+  reattach?: boolean;
+}

@@ -1,0 +1,1014 @@
+import * as React from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  ImagePlus,
+  Lightbulb,
+  ListChecks,
+  Mic,
+  PencilLine,
+  Play,
+  Plus,
+  Square,
+  X,
+} from "lucide-react";
+import { ReplyContent } from "@/components/ReplyContent";
+import { Button } from "@/components/ui/button";
+import { ChatThreadSkeleton } from "@/components/ui/skeleton";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_MESSAGE_LEN,
+  formatRate,
+  formatSeconds,
+  formatTokens,
+  numberFormat,
+} from "@/lib/api";
+import { cn } from "@/lib/utils";
+import type {
+  ChatMessage,
+  ContextState,
+  PendingImage,
+  Profile,
+  ResponseMode,
+  SlashCommand,
+} from "@/types";
+
+interface SlashSuggestion {
+  value: string;
+  name: string;
+  hint: string;
+  about: string;
+  execute: boolean;
+}
+
+interface ChatViewProps {
+  profile: Profile;
+  assistantName: string;
+  messages: ChatMessage[];
+  chatLoading: boolean;
+  busy: boolean;
+  inputValue: string;
+  errorText: string;
+  statusText: string;
+  contextState: ContextState | null;
+  pendingImages: PendingImage[];
+  recording: boolean;
+  micDisabled: boolean;
+  playingTurn: number | null;
+  loadingTurn: number | null;
+  slashCommands: SlashCommand[];
+  responseMode: ResponseMode;
+  reduceMotion: boolean;
+  onInputChange: (val: string) => void;
+  onSubmit: () => void;
+  onStop: () => void;
+  onNewChat: () => void;
+  onAttachFiles: (files: File[]) => void;
+  onRemoveImage: (localId: string) => void;
+  onToggleMic: () => void;
+  onTogglePlayTurn: (turn: number) => void;
+  onDismissSystemNote: (id: string) => void;
+  onRunSlashCommand: (raw: string) => void;
+  onOpenLightbox: (src: string) => void;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+function inOrder(letters: string, target: string): boolean {
+  let at = 0;
+  for (const ch of letters) {
+    at = target.indexOf(ch, at);
+    if (at === -1) return false;
+    at += 1;
+  }
+  return true;
+}
+
+const SLASH_ALIASES: Record<string, string> = {
+  "/?": "/help",
+  "/clear": "/new",
+  "/reset": "/new",
+  "/config": "/settings",
+  "/a11y": "/accessibility",
+  "/spotify": "/connections",
+  "/stream": "/display",
+  "/access": "/whitelist",
+  "/allowlist": "/whitelist",
+};
+
+const MessageRow = React.memo(function MessageRow({
+  msg,
+  assistantName,
+  speechEnabled,
+  responseMode,
+  reduceMotion,
+  isPlaying,
+  isLoadingAudio,
+  onTogglePlay,
+  onDismissNote,
+  onOpenLightbox,
+}: {
+  msg: ChatMessage;
+  assistantName: string;
+  speechEnabled: boolean;
+  responseMode: ResponseMode;
+  reduceMotion: boolean;
+  isPlaying: boolean;
+  isLoadingAudio: boolean;
+  onTogglePlay: (turn: number) => void;
+  onDismissNote: (id: string) => void;
+  onOpenLightbox: (src: string) => void;
+}) {
+  const [copied, setCopied] = React.useState(false);
+
+  const handleCopy = async () => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  if (msg.role === "system") {
+    return (
+      <li
+        role="status"
+        className="rounded-xl border border-border bg-subtle p-4 text-sm leading-relaxed"
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <strong className="text-xs font-semibold text-foreground">
+            {msg.systemTitle || "Notice"}
+          </strong>
+          <button
+            type="button"
+            onClick={() => onDismissNote(msg.id)}
+            aria-label={`Dismiss ${msg.systemTitle || "notice"}`}
+            className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        {msg.systemRows ? (
+          <ul className="grid list-none gap-1.5 p-0">
+            {msg.systemRows.map(([cmd, desc]) => (
+              <li key={cmd} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <span className="font-mono text-xs font-semibold text-accent-text">{cmd}</span>
+                <span className="text-muted-foreground">{desc}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="whitespace-pre-line tabular-nums text-muted-foreground">{msg.content}</p>
+        )}
+      </li>
+    );
+  }
+
+  if (msg.role === "user") {
+    return (
+      <li className="justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)] rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
+        <span className="sr-only">You: </span>
+        {msg.thumbs?.length ? (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {msg.thumbs.map((src, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => onOpenLightbox(src)}
+                aria-label="View attached image full size"
+                className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
+              >
+                <img
+                  src={src}
+                  alt="Attached image"
+                  className="block max-h-36 max-w-44 object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {msg.content ? (
+          <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
+            {msg.content}
+          </p>
+        ) : null}
+      </li>
+    );
+  }
+
+  return (
+    <li className="min-w-0">
+      <div className="mb-2 flex items-center gap-2">
+        <img
+          src="/mark.svg"
+          alt=""
+          width={22}
+          height={22}
+          className="block shrink-0 rounded-md"
+        />
+        <strong translate="no" className="text-xs font-semibold tracking-tight text-foreground">
+          {assistantName}
+        </strong>
+      </div>
+
+      <ReplyContent
+        content={msg.content}
+        streaming={msg.streaming}
+        responseMode={responseMode}
+        reduceMotion={reduceMotion}
+      />
+
+      {!msg.streaming && msg.turn !== undefined ? (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:min-h-8 md:px-2.5"
+          >
+            {copied ? (
+              <Check className="size-3.5 text-ok" aria-hidden="true" />
+            ) : (
+              <Copy className="size-3.5" aria-hidden="true" />
+            )}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+
+          {speechEnabled ? (
+            <button
+              type="button"
+              disabled={isLoadingAudio}
+              data-playing={String(isPlaying)}
+              onClick={() => onTogglePlay(msg.turn!)}
+              className={cn(
+                "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors md:min-h-8 md:px-2.5",
+                isPlaying
+                  ? "border-accent-border bg-accent-tint text-accent-text"
+                  : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+              )}
+            >
+              {isPlaying ? (
+                <Square className="size-3 fill-current" aria-hidden="true" />
+              ) : (
+                <Play className="size-3 fill-current" aria-hidden="true" />
+              )}
+              <span>{isLoadingAudio ? "Loading…" : isPlaying ? "Stop" : "Play"}</span>
+            </button>
+          ) : null}
+
+          {msg.timings && typeof msg.timings.reply_s === "number" ? (
+            <span className="ml-1 text-xs tabular-nums text-muted-foreground">
+              {typeof msg.timings.tps === "number" && msg.timings.tps > 0
+                ? `${formatSeconds(msg.timings.reply_s)} · ${formatRate(msg.timings.tps)}`
+                : formatSeconds(msg.timings.reply_s)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+});
+
+export function ChatView({
+  profile,
+  assistantName,
+  messages,
+  chatLoading,
+  busy,
+  inputValue,
+  errorText,
+  statusText,
+  contextState,
+  pendingImages,
+  recording,
+  micDisabled,
+  playingTurn,
+  loadingTurn,
+  slashCommands,
+  responseMode,
+  reduceMotion,
+  onInputChange,
+  onSubmit,
+  onStop,
+  onNewChat,
+  onAttachFiles,
+  onRemoveImage,
+  onToggleMic,
+  onTogglePlayTurn,
+  onDismissSystemNote,
+  onRunSlashCommand,
+  onOpenLightbox,
+  inputRef,
+}: ChatViewProps) {
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const ctxWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const ctxTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const ctxDialogRef = React.useRef<HTMLDivElement | null>(null);
+  const [showJump, setShowJump] = React.useState(false);
+  const [dragOver, setDragOver] = React.useState(false);
+  const [slashIndex, setSlashIndex] = React.useState(0);
+  const [slashDismissed, setSlashDismissed] = React.useState(false);
+  const [ctxOpen, setCtxOpen] = React.useState(false);
+  const [isNarrow, setIsNarrow] = React.useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches,
+  );
+
+  React.useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const closeCtxPopover = React.useCallback((restoreFocus = false) => {
+    setCtxOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => ctxTriggerRef.current?.focus({ preventScroll: true }), 0);
+    }
+  }, []);
+
+  // Focus popover on open and dismiss on outside click or Escape
+  React.useEffect(() => {
+    if (!ctxOpen) return;
+    ctxDialogRef.current?.focus({ preventScroll: true });
+    const onDocClick = (e: MouseEvent) => {
+      if (ctxWrapRef.current && !ctxWrapRef.current.contains(e.target as Node)) {
+        closeCtxPopover(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeCtxPopover(true);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxOpen, closeCtxPopover]);
+
+  const isEmpty = !chatLoading && messages.length === 0;
+  const isStreaming = messages.some((m) => m.streaming);
+  const canMic = Boolean(
+    profile.speech && typeof navigator.mediaDevices?.getUserMedia === "function" && "AudioWorkletNode" in window,
+  );
+  const uploadingImages = pendingImages.some((i) => i.uploading);
+  const hasReadyImages = pendingImages.some((i) => Boolean(i.id));
+  const sendLooksEmpty = (!inputValue.trim() && !hasReadyImages) || uploadingImages;
+
+  const slashItems = React.useMemo<SlashSuggestion[]>(() => {
+    if (busy || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
+      return [];
+    }
+    const space = inputValue.indexOf(" ");
+    if (space !== -1) {
+      const head = inputValue.slice(0, space).toLowerCase();
+      const canonical = SLASH_ALIASES[head] || head;
+      const cmd = slashCommands.find((c) => c.name === canonical);
+      const rest = inputValue.slice(space + 1).trimStart().toLowerCase();
+      if (!cmd?.choices || rest.includes(" ")) return [];
+      return cmd.choices
+        .filter((choice) => !rest || choice.startsWith(rest) || inOrder(rest, choice))
+        .map((choice) => ({
+          value: `${cmd.name} ${choice}`,
+          name: `${cmd.name} ${choice}`,
+          hint: "",
+          about: cmd.about,
+          execute: true,
+        }));
+    }
+    const typed = inputValue.toLowerCase();
+    const prefix = slashCommands.filter((c) => c.name.startsWith(typed));
+    const fuzzy = slashCommands.filter((c) => !c.name.startsWith(typed) && inOrder(typed, c.name));
+    return [...prefix, ...fuzzy].map((c) => ({
+      value: c.choices ? `${c.name} ` : c.name,
+      name: c.name,
+      hint: c.hint || "",
+      about: c.about,
+      execute: !c.choices,
+    }));
+  }, [busy, slashDismissed, inputValue, slashCommands]);
+
+  React.useEffect(() => {
+    setSlashIndex(0);
+    setSlashDismissed(false);
+  }, [inputValue]);
+
+  const updateJump = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || messages.length === 0) {
+      setShowJump(false);
+      return;
+    }
+    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 140);
+  }, [messages.length]);
+
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+    updateJump();
+  }, [messages, updateJump]);
+
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  };
+
+  const applySlash = (item: SlashSuggestion, execute: boolean) => {
+    if (execute) {
+      onInputChange("");
+      onRunSlashCommand(item.value.trim());
+    } else {
+      onInputChange(item.value);
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashItems.length && !e.nativeEvent.isComposing) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        applySlash(slashItems[slashIndex] ?? slashItems[0], false);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const chosen = slashItems[slashIndex] ?? slashItems[0];
+        if (inputValue.trim().includes(" ")) {
+          onSubmit();
+        } else {
+          applySlash(chosen, chosen.execute);
+        }
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !busy) {
+      e.preventDefault();
+      onSubmit();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!profile.vision || busy) return;
+    const files = Array.from(e.clipboardData?.items || [])
+      .filter((item) => item.kind === "file" && ALLOWED_IMAGE_TYPES.has(item.type))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (files.length) {
+      e.preventDefault();
+      onAttachFiles(files);
+    }
+  };
+
+  const ctxPct =
+    contextState?.window
+      ? Math.min(100, Math.round((contextState.used / contextState.window) * 100))
+      : 0;
+  const ctxRemaining = contextState?.window
+    ? Math.max(0, contextState.window - contextState.used)
+    : 0;
+  const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
+
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col",
+        isEmpty && "justify-center pb-[10dvh]",
+      )}
+    >
+      <div className={cn("relative flex min-h-0 flex-col", isEmpty ? "shrink" : "flex-1")}>
+        <div
+          ref={scrollRef}
+          tabIndex={isEmpty ? undefined : 0}
+          aria-label="Conversation"
+          onScroll={updateJump}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2",
+            isEmpty && "pb-3",
+          )}
+        >
+          {chatLoading ? (
+            <ChatThreadSkeleton />
+          ) : isEmpty ? (
+            <div className="mx-auto my-auto flex max-w-xl flex-col items-center gap-2.5 pt-2 text-center">
+              <img
+                src="/mark.svg"
+                alt=""
+                width={48}
+                height={48}
+                className="block shrink-0 max-[580px]:hidden"
+              />
+              <h2 className="text-2xl font-bold tracking-[-0.035em] text-foreground sm:text-3xl">
+                How can I help?
+              </h2>
+              <p className="max-w-[42ch] text-sm text-muted-foreground sm:text-[0.95rem]">
+                Ask a question, plan a project, or speak with the microphone.
+              </p>
+            </div>
+          ) : (
+            <ol
+              aria-label="Messages"
+              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-16"
+            >
+              {messages.map((msg) => (
+                <MessageRow
+                  key={msg.id}
+                  msg={msg}
+                  assistantName={assistantName}
+                  speechEnabled={Boolean(profile.speech)}
+                  responseMode={responseMode}
+                  reduceMotion={reduceMotion}
+                  isPlaying={msg.turn !== undefined && playingTurn === msg.turn}
+                  isLoadingAudio={msg.turn !== undefined && loadingTurn === msg.turn}
+                  onTogglePlay={onTogglePlayTurn}
+                  onDismissNote={onDismissSystemNote}
+                  onOpenLightbox={onOpenLightbox}
+                />
+              ))}
+            </ol>
+          )}
+        </div>
+
+        {showJump ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
+            />
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              className="animate-popover-enter absolute bottom-3 left-1/2 z-20 inline-flex min-h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-4 text-xs font-semibold text-foreground shadow-float transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98] md:min-h-9 md:px-3.5 lg:left-auto lg:right-7 lg:translate-x-0"
+            >
+              <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>{isStreaming ? "Resume scrolling" : "Jump to bottom"}</span>
+            </button>
+          </>
+        ) : null}
+      </div>
+
+      <footer className="mx-auto w-full max-w-[48rem] px-3 pb-2.5 pt-1.5 md:px-6 md:pb-3.5">
+        {errorText ? (
+          <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
+            {errorText}
+          </p>
+        ) : null}
+
+        <div className="relative">
+          {slashItems.length > 0 ? (
+            <div
+              id="slash-menu"
+              role="listbox"
+              aria-label="Slash commands"
+              className="animate-popover-enter absolute inset-x-0 bottom-[calc(100%+0.45rem)] z-20 grid max-h-[min(17rem,42dvh)] gap-0.5 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-float"
+            >
+              {slashItems.map((item, idx) => (
+                <div
+                  key={item.value}
+                  id={`slash-opt-${idx}`}
+                  role="option"
+                  aria-selected={idx === slashIndex}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlash(item, item.execute);
+                  }}
+                  className={cn(
+                    "flex min-h-9 cursor-pointer flex-col items-start justify-between gap-0.5 rounded-lg border px-3 py-1.5 text-sm sm:flex-row sm:items-baseline sm:gap-3",
+                    idx === slashIndex
+                      ? "border-accent-border bg-accent-tint"
+                      : "border-transparent hover:bg-hover",
+                  )}
+                >
+                  <span className="font-mono text-xs font-semibold text-accent-text whitespace-nowrap">
+                    {item.name}
+                    {item.hint ? (
+                      <span className="ml-1.5 font-normal text-muted-foreground">{item.hint}</span>
+                    ) : null}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground sm:text-right">
+                    {item.about}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmit();
+            }}
+          >
+            <div
+              onDragOver={(e) => {
+                if (!profile.vision || busy) return;
+                if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+                  e.preventDefault();
+                  setDragOver(true);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+              }}
+              onDrop={(e) => {
+                setDragOver(false);
+                if (!profile.vision || busy) return;
+                const files = Array.from(e.dataTransfer?.files || []);
+                if (files.length) {
+                  e.preventDefault();
+                  onAttachFiles(files);
+                }
+              }}
+              className={cn(
+                "grid gap-1.5 rounded-2xl border bg-field py-2 pl-3.5 pr-2 shadow-field transition-colors",
+                dragOver
+                  ? "border-ring ring-1 ring-ring"
+                  : "border-border-strong focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+              )}
+            >
+              {pendingImages.length > 0 ? (
+                <div className="flex flex-wrap gap-2 pb-0.5">
+                  {pendingImages.map((img) => (
+                    <div
+                      key={img.localId}
+                      className={cn(
+                        "inline-flex max-w-52 items-center gap-2 rounded-lg border border-border bg-surface p-1 pr-1.5 text-xs",
+                        img.uploading && "opacity-70",
+                      )}
+                    >
+                      <img
+                        src={img.url}
+                        alt=""
+                        className="size-8 shrink-0 rounded-md bg-subtle object-cover"
+                      />
+                      <div className="grid min-w-0 leading-tight">
+                        <span className="truncate font-medium text-foreground">{img.name}</span>
+                        <span className="text-[0.7rem] tabular-nums text-muted-foreground">
+                          {img.uploading ? "Uploading…" : `${img.width}×${img.height}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${img.name}`}
+                        onClick={() => onRemoveImage(img.localId)}
+                        className="inline-grid size-6.5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                <label htmlFor="message" className="sr-only">
+                  Message {assistantName}
+                </label>
+                <textarea
+                  ref={inputRef}
+                  id="message"
+                  name="message"
+                  rows={1}
+                  maxLength={MAX_MESSAGE_LEN}
+                  autoComplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
+                  aria-expanded={slashItems.length > 0}
+                  aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
+                  placeholder={
+                    isNarrow
+                      ? `Message ${assistantName}…`
+                      : `Message ${assistantName}… (type / for commands)`
+                  }
+                  value={inputValue}
+                  onChange={(e) => onInputChange(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
+                  onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
+                  className="composer-textarea max-h-[26dvh] min-h-10 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[0.96rem] leading-normal text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+
+                <input
+                  ref={fileInputRef}
+                  id="image-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = "";
+                    if (files.length) onAttachFiles(files);
+                  }}
+                />
+
+                <div className="flex items-center gap-1.5">
+                  {profile.vision ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title="Attach image"
+                      aria-label="Attach image"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-grid size-11 shrink-0 place-items-center rounded-xl border border-border text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground disabled:opacity-50 md:size-10"
+                    >
+                      <ImagePlus className="size-4.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
+
+                  {canMic ? (
+                    <button
+                      type="button"
+                      disabled={busy || micDisabled}
+                      title={recording ? "Finish speaking" : "Speak your message"}
+                      aria-label={recording ? "Finish speaking" : "Speak your message"}
+                      onClick={onToggleMic}
+                      className={cn(
+                        "inline-grid size-11 shrink-0 place-items-center rounded-xl border transition-colors disabled:opacity-50 md:size-10",
+                        recording
+                          ? "border-destructive bg-destructive text-destructive-foreground"
+                          : "border-border text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                      )}
+                    >
+                      <Mic className="size-4.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
+
+                  {busy ? (
+                    <Button variant="destructive" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
+                      <Square className="size-3.5 fill-current" aria-hidden="true" />
+                      <span>Stop</span>
+                    </Button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={uploadingImages}
+                      aria-label="Send message"
+                      className={cn(
+                        "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3.5 md:min-h-10 md:min-w-10",
+                        sendLooksEmpty
+                          ? "border border-border bg-hover text-muted-foreground hover:border-border-strong hover:text-foreground"
+                          : "bg-primary text-primary-foreground hover:bg-primary-hover",
+                      )}
+                    >
+                      <span className="hidden sm:inline">Send</span>
+                      <ArrowUp className="size-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1.5 text-xs text-muted-foreground">
+          <span className="hidden md:inline">
+            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+              Enter
+            </kbd>{" "}
+            send ·{" "}
+            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+              Shift
+            </kbd>{" "}
+            +{" "}
+            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+              Enter
+            </kbd>{" "}
+            line ·{" "}
+            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+              /
+            </kbd>{" "}
+            commands
+          </span>
+
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
+            {contextState?.window ? (
+              <div ref={ctxWrapRef} className="relative hidden md:block">
+                <button
+                  ref={ctxTriggerRef}
+                  type="button"
+                  aria-expanded={ctxOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => setCtxOpen((o) => !o)}
+                  title="Inspect context window usage"
+                  className={cn(
+                    "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
+                    ctxLevel === "high"
+                      ? "border-error-border bg-error-tint text-error-text"
+                      : ctxLevel === "warn"
+                        ? "border-warn-border bg-warn-tint text-warn"
+                        : ctxOpen
+                          ? "border-accent-border bg-accent-tint text-accent-text"
+                          : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                  )}
+                >
+                  <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
+                    <span
+                      className={cn(
+                        "block h-full rounded-full transition-[width]",
+                        ctxLevel === "high"
+                          ? "bg-error-text"
+                          : ctxLevel === "warn"
+                            ? "bg-warn"
+                            : "bg-primary",
+                      )}
+                      style={{ width: `${ctxPct}%` }}
+                    />
+                  </span>
+                  <span>
+                    Ctx {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                    {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
+                    {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
+                  </span>
+                </button>
+
+                {ctxOpen ? (
+                  <div
+                    ref={ctxDialogRef}
+                    role="dialog"
+                    tabIndex={-1}
+                    aria-label="Context window usage"
+                    className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-72 gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-semibold text-foreground">
+                        Context window
+                      </strong>
+                      <span
+                        className={cn(
+                          "text-xs font-semibold tabular-nums",
+                          ctxLevel === "high"
+                            ? "text-error-text"
+                            : ctxLevel === "warn"
+                              ? "text-warn"
+                              : "text-accent-text",
+                        )}
+                      >
+                        {ctxPct}% used
+                      </span>
+                    </div>
+
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-[width]",
+                          ctxLevel === "high"
+                            ? "bg-error-text"
+                            : ctxLevel === "warn"
+                              ? "bg-warn"
+                              : "bg-primary",
+                        )}
+                        style={{ width: `${ctxPct}%` }}
+                      />
+                    </div>
+
+                    <dl className="m-0 grid gap-1.5 text-xs tabular-nums">
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">Used</dt>
+                        <dd className="m-0 font-medium text-foreground">
+                          {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                          {numberFormat.format(contextState.used)} tokens
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">Remaining</dt>
+                        <dd className="m-0 font-medium text-foreground">
+                          {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                          {numberFormat.format(ctxRemaining)} tokens
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">Capacity</dt>
+                        <dd className="m-0 font-medium text-foreground">
+                          {numberFormat.format(contextState.window)} tokens
+                        </dd>
+                      </div>
+                      {contextState.turns > 0 ? (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">Exchanges</dt>
+                          <dd className="m-0 font-medium text-foreground">
+                            {contextState.turns} {contextState.turns === 1 ? "turn" : "turns"}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+
+                    <p className="m-0 text-[0.72rem] leading-relaxed text-muted-foreground">
+                      {contextState.estimated && contextState.used > 0
+                        ? "Rough estimate until your next reply. Start a new chat when this fills up."
+                        : "Measured from this conversation. Start a new chat to reset the window."}
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => {
+                          setCtxOpen(false);
+                          onNewChat();
+                        }}
+                      >
+                        <Plus className="size-3.5" aria-hidden="true" />
+                        <span>New chat</span>
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => closeCtxPopover(true)}
+                        className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {inputValue.length >= 8000 ? (
+              <span
+                className={cn(
+                  "tabular-nums",
+                  inputValue.length >= 9500 && "font-semibold text-warn",
+                )}
+              >
+                {numberFormat.format(inputValue.length)} / {numberFormat.format(MAX_MESSAGE_LEN)}
+              </span>
+            ) : null}
+
+            {statusText ? (
+              <span role="status" className="tabular-nums">
+                {statusText}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {isEmpty ? (
+          <div
+            aria-label="Starter prompts"
+            className="mt-3 flex flex-wrap justify-center gap-2"
+          >
+            {[
+              { label: "Make a plan", prompt: "Help me turn a rough idea into a plan.", Icon: ListChecks },
+              {
+                label: "Explain something",
+                prompt: "Explain how this works in plain terms: ",
+                Icon: Lightbulb,
+              },
+              {
+                label: "Draft a message",
+                prompt: "Help me draft a clear, concise message about ",
+                Icon: PencilLine,
+              },
+            ].map(({ label, prompt, Icon }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  onInputChange(prompt);
+                  inputRef.current?.focus();
+                }}
+                className="group inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-subtle px-3.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground motion-safe:active:scale-[0.985] md:min-h-9"
+              >
+                <Icon className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </footer>
+    </div>
+  );
+}

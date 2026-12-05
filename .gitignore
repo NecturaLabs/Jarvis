@@ -21,6 +21,7 @@ htmlcov/
 # Local environment
 .env
 .env.*
+node_modules/
 
 # Models, recordings, keys and tokens never belong in git
 *.wav

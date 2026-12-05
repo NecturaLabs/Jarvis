@@ -1,0 +1,2157 @@
+import * as React from "react";
+import { RotateCw, X } from "lucide-react";
+import { ChatView } from "@/components/ChatView";
+import {
+  AccessibilityDialog,
+  ConfirmDialog,
+  ConnectionsDialog,
+  DiagnosticsDialog,
+  ImageLightboxDialog,
+  MobileOptionsDialog,
+  ProfileSettingsDialog,
+  RenameFileDialog,
+  WhitelistDialog,
+} from "@/components/Dialogs";
+import { FilesView } from "@/components/FilesView";
+import { GateView } from "@/components/GateView";
+import { Header } from "@/components/Header";
+import { MemoryView } from "@/components/MemoryView";
+import { MobileNav } from "@/components/MobileNav";
+import { Sidebar } from "@/components/Sidebar";
+import { AppBootSkeleton } from "@/components/ui/skeleton";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGES,
+  MAX_IMAGE_BYTES,
+  MAX_RECORDING_S,
+  NBSP,
+  PAGE_BUILD,
+  SessionEndedError,
+  apiFetch,
+  call,
+  describeTimings,
+  numberFormat,
+  readReplyStream,
+  resampleChunks,
+  writeWav,
+} from "@/lib/api";
+import {
+  applyPrefs,
+  nextTheme,
+  readPrefs,
+} from "@/lib/preferences";
+import type {
+  AccessData,
+  AccessibilityPrefs,
+  ActiveView,
+  ChatDetail,
+  ChatMessage,
+  ChatSummary,
+  ContextState,
+  DiagnosticsData,
+  MemoryItem,
+  PendingImage,
+  Profile,
+  ProfileSettingsData,
+  ServiceStatus,
+  SlashCommand,
+  TurnTimings,
+  WorkspaceDirData,
+  WorkspaceFileData,
+} from "@/types";
+
+const MAX_CACHE_CHATS = 20;
+
+const SLASH_ALIASES: Record<string, string> = {
+  "/?": "/help",
+  "/clear": "/new",
+  "/reset": "/new",
+  "/config": "/settings",
+  "/a11y": "/accessibility",
+  "/spotify": "/connections",
+  "/stream": "/display",
+  "/access": "/whitelist",
+  "/allowlist": "/whitelist",
+};
+
+function currentUrlChatId(): string | null {
+  return new URLSearchParams(window.location.search).get("chat");
+}
+
+function estimateContext(
+  messages: { role: string; content: string }[],
+  windowSize?: number,
+): ContextState | null {
+  if (!windowSize) return null;
+  if (!messages.length) return { used: 0, window: windowSize, turns: 0, estimated: false };
+  const chars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+  const used = Math.min(windowSize, Math.round(chars / 3.8) + 600);
+  return { used, window: windowSize, turns: Math.floor(messages.length / 2), estimated: true };
+}
+
+function toChatMessages(
+  raw: { role: "user" | "assistant"; content: string; images?: string[] }[],
+): ChatMessage[] {
+  let turn = 0;
+  return raw.map((m, idx) => ({
+    id: `m-${idx}-${m.role}`,
+    role: m.role,
+    content: m.content,
+    thumbs: m.images?.length ? m.images : undefined,
+    turn: m.role === "assistant" ? turn++ : undefined,
+  }));
+}
+
+function deriveStatus(s: ServiceStatus | null): {
+  state: "up" | "partial" | "down" | "unknown";
+  label: string;
+  detail: string;
+} {
+  if (!s) {
+    return {
+      state: "down",
+      label: "Offline",
+      detail: "Jarvis isn’t answering: the PC or its connection is down.",
+    };
+  }
+  if (s.model && s.line) {
+    const busyCount = s.line.waiting + s.line.running;
+    if (!s.model.reachable) {
+      return {
+        state: "partial",
+        label: "Model offline",
+        detail: "Jarvis is up, but its model server isn’t answering.",
+      };
+    }
+    if (s.model.state === "loading") {
+      return {
+        state: "partial",
+        label: "Starting",
+        detail: "Jarvis is loading its model.",
+      };
+    }
+    if (s.model.state === "failed") {
+      return {
+        state: "partial",
+        label: "Model failed",
+        detail: "Jarvis’s model failed to load.",
+      };
+    }
+    return busyCount
+      ? {
+          state: "up",
+          label: `Online · ${busyCount}${NBSP}busy`,
+          detail: `Jarvis is online, with ${busyCount} ${busyCount === 1 ? "request" : "requests"} in progress.`,
+        }
+      : {
+          state: "up",
+          label: "Online",
+          detail: "Jarvis is online and ready.",
+        };
+  }
+  return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
+}
+
+export function App() {
+  const [prefs, setPrefs] = React.useState<AccessibilityPrefs>(() => readPrefs());
+  const [loading, setLoading] = React.useState(true);
+  const [profile, setProfile] = React.useState<Profile | null>(null);
+  const [gateState, setGateState] = React.useState<{
+    mode: "signin" | "terms" | "error";
+    title: string;
+    copy: string;
+  } | null>(null);
+
+  const [statusData, setStatusData] = React.useState<ServiceStatus | null>(null);
+  const [updateAvailable, setUpdateAvailable] = React.useState(false);
+  const [updateDismissed, setUpdateDismissed] = React.useState(false);
+
+  const [activeView, setActiveView] = React.useState<ActiveView>("chat");
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [chats, setChats] = React.useState<ChatSummary[]>([]);
+  const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
+  const [activeChatTitle, setActiveChatTitle] = React.useState("");
+  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = React.useState(false);
+  const [assistantName, setAssistantName] = React.useState("Jarvis");
+
+  const [inputValue, setInputValue] = React.useState("");
+  const [errorText, setErrorText] = React.useState("");
+  const [statusText, setStatusText] = React.useState("");
+  const [contextState, setContextState] = React.useState<ContextState | null>(null);
+  const [lastTimings, setLastTimings] = React.useState<TurnTimings | null>(null);
+  const [speakReplies, setSpeakReplies] = React.useState(false);
+  const [coding, setCoding] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [liveChatId, setLiveChatId] = React.useState<string | undefined>(undefined);
+
+  // Images & Lightbox
+  const [pendingImages, setPendingImages] = React.useState<PendingImage[]>([]);
+  const [lightboxSrc, setLightboxSrc] = React.useState<string | null>(null);
+
+  // Audio playback & recording
+  const [playingTurn, setPlayingTurn] = React.useState<number | null>(null);
+  const [loadingTurn, setLoadingTurn] = React.useState<number | null>(null);
+  const [previewVoiceId, setPreviewVoiceId] = React.useState<string | null>(null);
+  const [previewLoadingVoiceId, setPreviewLoadingVoiceId] = React.useState<string | null>(null);
+  const [recording, setRecording] = React.useState(false);
+  const [micDisabled, setMicDisabled] = React.useState(false);
+
+  // Files tab state
+  const [filesPath, setFilesPath] = React.useState("");
+  const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
+  const [selectedFile, setSelectedFile] = React.useState<WorkspaceFileData | null>(null);
+  const [loadingFile, setLoadingFile] = React.useState(false);
+  const [fileError, setFileError] = React.useState("");
+  const [filesError, setFilesError] = React.useState("");
+  const [mobileFileDetail, setMobileFileDetail] = React.useState(false);
+  const [renamingFile, setRenamingFile] = React.useState<WorkspaceFileData | null>(null);
+  const [renameBusy, setRenameBusy] = React.useState(false);
+  const [renameError, setRenameError] = React.useState("");
+
+  // Memory tab state
+  const [memories, setMemories] = React.useState<MemoryItem[]>([]);
+  const [memoryCount, setMemoryCount] = React.useState(0);
+  const [memoryMore, setMemoryMore] = React.useState(false);
+  const [memoryQuery, setMemoryQuery] = React.useState("");
+  const [memoryLoading, setMemoryLoading] = React.useState(false);
+  const [memoryError, setMemoryError] = React.useState("");
+  const [selectedMemories, setSelectedMemories] = React.useState<Set<string>>(() => new Set());
+
+  // Dialog states
+  const [a11yOpen, setA11yOpen] = React.useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsData, setSettingsData] = React.useState<ProfileSettingsData | null>(null);
+  const [connectionsOpen, setConnectionsOpen] = React.useState(false);
+  const [connectionsLoading, setConnectionsLoading] = React.useState(false);
+  const [spotifyEnabled, setSpotifyEnabled] = React.useState(false);
+  const [spotifyLinked, setSpotifyLinked] = React.useState(false);
+  const [connectionsStatus, setConnectionsStatus] = React.useState<{
+    text: string;
+    tone: "" | "ok" | "warn" | "error";
+  }>({ text: "", tone: "" });
+  const [disconnectingSpotify, setDisconnectingSpotify] = React.useState(false);
+  const [linkingProvider, setLinkingProvider] = React.useState<"discord" | "google" | null>(null);
+  const [whitelistOpen, setWhitelistOpen] = React.useState(false);
+  const [whitelistLoading, setWhitelistLoading] = React.useState(false);
+  const [whitelistData, setWhitelistData] = React.useState<AccessData | null>(null);
+  const [whitelistStatus, setWhitelistStatus] = React.useState<{
+    text: string;
+    tone: "" | "ok" | "warn" | "error";
+  }>({ text: "", tone: "" });
+  const [whitelistRecentLabels, setWhitelistRecentLabels] = React.useState<Record<string, string>>({});
+  const [diagnosticsOpen, setDiagnosticsOpen] = React.useState(false);
+  const [diagnosticsData, setDiagnosticsData] = React.useState<DiagnosticsData | null>(null);
+  const [diagnosticsError, setDiagnosticsError] = React.useState("");
+
+  const [deleteDialog, setDeleteDialog] = React.useState<{ ids: string[]; title?: string } | null>(
+    null,
+  );
+  const [deleteBusy, setDeleteBusy] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState("");
+
+  const [forgetDialog, setForgetDialog] = React.useState<MemoryItem[] | null>(null);
+  const [forgetBusy, setForgetBusy] = React.useState(false);
+  const [forgetError, setForgetError] = React.useState("");
+
+  // Refs for stable async callbacks & audio/caching
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const sessionEpochRef = React.useRef(0);
+  const activeSubjectRef = React.useRef<string | null>(null);
+  const requestIdRef = React.useRef<string | null>(null);
+  const activeChatIdRef = React.useRef<string | undefined>(undefined);
+  const chatViewTokenRef = React.useRef(0);
+  const messagesRef = React.useRef<ChatMessage[]>(messages);
+  const chatCacheRef = React.useRef<Map<string, ChatDetail>>(new Map());
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const audioReqIdRef = React.useRef(0);
+  const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
+  const filesDirReqRef = React.useRef(0);
+  const fileReadReqRef = React.useRef(0);
+  const clipRef = React.useRef<string | null>(null);
+  const recordingRef = React.useRef<{
+    stream: MediaStream;
+    context: AudioContext;
+    node: AudioWorkletNode;
+    chunks: Float32Array[];
+    timer: number;
+  } | null>(null);
+  const initialBuildRef = React.useRef<string | null>(null);
+  const lastVersionCheckRef = React.useRef(0);
+  const memoryOffsetRef = React.useRef(0);
+  const memorySearchTimerRef = React.useRef(0);
+  const uploadChainRef = React.useRef<Promise<void>>(Promise.resolve());
+
+  const [systemReducedMotion, setSystemReducedMotion] = React.useState(
+    () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+
+  React.useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (e: MediaQueryListEvent) => setSystemReducedMotion(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const effectiveReduceMotion = prefs.reduceMotion || systemReducedMotion;
+
+  React.useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+  }, [activeChatId]);
+
+  React.useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const revokeSentBlobs = React.useCallback(() => {
+    for (const url of sentBlobUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    sentBlobUrlsRef.current.clear();
+  }, []);
+
+  React.useEffect(() => () => revokeSentBlobs(), [revokeSentBlobs]);
+
+  const updatePrefs = React.useCallback((next: AccessibilityPrefs) => {
+    applyPrefs(next);
+    setPrefs(next);
+  }, []);
+
+  React.useEffect(() => {
+    applyPrefs(prefs);
+  }, [prefs]);
+
+  // Dynamic page title across EVERY view and gate state!
+  const headerHeading =
+    activeView === "files"
+      ? "Workspace files"
+      : activeView === "memory"
+        ? "Memory"
+        : activeChatTitle || "New chat";
+
+  React.useEffect(() => {
+    if (gateState) {
+      if (gateState.mode === "signin") document.title = "Sign in · Jarvis Chat";
+      else if (gateState.mode === "terms") document.title = "Terms of use · Jarvis Chat";
+      else document.title = "Jarvis Chat";
+      return;
+    }
+    if (activeView === "files") {
+      document.title = selectedFile?.name
+        ? `${selectedFile.name} · Files · Jarvis Chat`
+        : "Workspace files · Jarvis Chat";
+    } else if (activeView === "memory") {
+      document.title = "Memory · Jarvis Chat";
+    } else {
+      document.title = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
+    }
+  }, [gateState, activeView, activeChatTitle, selectedFile?.name]);
+
+  const stopAudio = React.useCallback(() => {
+    audioReqIdRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      if (audioRef.current.src.startsWith("blob:")) URL.revokeObjectURL(audioRef.current.src);
+      audioRef.current = null;
+    }
+    setPlayingTurn(null);
+    setLoadingTurn(null);
+    setPreviewVoiceId(null);
+    setPreviewLoadingVoiceId(null);
+  }, []);
+
+  const cacheChat = React.useCallback((chat: ChatDetail) => {
+    if (!chat?.id) return;
+    const map = chatCacheRef.current;
+    map.delete(chat.id);
+    map.set(chat.id, {
+      id: chat.id,
+      title: chat.title || "",
+      messages: Array.isArray(chat.messages) ? chat.messages.slice() : [],
+    });
+    if (map.size > MAX_CACHE_CHATS) {
+      const oldest = map.keys().next().value;
+      if (oldest) map.delete(oldest);
+    }
+  }, []);
+
+  const checkFrontendUpdate = React.useCallback(async (force = false) => {
+    if (!PAGE_BUILD || updateAvailable) return;
+    const now = Date.now();
+    if (!force && now - lastVersionCheckRef.current < 60000) return;
+    lastVersionCheckRef.current = now;
+    try {
+      const res = await fetch("/version.json", { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { build?: string };
+      if (typeof data?.build === "string" && data.build && data.build !== PAGE_BUILD) {
+        setUpdateAvailable(true);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [updateAvailable]);
+
+  const applyServiceStatus = React.useCallback(
+    (s: ServiceStatus | null) => {
+      setStatusData(s);
+      if (typeof s?.ui_build === "string" && s.ui_build) {
+        if (initialBuildRef.current === null) {
+          initialBuildRef.current = s.ui_build;
+        } else if (s.ui_build !== initialBuildRef.current) {
+          if (PAGE_BUILD) void checkFrontendUpdate(true);
+          else setUpdateAvailable(true);
+        }
+      }
+    },
+    [checkFrontendUpdate],
+  );
+
+  const pollStatus = React.useCallback(async (): Promise<ServiceStatus | null> => {
+    try {
+      const res = await call("/api/status");
+      if (!res.ok) throw new Error();
+      const data = (await res.json()) as ServiceStatus;
+      applyServiceStatus(data);
+      return data;
+    } catch {
+      applyServiceStatus(null);
+      return null;
+    }
+  }, [applyServiceStatus]);
+
+  const connectRef = React.useRef<() => Promise<void>>(async () => {});
+
+  const api = React.useCallback(
+    (path: string, body?: unknown) => apiFetch(path, body, () => connectRef.current()),
+    [],
+  );
+
+  const speakStorageKey = (subj: string | null) =>
+    subj ? `jarvis-speak-replies:${subj}` : "jarvis-speak-replies";
+  const codingStorageKey = (subj: string | null) =>
+    subj ? `jarvis-coding:${subj}` : "jarvis-coding";
+
+  const openConnections = React.useCallback(
+    async (status = "", tone: "" | "ok" | "warn" | "error" = "") => {
+      const epoch = sessionEpochRef.current;
+      setDrawerOpen(false);
+      setConnectionsOpen(true);
+      setConnectionsLoading(true);
+      setConnectionsStatus({ text: status, tone });
+      try {
+        const data = (await (await api("/api/profile")).json()) as ProfileSettingsData;
+        if (epoch !== sessionEpochRef.current) return;
+        setSpotifyEnabled(Boolean(data.spotify));
+        setSpotifyLinked(Boolean(data.spotify_linked));
+        setConnectionsStatus({ text: status, tone });
+      } catch (err) {
+        if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+        setConnectionsStatus({
+          text: err instanceof Error ? err.message : "Could not load connections.",
+          tone: "error",
+        });
+      } finally {
+        if (epoch === sessionEpochRef.current) setConnectionsLoading(false);
+      }
+    },
+    [api],
+  );
+
+  const openSettings = React.useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    setDrawerOpen(false);
+    setSettingsOpen(true);
+    try {
+      const data = (await (await api("/api/profile")).json()) as ProfileSettingsData;
+      if (epoch !== sessionEpochRef.current) return;
+      setSettingsData(data);
+      setSpotifyEnabled(Boolean(data.spotify));
+      setSpotifyLinked(Boolean(data.spotify_linked));
+      if (data.name?.trim()) setAssistantName(data.name.trim());
+    } catch {
+      // Handled inside dialog
+    }
+  }, [api]);
+
+  const loadDiagnostics = React.useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    try {
+      const data = (await (await api("/api/diagnostics")).json()) as DiagnosticsData;
+      if (epoch !== sessionEpochRef.current) return;
+      setDiagnosticsData(data);
+      setDiagnosticsError("");
+    } catch (err) {
+      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      setDiagnosticsError(err instanceof Error ? err.message : "Could not load diagnostics.");
+    }
+  }, [api]);
+
+  const openWhitelist = React.useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    setDrawerOpen(false);
+    setWhitelistOpen(true);
+    setWhitelistLoading(true);
+    setWhitelistStatus({ text: "", tone: "" });
+    try {
+      const data = (await (await api("/api/access")).json()) as AccessData;
+      if (epoch !== sessionEpochRef.current) return;
+      setWhitelistData(data);
+    } catch (err) {
+      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      setWhitelistStatus({
+        text: err instanceof Error ? err.message : "Could not load the whitelist.",
+        tone: "error",
+      });
+    } finally {
+      if (epoch === sessionEpochRef.current) setWhitelistLoading(false);
+    }
+  }, [api]);
+
+  const allowWhitelistEntry = React.useCallback(
+    async (provider: "google" | "discord", account: string): Promise<boolean> => {
+      try {
+        const res = (await (
+          await api("/api/access/allow", { provider, account })
+        ).json()) as AccessData & { id?: string };
+        setWhitelistData({ entries: res.entries, providers: res.providers });
+        if (res.id && provider === "google") {
+          setWhitelistRecentLabels((prev) => ({ ...prev, [res.id!]: account.trim().toLowerCase() }));
+        }
+        setWhitelistStatus({ text: `Approved ${account.trim()}.`, tone: "ok" });
+        return true;
+      } catch (err) {
+        if (!(err instanceof SessionEndedError)) {
+          setWhitelistStatus({
+            text: err instanceof Error ? err.message : "Could not approve account.",
+            tone: "error",
+          });
+        }
+        return false;
+      }
+    },
+    [api],
+  );
+
+  const revokeWhitelistEntry = React.useCallback(
+    async (provider: "google" | "discord", target: string): Promise<boolean> => {
+      try {
+        const res = (await (
+          await api("/api/access/revoke", { provider, id: target })
+        ).json()) as AccessData;
+        setWhitelistData({ entries: res.entries, providers: res.providers });
+        setWhitelistStatus({ text: "Access revoked.", tone: "ok" });
+        return true;
+      } catch (err) {
+        if (!(err instanceof SessionEndedError)) {
+          setWhitelistStatus({
+            text: err instanceof Error ? err.message : "Could not revoke account.",
+            tone: "error",
+          });
+        }
+        return false;
+      }
+    },
+    [api],
+  );
+
+  const openDiagnostics = React.useCallback(() => {
+    setDrawerOpen(false);
+    setDiagnosticsOpen(true);
+    void loadDiagnostics();
+  }, [loadDiagnostics]);
+
+  React.useEffect(() => {
+    if (!diagnosticsOpen) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadDiagnostics();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [diagnosticsOpen, loadDiagnostics]);
+
+  const renderLoadedChat = React.useCallback(
+    (chat: ChatDetail | null, winSize?: number) => {
+      revokeSentBlobs();
+      setActiveChatId(chat?.id);
+      setActiveChatTitle(chat?.title || "");
+      const list = chat?.messages ? toChatMessages(chat.messages) : [];
+      messagesRef.current = list;
+      setMessages(list);
+      setContextState(estimateContext(chat?.messages || [], winSize ?? profile?.context_window));
+    },
+    [profile?.context_window, revokeSentBlobs],
+  );
+
+  const openChat = React.useCallback(
+    async (id: string | null, navigate = true) => {
+      const epoch = sessionEpochRef.current;
+      const viewToken = ++chatViewTokenRef.current;
+      setDrawerOpen(false);
+      setActiveView("chat");
+      if (navigate) {
+        window.history.pushState(null, "", id ? `/?chat=${encodeURIComponent(id)}` : "/");
+      }
+      setErrorText("");
+      stopAudio();
+      if (!id) {
+        setChatLoading(false);
+        renderLoadedChat(null);
+        return;
+      }
+      const cached = chatCacheRef.current.get(id);
+      if (cached) {
+        setChatLoading(false);
+        renderLoadedChat(cached);
+      } else {
+        setChatLoading(true);
+      }
+      try {
+        const chat = (await (
+          await api(`/api/chat?chat=${encodeURIComponent(id)}`)
+        ).json()) as ChatDetail;
+        if (epoch !== sessionEpochRef.current || viewToken !== chatViewTokenRef.current) return;
+        cacheChat(chat);
+        renderLoadedChat(chat);
+      } catch (err) {
+        if (
+          err instanceof SessionEndedError ||
+          epoch !== sessionEpochRef.current ||
+          viewToken !== chatViewTokenRef.current
+        ) {
+          return;
+        }
+        chatCacheRef.current.delete(id);
+        renderLoadedChat(null);
+        setErrorText(err instanceof Error ? err.message : "Could not open chat.");
+      } finally {
+        if (epoch === sessionEpochRef.current && viewToken === chatViewTokenRef.current) {
+          setChatLoading(false);
+        }
+      }
+    },
+    [api, cacheChat, renderLoadedChat, stopAudio],
+  );
+
+  const connect = React.useCallback(async () => {
+    try {
+      const requestedChat = currentUrlChatId();
+      const initPath = requestedChat
+        ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
+        : "/api/me?init=1";
+      const response = await call(initPath);
+      if (!response.ok) throw new Error("Couldn’t reach Jarvis.");
+      const next = (await response.json()) as Profile;
+      if (next.status) applyServiceStatus(next.status);
+
+      const nextSubj = next.subject ?? null;
+      if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
+        sessionEpochRef.current += 1;
+        chatCacheRef.current.clear();
+        stopAudio();
+      }
+      setProfile(next);
+      setAssistantName(next.assistant?.trim() || "Jarvis");
+
+      if (!next.name) {
+        activeSubjectRef.current = null;
+        const denied = new URLSearchParams(window.location.search).get("access");
+        setGateState({
+          mode: "signin",
+          title: "Sign in to Jarvis",
+          copy:
+            denied === "denied"
+              ? "Use an approved account."
+              : denied === "retry"
+                ? "Sign-in couldn’t finish. Try again."
+                : "Private local-assistant pilot. Use your invited account.",
+        });
+        setLoading(false);
+        return;
+      }
+
+      if (!next.consented) {
+        activeSubjectRef.current = nextSubj;
+        setGateState({
+          mode: "terms",
+          title: "Before you start",
+          copy: "Jarvis Chat is a recorded pilot. Read what that means and agree to continue.",
+        });
+        setLoading(false);
+        return;
+      }
+
+      activeSubjectRef.current = nextSubj;
+      setGateState(null);
+
+      try {
+        setSpeakReplies(localStorage.getItem(speakStorageKey(nextSubj)) === "1");
+        setCoding(Boolean(next.sandbox) && localStorage.getItem(codingStorageKey(nextSubj)) === "1");
+      } catch {
+        setSpeakReplies(false);
+        setCoding(false);
+      }
+
+      if (Array.isArray(next.chats)) {
+        setChats(next.chats);
+      } else {
+        const recent = (await (await api("/api/chats")).json()) as ChatSummary[];
+        setChats(recent);
+      }
+
+      if (requestedChat) {
+        if (next.active) {
+          cacheChat(next.active);
+          renderLoadedChat(next.active, next.context_window);
+        } else if ("active" in next) {
+          renderLoadedChat(null, next.context_window);
+          setErrorText("This chat could not be found.");
+        } else {
+          await openChat(requestedChat, false);
+        }
+      } else {
+        renderLoadedChat(null, next.context_window);
+      }
+
+      const linkParam = new URLSearchParams(window.location.search).get("link");
+      const spotifyParam = new URLSearchParams(window.location.search).get("spotify");
+      if (linkParam && next.sandbox) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("link");
+        window.history.replaceState(null, "", url.pathname + url.search);
+        void openConnections(
+          linkParam === "connected"
+            ? "Sign-in methods linked."
+            : "Couldn’t link sign-ins. Check that the other account isn’t already linked to a different profile.",
+          linkParam === "connected" ? "ok" : "error",
+        );
+      } else if (spotifyParam && next.sandbox) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("spotify");
+        window.history.replaceState(null, "", url.pathname + url.search);
+        void openConnections(
+          spotifyParam === "connected"
+            ? "Spotify connected."
+            : "Spotify couldn’t connect. Check that the account is approved for this pilot.",
+          spotifyParam === "connected" ? "ok" : "error",
+        );
+      }
+
+      setLoading(false);
+    } catch (err) {
+      applyServiceStatus(null);
+      setGateState({
+        mode: "error",
+        title: "Jarvis Chat",
+        copy: err instanceof Error ? err.message : "Couldn’t reach Jarvis.",
+      });
+      setLoading(false);
+    }
+  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, renderLoadedChat, stopAudio]);
+
+  connectRef.current = connect;
+
+  React.useEffect(() => {
+    void connect();
+  }, [connect]);
+
+  // Status polling, popstate, visibility & storage sync
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) {
+        void pollStatus();
+        void checkFrontendUpdate(false);
+      }
+    }, 15000);
+
+    const onPopState = () => {
+      void openChat(currentUrlChatId(), false);
+    };
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void pollStatus();
+        void checkFrontendUpdate(true);
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "jarvis-auth-event") void connect();
+      else if (e.key === speakStorageKey(activeSubjectRef.current)) {
+        setSpeakReplies(e.newValue === "1");
+      } else if (e.key === codingStorageKey(activeSubjectRef.current)) {
+        setCoding(Boolean(profile?.sandbox) && e.newValue === "1");
+      }
+    };
+
+    window.addEventListener("popstate", onPopState);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("popstate", onPopState);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [pollStatus, checkFrontendUpdate, openChat, connect, profile?.sandbox]);
+
+  // Escape closes mobile drawer
+  React.useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
+
+  /* --- Files API --------------------------------------------------------------------- */
+
+  const loadWorkspaceDir = React.useCallback(
+    async (path: string) => {
+      const epoch = sessionEpochRef.current;
+      const req = ++filesDirReqRef.current;
+      if (path !== filesPath) {
+        setSelectedFile(null);
+        setMobileFileDetail(false);
+        setFileError("");
+      }
+      setFilesError("");
+      setFilesPath(path);
+      try {
+        const query = path ? `?path=${encodeURIComponent(path)}` : "";
+        const data = (await (await api(`/api/files${query}`)).json()) as WorkspaceDirData;
+        if (epoch !== sessionEpochRef.current || req !== filesDirReqRef.current) return;
+        setFilesPath(data.path || "");
+        setDirData(data);
+      } catch (err) {
+        if (
+          err instanceof SessionEndedError ||
+          epoch !== sessionEpochRef.current ||
+          req !== filesDirReqRef.current
+        ) {
+          return;
+        }
+        setFilesError(err instanceof Error ? err.message : "Could not load files.");
+      }
+    },
+    [api, filesPath],
+  );
+
+  const openWorkspaceFile = React.useCallback(
+    async (path: string) => {
+      const epoch = sessionEpochRef.current;
+      const req = ++fileReadReqRef.current;
+      setFilesError("");
+      setFileError("");
+      setLoadingFile(true);
+      setMobileFileDetail(true);
+      try {
+        const data = (await (
+          await api(`/api/file?path=${encodeURIComponent(path)}`)
+        ).json()) as WorkspaceFileData;
+        if (epoch !== sessionEpochRef.current || req !== fileReadReqRef.current) return;
+        setSelectedFile(data);
+      } catch (err) {
+        if (
+          err instanceof SessionEndedError ||
+          epoch !== sessionEpochRef.current ||
+          req !== fileReadReqRef.current
+        ) {
+          return;
+        }
+        setSelectedFile(null);
+        setFileError(err instanceof Error ? err.message : "Could not read file.");
+      } finally {
+        if (epoch === sessionEpochRef.current && req === fileReadReqRef.current) {
+          setLoadingFile(false);
+        }
+      }
+    },
+    [api],
+  );
+
+  const downloadWorkspaceItem = React.useCallback(
+    async (path: string, format: "raw" | "zip", filename: string) => {
+      setFilesError("");
+      try {
+        const params = new URLSearchParams({ format });
+        if (path) params.set("path", path);
+        const res = await api(`/api/download?${params.toString()}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        if (!(err instanceof SessionEndedError)) {
+          setFilesError(err instanceof Error ? err.message : "Download failed.");
+        }
+      }
+    },
+    [api],
+  );
+
+  /* --- Memories API ------------------------------------------------------------------ */
+
+  const loadMemories = React.useCallback(
+    async ({ reset = false, qOverride, keepError = false }: { reset?: boolean; qOverride?: string; keepError?: boolean } = {}) => {
+      const epoch = sessionEpochRef.current;
+      const q = qOverride !== undefined ? qOverride : memoryQuery;
+      const offset = reset ? 0 : memoryOffsetRef.current;
+      if (!keepError) setMemoryError("");
+      setMemoryLoading(true);
+      try {
+        const params = new URLSearchParams({ offset: String(offset) });
+        if (q) params.set("q", q);
+        const data = (await (await api(`/api/memories?${params.toString()}`)).json()) as {
+          memories: MemoryItem[];
+          count: number;
+          more: boolean;
+        };
+        if (epoch !== sessionEpochRef.current) return;
+        if (reset) {
+          setMemories(data.memories);
+          setSelectedMemories(new Set());
+          memoryOffsetRef.current = data.memories.length;
+        } else {
+          setMemories((prev) => {
+            const known = new Set(prev.map((m) => m.id));
+            return [...prev, ...data.memories.filter((m) => !known.has(m.id))];
+          });
+          memoryOffsetRef.current = offset + data.memories.length;
+        }
+        setMemoryCount(data.count);
+        setMemoryMore(data.more);
+      } catch (err) {
+        if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+        setMemoryError(err instanceof Error ? err.message : "Could not load memories.");
+      } finally {
+        if (epoch === sessionEpochRef.current) setMemoryLoading(false);
+      }
+    },
+    [api, memoryQuery],
+  );
+
+  const changeView = React.useCallback(
+    (next: ActiveView) => {
+      const allowed: ActiveView =
+        next === "files" && !profile?.sandbox ? "chat" : next;
+      setActiveView(allowed);
+      if (allowed === "files") void loadWorkspaceDir(filesPath);
+      if (allowed === "memory") void loadMemories({ reset: true });
+    },
+    [profile?.sandbox, loadWorkspaceDir, filesPath, loadMemories],
+  );
+
+  /* --- Modes & Slash Commands -------------------------------------------------------- */
+
+  const setSpeakPersisted = React.useCallback(
+    (next: boolean) => {
+      setSpeakReplies(next);
+      if (!next) stopAudio();
+      try {
+        localStorage.setItem(speakStorageKey(activeSubjectRef.current), next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+    },
+    [stopAudio],
+  );
+
+  const setCodingPersisted = React.useCallback(
+    (next: boolean) => {
+      const allowed = Boolean(profile?.sandbox && next);
+      setCoding(allowed);
+      try {
+        localStorage.setItem(codingStorageKey(activeSubjectRef.current), allowed ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+    },
+    [profile?.sandbox],
+  );
+
+  const toggleSpeak = React.useCallback(() => {
+    setSpeakPersisted(!speakReplies);
+  }, [speakReplies, setSpeakPersisted]);
+
+  const toggleCoding = React.useCallback(() => {
+    if (!profile?.sandbox) return;
+    setCodingPersisted(!coding);
+  }, [profile?.sandbox, coding, setCodingPersisted]);
+
+  const slashCommands = React.useMemo<SlashCommand[]>(() => {
+    const list: SlashCommand[] = [
+      { name: "/help", about: "List available slash commands and shortcuts" },
+      { name: "/new", about: "Start a new conversation" },
+      { name: "/context", about: "Show current context window usage" },
+      { name: "/status", about: "Refresh service status and last reply speed" },
+      { name: "/memory", about: "Open saved memories" },
+      { name: "/copy", about: "Copy the last assistant reply" },
+      { name: "/export", about: "Download this chat as a Markdown file" },
+      { name: "/display", about: "Switch reply streaming mode", hint: "[streamed|blocks]", choices: ["streamed", "blocks"] },
+      { name: "/theme", about: "Switch theme", hint: "[system|dark|light]", choices: ["system", "dark", "light"] },
+      { name: "/accessibility", about: "Open accessibility and display options" },
+      { name: "/diagnostics", about: "Open service diagnostics" },
+    ];
+    if (profile?.sandbox) {
+      list.splice(4, 0, { name: "/coding", about: "Toggle or set coding mode", hint: "[on|off]", choices: ["on", "off"] });
+      list.splice(5, 0, { name: "/files", about: "Open workspace files explorer" });
+      list.splice(list.length - 2, 0, { name: "/settings", about: "Open profile and voice settings" });
+      if (profile.spotify !== false || profile.login?.discord || profile.login?.google) {
+        list.splice(list.length - 2, 0, { name: "/connections", about: "Manage sign-in links and Spotify" });
+      }
+    }
+    if (profile?.owner && !profile.local) {
+      list.splice(list.length - 2, 0, { name: "/whitelist", about: "Manage approved accounts and user activity" });
+    }
+    if (profile?.speech) {
+      list.splice(4, 0, { name: "/speak", about: "Toggle or set spoken replies", hint: "[on|off]", choices: ["on", "off"] });
+    }
+    if (profile?.vision) {
+      list.splice(4, 0, { name: "/image", about: "Attach an image for Jarvis to read" });
+    }
+    if (profile && !profile.local) {
+      list.push({ name: "/logout", about: "Sign out of Jarvis Chat" });
+    }
+    return list;
+  }, [profile]);
+
+  const startNewChat = React.useCallback(() => {
+    setDrawerOpen(false);
+    setActiveView("chat");
+    setInputValue("");
+    void openChat(null, true);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }, [openChat]);
+
+  const addSystemNote = React.useCallback(
+    (title: string, content: string, rows?: [string, string][]) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          role: "system",
+          content,
+          systemTitle: title,
+          systemRows: rows,
+        },
+      ]);
+    },
+    [],
+  );
+
+  const handleLogout = React.useCallback(async () => {
+    try {
+      await api("/auth/logout", {});
+      try { localStorage.setItem("jarvis-auth-event", String(Date.now())); } catch { /* ignore */ }
+      window.location.assign("/");
+    } catch (err) {
+      if (!(err instanceof SessionEndedError)) {
+        setErrorText(err instanceof Error ? err.message : "Could not sign out.");
+      }
+    }
+  }, [api]);
+
+  const runSlashCommand = React.useCallback(
+    async (raw: string) => {
+      setErrorText("");
+      const parts = raw.trim().split(/\s+/);
+      const head = parts[0].toLowerCase();
+      const arg = (parts[1] || "").toLowerCase();
+      const canonical = SLASH_ALIASES[head] || head;
+      const cmd = slashCommands.find((c) => c.name === canonical);
+      if (!cmd) {
+        setErrorText(`Unknown command ${parts[0]}. Type /help to see available commands.`);
+        return;
+      }
+      if (cmd.name === "/help") {
+        addSystemNote(
+          "Slash commands",
+          "",
+          slashCommands.map((c) => [c.hint ? `${c.name} ${c.hint}` : c.name, c.about]),
+        );
+        return;
+      }
+      if (cmd.name === "/new") { startNewChat(); return; }
+      if (cmd.name === "/files") { changeView("files"); return; }
+      if (cmd.name === "/memory") { changeView("memory"); return; }
+      if (cmd.name === "/settings") { void openSettings(); return; }
+      if (cmd.name === "/connections") { void openConnections(); return; }
+      if (cmd.name === "/whitelist") { void openWhitelist(); return; }
+      if (cmd.name === "/accessibility") { setA11yOpen(true); return; }
+      if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
+      if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
+      if (cmd.name === "/logout") { void handleLogout(); return; }
+      if (cmd.name === "/coding") {
+        const next = arg === "on" ? true : arg === "off" ? false : !coding;
+        setCodingPersisted(next);
+        setStatusText(`Coding mode ${Boolean(profile?.sandbox && next) ? "on" : "off"}.`);
+        return;
+      }
+      if (cmd.name === "/speak") {
+        const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
+        setSpeakPersisted(next);
+        setStatusText(`Spoken replies ${next ? "on" : "off"}.`);
+        return;
+      }
+      if (cmd.name === "/display") {
+        const next =
+          arg === "streamed" || arg === "blocks"
+            ? arg
+            : prefs.responseMode === "streamed"
+              ? "blocks"
+              : "streamed";
+        updatePrefs({ ...prefs, responseMode: next });
+        setStatusText(
+          next === "blocks"
+            ? "Response delivery: Blocks (section by section)."
+            : "Response delivery: Streamed (word by word).",
+        );
+        return;
+      }
+      if (cmd.name === "/theme") {
+        const next = arg === "dark" || arg === "light" || arg === "system" ? arg : nextTheme(prefs.theme);
+        updatePrefs({ ...prefs, theme: next });
+        setStatusText(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
+        return;
+      }
+      if (cmd.name === "/context") {
+        if (!contextState?.window) {
+          addSystemNote("Context window", "Context window size is not reported by the model server right now.");
+          return;
+        }
+        const pct = Math.min(100, Math.round((contextState.used / contextState.window) * 100));
+        const kind = contextState.estimated && contextState.used > 0 ? "estimated from chat length" : "reported by the model";
+        addSystemNote(
+          "Context window",
+          [
+            `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%, ${kind})`,
+            `Remaining: ${numberFormat.format(Math.max(0, contextState.window - contextState.used))} tokens`,
+            `Turns in this chat: ${numberFormat.format(contextState.turns || 0)}`,
+          ].join("\n"),
+        );
+        return;
+      }
+      if (cmd.name === "/status") {
+        const fresh = await pollStatus();
+        const derived = deriveStatus(fresh);
+        const lines = [`Service: ${derived.label} (${derived.detail})`];
+        if (fresh?.version) lines.push(`Jarvis version: ${fresh.version}`);
+        if (lastTimings) lines.push(`Last reply: ${describeTimings(lastTimings)}`);
+        addSystemNote("Status", lines.join("\n"));
+        return;
+      }
+      if (cmd.name === "/copy") {
+        const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+        if (!lastAssistant) { setStatusText("No reply to copy yet."); return; }
+        try {
+          await navigator.clipboard.writeText(lastAssistant.content);
+          setStatusText("Copied last reply.");
+        } catch {
+          setErrorText("Couldn’t copy to the clipboard.");
+        }
+        return;
+      }
+      if (cmd.name === "/export") {
+        const realMsgs = messages.filter((m) => m.role === "user" || m.role === "assistant");
+        if (!realMsgs.length) { setStatusText("Nothing to export in this chat yet."); return; }
+        const title = activeChatTitle || "Jarvis Chat";
+        const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
+        const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `jarvis-${slug}.md`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setStatusText(`Exported ${a.download}.`);
+      }
+    },
+    [
+      slashCommands,
+      addSystemNote,
+      startNewChat,
+      changeView,
+      openSettings,
+      openConnections,
+      openWhitelist,
+      openDiagnostics,
+      handleLogout,
+      coding,
+      setCodingPersisted,
+      profile?.sandbox,
+      speakReplies,
+      setSpeakPersisted,
+      prefs,
+      updatePrefs,
+      contextState,
+      pollStatus,
+      lastTimings,
+      messages,
+      activeChatTitle,
+      assistantName,
+    ],
+  );
+
+  /* --- Image Attachments ------------------------------------------------------------- */
+
+  const attachFiles = React.useCallback(
+    (files: File[]) => {
+      if (!profile?.vision || busy) return;
+      uploadChainRef.current = uploadChainRef.current.then(async () => {
+        setErrorText("");
+        for (const file of files) {
+          if (!file || file.size <= 0) continue;
+          if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+            setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
+            continue;
+          }
+          if (file.size > MAX_IMAGE_BYTES) {
+            setErrorText("Images must be 10 MB or smaller.");
+            continue;
+          }
+          const localId = crypto.randomUUID();
+          const objUrl = URL.createObjectURL(file);
+          let capped = false;
+          setPendingImages((prev) => {
+            if (prev.length >= MAX_IMAGES) {
+              capped = true;
+              return prev;
+            }
+            return [
+              ...prev,
+              {
+                localId,
+                id: "",
+                name: file.name || "image",
+                url: objUrl,
+                width: 0,
+                height: 0,
+                uploading: true,
+              },
+            ];
+          });
+          if (capped) {
+            URL.revokeObjectURL(objUrl);
+            setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
+            break;
+          }
+          try {
+            const res = await call("/api/image", {
+              method: "POST",
+              headers: { "Content-Type": file.type },
+              body: file,
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              image?: string;
+              width?: number;
+              height?: number;
+              error?: string;
+              terms?: boolean;
+            };
+            if (res.status === 401 || (res.status === 403 && data.terms)) {
+              await connect();
+              return;
+            }
+            if (!res.ok || !data.image) throw new Error(data.error || "Jarvis couldn’t read that image.");
+            setPendingImages((prev) =>
+              prev.map((item) =>
+                item.localId === localId
+                  ? {
+                      ...item,
+                      id: data.image!,
+                      width: data.width || 0,
+                      height: data.height || 0,
+                      uploading: false,
+                    }
+                  : item,
+              ),
+            );
+          } catch (err) {
+            URL.revokeObjectURL(objUrl);
+            setPendingImages((prev) => prev.filter((item) => item.localId !== localId));
+            setErrorText(err instanceof Error ? err.message : "Could not upload image.");
+          }
+        }
+      });
+    },
+    [profile?.vision, busy, connect],
+  );
+
+  const removeImage = React.useCallback((localId: string) => {
+    setPendingImages((prev) => {
+      const target = prev.find((i) => i.localId === localId);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((i) => i.localId !== localId);
+    });
+  }, []);
+
+  /* --- Voice Playback & Recording ---------------------------------------------------- */
+
+  const togglePlayTurn = React.useCallback(
+    async (turn: number) => {
+      const targetChat = activeChatIdRef.current;
+      if (playingTurn === turn) {
+        stopAudio();
+        return;
+      }
+      stopAudio();
+      if (!targetChat) return;
+      const req = ++audioReqIdRef.current;
+      setLoadingTurn(turn);
+      try {
+        const res = await api("/api/speak", { chat: targetChat, turn });
+        if (req !== audioReqIdRef.current) return;
+        const url = URL.createObjectURL(await res.blob());
+        if (req !== audioReqIdRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        setPlayingTurn(turn);
+        audio.addEventListener("ended", stopAudio);
+        await audio.play();
+      } catch (err) {
+        if (req === audioReqIdRef.current) stopAudio();
+        if (err instanceof Error && err.name !== "NotAllowedError" && !(err instanceof SessionEndedError)) {
+          setErrorText(err.message);
+        }
+      } finally {
+        if (req === audioReqIdRef.current) setLoadingTurn(null);
+      }
+    },
+    [playingTurn, stopAudio, api],
+  );
+
+  const toggleVoicePreview = React.useCallback(
+    async (voiceId: string) => {
+      if (previewVoiceId === voiceId) {
+        stopAudio();
+        return;
+      }
+      stopAudio();
+      const req = ++audioReqIdRef.current;
+      setPreviewLoadingVoiceId(voiceId);
+      try {
+        const res = await api("/api/voice-preview", { voice: voiceId });
+        if (req !== audioReqIdRef.current) return;
+        const url = URL.createObjectURL(await res.blob());
+        if (req !== audioReqIdRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        setPreviewVoiceId(voiceId);
+        audio.addEventListener("ended", stopAudio);
+        await audio.play();
+      } catch {
+        if (req === audioReqIdRef.current) stopAudio();
+      } finally {
+        if (req === audioReqIdRef.current) setPreviewLoadingVoiceId(null);
+      }
+    },
+    [previewVoiceId, stopAudio, api],
+  );
+
+  const finishRecording = React.useCallback(async () => {
+    const cur = recordingRef.current;
+    if (!cur) return;
+    recordingRef.current = null;
+    window.clearInterval(cur.timer);
+    setRecording(false);
+    cur.node.port.onmessage = null;
+    for (const track of cur.stream.getTracks()) track.stop();
+    const rate = cur.context.sampleRate;
+    await cur.context.close();
+    setMicDisabled(true);
+    setStatusText("Turning your speech into text…");
+    try {
+      const samples = await resampleChunks(cur.chunks, rate);
+      const res = await call("/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: writeWav(samples),
+      });
+      const result = (await res.json().catch(() => ({}))) as {
+        text?: string;
+        clip?: string;
+        error?: string;
+        terms?: boolean;
+      };
+      if (res.status === 401 || (res.status === 403 && result.terms)) {
+        await connect();
+        return;
+      }
+      if (!res.ok) throw new Error(result.error || "Jarvis couldn’t make out that recording.");
+      if (!result.text) throw new Error("Jarvis didn’t hear any words. Try again a little closer to the microphone.");
+      setInputValue((prev) => (prev.trim() ? `${prev.trim()} ${result.text}` : result.text!));
+      clipRef.current = result.clip || null;
+      setStatusText("Check the text, then send it.");
+      inputRef.current?.focus();
+    } catch (err) {
+      setStatusText("");
+      setErrorText(err instanceof Error ? err.message : "Could not transcribe audio.");
+    } finally {
+      setMicDisabled(false);
+    }
+  }, [connect]);
+
+  const toggleMic = React.useCallback(async () => {
+    if (recordingRef.current) {
+      await finishRecording();
+      return;
+    }
+    setErrorText("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
+      const context = new AudioContext();
+      await context.audioWorklet.addModule("/recorder.js");
+      const node = new AudioWorkletNode(context, "jarvis-recorder");
+      const chunks: Float32Array[] = [];
+      node.port.onmessage = (event) => { chunks.push(event.data as Float32Array); };
+      context.createMediaStreamSource(stream).connect(node);
+      const began = Date.now();
+      const timer = window.setInterval(() => {
+        const elapsed = (Date.now() - began) / 1000;
+        setStatusText(`Listening… ${Math.floor(elapsed)}${NBSP}s. Select the microphone again to finish.`);
+        if (elapsed >= MAX_RECORDING_S) void finishRecording();
+      }, 250);
+      recordingRef.current = { stream, context, node, chunks, timer };
+      setRecording(true);
+      setStatusText("Listening…");
+    } catch (err) {
+      setErrorText(
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Allow microphone access in your browser to speak to Jarvis."
+          : "Jarvis couldn’t open your microphone.",
+      );
+    }
+  }, [finishRecording]);
+
+  /* --- Send & Stream Message --------------------------------------------------------- */
+
+  const handleSubmit = React.useCallback(async () => {
+    const trimmed = inputValue.trim();
+    if (busy || pendingImages.some((i) => i.uploading)) return;
+    const attached = pendingImages.filter((i) => Boolean(i.id));
+    if (!trimmed && !attached.length) return;
+
+    if (trimmed && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n")) {
+      setInputValue("");
+      await runSlashCommand(trimmed);
+      return;
+    }
+
+    const reqId = crypto.randomUUID().replaceAll("-", "");
+    requestIdRef.current = reqId;
+    setBusy(true);
+    setErrorText("");
+    setStatusText(`Waiting for ${assistantName}…`);
+    setInputValue("");
+    setPendingImages([]);
+
+    const userMsgId = `u-${reqId}`;
+    const asstMsgId = `a-${reqId}`;
+    const sentUrls = attached.map((i) => i.url);
+    for (const u of sentUrls) {
+      if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
+    }
+    const imageIds = attached.map((i) => i.id);
+    const priorChat = activeChatIdRef.current;
+    const viewToken = chatViewTokenRef.current;
+    const priorAssistantCount = messagesRef.current.filter((m) => m.role === "assistant").length;
+    const isSameView = () => chatViewTokenRef.current === viewToken;
+
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: "user", content: trimmed, thumbs: sentUrls },
+      { id: asstMsgId, role: "assistant", content: "", streaming: true },
+    ]);
+
+    let startedChat = priorChat;
+    let startedTitle = activeChatTitle;
+    let outcome = "";
+    let timings: TurnTimings | undefined;
+    let streamBuf = "";
+    let shownLen = 0;
+    let rafId = 0;
+    let doneTurn: number | undefined;
+    let imagesTaken = false;
+    const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
+
+    const stopPacer = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const scheduleReveal = () => {
+      if (!isSameView()) return;
+      if (!smoothWords) {
+        shownLen = streamBuf.length;
+        const snap = streamBuf;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === asstMsgId ? { ...m, content: snap } : m)),
+        );
+        return;
+      }
+      if (rafId) return;
+      const step = () => {
+        rafId = 0;
+        if (!isSameView()) return;
+        const remaining = streamBuf.length - shownLen;
+        if (remaining <= 0) return;
+        // Advance at least 1 word boundary per frame, accelerating gently when the buffer is ahead
+        const minStep = remaining > 160 ? Math.ceil(remaining / 5) : remaining > 40 ? 12 : 4;
+        let next = Math.min(streamBuf.length, shownLen + minStep);
+        const nextSpace = streamBuf.indexOf(" ", next);
+        if (nextSpace !== -1 && nextSpace - next <= 10) {
+          next = nextSpace + 1;
+        }
+        shownLen = next;
+        const snap = streamBuf.slice(0, shownLen);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === asstMsgId ? { ...m, content: snap } : m)),
+        );
+        if (shownLen < streamBuf.length) {
+          rafId = window.requestAnimationFrame(step);
+        }
+      };
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    try {
+      const sentClip = clipRef.current;
+      clipRef.current = null;
+      const res = await api("/api/send", {
+        chat: priorChat ?? null,
+        message: trimmed,
+        request: reqId,
+        coding,
+        clip: sentClip,
+        ...(imageIds.length ? { images: imageIds } : {}),
+      });
+
+      await readReplyStream(res, (event) => {
+        if (event.type === "queued") {
+          const ahead = (event.place || 1) - 1;
+          setStatusText(
+            ahead
+              ? `In line behind ${ahead} ${ahead === 1 ? "request" : "requests"}…`
+              : "You’re next in line…",
+          );
+        } else if (event.type === "waiting") {
+          setStatusText("Waiting for the model to start…");
+        } else if (event.type === "started" && event.id) {
+          imagesTaken = true;
+          startedChat = event.id;
+          startedTitle = event.title || startedTitle || "New chat";
+          setLiveChatId(event.id);
+          if (isSameView()) {
+            setActiveChatId(event.id);
+            setActiveChatTitle(startedTitle);
+          }
+          setChats((prev) => [
+            { id: event.id!, title: startedTitle },
+            ...prev.filter((c) => c.id !== event.id),
+          ].slice(0, 100));
+        } else if (event.type === "draft" && typeof event.text === "string") {
+          setStatusText(`${assistantName} is replying…`);
+          if (!event.text.startsWith(streamBuf.slice(0, shownLen))) {
+            shownLen = 0;
+          }
+          streamBuf = event.text;
+          scheduleReveal();
+        } else if (event.type === "text" && typeof event.text === "string") {
+          setStatusText(`${assistantName} is replying…`);
+          streamBuf += event.text;
+          scheduleReveal();
+        } else if (event.type === "done" && typeof event.text === "string") {
+          stopPacer();
+          const finalText = event.text;
+          const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
+          doneTurn = resolvedTurn;
+          timings = event.timings;
+          setLastTimings(event.timings || null);
+          if (startedChat) {
+            // Invalidate or refresh cache for this chat so returning never flashes stale turns
+            chatCacheRef.current.delete(startedChat);
+          }
+          if (isSameView()) {
+            if (startedChat) {
+              window.history.replaceState(null, "", `/?chat=${encodeURIComponent(startedChat)}`);
+            }
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === asstMsgId
+                  ? { ...m, content: finalText, streaming: false, turn: resolvedTurn, timings: event.timings }
+                  : m,
+              ),
+            );
+            if (event.context?.window) {
+              setContextState({ ...event.context, estimated: false });
+            }
+          }
+          outcome = "Reply ready.";
+        } else if (event.type === "stopped") {
+          stopPacer();
+          outcome = "Reply stopped.";
+        } else if (event.type === "error") {
+          stopPacer();
+          if (event.reattach) imagesTaken = true;
+          throw new Error(event.error || "Jarvis couldn’t finish that reply.");
+        }
+      });
+
+      if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
+    } catch (err) {
+      stopPacer();
+      if (!(err instanceof SessionEndedError)) {
+        setErrorText(err instanceof Error ? err.message : "Could not send message.");
+      }
+    } finally {
+      stopPacer();
+      requestIdRef.current = null;
+      setBusy(false);
+      setLiveChatId(undefined);
+      setStatusText(outcome && timings ? `${outcome} ${describeTimings(timings)}` : outcome);
+
+      if (outcome === "Reply ready.") {
+        if (isSameView() && speakReplies && doneTurn !== undefined) {
+          void togglePlayTurn(doneTurn);
+        }
+      } else if (outcome === "Reply stopped." && streamBuf.trim()) {
+        // Keep partial answer the user already read instead of wiping it
+        if (isSameView()) {
+          const finalPartial = streamBuf;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === asstMsgId ? { ...m, content: finalPartial, streaming: false } : m,
+            ),
+          );
+        }
+      } else {
+        if (isSameView()) {
+          setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
+          setInputValue(trimmed);
+          if (attached.length && !imagesTaken) {
+            for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
+            setPendingImages(attached);
+          }
+        }
+        if (startedChat && !priorChat && !streamBuf.trim()) {
+          // Remove empty ghost chat created before failure/early stop
+          setChats((prev) => prev.filter((c) => c.id !== startedChat));
+          if (isSameView()) {
+            setActiveChatId(undefined);
+            setActiveChatTitle("");
+          }
+        }
+      }
+    }
+  }, [
+    inputValue,
+    busy,
+    pendingImages,
+    runSlashCommand,
+    assistantName,
+    activeChatTitle,
+    api,
+    coding,
+    prefs.responseMode,
+    effectiveReduceMotion,
+    speakReplies,
+    togglePlayTurn,
+  ]);
+
+  const handleStop = React.useCallback(async () => {
+    const reqId = requestIdRef.current;
+    if (!reqId) return;
+    try {
+      await api("/api/stop", { request: reqId });
+    } catch (err) {
+      if (!(err instanceof SessionEndedError)) {
+        setErrorText(err instanceof Error ? err.message : "Could not stop reply.");
+      }
+    }
+  }, [api]);
+
+  /* --- Render ------------------------------------------------------------------------ */
+
+  const derivedStatus = deriveStatus(statusData);
+
+  if (loading) {
+    return <AppBootSkeleton />;
+  }
+
+  if (gateState) {
+    return (
+      <>
+        <GateView
+          mode={gateState.mode}
+          title={gateState.title}
+          copy={gateState.copy}
+          isLocal={Boolean(profile?.local)}
+          loginProviders={profile?.login}
+          statusState={derivedStatus.state}
+          statusDetail={derivedStatus.detail}
+          theme={prefs.theme}
+          onCycleTheme={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })}
+          onOpenAccessibility={() => setA11yOpen(true)}
+          onAcceptTerms={async () => {
+            await api("/api/consent", { version: profile?.terms });
+            await connect();
+          }}
+          onRetry={() => void connect()}
+        />
+        <AccessibilityDialog
+          open={a11yOpen}
+          onOpenChange={setA11yOpen}
+          prefs={prefs}
+          onChange={updatePrefs}
+        />
+      </>
+    );
+  }
+
+  if (!profile) return null;
+
+  return (
+    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground md:grid-cols-[15.75rem_minmax(0,1fr)]">
+      <Sidebar
+        profile={profile}
+        chats={chats}
+        activeChatId={activeView === "chat" ? activeChatId : undefined}
+        liveChatId={liveChatId}
+        busy={busy}
+        drawerOpen={drawerOpen}
+        theme={prefs.theme}
+        onCloseDrawer={() => setDrawerOpen(false)}
+        onNewChat={startNewChat}
+        onOpenChat={(id) => void openChat(id, true)}
+        onRequestDeleteChats={(ids, title) => {
+          setDeleteError("");
+          setDeleteDialog({ ids, title });
+        }}
+        onOpenSettings={() => void openSettings()}
+        onOpenConnections={() => void openConnections()}
+        onOpenWhitelist={() => void openWhitelist()}
+        onOpenAccessibility={() => {
+          setDrawerOpen(false);
+          setA11yOpen(true);
+        }}
+        onOpenDiagnostics={openDiagnostics}
+        onCycleTheme={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })}
+        onLogout={() => void handleLogout()}
+      />
+
+      <main
+        id="main"
+        tabIndex={-1}
+        inert={drawerOpen || undefined}
+        className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:my-2 md:mr-2 md:rounded-2xl md:border md:border-border"
+      >
+        {updateAvailable && !updateDismissed ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-border bg-accent-tint px-4 py-2 text-xs text-foreground"
+          >
+            <div className="inline-flex items-center gap-2">
+              <RotateCw className="size-3.5 text-accent-text" aria-hidden="true" />
+              <span>An update has been deployed. Reload to use the latest version.</span>
+            </div>
+            <div className="ml-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-7.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+              >
+                Reload page
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update notice"
+                onClick={() => setUpdateDismissed(true)}
+                className="inline-grid size-7.5 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <Header
+          heading={headerHeading}
+          activeView={activeView}
+          profile={profile}
+          statusState={derivedStatus.state}
+          statusLabel={derivedStatus.label}
+          statusDetail={derivedStatus.detail}
+          speakReplies={speakReplies}
+          coding={coding}
+          busy={busy}
+          drawerOpen={drawerOpen}
+          onToggleDrawer={() => setDrawerOpen((o) => !o)}
+          onChangeView={changeView}
+          onToggleSpeak={toggleSpeak}
+          onToggleCoding={toggleCoding}
+          onOpenDiagnostics={openDiagnostics}
+          onOpenMobileOptions={() => setMobileOptionsOpen(true)}
+          onNewChat={startNewChat}
+        />
+
+        {activeView === "chat" ? (
+          <ChatView
+            profile={profile}
+            assistantName={assistantName}
+            messages={messages}
+            chatLoading={chatLoading}
+            busy={busy}
+            inputValue={inputValue}
+            errorText={errorText}
+            statusText={statusText}
+            contextState={contextState}
+            pendingImages={pendingImages}
+            recording={recording}
+            micDisabled={micDisabled}
+            playingTurn={playingTurn}
+            loadingTurn={loadingTurn}
+            slashCommands={slashCommands}
+            responseMode={prefs.responseMode}
+            reduceMotion={effectiveReduceMotion}
+            onInputChange={setInputValue}
+            onSubmit={() => void handleSubmit()}
+            onStop={() => void handleStop()}
+            onNewChat={startNewChat}
+            onAttachFiles={attachFiles}
+            onRemoveImage={removeImage}
+            onToggleMic={() => void toggleMic()}
+            onTogglePlayTurn={(t) => void togglePlayTurn(t)}
+            onDismissSystemNote={(id) => setMessages((prev) => prev.filter((m) => m.id !== id))}
+            onRunSlashCommand={(raw) => void runSlashCommand(raw)}
+            onOpenLightbox={setLightboxSrc}
+            inputRef={inputRef}
+          />
+        ) : null}
+
+        {activeView === "files" ? (
+          <FilesView
+            dirData={dirData}
+            currentPath={filesPath}
+            selectedFile={selectedFile}
+            loadingFile={loadingFile}
+            fileError={fileError}
+            errorText={filesError}
+            canRename={Boolean(profile.file_rename)}
+            onLoadDir={(p) => void loadWorkspaceDir(p)}
+            onOpenFile={(p) => void openWorkspaceFile(p)}
+            onClearMobileFile={() => setMobileFileDetail(false)}
+            mobileDetailOpen={mobileFileDetail}
+            onDownload={(p, fmt, name) => void downloadWorkspaceItem(p, fmt, name)}
+            onRequestRename={(file) => {
+              setRenameError("");
+              setRenamingFile(file);
+            }}
+            onAskJarvis={(path) => {
+              setActiveView("chat");
+              setInputValue(`Look at ${path} in my workspace: `);
+              window.setTimeout(() => inputRef.current?.focus(), 0);
+            }}
+          />
+        ) : null}
+
+        {activeView === "memory" ? (
+          <MemoryView
+            items={memories}
+            count={memoryCount}
+            more={memoryMore}
+            query={memoryQuery}
+            loading={memoryLoading}
+            errorText={memoryError}
+            selectedIds={selectedMemories}
+            onSearchChange={(raw) => {
+              window.clearTimeout(memorySearchTimerRef.current);
+              memorySearchTimerRef.current = window.setTimeout(() => {
+                const q = raw.trim();
+                setMemoryQuery(q);
+                void loadMemories({ reset: true, qOverride: q });
+              }, 250);
+            }}
+            onSearchImmediate={(q) => {
+              window.clearTimeout(memorySearchTimerRef.current);
+              setMemoryQuery(q);
+              void loadMemories({ reset: true, qOverride: q });
+            }}
+            onReload={() => void loadMemories({ reset: true })}
+            onLoadMore={() => void loadMemories()}
+            onToggleSelect={(id) =>
+              setSelectedMemories((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+            onToggleSelectAll={(checked) =>
+              setSelectedMemories(checked ? new Set(memories.map((m) => m.id)) : new Set())
+            }
+            onRequestForget={(items) => {
+              setForgetError("");
+              setForgetDialog(items);
+            }}
+          />
+        ) : null}
+
+        <MobileNav
+          activeView={activeView}
+          showFiles={Boolean(profile.sandbox)}
+          onChangeView={changeView}
+        />
+      </main>
+
+      {/* Dialogs & Mobile Sheets */}
+      <ConnectionsDialog
+        open={connectionsOpen}
+        onOpenChange={setConnectionsOpen}
+        loading={connectionsLoading}
+        loginProviders={profile.login}
+        linkedSignins={profile.linked_signins}
+        linkingProvider={linkingProvider}
+        spotifyEnabled={spotifyEnabled}
+        spotifyLinked={spotifyLinked}
+        statusText={connectionsStatus.text}
+        statusTone={connectionsStatus.tone}
+        disconnecting={disconnectingSpotify}
+        onLinkProvider={async (provider) => {
+          setLinkingProvider(provider);
+          try {
+            const res = (await (await api("/auth/link", { provider })).json()) as { url: string };
+            window.location.assign(res.url);
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setConnectionsStatus({
+                text: err instanceof Error ? err.message : "Could not start account linking.",
+                tone: "error",
+              });
+            }
+          } finally {
+            setLinkingProvider(null);
+          }
+        }}
+        onDisconnectSpotify={async () => {
+          setDisconnectingSpotify(true);
+          try {
+            await api("/spotify/disconnect", {});
+            await openConnections("Spotify disconnected.", "ok");
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setConnectionsStatus({
+                text: err instanceof Error ? err.message : "Could not disconnect Spotify.",
+                tone: "error",
+              });
+            }
+          } finally {
+            setDisconnectingSpotify(false);
+          }
+        }}
+      />
+
+      {profile.owner && !profile.local ? (
+        <WhitelistDialog
+          open={whitelistOpen}
+          onOpenChange={setWhitelistOpen}
+          data={whitelistData}
+          loading={whitelistLoading}
+          recentLabels={whitelistRecentLabels}
+          statusText={whitelistStatus.text}
+          statusTone={whitelistStatus.tone}
+          onAllow={allowWhitelistEntry}
+          onRevoke={revokeWhitelistEntry}
+        />
+      ) : null}
+
+      <AccessibilityDialog
+        open={a11yOpen}
+        onOpenChange={setA11yOpen}
+        prefs={prefs}
+        onChange={updatePrefs}
+      />
+
+      <ProfileSettingsDialog
+        open={settingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open);
+          if (!open && (previewVoiceId || previewLoadingVoiceId)) stopAudio();
+        }}
+        data={settingsData}
+        speechEnabled={Boolean(profile.speech)}
+        previewVoiceId={previewVoiceId}
+        previewLoadingVoiceId={previewLoadingVoiceId}
+        onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
+        onSave={async (payload) => {
+          await api("/api/profile", payload);
+          setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
+        }}
+      />
+
+      <DiagnosticsDialog
+        open={diagnosticsOpen}
+        onOpenChange={setDiagnosticsOpen}
+        data={diagnosticsData}
+        errorText={diagnosticsError}
+        contextState={contextState}
+      />
+
+      <MobileOptionsDialog
+        open={mobileOptionsOpen}
+        onOpenChange={setMobileOptionsOpen}
+        profile={profile}
+        speakReplies={speakReplies}
+        coding={coding}
+        busy={busy}
+        contextState={contextState}
+        responseMode={prefs.responseMode}
+        onToggleSpeak={toggleSpeak}
+        onToggleCoding={toggleCoding}
+        onChangeResponseMode={(responseMode) => updatePrefs({ ...prefs, responseMode })}
+        onOpenAccessibility={() => setA11yOpen(true)}
+        onOpenDiagnostics={openDiagnostics}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteDialog)}
+        onOpenChange={(v) => { if (!v) setDeleteDialog(null); }}
+        title={
+          deleteDialog?.ids.length === 1
+            ? deleteDialog.title
+              ? `Delete “${deleteDialog.title}”?`
+              : "Delete this chat?"
+            : `Delete ${deleteDialog?.ids.length ?? 0} chats?`
+        }
+        body={
+          deleteDialog?.ids.length === 1
+            ? "It leaves your list and can't be opened again. Its transcript is still kept, as the terms of use say."
+            : "They leave your list and can't be opened again. Their transcripts are still kept, as the terms of use say."
+        }
+        confirmLabel="Delete"
+        busy={deleteBusy}
+        errorText={deleteError}
+        onConfirm={async () => {
+          if (!deleteDialog) return;
+          setDeleteBusy(true);
+          setDeleteError("");
+          try {
+            const { ids } = deleteDialog;
+            if (ids.length === 1) await api("/api/chats/delete", { chat: ids[0] });
+            else await api("/api/chats/delete-many", { chats: ids });
+            const removed = new Set(ids);
+            for (const id of removed) chatCacheRef.current.delete(id);
+            setChats((prev) => prev.filter((c) => !removed.has(c.id)));
+            setDeleteDialog(null);
+            if (activeChatId && removed.has(activeChatId)) void openChat(null, true);
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setDeleteError(err instanceof Error ? err.message : "Could not delete chat.");
+            }
+          } finally {
+            setDeleteBusy(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(forgetDialog)}
+        onOpenChange={(v) => { if (!v) setForgetDialog(null); }}
+        title={
+          forgetDialog?.length === 1
+            ? "Forget this memory?"
+            : `Forget ${forgetDialog?.length ?? 0} memories?`
+        }
+        body={
+          forgetDialog?.length === 1
+            ? `Jarvis won't bring up “${forgetDialog[0].text}” again, and its words are wiped from your profile. This can't be undone.`
+            : "Jarvis won't bring them up again, and their words are wiped from your profile. This can't be undone."
+        }
+        confirmLabel="Forget"
+        busy={forgetBusy}
+        errorText={forgetError}
+        onConfirm={async () => {
+          if (!forgetDialog) return;
+          setForgetBusy(true);
+          setForgetError("");
+          try {
+            const items = forgetDialog.map((m) => ({ id: m.id, stamp: m.stamp }));
+            const data = (await (
+              await api("/api/memories/forget", { memories: items })
+            ).json()) as { changed: string[]; count: number };
+            const gone = new Set(items.map((i) => i.id).filter((id) => !data.changed.includes(id)));
+            setMemories((prev) => prev.filter((m) => !gone.has(m.id)));
+            setSelectedMemories((prev) => {
+              const next = new Set(prev);
+              for (const id of gone) next.delete(id);
+              return next;
+            });
+            setMemoryCount(data.count);
+            setForgetDialog(null);
+            if (data.changed.length) {
+              setMemoryError(
+                `${data.changed.length === 1 ? "One memory" : `${data.changed.length} memories`} changed since this list loaded, so ${data.changed.length === 1 ? "it was" : "they were"} kept. Look again before forgetting.`,
+              );
+              void loadMemories({ reset: true, keepError: true });
+            }
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setForgetError(err instanceof Error ? err.message : "Could not forget memory.");
+            }
+          } finally {
+            setForgetBusy(false);
+          }
+        }}
+      />
+
+      <RenameFileDialog
+        open={Boolean(renamingFile)}
+        onOpenChange={(v) => { if (!v) setRenamingFile(null); }}
+        initialName={renamingFile?.name || ""}
+        busy={renameBusy}
+        errorText={renameError}
+        onSubmit={async (newName) => {
+          if (!renamingFile) return;
+          setRenameBusy(true);
+          setRenameError("");
+          try {
+            const dir = renamingFile.path.includes("/")
+              ? renamingFile.path.slice(0, renamingFile.path.lastIndexOf("/"))
+              : "";
+            const data = (await (
+              await api("/api/files/rename", {
+                path: renamingFile.path,
+                name: newName,
+                revision: renamingFile.revision,
+              })
+            ).json()) as { path: string };
+            setRenamingFile(null);
+            if (filesPath === dir) await loadWorkspaceDir(dir);
+            if (selectedFile?.path === renamingFile.path) await openWorkspaceFile(data.path);
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setRenameError(err instanceof Error ? err.message : "Could not rename file.");
+            }
+          } finally {
+            setRenameBusy(false);
+          }
+        }}
+      />
+
+      <ImageLightboxDialog src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+    </div>
+  );
+}

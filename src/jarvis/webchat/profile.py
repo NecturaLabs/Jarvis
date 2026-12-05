@@ -53,27 +53,23 @@ def _voice_choice(voice: voices.Voice) -> dict[str, str]:
 
 
 def change(root: Path, body: dict[str, object]) -> None:
-    """Save only named, validated preferences without replacing any other settings.
+    """Save only personality and voice without renaming Jarvis or touching other settings.
 
     Raises:
         ValueError: a requested preference is invalid.
     """
     file = settings_path(root)
     saved = config.load(file)
-    name, personality, voice = (body.get(field) for field in ("name", "personality", "voice"))
-    if (
-        not isinstance(name, str)
-        or not 1 <= len(name.strip()) <= MAX_NAME
-        or not isinstance(personality, str)
-        or len(personality) > MAX_PERSONALITY
-    ):
-        raise ValueError
+    personality, voice = body.get("personality"), body.get("voice")
+    if not isinstance(personality, str) or len(personality) > MAX_PERSONALITY:
+        msg = "Invalid personality."
+        raise ValueError(msg)
     if not isinstance(voice, str) or voice not in {item.setting for item in voices.catalogue()}:
-        raise ValueError
+        msg = "Invalid voice."
+        raise ValueError(msg)
     persona = config.PersonaConfig.model_validate(
         {
             **saved.persona.model_dump(),
-            "name": name.strip(),
             "personality": personality.strip(),
         }
     )

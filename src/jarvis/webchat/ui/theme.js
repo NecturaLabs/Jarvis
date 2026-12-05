@@ -1,11 +1,23 @@
-// Apply any saved theme choice before first paint so strict CSP avoids a theme flash.
+// Apply saved theme and accessibility preferences before first paint so strict CSP avoids a flash.
 try {
+  const root = document.documentElement;
   const saved = localStorage.getItem("jarvis-theme");
   if (saved === "dark" || saved === "light") {
-    document.documentElement.dataset.theme = saved;
+    root.dataset.theme = saved;
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute("content", saved);
+    const tcColor = saved === "dark" ? "#121212" : "#f3f3f3";
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      m.setAttribute("content", tcColor);
+    });
   }
+  const textSize = localStorage.getItem("jarvis-text-size");
+  if (textSize === "lg" || textSize === "xl") root.dataset.textSize = textSize;
+  if (localStorage.getItem("jarvis-response-mode") === "blocks") root.dataset.responseMode = "blocks";
+  if (localStorage.getItem("jarvis-contrast") === "high") root.dataset.contrast = "high";
+  if (localStorage.getItem("jarvis-motion") === "reduce") root.dataset.motion = "reduce";
+  if (localStorage.getItem("jarvis-spacing") === "relaxed") root.dataset.spacing = "relaxed";
+  if (localStorage.getItem("jarvis-underline-links") === "always") root.dataset.underlineLinks = "always";
 } catch {
-  // Storage unavailable; fall back to system prefers-color-scheme.
+  // Storage unavailable; fall back to system preferences.
 }

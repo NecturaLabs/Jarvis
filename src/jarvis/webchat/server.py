@@ -500,6 +500,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/file",
             "/api/download",
             "/api/memories",
+            "/api/access",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -544,6 +545,7 @@ class Handler(BaseHTTPRequestHandler):
         if user is not None and consented:
             payload["context_window"] = self._site.chat.model_status().context
             payload["file_rename"] = self._site.chat.sandbox is not None
+            payload["spotify"] = self._site.spotify is not None
             if store := self._site.auth_store:
                 payload["linked_signins"] = store.providers(user)
         try:
@@ -579,6 +581,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chats": lambda: self._json(history.recent()),
             "/api/download": lambda: self._workspace_download(self._profile(user), query),
             "/api/memories": lambda: self._memories(history.file.parent, query),
+            "/api/access": lambda: self._read_access(user),
         }
         if handler := simple.get(path):
             handler()
@@ -888,6 +891,72 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json({})
 
+    def _access_payload(self, store: AuthStore) -> dict[str, object]:
+        return {
+            "entries": store.list_access(),
+            "providers": {
+                "google": self._site.google is not None,
+                "discord": self._site.auth is not None,
+            },
+        }
+
+    def _owner_store(self, user: Identity) -> AuthStore | None:
+        store = self._site.auth_store
+        if store is None:
+            self._error(HTTPStatus.NOT_FOUND, "Access management is unavailable in local preview.")
+            return None
+        if not user.owner:
+            self._error(HTTPStatus.FORBIDDEN, "Only the owner can manage the whitelist.")
+            return None
+        return store
+
+    def _read_access(self, user: Identity) -> None:
+        if store := self._owner_store(user):
+            self._json(self._access_payload(store))
+
+    def _allow_access(self, user: Identity, body: dict[str, object]) -> None:
+        store = self._owner_store(user)
+        if store is None:
+            return
+        provider, account = body.get("provider"), body.get("account")
+        if not isinstance(provider, str) or not isinstance(account, str):
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a provider and enter an account.")
+            return
+        try:
+            entry_id = store.approve_entry(provider, account)
+        except ValueError:
+            hint = (
+                "Enter a valid Google email address."
+                if provider == "google"
+                else "Enter a numeric Discord user ID."
+                if provider == "discord"
+                else "Choose Google or Discord."
+            )
+            self._error(HTTPStatus.BAD_REQUEST, hint)
+            return
+        self._json({"id": entry_id, **self._access_payload(store)})
+
+    def _revoke_access(self, user: Identity, body: dict[str, object]) -> None:
+        store = self._owner_store(user)
+        if store is None:
+            return
+        provider = body.get("provider")
+        target = body.get("id") if isinstance(body.get("id"), str) else body.get("account")
+        if not isinstance(provider, str) or not isinstance(target, str):
+            self._error(HTTPStatus.BAD_REQUEST, "Choose an account to revoke.")
+            return
+        try:
+            profiles = store.revoke_entry(provider, target, caller_profile=self._profile(user))
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Enter a valid account to revoke.")
+            return
+        except PermissionError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        for affected in profiles:
+            self._site.chat.stop_profile(affected)
+        self._json(self._access_payload(store))
+
     def _link_signin(self, user: Identity, provider: object) -> None:
         session_key = self._session_key()
         auth: OAuthProvider | None = None
@@ -909,17 +978,29 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.wfile.write(data)
 
+    def _note_activity(self, user: Identity, kind: str) -> None:
+        if store := self._site.auth_store:
+            store.touch_activity(self._profile(user), kind)
+
     def _post_for(self, user: Identity, body: dict[str, object]) -> None:
         site = self._site
         profile = self._profile(user)
         simple: dict[str, Callable[[], None]] = {
             "/auth/link": lambda: self._link_signin(user, body.get("provider")),
+            "/api/access/allow": lambda: self._allow_access(user, body),
+            "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
             "/api/voice-preview": lambda: self._voice_preview(body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
-            "/api/memories/forget": lambda: self._forget_memories(profile, body),
-            "/api/files/rename": lambda: self._workspace_rename(profile, body),
+            "/api/memories/forget": lambda: (
+                self._note_activity(user, "Updated memory"),
+                self._forget_memories(profile, body),
+            )[1],
+            "/api/files/rename": lambda: (
+                self._note_activity(user, "Edited workspace"),
+                self._workspace_rename(profile, body),
+            )[1],
         }
         if handler := simple.get(self.path):
             handler()
@@ -928,8 +1009,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 change(self._history(profile).file.parent, body)
             except ValueError, ConfigError, OSError:
-                self._error(HTTPStatus.BAD_REQUEST, "Use a valid name, personality, and voice.")
+                self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
             else:
+                self._note_activity(user, "Updated settings")
                 self._json({})
             return
         if self.path == "/spotify/disconnect" and site.spotify is not None and user.principal:
@@ -946,6 +1028,7 @@ class Handler(BaseHTTPRequestHandler):
             site.chat.stop(profile, request)
             self._json({})
         elif self.path == "/api/send":
+            self._note_activity(user, "Sent a message")
             self._reply(body, request, profile)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")

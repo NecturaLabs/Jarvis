@@ -1,0 +1,87 @@
+import type { AccessibilityPrefs, ResponseMode, TextSizeMode, ThemeMode } from "@/types";
+
+export const DEFAULT_PREFS: AccessibilityPrefs = {
+  theme: "system",
+  textSize: "default",
+  responseMode: "streamed",
+  highContrast: false,
+  reduceMotion: false,
+  relaxedSpacing: false,
+  underlineLinks: false,
+};
+
+export function readPrefs(): AccessibilityPrefs {
+  try {
+    const theme = localStorage.getItem("jarvis-theme");
+    const textSize = localStorage.getItem("jarvis-text-size");
+    const responseMode = localStorage.getItem("jarvis-response-mode");
+    return {
+      theme: theme === "dark" || theme === "light" ? theme : "system",
+      textSize: textSize === "lg" || textSize === "xl" ? textSize : "default",
+      responseMode: responseMode === "blocks" ? "blocks" : "streamed",
+      highContrast: localStorage.getItem("jarvis-contrast") === "high",
+      reduceMotion: localStorage.getItem("jarvis-motion") === "reduce",
+      relaxedSpacing: localStorage.getItem("jarvis-spacing") === "relaxed",
+      underlineLinks: localStorage.getItem("jarvis-underline-links") === "always",
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function applyPrefs(prefs: AccessibilityPrefs): void {
+  const root = document.documentElement;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  const themeMetas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+
+  if (prefs.theme === "dark" || prefs.theme === "light") {
+    root.dataset.theme = prefs.theme;
+    if (meta) meta.setAttribute("content", prefs.theme);
+    const tc = prefs.theme === "dark" ? "#121212" : "#f3f3f3";
+    themeMetas.forEach((m) => m.setAttribute("content", tc));
+    try { localStorage.setItem("jarvis-theme", prefs.theme); } catch { /* ignore */ }
+  } else {
+    delete root.dataset.theme;
+    if (meta) meta.setAttribute("content", "light dark");
+    themeMetas.forEach((m) => {
+      const media = m.getAttribute("media") || "";
+      if (media.includes("dark")) m.setAttribute("content", "#121212");
+      else if (media.includes("light")) m.setAttribute("content", "#f3f3f3");
+    });
+    try { localStorage.removeItem("jarvis-theme"); } catch { /* ignore */ }
+  }
+
+  const syncFlag = (attr: string, key: string, val: string | null) => {
+    if (val) {
+      root.dataset[attr] = val;
+      try { localStorage.setItem(key, val); } catch { /* ignore */ }
+    } else {
+      delete root.dataset[attr];
+      try { localStorage.removeItem(key); } catch { /* ignore */ }
+    }
+  };
+
+  syncFlag("textSize", "jarvis-text-size", prefs.textSize === "default" ? null : prefs.textSize);
+  syncFlag("responseMode", "jarvis-response-mode", prefs.responseMode === "blocks" ? "blocks" : null);
+  syncFlag("contrast", "jarvis-contrast", prefs.highContrast ? "high" : null);
+  syncFlag("motion", "jarvis-motion", prefs.reduceMotion ? "reduce" : null);
+  syncFlag("spacing", "jarvis-spacing", prefs.relaxedSpacing ? "relaxed" : null);
+  syncFlag("underlineLinks", "jarvis-underline-links", prefs.underlineLinks ? "always" : null);
+}
+
+export function nextTheme(current: ThemeMode): ThemeMode {
+  const order: ThemeMode[] = ["system", "dark", "light"];
+  return order[(order.indexOf(current) + 1) % order.length];
+}
+
+export function prefersReducedMotion(prefs: AccessibilityPrefs): boolean {
+  return prefs.reduceMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function isValidTextSize(v: string): v is TextSizeMode {
+  return v === "default" || v === "lg" || v === "xl";
+}
+
+export function isValidResponseMode(v: string): v is ResponseMode {
+  return v === "streamed" || v === "blocks";
+}

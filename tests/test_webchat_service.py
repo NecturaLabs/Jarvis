@@ -464,15 +464,17 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         hashed_name = matches[0].name
         assert re.fullmatch(rf"{prefix}\.[0-9a-f]{{8}}\.{ext}", hashed_name)
         assert f"/{hashed_name}\n  Cache-Control: public, max-age=31536000, immutable" in headers
-        if prefix != "recorder":
+        if prefix not in {"recorder", "google-signin"}:
             assert f'"/{hashed_name}"' in html
         if (prefix in {"chat", "theme", "mark"} and ext != "js") or prefix == "theme":
             assert f'"/{hashed_name}"' in terms_html
     chat_js = next(tmp_path.glob("chat.*.js")).read_text()
     recorder_name = next(tmp_path.glob("recorder.*.js")).name
     mark_name = next(tmp_path.glob("mark.*.svg")).name
+    google_name = next(tmp_path.glob("google-signin.*.png")).name
     assert f'"/{recorder_name}"' in chat_js
     assert f'"/{mark_name}"' in chat_js
+    assert f'"/{google_name}"' in chat_js
 
 
 def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
@@ -2055,3 +2057,105 @@ def test_workspace_rename_is_bound_to_the_authenticated_profile(
         assert renamed.status_code == 200
     assert (roots[ids["bob_profile"]] / "notes.md").read_text(encoding="utf-8") == "bob"
     assert (roots[ids["alice_profile"]] / "renamed.md").read_text(encoding="utf-8") == "alice"
+
+
+def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    assert server.site.auth_store is not None
+    alice_headers = {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
+    bob_headers = {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['bob_tok']}"}
+
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        for headers in (alice_headers, bob_headers):
+            consent = client.post("/api/consent", json={"version": TERMS_VERSION}, headers=headers)
+            assert consent.status_code == 200
+        # Non-owners are denied read & write access to the whitelist.
+        assert client.get("/api/access", headers=bob_headers).status_code == 403
+        assert (
+            client.post(
+                "/api/access/allow",
+                json={"provider": "google", "account": "new@example.com"},
+                headers=bob_headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/access/revoke",
+                json={"provider": "discord", "id": "1111"},
+                headers=bob_headers,
+            ).status_code
+            == 403
+        )
+
+        # Owner lists accounts with invited/joined/last_seen/last_activity fields.
+        entries = client.get("/api/access", headers=alice_headers).json()["entries"]
+        alice_row = next(e for e in entries if e["id"] == "1111")
+        bob_row = next(e for e in entries if e["id"] == "2222")
+        assert alice_row["owner"] is True
+        assert alice_row["joined_at"] is not None
+        assert alice_row["last_seen_at"] is not None
+        assert bob_row["owner"] is False
+        assert bob_row["invited_at"] is not None
+
+        # Owner approves a Google tester; email is stored hashed, never plaintext.
+        added_body = client.post(
+            "/api/access/allow",
+            json={"provider": "google", "account": "friend@example.com"},
+            headers=alice_headers,
+        ).json()
+        assert "friend@example.com" not in json.dumps(added_body)
+        pending = next(e for e in added_body["entries"] if e["id"] == added_body["id"])
+        assert pending["provider"] == "google"
+        assert pending["active"] is False
+        assert pending["invited_at"] is not None
+        assert pending["joined_at"] is None
+
+        # Owner cannot revoke themselves or another owner from the browser.
+        assert (
+            client.post(
+                "/api/access/revoke",
+                json={"provider": "discord", "id": "1111"},
+                headers=alice_headers,
+            ).status_code
+            == 400
+        )
+
+        # Owner revokes Bob: Bob's session ends immediately.
+        revoked = client.post(
+            "/api/access/revoke",
+            json={"provider": "discord", "id": "2222"},
+            headers=alice_headers,
+        )
+        assert revoked.status_code == 200
+        assert all(e["id"] != "2222" for e in revoked.json()["entries"])
+        assert client.get("/api/chats", headers=bob_headers).status_code == 401
+
+
+def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
+    tmp_path: Path,
+) -> None:
+    from jarvis.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    long_personality = "p" * 4000
+    change(
+        root,
+        {
+            "name": "NotJarvis",
+            "personality": long_personality,
+            "voice": "kokoro:af_heart",
+        },
+    )
+    saved = preferences(root)
+    assert saved["name"] == "Jarvis"
+    assert saved["personality"] == long_personality
+    assert saved["voice"] == "kokoro:af_heart"
+
+    with pytest.raises(ValueError, match="Invalid personality"):
+        change(root, {"personality": "p" * 4001, "voice": "kokoro:af_heart"})
