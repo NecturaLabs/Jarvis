@@ -67,7 +67,7 @@ from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
 from jarvis.pc.workspace import files_in_use, workspace_in_use, workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
-from jarvis.personaprompt import WEB_VIA, identity_line, persona_block
+from jarvis.personaprompt import WEB_VIA, browser_wording, identity_line, persona_block
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
 from jarvis.ratelimit import ActionRate
@@ -375,20 +375,18 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
     registry: Registry | None = None,
     via: str | None = None,
     reported_model: str | None = None,
+    web_owner: bool = False,
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
-    The voice prompt asks for short spoken replies; the chat prompt for written Markdown that fits
-    the chat's reply budget, as brief or as full as `chat.response_format` says. In coding mode
-    the prompt gains its part on programming work, and the owner's own instructions for it
-    (`coding.prompt`). Given the `registry` of a routed agent (one with `use_tools`), it holds a
-    toolbox of that registry's tool groups (`jarvis.router`). Given any registry, lines that name
-    a tool it lacks are left out (`offered_lines`). `via` names the front end: `jarvis ask` prints
-    the voice's replies, and `jarvis acp` is a coding app's thread, not the chat window.
+    Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
     """
     prompts = files("jarvis").joinpath("prompts")
     core = prompts.joinpath("core.md").read_text(encoding="utf-8")
     style = prompts.joinpath(f"{channel}.md").read_text(encoding="utf-8")
+    if via == WEB_VIA:
+        style += prompts.joinpath("chat-web.md").read_text(encoding="utf-8")
+        core, style = browser_wording(core, style, owner=web_owner)
     words = int(round(config.chat.reply_tokens * WORDS_PER_TOKEN, -1))
     extra = plugins.loaded(config.plugins, config.data_dir)
     slot = "coding" if coding else channel  # coding work has its own always-on skills
@@ -1444,6 +1442,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     model_client: StrataModel | None = None,
     additional: Sequence[Operation] = (),
     web_found: Found | None = None,
+    web_owner: bool = False,
 ) -> Jarvis:
     """Assemble the agent from the config.
 
@@ -1548,6 +1547,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
             registry=registry,
             via=via,
             reported_model=reported_model,
+            web_owner=web_owner,
         )
         client = (
             model

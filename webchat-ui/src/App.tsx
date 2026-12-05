@@ -90,7 +90,7 @@ function estimateContext(
 }
 
 function toChatMessages(
-  raw: { role: "user" | "assistant"; content: string; images?: string[] }[],
+  raw: ChatDetail["messages"],
 ): ChatMessage[] {
   let turn = 0;
   return raw.map((m, idx) => ({
@@ -98,6 +98,7 @@ function toChatMessages(
     role: m.role,
     content: m.content,
     thumbs: m.images?.length ? m.images : undefined,
+    replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
   }));
 }
@@ -1615,7 +1616,14 @@ export function App() {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === asstMsgId
-                    ? { ...m, content: finalText, streaming: false, turn: resolvedTurn, timings: event.timings }
+                    ? {
+                        ...m,
+                        content: finalText,
+                        streaming: false,
+                        turn: resolvedTurn,
+                        timings: event.timings,
+                        replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
+                      }
                     : m,
                 ),
               );

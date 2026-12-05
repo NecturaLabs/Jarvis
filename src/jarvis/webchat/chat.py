@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from jarvis import config
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
-from jarvis.personaprompt import identity_line, persona_block
+from jarvis.personaprompt import browser_audience, identity_line, persona_block
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
@@ -256,6 +256,7 @@ class ChatService:
         coding: bool = False,
         waited: float = 0.0,
         clip: str = "",
+        web_owner: bool = False,
         images: Sequence[str] = (),
     ) -> None:
         """Stream reply text, then commit the turn before reporting completion.
@@ -273,17 +274,19 @@ class ChatService:
         )
         title, history = previous or (" ".join(display_words.split())[:72], [])
         session = chats.session(key) if key else new_session_id()
-        web_turn = WebTurn(chats.web_state(key) if key and self.sandbox is not None else "")
+        web_turn = WebTurn(
+            chats.web_state(key) if key and self.sandbox is not None else "",
+            web_owner=web_owner,
+        )
         key = key or uuid4().hex
-        root = chats.file.parent
         try:
-            pictures = self.images.take(root, images)
+            pictures = self.images.take(chats.file.parent, images)
         except ImageUploadError as exc:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
             return
         send("started", id=key, title=title)
         if clip and self.speech is not None:
-            self.speech.keep_heard(root, session, clip)
+            self.speech.keep_heard(chats.file.parent, session, clip)
         began = self.clock()
         timings: dict[str, float] = {"waited_s": round(waited, 2)}
         stats: dict[str, object] = {}
@@ -309,7 +312,8 @@ class ChatService:
         if not isinstance(reply, str) or not reply.strip():
             send("error", error="The model returned an empty reply. Try sending again.")
             return
-        chats.add(
+        extra: dict[str, object] = {}
+        if shown := chats.add(
             key,
             title,
             display_words,
@@ -317,8 +321,9 @@ class ChatService:
             time.time_ns(),
             session=session,
             web_state=web_turn.current,
-        )
-        extra: dict[str, object] = {}
+            images=web_turn.images,
+        ):
+            extra["reply_images"] = shown
         if isinstance(stats.get("context"), dict):
             extra["context"] = stats["context"]
         send(
@@ -454,7 +459,14 @@ class ChatService:
                 session, words, origin=Origin.OWNER_SPEECH.value, words=words, pictures=pictures
             )
             reply = self._preview(
-                history, words, cancelled, send, stats, persona=_persona(root), pictures=pictures
+                history,
+                words,
+                cancelled,
+                send,
+                stats,
+                persona=_persona(root),
+                pictures=pictures,
+                web_owner=web_turn.web_owner,
             )
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
@@ -472,6 +484,7 @@ class ChatService:
         *,
         persona: config.PersonaConfig,
         pictures: Sequence[Picture] = (),
+        web_owner: bool = False,
     ) -> object:
         def delta(piece: Delta) -> None:
             if piece.text:
@@ -484,8 +497,9 @@ class ChatService:
             if reported
             else "Strata has not reported a model ID. Say it is unavailable if asked."
         )
+        prompt = f"{_persona_prompt(persona, web_owner=web_owner)} {backend}"
         result = self.model.chat(
-            _messages(history, words, f"{_persona_prompt(persona)} {backend}", pictures),
+            _messages(history, words, prompt, pictures),
             [],
             on_delta=delta,
             max_tokens=1024,
@@ -547,7 +561,7 @@ def _persona(root: Path) -> config.PersonaConfig:
         return config.PersonaConfig()
 
 
-def _persona_prompt(persona: config.PersonaConfig) -> str:
+def _persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -> str:
     """Return the preview's system prompt with the profile's name and described personality.
 
     The personality is framed as the user's description under the rules, as in the sandboxed
@@ -555,7 +569,14 @@ def _persona_prompt(persona: config.PersonaConfig) -> str:
     """
     block = persona_block(persona, described=True)
     return " ".join(
-        part for part in (identity_line(persona, described=True), SYSTEM, block) if part
+        part
+        for part in (
+            identity_line(persona, described=True),
+            SYSTEM,
+            browser_audience(owner=web_owner),
+            block,
+        )
+        if part
     )
 
 

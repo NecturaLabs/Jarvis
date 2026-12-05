@@ -161,6 +161,9 @@ for every 128 KB to arrive. The whole service decodes two images at once. When a
 be sent, the page puts its images back on it; once the server has taken them for a reply that
 then fails or is stopped, the page asks for them again.
 
+Jarvis distinguishes a tester's browser workspace from the operator's computer and files.
+The signed-in profile determines how replies address the user; it does not change tool permissions.
+
 ## Following a reply
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
@@ -168,6 +171,19 @@ Scroll up to pause; choose **Resume scrolling** or return to the bottom to follo
 composer shows the context meter at the right on desktop after a chat starts. Reply timing and
 generation speed stay with the reply, not the composer. Streaming shows words as they arrive; Blocks waits for each paragraph,
 list, or code block to finish. Both modes handle a response delivered in one network chunk.
+
+### Image result links and diagrams
+
+When Jarvis shows a search image, it appears under the reply. Click to enlarge it, and use
+Escape or click outside to close it. The worker uses the normal web checks, and the server
+re-encodes the picture before serving it to that signed-in profile. The chat keeps up to four
+images per reply, 512 KiB each, and the latest 24 per profile. Deleting a chat removes its
+shown images from the chat, not the tool record in its transcript.
+
+A listed image result links to its specific source page when the search returned one. If it
+only returned a homepage or no source page, Jarvis links to the picture itself. The browser
+does not automatically fetch remote images from Markdown. Text diagrams and simple graphs
+use a left-to-right, monospaced block that keeps their spacing.
 
 ## Persona and display
 

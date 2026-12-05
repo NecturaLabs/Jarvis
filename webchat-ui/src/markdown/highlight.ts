@@ -18,7 +18,7 @@ const LANG_LABELS: Record<string, string> = {
   c: "C", h: "C", cpp: "C++", cxx: "C++", cc: "C++", hpp: "C++",
   md: "Markdown", markdown: "Markdown",
   diff: "Diff", patch: "Diff",
-  txt: "Plain text", text: "Plain text",
+  txt: "Plain text", text: "Plain text", ascii: "Diagram",
 };
 
 const LANG_FROM_EXT: Record<string, string> = {

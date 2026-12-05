@@ -499,6 +499,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/files",
             "/api/file",
             "/api/download",
+            "/api/reply-image",
             "/api/memories",
             "/api/access",
         }:
@@ -566,7 +567,7 @@ class Handler(BaseHTTPRequestHandler):
     def _load_chat(history: Chats, raw_key: str) -> dict[str, object] | None:
         try:
             key = chat_id(raw_key)
-            found = history.get(key)
+            found = history.get(key, with_images=True)
         except ValueError, TypeError:
             return None
         if found is None:
@@ -580,6 +581,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
             "/api/chats": lambda: self._json(history.recent()),
             "/api/download": lambda: self._workspace_download(self._profile(user), query),
+            "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._memories(history.file.parent, query),
             "/api/access": lambda: self._read_access(user),
         }
@@ -607,14 +609,24 @@ class Handler(BaseHTTPRequestHandler):
         key = ""
         try:
             (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
-            found = history.get(chat_id(key))
-        except ValueError, TypeError:
+            found = self._load_chat(history, key)
+        except ValueError:
             found = None
         if found is None:
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
         else:
-            title, messages = found
-            self._json({"id": key, "title": title, "messages": messages})
+            self._json(found)
+
+    def _reply_image(self, history: Chats, query: str) -> None:
+        try:
+            (key,) = parse_qs(query, max_num_fields=4).get("id", [])
+            picture = history.reply_image(image_id(key))
+        except ValueError, TypeError:
+            picture = None
+        if picture is None or picture[0] not in {"image/png", "image/jpeg"}:
+            self._error(HTTPStatus.NOT_FOUND, "This image could not be found.")
+        else:
+            self._send(HTTPStatus.OK, *picture)
 
     def _workspace_read(self, profile: str, path: str, query: str) -> None:
         sandbox = self._site.chat.sandbox
@@ -1029,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({})
         elif self.path == "/api/send":
             self._note_activity(user, "Sent a message")
-            self._reply(body, request, profile)
+            self._reply(body, request, profile, web_owner=user.owner)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
 
@@ -1072,7 +1084,9 @@ class Handler(BaseHTTPRequestHandler):
             return "Invalid chat or recording."
         return chat, words.strip(), coding, clip, images
 
-    def _reply(self, body: dict[str, object], request: str, profile: str) -> None:
+    def _reply(
+        self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
+    ) -> None:
         parsed = self._parse_reply(body)
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
@@ -1098,6 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
                     waited,
                     coding=coding,
                     clip=clip,
+                    web_owner=web_owner,
                     images=images,
                 )
         except ChatBusyError:
@@ -1133,6 +1148,7 @@ class Handler(BaseHTTPRequestHandler):
         *,
         coding: bool,
         clip: str,
+        web_owner: bool,
         images: tuple[str, ...] = (),
     ) -> None:
         try:
@@ -1145,6 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
                 coding=coding,
                 waited=waited,
                 clip=clip,
+                web_owner=web_owner,
                 images=images,
             )
         except sqlite3.Error:

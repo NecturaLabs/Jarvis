@@ -53,12 +53,18 @@ export interface ChatSummary {
   title: string;
 }
 
+export interface ReplyImageRef {
+  id: string;
+  caption: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   turn?: number;
   thumbs?: string[];
+  replyImages?: ReplyImageRef[];
   timings?: TurnTimings | null;
   streaming?: boolean;
   systemTitle?: string;
@@ -68,7 +74,12 @@ export interface ChatMessage {
 export interface ChatDetail {
   id: string;
   title: string;
-  messages: { role: "user" | "assistant"; content: string; images?: string[] }[];
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    images?: string[];
+    reply_images?: ReplyImageRef[];
+  }[];
 }
 
 export interface Profile {
@@ -234,6 +245,7 @@ export interface StreamEvent {
   turn?: number;
   timings?: TurnTimings;
   context?: ContextState;
+  reply_images?: ReplyImageRef[];
   error?: string;
   reattach?: boolean;
 }

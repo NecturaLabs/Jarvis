@@ -40,7 +40,15 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
 from jarvis.web.openmeteo import Day, Forecast, OpenMeteo, Place, WeatherUnavailableError
-from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader, site_of
+from jarvis.web.page import (
+    REFUSED_EARLIER,
+    NoTextError,
+    Page,
+    PageError,
+    PageReader,
+    check_url,
+    site_of,
+)
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
@@ -225,6 +233,22 @@ def _spelled(text: str) -> str:
         return char if char in _UNRESERVED else found[0].upper()
 
     return _ESCAPE.sub(one, text)
+
+
+def _image_source(url: str, *, specific_page: bool = False) -> str:
+    """Choose a display-only result URL; it grants no additional web-read admission."""
+    if not url or len(url) > MAX_URL or "\\" in url:
+        return ""
+    if not all(c.isprintable() and not c.isspace() for c in url):
+        return ""
+    try:
+        check_url(url)
+    except PageError:
+        return ""
+    page = urlsplit(url)
+    if specific_page and page.path in {"", "/"} and not (page.query or page.fragment):
+        return ""  # a homepage isn't a link to this result
+    return url
 
 
 def _canonical(url: str) -> str:
@@ -1044,6 +1068,9 @@ class WebOps:
             lines.append(
                 f"{number}. {hit.title} ({host}){size} [image_id {self._remember_image(hit)}]"
             )
+            source = _image_source(hit.page_url, specific_page=True) or _image_source(hit.image_url)
+            if source:
+                lines[-1] += f"\n   Result URL: {source}"
         return Result(f"Pictures for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def show_image(self, args: dict[str, Any]) -> Result:
@@ -1088,7 +1115,7 @@ class WebOps:
             picture=str(path),
             caption=f"{found.title} · {host}",
             note=(
-                "That picture is now shown to the owner in the chat. You can't see it, so say no "
+                "That picture is displayed in the chat. You can't see it, so say no "
                 "more about it than its title does."
             ),
         )

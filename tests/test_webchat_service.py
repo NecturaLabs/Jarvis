@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import socket
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -19,6 +20,7 @@ import pytest
 
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
+from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat import workspaces
 from jarvis.webchat.auth import GoogleAuth
@@ -46,8 +48,8 @@ from jarvis.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
+    from jarvis.webchat.web_state import WebTurn
 
 
 def _model(states: list[str] | None = None) -> StrataModel:
@@ -534,6 +536,64 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
     server.server_close()
 
 
+def test_rendered_image_bytes_are_only_served_to_a_consented_owner_of_the_chat(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    chats = Chats(server.site.root / "profiles" / ids["alice_profile"] / "chat.sqlite3")
+    chat = "a" * 32
+    data = _png_bytes()
+    (image,) = chats.add(
+        chat,
+        "Fixture",
+        "Show a picture",
+        "Here it is.",
+        1,
+        images=[Picture("Caption", "image/png", data, 10, 10)],
+    )
+    path = f"/api/reply-image?id={image['id']}"
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        assert client.get(path).status_code == 401
+        for token in (ids["bob_tok"], ids["alice_tok"]):
+            client.cookies.set(SESSION_COOKIE, token)
+            assert client.get(path).status_code == 403
+            accepted = client.post(
+                "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+            )
+            assert accepted.status_code == 200
+            if token == ids["bob_tok"]:
+                assert client.get(path).status_code == 404
+        answer = client.get(f"/api/chat?chat={chat}").json()["messages"][-1]
+        assert answer["reply_images"] == [image]
+        active = client.get(f"/api/me?init=1&chat={chat}").json()["active"]
+        assert active["messages"][-1]["reply_images"] == [image]
+        assert client.get("/api/reply-image", params={"id": "not-an-id"}).status_code == 404
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.content == data
+        assert response.headers["content-type"] == "image/png"
+        assert response.headers["cache-control"] == "no-store"
+        assert chats.delete(chat)
+        assert client.get(path).status_code == 404
+
+
+def test_reply_image_lookup_ignores_non_blob_storage(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    (image,) = chats.add(
+        "a" * 32,
+        "Fixture",
+        "Show a picture",
+        "Here it is.",
+        1,
+        images=[Picture("Caption", "image/png", _png_bytes(), 10, 10)],
+    )
+    with contextlib.closing(sqlite3.connect(chats.file)) as db, db:
+        db.execute("UPDATE reply_image SET data = ? WHERE id = ?", (42, image["id"]))
+    assert chats.reply_image(image["id"]) is None
+
+
 def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
@@ -558,6 +618,38 @@ def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
         )
         assert spotify.status_code == 403
         assert spotify.json().get("terms") is True
+
+
+def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    audiences: list[bool] = []
+
+    class FakeSandbox:
+        @staticmethod
+        def reply(*_args: object, web_turn: WebTurn, **_kwargs: object) -> str:
+            audiences.append(web_turn.web_owner)
+            return "Ready."
+
+    server, origin, ids = discord_site
+    server.site = replace(
+        server.site, chat=ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()))
+    )
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        for name, claimed_owner in (("alice", False), ("bob", True)):
+            headers = {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids[f'{name}_tok']}"}
+            consent = client.post("/api/consent", json={"version": TERMS_VERSION}, headers=headers)
+            assert consent.status_code == 200
+            response = client.post(
+                "/api/send",
+                json={"message": "Hello", "request": "a" * 32, "web_owner": claimed_owner},
+                headers=headers,
+            )
+            assert response.status_code == 200
+            assert json.loads(response.text.splitlines()[-1])["type"] == "done"
+    assert audiences == [True, False]
 
 
 @pytest.fixture

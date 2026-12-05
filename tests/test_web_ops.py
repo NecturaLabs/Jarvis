@@ -1713,7 +1713,33 @@ def test_an_image_search_lists_pictures_by_id_as_outside_text(tmp_path: Path) ->
 
     assert result.origin is Origin.WEB
     assert "1. Red panda (zoo.example), 1920x1080 [image_id i1]" in result.text
+    assert "Result URL: https://zoo.example/panda" in result.text
     assert "2. Snow leopard (img.example) [image_id i2]" in result.text
+    assert "Result URL: https://img.example/leopard.png" in result.text
+
+
+def test_image_links_fall_back_to_the_picture_instead_of_the_homepage(tmp_path: Path) -> None:
+    net = Net()
+    net.image_results = {
+        "results": [
+            {
+                "title": "Panda",
+                "url": "https://zoo.example/",
+                "img_src": "https://img.example/files/panda.png?id=2",
+            },
+            {
+                "title": "Leopard",
+                "url": "https://zoo.example:444/leopard",
+                "img_src": "https://img.example/files/leopard.png",
+            },
+        ]
+    }
+    result = _run(_ops(net, shown=_shown(tmp_path)), "image_search", query="animals")
+
+    assert "Result URL: https://img.example/files/panda.png?id=2" in result.text
+    assert "Result URL: https://img.example/files/leopard.png" in result.text
+    assert "Result URL: https://zoo.example" not in result.text
+    assert net.hosts() == ["127.0.0.1"]
 
 
 def test_a_found_picture_is_fetched_shrunk_kept_and_shown(tmp_path: Path) -> None:

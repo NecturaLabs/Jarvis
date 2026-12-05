@@ -216,7 +216,7 @@ export const CodeCard = React.memo(function CodeCard({
   const lines = React.useMemo(() => highlightLines(code, lang), [code, lang]);
   const isLong = !streaming && lines.length > 26;
   const [collapsed, setCollapsed] = React.useState(isLong);
-  const showLineNumbers = lines.length >= 3;
+  const showLineNumbers = lang.toLowerCase() !== "ascii" && lines.length >= 3;
 
   React.useEffect(() => {
     if (!streaming && lines.length > 26) setCollapsed(true);
@@ -279,6 +279,7 @@ export const CodeCard = React.memo(function CodeCard({
       </div>
 
       <pre
+        dir="ltr"
         className={cn(
           "m-0 overflow-x-auto overscroll-x-contain px-4 py-3.5 font-mono text-[0.83rem] leading-[1.6] [tab-size:4]",
           wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",

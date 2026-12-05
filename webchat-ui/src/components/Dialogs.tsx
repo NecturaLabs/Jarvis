@@ -1924,7 +1924,7 @@ export function ImageLightboxDialog({
         className="w-fit max-w-[min(92vw,64rem)] bg-background p-3 sm:max-w-[min(92vw,64rem)] sm:p-3"
       >
         <DialogTitle className="sr-only">Attached image preview</DialogTitle>
-        <DialogDescription className="sr-only">Full size preview of attached image</DialogDescription>
+        <DialogDescription className="sr-only">Full size image preview</DialogDescription>
         {src ? (
           <img
             src={src}

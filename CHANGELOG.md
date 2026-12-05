@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat distinguishes a tester's workspace from the computer running Jarvis and its
+  operator's files. This changes how replies address the user, not which tools can act.
+
+- Browser chat shares specific image result links instead of site homepages and can use
+  monospaced ASCII diagrams and graphs when they help explain an answer.
+
 - Browser chat centers the prompt text against its controls, gives the home screen more
   room, and keeps completed reply timings out of the composer footer.
 
@@ -19,6 +25,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   together, instead of jumping straight to the final text.
 
 ### Added
+
+- Browser chat displays pictures returned by the image tool. Click a picture to enlarge it.
 
 - Browser chat UI rebuilt in React, TypeScript, Tailwind CSS, and shadcn/ui (`webchat-ui/`, built with
   Bun into `src/jarvis/webchat/ui/`) with a neutral monochrome palette, centered zero-shift topbar tabs,

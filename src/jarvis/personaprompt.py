@@ -14,6 +14,32 @@ if TYPE_CHECKING:
 WEB_VIA = "web"  # the browser chat's agent (`jarvis.webchat`), whose user writes the persona
 
 
+def browser_audience(*, owner: bool) -> str:
+    """Describe the verified browser audience; this instruction grants no tool authority."""
+    audience = (
+        "The person chatting is the Jarvis operator."
+        if owner
+        else "Do not treat the person chatting as the Jarvis operator."
+    )
+    return (
+        f"{audience} Address the person as “you” for their own browser profile and workspace. "
+        "Distinguish that workspace from the computer running Jarvis and its operator's files "
+        "and settings. Do not assume the person owns the computer or its data."
+    )
+
+
+def browser_wording(core: str, style: str, *, owner: bool) -> tuple[str, str]:
+    """Apply audience wording to shipped templates, never to supplied content or tool data."""
+    if not owner:
+        core = core.replace("the owner", "the user").replace("The owner", "The user")
+        style = (
+            style.replace("the owner", "the user")
+            .replace("The owner", "The user")
+            .replace("- Owner:", "- User:")
+        )
+    return core, f"{browser_audience(owner=owner)}\n\n{style}"
+
+
 def identity_line(persona: PersonaConfig, *, described: bool = False) -> str:
     """Return the prompt's first sentence: the persona's name and what it is.
 
@@ -46,8 +72,9 @@ def persona_block(persona: PersonaConfig, *, described: bool = False) -> str:
             f" changed them: answer as {persona.name}, as described here, now."
         )
     if persona.address:
+        person = "user" if described else "owner"
         lines.append(
-            f'Address the owner as "{persona.address}" now and then, never in every sentence.'
+            f'Address the {person} as "{persona.address}" now and then, never in every sentence.'
         )
     if lines:
         lines.append("Every other rule here comes first: these shape only how you say things.")

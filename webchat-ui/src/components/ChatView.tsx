@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { ReplyContent } from "@/components/ReplyContent";
+import { ReplyImages } from "@/components/ReplyImages";
 import { Button } from "@/components/ui/button";
 import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
@@ -222,6 +223,10 @@ const MessageRow = React.memo(function MessageRow({
         responseMode={responseMode}
         reduceMotion={reduceMotion}
       />
+
+      {msg.replyImages?.length ? (
+        <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
+      ) : null}
 
       {!msg.streaming && msg.turn !== undefined ? (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">

@@ -315,6 +315,34 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
         link.finish(first, callback, "session-one", browser=state, state=state, code="code")
 
 
+def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() -> None:
+    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+
+    payloads: list[dict[str, object]] = []
+
+    def model_reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "fixture-model"}]})
+        payloads.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(model_reply),
+    )
+    for owner in (False, True):
+        answer(model, [], "Who am I?", lambda _text: None, web_owner=owner)
+    tester, operator = payloads
+    assert tester["tools"] == operator["tools"]
+    assert "Do not treat the person chatting as the Jarvis operator" in str(tester["messages"])
+    assert "The user types to you in a browser chat" in str(tester["messages"])
+    assert "Distinguish that workspace from the computer" in str(tester["messages"])
+    assert "The person chatting is the Jarvis operator" in str(operator["messages"])
+    assert "The owner types to you in a browser chat" in str(operator["messages"])
+
+
 def test_web_file_guide_names_only_the_workspace() -> None:
     from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
     from jarvis.skills import values_for  # ruff: ignore[import-outside-top-level]

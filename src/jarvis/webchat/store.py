@@ -4,14 +4,17 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
-from uuid import UUID
+from typing import TYPE_CHECKING, NotRequired, TypedDict
+from uuid import UUID, uuid4
 
 from jarvis.transcript import new_session_id
+from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
     from pathlib import Path
+
+    from jarvis.pictures import Picture
 
 MAX_CHATS = 100
 MAX_TURNS = 100
@@ -24,6 +27,7 @@ class Message(TypedDict):
 
     role: str
     content: str
+    reply_images: NotRequired[list[ReplyImage]]
 
 
 def chat_id(value: object) -> str:
@@ -75,6 +79,11 @@ class Chats:
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
                         CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
+                        CREATE TABLE IF NOT EXISTS reply_image (
+                            id TEXT PRIMARY KEY, turn INTEGER NOT NULL, pos INTEGER NOT NULL,
+                            caption TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
                         CREATE TABLE IF NOT EXISTS chat_web_state (
                             chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
@@ -102,23 +111,39 @@ class Chats:
                 )
             ]
 
-    def get(self, key: str) -> tuple[str, list[Message]] | None:
+    def get(self, key: str, *, with_images: bool = False) -> tuple[str, list[Message]] | None:
         """Find a conversation by ID within this profile."""
         with self._open() as db:
             row = db.execute("SELECT title FROM chat WHERE id = ?", (key,)).fetchone()
             if row is None:
                 return None
             messages: list[Message] = []
-            for message, reply in db.execute(
-                "SELECT message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
+            images: dict[int, list[ReplyImage]] = {}
+            if with_images:
+                for seq, image, caption in db.execute(
+                    "SELECT i.turn, i.id, i.caption FROM reply_image i "
+                    "JOIN turn t ON t.seq = i.turn WHERE t.chat = ? ORDER BY i.pos",
+                    (key,),
+                ):
+                    images.setdefault(seq, []).append(ReplyImage(id=image, caption=caption))
+            for seq, message, reply in db.execute(
+                "SELECT seq, message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
             ):
-                messages.extend(
-                    (
-                        Message(role="user", content=str(message)),
-                        Message(role="assistant", content=str(reply)),
-                    )
-                )
+                answer = Message(role="assistant", content=str(reply))
+                if seq in images:
+                    answer["reply_images"] = images[seq]
+                messages.extend((Message(role="user", content=str(message)), answer))
             return row[0], messages
+
+    def reply_image(self, key: str) -> tuple[str, bytes] | None:
+        """Read a saved image only from this authenticated profile's database."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT mime, data FROM reply_image "
+                "WHERE id = ? AND typeof(data) = 'blob' AND length(data) BETWEEN 1 AND ?",
+                (key, MAX_REPLY_IMAGE_BYTES),
+            ).fetchone()
+        return (str(row[0]), row[1]) if row is not None and isinstance(row[1], bytes) else None
 
     def delete(self, key: str) -> bool:
         """Remove a conversation and its turns from this profile's list; say if it was there.
@@ -173,7 +198,8 @@ class Chats:
         *,
         session: str = "",
         web_state: str | None = None,
-    ) -> None:
+        images: Sequence[Picture] = (),
+    ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps."""
         with self._open() as db:
             db.execute(
@@ -192,9 +218,24 @@ class Chats:
                     "ON CONFLICT(chat) DO UPDATE SET snapshot = excluded.snapshot",
                     (key, web_state),
                 )
-            db.execute(
+            turn = db.execute(
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
-            )
+            ).lastrowid
+            refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
+            if refs:
+                db.executemany(
+                    "INSERT INTO reply_image(id, turn, pos, caption, mime, data) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (ref["id"], turn, pos, ref["caption"], image.mime, image.data)
+                        for pos, (ref, image) in enumerate(zip(refs, images, strict=True))
+                    ],
+                )
+                db.execute(
+                    "DELETE FROM reply_image WHERE id IN ("
+                    "SELECT id FROM reply_image ORDER BY turn DESC, pos DESC LIMIT -1 OFFSET ?)",
+                    (MAX_KEPT_IMAGES,),
+                )
             db.execute(
                 "DELETE FROM turn WHERE chat = ? AND seq IN ("
                 "SELECT seq FROM turn WHERE chat = ? ORDER BY seq DESC LIMIT -1 OFFSET ?)",
@@ -205,3 +246,4 @@ class Chats:
                 "SELECT id FROM chat ORDER BY updated DESC LIMIT -1 OFFSET ?)",
                 (MAX_CHATS,),
             )
+        return refs
