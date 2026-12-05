@@ -241,6 +241,13 @@ def test_all_mode_prompt_bytes_are_the_ones_pinned_before_the_router(
     assert hashlib.sha256(text.encode()).hexdigest() == _PROMPT_SHA256[channel]
 
 
+def test_ascii_diagram_instructions_are_only_for_the_browser() -> None:
+    line = "labeled ascii"
+    assert line in system_prompt(Config(), "chat", via="web")
+    assert line not in system_prompt(Config(), "chat")
+    assert line not in system_prompt(Config(), "chat", via="acp")
+
+
 @pytest.mark.parametrize("channel", ["voice", "chat"])
 def test_the_prompt_has_the_toolbox_only_when_routed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channel: Channel

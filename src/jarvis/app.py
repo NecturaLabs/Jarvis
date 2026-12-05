@@ -378,13 +378,10 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
-    The voice prompt asks for short spoken replies; the chat prompt for written Markdown that fits
-    the chat's reply budget, as brief or as full as `chat.response_format` says. In coding mode
-    the prompt gains its part on programming work, and the owner's own instructions for it
-    (`coding.prompt`). Given the `registry` of a routed agent (one with `use_tools`), it holds a
-    toolbox of that registry's tool groups (`jarvis.router`). Given any registry, lines that name
-    a tool it lacks are left out (`offered_lines`). `via` names the front end: `jarvis ask` prints
-    the voice's replies, and `jarvis acp` is a coding app's thread, not the chat window.
+    Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
+    Coding adds its own prompt and the owner's instructions (`coding.prompt`). A routed registry
+    also adds a toolbox; `offered_lines` hides tools that the registry lacks. `via` identifies the
+    front end, such as the browser, `jarvis ask`, or a coding app's thread (`jarvis acp`).
     """
     prompts = files("jarvis").joinpath("prompts")
     core = prompts.joinpath("core.md").read_text(encoding="utf-8")
@@ -432,6 +429,8 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
     }
     text = core + "\n" + style
+    if via == WEB_VIA:
+        text += prompts.joinpath("chat-web.md").read_text(encoding="utf-8")
     if coding:
         text += prompts.joinpath("coding.md").read_text(encoding="utf-8")
     offered = None if registry is None else frozenset(registry.names())
