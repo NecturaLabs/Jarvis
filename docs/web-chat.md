@@ -44,13 +44,6 @@ To offer Spotify, configure the Spotify app's client ID on the host, register th
 **Profile settings** and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
 
-## Rename a workspace file
-
-In **Files**, open a file and choose **Rename**. Its new name stays in the same folder and
-cannot replace another entry. The server normalizes Unicode and refuses hidden names,
-path separators and control characters. Wait for the profile's current reply to finish
-before renaming.
-
 ## Page hosted apart
 
 The page can be served by a static host such as Netlify while the backend stays on this PC,
@@ -121,6 +114,13 @@ don't bind it, so a chat carries on under the current settings.
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
 speech is available, the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
+
+## Rename a workspace file
+
+In **Files**, open a file and choose **Rename**. Its new name stays in the same folder and
+cannot replace another entry. The server normalizes Unicode and refuses hidden names,
+path separators and control characters. Wait for the profile's current reply to finish
+before renaming.
 
 ## What is recorded
 
