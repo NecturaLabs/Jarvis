@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, detectTextDir } from "@/lib/utils";
 import type { MemoryItem } from "@/types";
 
 const MEMORY_DAY = new Intl.DateTimeFormat(undefined, {
@@ -64,6 +64,7 @@ export function MemoryView({
 }: MemoryViewProps) {
   const [draftQuery, setDraftQuery] = React.useState(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const searchDir = React.useMemo(() => detectTextDir(draftQuery), [draftQuery]);
 
   React.useEffect(() => {
     setDraftQuery(query);
@@ -92,14 +93,15 @@ export function MemoryView({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2 md:px-5">
         <form
           role="search"
+          dir={searchDir}
           onSubmit={(e) => {
             e.preventDefault();
             onSearchImmediate(draftQuery.trim());
           }}
-          className="relative flex min-w-0 flex-1 items-center sm:max-w-md"
+          className="composer-field flex min-w-0 flex-1 items-center gap-2 rounded-xl border ps-3 pe-1.5 shadow-field sm:max-w-md"
         >
           <Search
-            className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
+            className="pointer-events-none size-4 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
           <label htmlFor="memory-search" className="sr-only">
@@ -109,6 +111,7 @@ export function MemoryView({
             ref={inputRef}
             id="memory-search"
             type="search"
+            dir="auto"
             maxLength={200}
             autoComplete="off"
             spellCheck={false}
@@ -118,14 +121,14 @@ export function MemoryView({
               setDraftQuery(e.target.value);
               onSearchChange(e.target.value);
             }}
-            className="min-h-9 w-full rounded-lg border border-border-strong bg-field py-1.5 pl-8.5 pr-8 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="search-input min-h-9 min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
           />
           {draftQuery ? (
             <button
               type="button"
               onClick={clearSearch}
               aria-label="Clear search"
-              className="absolute right-1 inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+              className="inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>

@@ -8,8 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Browser chat flips the composer layout in RTL languages (such as Hebrew) so action buttons sit
-  on the left opposite the cursor, isolates inline links with logical spacing and mirrored external
+- Browser chat flips the composer and search inputs in RTL languages (such as Hebrew) so action
+  buttons sit on the left opposite the cursor, applies the same softened focus ring to search and
+  dialog inputs as the composer, isolates inline links with logical spacing and mirrored external
   link icons, and falls back to SearXNG image thumbnails when a primary image host times out or
   refuses a fetch.
 - Browser chat hardens OAuth flow pools (separating sign-in from bound flows), per-profile speech

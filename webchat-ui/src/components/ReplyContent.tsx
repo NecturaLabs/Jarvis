@@ -27,7 +27,7 @@ import {
   type InlineNode,
   type ListNode,
 } from "@/markdown/parse";
-import { cn } from "@/lib/utils";
+import { cn, detectTextDir } from "@/lib/utils";
 import type { ResponseMode } from "@/types";
 
 /* --- Clean Unicode math formatting (no external runtime or innerHTML) ---------------- */
@@ -435,15 +435,19 @@ const DataTableCard = React.memo(function DataTableCard({
         </span>
         <div className="flex items-center gap-2">
           {rows.length >= 6 ? (
-            <label className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2 size-3 text-muted-foreground" aria-hidden="true" />
+            <label
+              dir={detectTextDir(filter)}
+              className="composer-field flex items-center gap-1.5 rounded-lg border ps-2 pe-2"
+            >
+              <Search className="pointer-events-none size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 type="search"
+                dir="auto"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Filter rows…"
                 aria-label="Filter table rows"
-                className="min-h-8 w-32 rounded-md border border-border-strong bg-field pl-6 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="search-input min-h-8 w-28 border-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
               />
             </label>
           ) : null}

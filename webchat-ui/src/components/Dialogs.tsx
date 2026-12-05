@@ -603,7 +603,7 @@ export function WhitelistDialog({
                         ? "tester@example.com"
                         : "Numeric Discord user ID (e.g. 123456789012345678)"
                     }
-                    className="min-h-10 flex-1 rounded-lg border border-border-strong bg-field px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    className="text-field min-h-10 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
                   />
                   <Button type="submit" disabled={submitting || !account.trim()} className="shrink-0">
                     <Plus className="size-4" aria-hidden="true" />
@@ -816,7 +816,7 @@ export function WhitelistDialog({
                       value={revokeEmail}
                       onChange={(e) => setRevokeEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="min-h-9 flex-1 rounded-lg border border-border-strong bg-field px-3 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                      className="text-field min-h-9 flex-1 rounded-lg border px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
                     />
                     <Button
                       type="submit"
@@ -1319,7 +1319,8 @@ export function ProfileSettingsDialog({
                   setPersonality(e.target.value);
                   if (status.tone === "ok") setStatus({ text: "", tone: "" });
                 }}
-                className="min-h-20 w-full resize-y rounded-lg border border-border-strong bg-field px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                dir="auto"
+                className="text-field min-h-20 w-full resize-y rounded-lg border px-3 py-2 text-sm text-foreground focus:outline-none focus-visible:outline-none"
               />
             </div>
 
@@ -1939,7 +1940,7 @@ export function RenameFileDialog({
               spellCheck={false}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              className="min-h-11 w-full rounded-lg border border-border-strong bg-field px-3 font-mono text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="text-field min-h-11 w-full rounded-lg border px-3 font-mono text-sm text-foreground focus:outline-none focus-visible:outline-none"
             />
           </div>
           {errorText ? (

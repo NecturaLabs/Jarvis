@@ -781,17 +781,23 @@
 
 
 /* Calm, Canopy-aligned boundaries and interactive states for the message composer. */
-.composer-field {
+.composer-field,
+.text-field {
   background-color: var(--field);
   border-color: var(--strong-rule);
   transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), background-color 150ms var(--ease);
 }
-.composer-field:not(:focus-within, [data-dragging]):hover {
+:is(.composer-field, .text-field):not(:focus-within, :focus, [data-dragging]):hover {
   border-color: color-mix(in srgb, var(--strong-rule) 65%, var(--muted) 35%);
 }
-.composer-field:is(:focus-within, [data-dragging]) {
+:is(.composer-field, .text-field):is(:focus-within, :focus, [data-dragging]) {
   border-color: color-mix(in srgb, var(--strong-rule) 35%, var(--muted) 65%);
   box-shadow: 0 0 0 3px var(--accent-tint);
+  outline: none;
+}
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 .file-editor-input::selection {
   background: color-mix(in srgb, var(--ink) 20%, transparent);
@@ -820,6 +826,6 @@
   opacity: 0.55;
   cursor: default;
 }
-:root[data-contrast="high"] :is(.composer-field, .composer-control) {
+:root[data-contrast="high"] :is(.composer-field, .text-field, .composer-control) {
   border-color: var(--strong-rule);
 }
