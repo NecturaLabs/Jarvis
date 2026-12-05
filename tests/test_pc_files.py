@@ -1992,3 +1992,16 @@ def test_append_leaves_unsupported_or_malformed_files_unchanged(
     with pytest.raises(FileRefusalError):
         _write(_ops(home), "~/Documents/invalid.md", "more", mode="append")
     assert path.read_bytes() == original
+
+
+def test_append_refuses_utf16_beyond_validation_limit(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(files_module, "MAX_READ_BYTES", 10)
+    path = home / "Documents" / "long.md"
+    original = "# Longer\n".encode("utf-16")
+    path.write_bytes(original)
+
+    with pytest.raises(FileRefusalError, match="too large"):
+        _write(_ops(home), "~/Documents/long.md", "more", mode="append")
+    assert path.read_bytes() == original
