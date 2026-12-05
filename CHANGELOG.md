@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Rename a regular workspace file in browser chat's Files tab without overwriting another entry.
+
 - Browser chat with Discord sign-in, an operator-managed tester allowlist and private conversation history.
   Requests wait in a first-come line while the model is busy, and the page shows the place in line. Testers
   can speak a message (Voxtype) and hear replies in their profile's voice (Kokoro). A diagnostics panel shows

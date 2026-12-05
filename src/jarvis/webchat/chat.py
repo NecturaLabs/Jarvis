@@ -91,6 +91,7 @@ class ChatService:
     _turn: threading.Condition = field(default_factory=threading.Condition)
     _line: list[_Ticket] = field(default_factory=list[_Ticket])
     _active: dict[str, _Ticket] = field(default_factory=dict[str, _Ticket])
+    _editing: set[str] = field(default_factory=set[str])
     _last: dict[str, dict[str, float]] = field(default_factory=dict[str, dict[str, float]])
     _probe_lock: threading.Lock = field(default_factory=threading.Lock)
     _probe_at: float = -10.0
@@ -157,8 +158,29 @@ class ChatService:
         with self._turn:
             return self._holds(profile)
 
+    @contextmanager
+    def workspace_change(self, profile: str) -> Generator[None]:
+        """Keep one profile's file operation and agent turn from running together.
+
+        Raises:
+            ChatBusyError: a turn or workspace change already holds the profile.
+        """
+        with self._turn:
+            if self._holds(profile):
+                raise ChatBusyError
+            self._editing.add(profile)
+        try:
+            yield
+        finally:
+            with self._turn:
+                self._editing.remove(profile)
+
     def _holds(self, profile: str) -> bool:
-        return profile in self._active or any(t.profile == profile for t in self._line)
+        return (
+            profile in self._active
+            or profile in self._editing
+            or any(t.profile == profile for t in self._line)
+        )
 
     def _wait(self, ticket: _Ticket, waiting: Callable[[int], bool]) -> None:
         """Hold the ticket's place until it is first and a turn is free.

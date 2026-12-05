@@ -44,6 +44,13 @@ To offer Spotify, configure the Spotify app's client ID on the host, register th
 **Profile settings** and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
 
+## Rename a workspace file
+
+In **Files**, open a file and choose **Rename**. Its new name stays in the same folder and
+cannot replace another entry. The server normalizes Unicode and refuses hidden names,
+path separators and control characters. Wait for the profile's current reply to finish
+before renaming.
+
 ## Page hosted apart
 
 The page can be served by a static host such as Netlify while the backend stays on this PC,
