@@ -507,6 +507,28 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert "/voice-demos/*\n  Cache-Control: public, max-age=86400" in headers
 
 
+def test_static_site_script_runs_stdlib_only(tmp_path: Path) -> None:
+    """The static-site script runs on hosts like Netlify using plain stdlib python3."""
+    import subprocess  # ruff: ignore[import-outside-top-level]
+    import sys  # ruff: ignore[import-outside-top-level]
+
+    out = tmp_path / "isolated"
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(Path(__file__).parents[1] / "tools" / "webchat_site.py"),
+            "--api",
+            "https://chat-api.example.com",
+            "--out",
+            str(out),
+        ],
+        check=True,
+    )
+    assert (out / "index.html").is_file()
+    assert (out / "voice-demos" / "af_heart.mp3").is_file()
+
+
 def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
     from jarvis.webchat.auth import read_cookie  # ruff: ignore[import-outside-top-level]
 

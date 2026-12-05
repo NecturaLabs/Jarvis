@@ -6,7 +6,7 @@ origin), so it can be served apart from the PC. The output folder holds the page
 `_headers` (the same security headers the backend sends, with the backend added to
 `connect-src`) and `_redirects`. Deploy it with, for example:
 
-    uv run python tools/webchat_site.py --api https://chat-api.example.com --out /tmp/site
+    python3 tools/webchat_site.py --api https://chat-api.example.com --out /tmp/site
     netlify deploy --dir /tmp/site --prod --site <site id>
 """
 
@@ -15,8 +15,6 @@ import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
-
-from jarvis import voices
 
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
 FONT_ASSETS = (
@@ -60,16 +58,22 @@ def _rewrite(text: str, mapping: dict[str, str]) -> str:
 
 
 def _copy_voice_demos(out: Path) -> str:
-    """Copy pre-generated Kokoro voice demo MP3s into `out/voice-demos/` and return their digest."""
+    """Copy pre-generated voice demo MP3s into `out/voice-demos/` and return their digest.
+
+    Raises:
+        SystemExit: no voice demo MP3 clips are bundled under `UI / "voice-demos"`.
+    """
+    clips = sorted((UI / "voice-demos").glob("*.mp3"))
+    if not clips:
+        msg = "No voice demo MP3 clips found under src/jarvis/webchat/ui/voice-demos"
+        raise SystemExit(msg)
     demos_out = out / "voice-demos"
     demos_out.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    for voice in voices.VOICES:
-        if voice.prefix != voices.KOKORO:
-            continue
-        clip_name = f"{voice.id}.mp3"
-        clip_data = (UI / "voice-demos" / clip_name).read_bytes()
-        (demos_out / clip_name).write_bytes(clip_data)
+    for clip in clips:
+        clip_data = clip.read_bytes()
+        (demos_out / clip.name).write_bytes(clip_data)
+        digest.update(clip.name.encode("utf-8"))
         digest.update(clip_data)
     return digest.hexdigest()[:8]
 
