@@ -275,15 +275,14 @@ class ChatService:
         session = chats.session(key) if key else new_session_id()
         web_turn = WebTurn(chats.web_state(key) if key and self.sandbox is not None else "")
         key = key or uuid4().hex
-        root = chats.file.parent
         try:
-            pictures = self.images.take(root, images)
+            pictures = self.images.take(chats.file.parent, images)
         except ImageUploadError as exc:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
             return
         send("started", id=key, title=title)
         if clip and self.speech is not None:
-            self.speech.keep_heard(root, session, clip)
+            self.speech.keep_heard(chats.file.parent, session, clip)
         began = self.clock()
         timings: dict[str, float] = {"waited_s": round(waited, 2)}
         stats: dict[str, object] = {}
@@ -309,7 +308,8 @@ class ChatService:
         if not isinstance(reply, str) or not reply.strip():
             send("error", error="The model returned an empty reply. Try sending again.")
             return
-        chats.add(
+        extra: dict[str, object] = {}
+        if shown := chats.add(
             key,
             title,
             display_words,
@@ -317,8 +317,9 @@ class ChatService:
             time.time_ns(),
             session=session,
             web_state=web_turn.current,
-        )
-        extra: dict[str, object] = {}
+            images=web_turn.images,
+        ):
+            extra["images"] = shown
         if isinstance(stats.get("context"), dict):
             extra["context"] = stats["context"]
         send(

@@ -14,6 +14,7 @@ from jarvis.model import StrataModel
 from jarvis.pictures import Picture
 from jarvis.spotify.auth import TokenStore
 from jarvis.transcript import SESSION_ID
+from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.store import Message
 
 # Desktop integrations require the owner's display, audio server, accounts or service controller.
-# The browser also has no picker, image viewer, task list or reminder process.
+# The browser also has no desktop picker, task list or reminder process.
 UNAVAILABLE = frozenset(
     {
         "ask_owner",
@@ -48,7 +49,6 @@ UNAVAILABLE = frozenset(
         "schedule_add",
         "schedule_cancel",
         "schedule_list",
-        "show_image",
         "sing",
         "todo_write",
         "switch_model",
@@ -117,6 +117,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     sent_pictures: int = 0,
     stats: dict[str, object] | None = None,
     found: Found | None = None,
+    shown: ShownImages | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -190,7 +191,8 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    reply = agent.handle(words, Hooks(preview=preview), pictures=pictures)
+    hooks = Hooks(preview=preview, recorded=shown.record if shown is not None else None)
+    reply = agent.handle(words, hooks, pictures=pictures)
     if stats is not None:
         stats.update(_stats(agent))
     return reply
@@ -217,6 +219,7 @@ def main() -> None:
         sent_pictures=len(request.get("pictures") or ()),
         stats=stats,
         found=found,
+        shown=ShownImages(),
     )
     print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
     payload: dict[str, object] = {"done": reply}

@@ -110,6 +110,21 @@ for every 128 KB to arrive. The whole service decodes two images at once. When a
 be sent, the page puts its images back on it; once the server has taken them for a reply that
 then fails or is stopped, the page asks for them again.
 
+### Links, pictures and diagrams in replies
+
+Markdown links and plain HTTP(S) addresses are clickable. A picture Jarvis shows with
+`show_image` appears under its reply, with a caption from the source. Click it (or tab to it
+and press Enter) to see it centered over a dimmed page. Close it with Escape, the close button,
+or a click outside. Images you attach can be enlarged from their chat thumbnails too.
+
+The browser never loads an image from a URL written in a reply. For a shown picture, the
+isolated worker fetches a result from its own image search or page read under the same web
+address checks as the desktop. The server keeps up to four re-encoded pictures per reply
+(512 KiB each, with metadata removed) and the newest 24 per profile. They belong to the
+saved turns and leave the chat when those turns are removed. The image endpoint checks the
+signed-in, consented profile. Markdown image syntax becomes a link instead of fetching the
+image. Fenced `ascii` blocks keep spacing and can scroll sideways for diagrams and graphs.
+
 ## Persona
 
 Profile settings name the assistant, describe its personality and choose its voice. The voices

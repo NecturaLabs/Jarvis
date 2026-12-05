@@ -511,28 +511,73 @@ function setEmpty(empty) {
   if (empty) show("jump-latest", false);
 }
 
-function renderInline(target, line) {
-  const parts = line.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    if (i % 2 === 0) {
-      target.append(document.createTextNode(part));
-    } else if (part.startsWith("**")) {
-      const strong = document.createElement("strong");
-      strong.textContent = part.slice(2, -2);
-      target.append(strong);
-    } else if (part.startsWith("`")) {
+function safeLink(raw) {
+  if (!/^https?:\/\/[^/\\\s]/i.test(raw) || /[\s\\\x00-\x1f\x7f]/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    return url.hostname && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function appendLink(target, label, raw, fallback) {
+  const href = safeLink(raw);
+  if (!href) {
+    target.append(document.createTextNode(fallback));
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = href;
+  link.textContent = label;
+  target.append(link);
+}
+
+function bareLinkEnd(raw) {
+  let end = raw.replace(/[.,;:!?]+$/, "");
+  let level = 0;
+  for (const char of end) {
+    if (char === "(") level++;
+    if (char === ")") level--;
+  }
+  while (level < 0 && end.endsWith(")")) {
+    end = end.slice(0, -1).replace(/[.,;:!?]+$/, "");
+    level++;
+  }
+  return end;
+}
+
+function renderInline(target, line, insideStyle = false) {
+  // Parse code first; a Markdown image is an external link, never an automatic image request.
+  const tokens = /`([^`\n]+)`|!?\[([^\[\]\n]+)\]\(<?((?:[^\s()<>]|\([^\s()<>]*\))*)>?\)|(https?:\/\/[^\s<>"'`]+)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/gi;
+  let at = 0;
+  for (const match of line.matchAll(tokens)) {
+    target.append(document.createTextNode(line.slice(at, match.index)));
+    const [part, codeText, label, href, bare, strong, emphasis] = match;
+    if (codeText !== undefined) {
       const code = document.createElement("code");
       code.setAttribute("translate", "no");
-      code.textContent = part.slice(1, -1);
+      code.textContent = codeText;
       target.append(code);
+    } else if (label !== undefined) {
+      appendLink(target, part.startsWith("!") ? label + " (image link)" : label, href, part);
+    } else if (bare !== undefined) {
+      const raw = bareLinkEnd(bare);
+      appendLink(target, raw, raw, raw);
+      target.append(document.createTextNode(bare.slice(raw.length)));
+    } else if (insideStyle) {
+      target.append(document.createTextNode(part));
     } else {
-      const em = document.createElement("em");
-      em.textContent = part.slice(1, -1);
-      target.append(em);
+      const styled = document.createElement(strong !== undefined ? "strong" : "em");
+      renderInline(styled, strong ?? emphasis, true);
+      target.append(styled);
     }
+    at = match.index + part.length;
   }
+  target.append(document.createTextNode(line.slice(at)));
 }
 
 function makeCodeBlock(lang, codeText) {
@@ -544,7 +589,7 @@ function makeCodeBlock(lang, codeText) {
   const label = document.createElement("span");
   label.className = "code-lang";
   label.setAttribute("translate", "no");
-  label.textContent = lang || "code";
+  label.textContent = lang.toLowerCase() === "ascii" ? "Diagram" : lang || "code";
 
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
@@ -554,6 +599,7 @@ function makeCodeBlock(lang, codeText) {
 
   head.append(label, copyBtn);
   const pre = document.createElement("pre");
+  pre.dir = "ltr";
   const code = document.createElement("code");
   code.setAttribute("translate", "no");
   code.textContent = codeText;
@@ -678,6 +724,8 @@ function clearPendingImages() {
 }
 
 function revokeBubbleUrls() {
+  const viewer = byId("image-viewer");
+  if (viewer.open) viewer.close();
   for (const url of bubbleUrls) URL.revokeObjectURL(url);
   bubbleUrls.length = 0;
 }
@@ -798,7 +846,70 @@ async function attachImageFiles(files) {
   }
 }
 
-function addMessage(role, content, turn, thumbs = []) {
+function imageButton(src, caption) {
+  const button = document.createElement("button");
+  button.className = "image-zoom";
+  button.type = "button";
+  button.setAttribute("aria-label", "Enlarge image: " + caption);
+  const image = document.createElement("img");
+  image.src = src;
+  image.alt = caption;
+  image.decoding = "async";
+  button.append(image);
+  button.addEventListener("click", () => {
+    const dialog = byId("image-viewer");
+    if (dialog.open) return;
+    const large = byId("image-enlarged");
+    large.src = src;
+    large.alt = caption;
+    text("image-viewer-caption", caption);
+    dialog.showModal();
+  });
+  return button;
+}
+
+byId("image-viewer-close").addEventListener("click", () => byId("image-viewer").close());
+byId("image-viewer").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) event.currentTarget.close();
+});
+byId("image-viewer").addEventListener("close", () => {
+  byId("image-enlarged").removeAttribute("src");
+});
+
+function appendReplyImages(body, images) {
+  if (!Array.isArray(images) || !images.length) return;
+  const strip = document.createElement("div");
+  strip.className = "msg-thumbs reply-images";
+  const epoch = sessionEpoch;
+  for (const image of images.slice(0, 4)) {
+    if (typeof image?.id !== "string" || !/^[a-f0-9]{32}$/.test(image.id)) continue;
+    const caption = typeof image.caption === "string" ? image.caption.slice(0, 300) : "Image";
+    const figure = document.createElement("figure");
+    const label = document.createElement("figcaption");
+    label.textContent = caption;
+    figure.append(label);
+    strip.append(figure);
+    void (async () => {
+      try {
+        // Load a profile-owned raster from the configured API, not a URL from the model.
+        const response = await call("/api/reply-image?id=" + image.id);
+        if (!response.ok || !["image/png", "image/jpeg"].includes(response.headers.get("Content-Type"))) {
+          throw new Error("Image unavailable");
+        }
+        const blob = await response.blob();
+        if (epoch !== sessionEpoch || !figure.isConnected) return;
+        const src = URL.createObjectURL(blob);
+        bubbleUrls.push(src);
+        figure.prepend(imageButton(src, caption));
+      } catch {
+        if (epoch === sessionEpoch && figure.isConnected) label.textContent = "Image unavailable";
+      }
+    })();
+  }
+  if (strip.childElementCount) body.append(strip);
+}
+
+function addMessage(role, content, turn, thumbs = [], images = []) {
   setEmpty(false);
   const item = document.createElement("li");
   item.className = role;
@@ -821,6 +932,7 @@ function addMessage(role, content, turn, thumbs = []) {
     who.dataset.assistant = "";
     head.append(badge, who);
     formatReply(body, content);
+    appendReplyImages(body, images);
     item.append(head, body);
     if (turn !== undefined) item.append(replyTools(turn, content));
   } else {
@@ -832,10 +944,7 @@ function addMessage(role, content, turn, thumbs = []) {
       const strip = document.createElement("div");
       strip.className = "msg-thumbs";
       for (const src of thumbs) {
-        const img = document.createElement("img");
-        img.src = src;
-        img.alt = "Attached image";
-        strip.append(img);
+        strip.append(imageButton(src, "Attached image"));
       }
       body.append(strip);
     }
@@ -1009,7 +1118,8 @@ function renderChat(chat) {
   setEmpty(!chat?.messages.length);
   let turn = 0;
   for (const message of chat?.messages || []) {
-    addMessage(message.role, message.content, message.role === "assistant" ? turn++ : undefined);
+    const index = message.role === "assistant" ? turn++ : undefined;
+    addMessage(message.role, message.content, index, [], message.images);
   }
   if (liveTurn && chat?.id && liveTurn.chat === chat.id) {
     byId("messages").append(liveTurn.userItem, liveTurn.assistantItem);
@@ -1044,7 +1154,11 @@ async function openChat(id, navigate) {
     const same = cached &&
       cached.title === chat.title &&
       cached.messages.length === chat.messages.length &&
-      cached.messages.every((m, idx) => m.role === chat.messages[idx]?.role && m.content === chat.messages[idx]?.content);
+      cached.messages.every((m, idx) => {
+        const fresh = chat.messages[idx];
+        return m.role === fresh?.role && m.content === fresh?.content &&
+          JSON.stringify(m.images ?? []) === JSON.stringify(fresh.images ?? []);
+      });
     if (!same) renderChat(chat);
   } catch (error) {
     if (error instanceof SessionEndedError) return;
@@ -1377,6 +1491,7 @@ byId("form").addEventListener("submit", async (event) => {
         const scroll = byId("scroll");
         const follow = shown && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
         formatReply(draft, event.text);
+        if (shown) appendReplyImages(draft, event.images);
         const turn = typeof event.turn === "number"
           ? event.turn
           : Math.max(0, byId("messages").querySelectorAll("li.assistant").length - 1);
@@ -1384,7 +1499,10 @@ byId("form").addEventListener("submit", async (event) => {
         assistantItem.append(replyTools(turn, event.text, event.timings));
         const prev = chatCache.get(startedChat);
         const nextMsgs = prev ? prev.messages.slice() : [];
-        nextMsgs.push({ role: "user", content: displayText }, { role: "assistant", content: event.text });
+        nextMsgs.push(
+          { role: "user", content: displayText },
+          { role: "assistant", content: event.text, images: event.images },
+        );
         const chatTitle = startedTitle || liveTurn.title || "New chat";
         cacheChat({ id: startedChat, title: chatTitle, messages: nextMsgs.slice(-200) });
         bumpChatHistory(startedChat, chatTitle);

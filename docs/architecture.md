@@ -225,9 +225,9 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG folders and the fixed file names; the profile's folders. |  |
-| `webchat/__main__.py`, `webchat/server.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py`, `webchat/web_state.py` | Browser chat, sign-in, queue and state. | [Web chat](web-chat.md) |
+| `webchat/__main__.py`, `webchat/server.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py`, `webchat/web_state.py` | Web chat, sign-in, queue, state. | [Web chat](web-chat.md) |
 | `webchat/sandbox.py`, `webchat/worker.py`, `webchat/workspaces.py`, `webchat/shell.py`, `webchat/profile.py` | Isolated profile workers. | |
-| `webchat/speech.py`, `webchat/images.py`, `webchat/terms.py` | Speech; image uploads; terms. | |
+| `webchat/speech.py`, `webchat/images.py`, `webchat/reply_images.py`, `webchat/terms.py` | Speech, pictures, terms. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |

@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING, cast
 
 import httpx
 import pytest
+from PIL import Image
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelError, StrataModel
+from jarvis.pictures import Picture
 from jarvis.web.ops import Found
 from jarvis.web.page import Page, PageReader
-from jarvis.web.searxng import Hit, Searxng
+from jarvis.web.searxng import Hit, ImageHit, Searxng
 from jarvis.webchat import sandbox, worker
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.store import Chats
@@ -27,8 +29,8 @@ _PAGE = "https://example.com/source"
 _PASTED = "https://example.com/typed?proof=do-not-store-this"
 
 
-def _strata(operation: str = "", args: dict[str, object] | None = None) -> StrataModel:
-    calls = [operation] if operation else []
+def _strata(*actions: tuple[str, dict[str, object]]) -> StrataModel:
+    calls = list(actions)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
@@ -36,11 +38,12 @@ def _strata(operation: str = "", args: dict[str, object] | None = None) -> Strat
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
         if calls:
+            operation, args = calls.pop(0)
             call = {
                 "index": 0,
                 "id": "call_1",
                 "type": "function",
-                "function": {"name": calls.pop(), "arguments": json.dumps(args or {})},
+                "function": {"name": operation, "arguments": json.dumps(args)},
             }
             delta: dict[str, object] = {"tool_calls": [call]}
             reason = "tool_calls"
@@ -65,12 +68,10 @@ def _run_worker(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     web_turn: WebTurn,
-    operation: str,
-    args: dict[str, object],
-    *,
+    *actions: tuple[str, dict[str, object]],
     request: str = "Read the earlier source.",
 ) -> None:
-    model = _strata(operation, args)
+    model = _strata(*actions)
     stdin = {
         "model": model.config.model_dump(mode="json"),
         "key": "fixture",
@@ -104,12 +105,12 @@ def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
     monkeypatch.setattr(Searxng, "search", lambda *_a, **_k: [Hit("Fixture", _PAGE, "Summary")])
     monkeypatch.setattr(PageReader, "read", read)
     first = WebTurn()
-    _run_worker(monkeypatch, capsys, first, "web_search", {"query": "Find the original."})
+    _run_worker(monkeypatch, capsys, first, ("web_search", {"query": "Find the original."}))
     assert first.current is not None
-    _run_worker(monkeypatch, capsys, WebTurn(first.current), "web_read", {"result": 1})
-    _run_worker(monkeypatch, capsys, WebTurn(), "web_read", {"url": _PAGE})
+    _run_worker(monkeypatch, capsys, WebTurn(first.current), ("web_read", {"result": 1}))
+    _run_worker(monkeypatch, capsys, WebTurn(), ("web_read", {"url": _PAGE}))
     _run_worker(
-        monkeypatch, capsys, WebTurn(first.current), "web_read", {"url": f"{_PAGE}?invented=1"}
+        monkeypatch, capsys, WebTurn(first.current), ("web_read", {"url": f"{_PAGE}?invented=1"})
     )
     assert reads == [_PAGE]
 
@@ -125,12 +126,47 @@ def test_an_exact_link_typed_and_read_by_the_user_is_remembered_without_storing_
 
     monkeypatch.setattr(PageReader, "read", read)
     first = WebTurn()
-    _run_worker(monkeypatch, capsys, first, "web_read", {"url": _PASTED}, request=f"Read {_PASTED}")
+    _run_worker(
+        monkeypatch, capsys, first, ("web_read", {"url": _PASTED}), request=f"Read {_PASTED}"
+    )
     assert first.current is not None
     assert _PASTED not in first.current
     assert "do-not-store-this" not in first.current
-    _run_worker(monkeypatch, capsys, WebTurn(first.current), "web_read", {"url": _PASTED})
+    _run_worker(monkeypatch, capsys, WebTurn(first.current), ("web_read", {"url": _PASTED}))
     assert reads == [_PASTED, _PASTED]
+
+
+def test_only_a_search_result_can_be_shown_in_a_browser_reply(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = io.BytesIO()
+    Image.new("RGB", (32, 12), "red").save(fixture, format="PNG")
+    hits = [ImageHit("Fixture image", f"{_PAGE}.png", _PAGE, 32, 12)]
+    reads: list[str] = []
+
+    def picture(_reader: PageReader, url: str, **_kwargs: object) -> bytes:
+        reads.append(url)
+        return fixture.getvalue()
+
+    monkeypatch.setattr(Searxng, "images", lambda *_a, **_kw: hits)
+    monkeypatch.setattr(PageReader, "picture", picture)
+    shown = WebTurn()
+    _run_worker(
+        monkeypatch,
+        capsys,
+        shown,
+        ("image_search", {"query": "find a fixture"}),
+        ("show_image", {"image_id": "i1"}),
+        request="Show me a picture of the fixture.",
+    )
+    (image,) = shown.images
+    assert image.mime == "image/png"
+    assert image.width == 32
+    assert image.name == "Fixture image · example.com"
+    foreign = WebTurn()
+    _run_worker(monkeypatch, capsys, foreign, ("show_image", {"image_id": "i1"}))
+    assert foreign.images == []
+    assert reads == [f"{_PAGE}.png"]
 
 
 @pytest.mark.parametrize("failure", ["cancel", "model", "workspace", "empty"])
@@ -153,6 +189,7 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
             assert web_turn.previous == prior
             assert not cancelled()
             web_turn.current = snapshot_web_state(Found())
+            web_turn.images.append(Picture("Not committed", "image/png", b"fixture", 1, 1))
             if failure == "model":
                 raise ModelError
             if failure == "workspace":
@@ -168,6 +205,7 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
     )
     assert events[-1] == ("stopped" if failure == "cancel" else "error")
     assert chats.web_state("fixture") == prior
-    history = chats.get("fixture")
+    history = chats.get("fixture", with_images=True)
     assert history is not None
     assert len(history[1]) == 2
+    assert "images" not in history[1][-1]

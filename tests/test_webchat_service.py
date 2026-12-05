@@ -17,6 +17,7 @@ import pytest
 
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
+from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat import workspaces
 from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError, transcript_folder
@@ -36,7 +37,6 @@ from jarvis.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
 
 
@@ -517,6 +517,46 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
     )
     server.shutdown()
     server.server_close()
+
+
+def test_rendered_image_bytes_are_only_served_to_a_consented_owner_of_the_chat(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    chats = Chats(server.site.root / "profiles" / ids["alice_profile"] / "chat.sqlite3")
+    chat = "a" * 32
+    data = _png_bytes()
+    (image,) = chats.add(
+        chat,
+        "Fixture",
+        "Show a picture",
+        "Here it is.",
+        1,
+        images=[Picture("Caption", "image/png", data, 10, 10)],
+    )
+    path = f"/api/reply-image?id={image['id']}"
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        assert client.get(path).status_code == 401
+        for token in (ids["bob_tok"], ids["alice_tok"]):
+            client.cookies.set(SESSION_COOKIE, token)
+            assert client.get(path).status_code == 403
+            accepted = client.post(
+                "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+            )
+            assert accepted.status_code == 200
+            if token == ids["bob_tok"]:
+                assert client.get(path).status_code == 404
+        answer = client.get(f"/api/chat?chat={chat}").json()["messages"][-1]
+        assert answer["images"] == [image]
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.content == data
+        assert response.headers["content-type"] == "image/png"
+        assert response.headers["cache-control"] == "no-store"
+        assert chats.delete(chat)
+        assert client.get(path).status_code == 404
 
 
 def test_me_subjects_and_spotify_consent_are_isolated_per_identity(

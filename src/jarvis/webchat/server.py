@@ -472,6 +472,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/files",
             "/api/file",
             "/api/download",
+            "/api/reply-image",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -530,7 +531,7 @@ class Handler(BaseHTTPRequestHandler):
     def _load_chat(history: Chats, raw_key: str) -> dict[str, object] | None:
         try:
             key = chat_id(raw_key)
-            found = history.get(key)
+            found = history.get(key, with_images=True)
         except ValueError, TypeError:
             return None
         if found is None:
@@ -567,17 +568,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/download":
             self._workspace_download(self._profile(user), query)
             return
-        key = ""
         try:
-            (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
-            found = history.get(chat_id(key))
-        except ValueError, TypeError:
-            found = None
-        if found is None:
+            params = parse_qs(query, max_num_fields=4)
+            (key,) = params.get("id" if path == "/api/reply-image" else "chat", [])
+        except ValueError:
+            key = ""
+        if path == "/api/reply-image":
+            self._reply_image(history, key)
+        elif (found := self._load_chat(history, key)) is None:
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
         else:
-            title, messages = found
-            self._json({"id": key, "title": title, "messages": messages})
+            self._json(found)
+
+    def _reply_image(self, history: Chats, key: str) -> None:
+        try:
+            picture = history.reply_image(image_id(key))
+        except ValueError, TypeError:
+            picture = None
+        if picture is None or picture[0] not in {"image/png", "image/jpeg"}:
+            self._error(HTTPStatus.NOT_FOUND, "This image could not be found.")
+        else:
+            self._send(HTTPStatus.OK, *picture)
 
     def _workspace_read(self, profile: str, path: str, query: str) -> None:
         sandbox = self._site.chat.sandbox

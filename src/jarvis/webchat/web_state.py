@@ -2,12 +2,13 @@
 
 import re
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Self
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from jarvis.pictures import Picture
 from jarvis.web.ops import REMEMBERED, Found
 
 MAX_STATE = 32_768
@@ -65,10 +66,11 @@ class _Snapshot(BaseModel):
 
 @dataclass(slots=True)
 class WebTurn:
-    """The trusted link state carried into a worker and returned with a completed turn."""
+    """Trusted link state and shown pictures collected by an isolated browser turn."""
 
     previous: str = ""
     current: str | None = None
+    images: list[Picture] = field(default_factory=list[Picture])
 
 
 def _parse(raw: object) -> _Snapshot | None:

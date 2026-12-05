@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Browser chat opens links from replies and shows pictures returned by Jarvis's image tool.
+  Click an inline picture or an attachment thumbnail to enlarge it over a dimmed backdrop.
+  Text diagrams and graphs keep their spacing in fenced blocks.
+
 - Rename a regular workspace file in browser chat's Files tab without overwriting another entry.
 
 - Browser chat with Discord sign-in, an operator-managed tester allowlist and private conversation history.

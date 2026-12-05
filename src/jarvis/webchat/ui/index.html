@@ -251,6 +251,16 @@
     </main>
   </div>
 
+  <dialog id="image-viewer" aria-label="Enlarged image">
+    <div class="image-viewer-frame">
+      <button type="button" id="image-viewer-close" aria-label="Close image viewer" autofocus>×</button>
+      <figure>
+        <img id="image-enlarged" alt="">
+        <figcaption id="image-viewer-caption"></figcaption>
+      </figure>
+    </div>
+  </dialog>
+
   <dialog id="delete-chat" closedby="any" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-body">
     <form method="dialog" class="confirm-form">
       <h2 id="delete-chat-title" class="confirm-title">Delete this chat?</h2>

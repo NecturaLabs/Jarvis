@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.web_state import clean_web_state
 from jarvis.webchat.workspaces import WorkspaceError
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.workspaces import Workspaces
 
 MAX_EVENT = 131072
+MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -241,6 +243,7 @@ class WorkerEvents:
     stats: dict[str, object] | None
     web_turn: WebTurn | None
     web_state: str | None = None
+    image_events: int = 0
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -254,6 +257,11 @@ class WorkerEvents:
             raise WorkspaceError from exc
         if not isinstance(event, dict):
             raise WorkspaceError
+        if len(line) > MAX_EVENT and set(event) != {"shown_image", "caption"}:
+            raise WorkspaceError
+        if "shown_image" in event:
+            self._image(event)
+            return None
         if "web_state" in event:
             self.web_state = clean_web_state(event["web_state"])
         if "done" in event:
@@ -266,6 +274,14 @@ class WorkerEvents:
             self.draft(str(event["draft"]))
         return None
 
+    def _image(self, event: dict[str, object]) -> None:
+        if self.web_turn is None or self.image_events >= MAX_REPLY_IMAGES:
+            return
+        self.image_events += 1
+        picture = clean_reply_image(event["shown_image"], event.get("caption"))
+        if picture is not None:
+            self.web_turn.images.append(picture)
+
 
 def _reply(fd: int, cancelled: Callable[[], bool], events: WorkerEvents, *, timeout: int) -> str:
     end = time.monotonic() + timeout
@@ -276,12 +292,12 @@ def _reply(fd: int, cancelled: Callable[[], bool], events: WorkerEvents, *, time
         if not select.select([fd], [], [], 0.2)[0]:
             continue
         chunk = os.read(fd, 16384)
-        if not chunk or len(pending) > MAX_EVENT:
+        if not chunk or len(pending) > MAX_IMAGE_EVENT:
             break
         lines = (pending + chunk).split(b"\n")
         pending = lines.pop()
         for line in lines:
-            if len(line) > MAX_EVENT:
+            if len(line) > MAX_IMAGE_EVENT:
                 raise WorkspaceError
             if (reply := events.accept(line)) is not None:
                 return reply
