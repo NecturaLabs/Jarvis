@@ -149,7 +149,7 @@ class SpotifyApi:
         self._tokens = tokens
         self._my_id = ""
         self._http = http or httpx.Client(
-            base_url=API, timeout=httpx.Timeout(10.0, connect=5.0), trust_env=False
+            base_url=API, http2=True, timeout=httpx.Timeout(10.0, connect=5.0), trust_env=False
         )
         self._sleep = sleep
         self._clock = clock

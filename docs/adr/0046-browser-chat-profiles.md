@@ -1,6 +1,6 @@
 # ADR: Isolated profiles for browser chat
 
-**Status:** proposed
+**Status:** proposed; amended by 0048
 **Date:** 2026-12-04
 **Amends:** [ADR 0043](0043-sandbox-environment.md)
 

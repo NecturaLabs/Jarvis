@@ -40,6 +40,7 @@ ROOT: Final = Path(__file__).resolve().parent.parent
 ALLOWED: Final = frozenset(
     {
         "MIT",
+        "MIT-0",  # MIT No Attribution: OSI-approved public-domain-equivalent permissive licence
         "BSD-2-Clause",
         "BSD-3-Clause",
         "Apache-2.0",  # compatible with GPL-3.0 (not with GPL-2.0-only)

@@ -11,6 +11,17 @@ For a single-user preview at http://127.0.0.1:8765:
 uv run python -m jarvis.webchat --local --state-dir /path/to/preview-state
 ~~~
 
+For direct HTTPS on loopback, add `--https` and use `https://127.0.0.1:8765`.
+The listener serves HTTP/3 on UDP and HTTPS with HTTP/2 or HTTP/1.1 on TCP on the same port.
+It writes a private development certificate in `tls/` under the state directory. Trust its
+`cert.pem` explicitly in the client, or supply a trusted PEM chain and key with
+`--tls-cert` and `--tls-key`. For example, verify QUIC with:
+
+~~~sh
+curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
+  https://127.0.0.1:8765/api/status
+~~~
+
 To enable Discord sign-in, save the Discord app's `client_id` and `client_secret` as a JSON object in a mode
 0600 file. Register the HTTPS site's /auth/callback URL in Discord. Forward HTTPS to the loopback
 listener with the original Host header.
@@ -39,6 +50,9 @@ An independent approval can still admit the user again.
 
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a
 private Tailscale TCP Serve listener on the PC. Publish only the authenticated port.
+HTTP/3 terminates at the public edge in this setup. Cloudflare Tunnel supports HTTPS with
+HTTP/2 to the origin when `http2Origin` is enabled and the connector trusts the origin
+certificate. The loopback HTTP listener can also sit behind the encrypted tailnet route.
 
 ### Google sign-in
 
@@ -84,14 +98,18 @@ to open just because they appear in the conversation. Jarvis still checks the de
 before every fetch.
 
 Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
-tool budget. It uses the same loaded model. Commands have no network access and limits for
-time, output and memory. Commands, and Jarvis in a browser chat, see only the workspace and the
+tool budget. It uses the same loaded model. Commands have limits for time, output and memory. Proxy-aware commands such as curl can use
+public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
+and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
 programs Coding offers: the shell and common command-line tools, Python, Node and npm, Perl,
 Ruby, the C and C++ compilers, make, CMake, Git, jq, SQLite and curl, with the libraries and
 headers those use. The rest of what the PC has installed stays out of sight, and commands cannot
 read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
 the chosen drive.
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
+When agent-browser and Chromium are installed, each request can use a headless browser with a
+fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's
+PATH. The browser uses Jarvis's web destination checks and closes when the turn ends.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
@@ -104,8 +122,7 @@ The Files tab lists and previews files in the profile's workspace. Markdown open
 syntax-highlighted source by default, with an optional **Preview** toggle rendered through the
 same sanitized Markdown view as chat replies (no raw HTML and no remote image fetches). The
 preview accepts UTF-8 and UTF-16 files with a byte-order
-mark. Use Download for other formats. To change a text file, ask in chat; the Files tab
-does not edit files. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
+mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 ## Page hosted apart
 

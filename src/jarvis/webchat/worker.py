@@ -30,9 +30,6 @@ if TYPE_CHECKING:
 UNAVAILABLE = frozenset(
     {
         "ask_owner",
-        "browser_act",
-        "browser_open",
-        "browser_screenshot",
         "media_download",
         "open_app",
         "open_url",
@@ -172,7 +169,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
                 update={"searxng_url": search_url or saved.research.searxng_url}
             ),
             "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
-            "chat": saved.chat.model_copy(update={"tools": "all"}),
+            "chat": saved.chat.model_copy(update={"tools": "all", "browser": True}),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
@@ -204,7 +201,10 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
     hooks = Hooks(preview=preview, recorded=shown.record if shown is not None else None)
-    reply = agent.handle(words, hooks, pictures=pictures)
+    try:
+        reply = agent.handle(words, hooks, pictures=pictures)
+    finally:
+        agent.release_operations()
     if stats is not None:
         stats.update(_stats(agent))
     return reply

@@ -354,3 +354,50 @@ def test_web_file_guide_names_only_the_workspace() -> None:
     assert filled["read_folders"] == filled["write_folders"] == "`/workspace`"
     assert filled["settings_rule"] == "Hidden files and folders are shut."
     assert "~/" not in filled["settings_rule"]
+
+
+def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jarvis import app as app_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis.web.browser import Browser  # ruff: ignore[import-outside-top-level]
+    from jarvis.web.ops import Found  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+
+    fake_ab = tmp_path / "agent-browser"
+    fake_ab.write_text("binary")
+    monkeypatch.setattr(
+        app_mod.shutil, "which", lambda name: str(fake_ab) if name == "agent-browser" else None
+    )
+
+    closed: list[bool] = []
+    real_close = Browser.close
+
+    def track_close(self: Browser) -> None:
+        closed.append(True)
+        real_close(self)
+
+    monkeypatch.setattr(Browser, "close", track_close)
+
+    seen_tools: list[str] = []
+
+    def model_reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "fixture-model"}]})
+        body = json.loads(request.content)
+        seen_tools.extend(tool["function"]["name"] for tool in body.get("tools", []))
+        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(model_reply),
+    )
+    found = Found()
+    found.urls.append("https://example.com/article")
+    answer(model, [], "Hello", lambda _text: None, found=found)
+
+    assert {"browser_open", "browser_act", "browser_screenshot"} <= set(seen_tools)
+    assert closed, "browser session must be closed deterministically at turn end"
+    assert "https://example.com/article" in found.urls

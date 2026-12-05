@@ -14,6 +14,7 @@ from jarvis.webchat.profile import SpotifyLink
 from jarvis.webchat.sandbox import Sandbox
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.speech import Speech
+from jarvis.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
 from jarvis.webchat.workspaces import Workspaces
 
 MAX_PORT = 65535
@@ -52,9 +53,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--fuse2fs", type=Path, help="path to the signed FUSE filesystem driver")
     parser.add_argument(
+        "--agent-browser",
+        type=Path,
+        help="path to the agent-browser binary to bind into profile sandboxes",
+    )
+    parser.add_argument(
         "--spotify", action="store_true", help="offer profile-local Spotify linking"
     )
     parser.add_argument("--slots", type=int, default=1)
+    parser.add_argument(
+        "--https",
+        action="store_true",
+        help="serve HTTPS with HTTP/3, HTTP/2 and HTTP/1.1 using a self-signed certificate",
+    )
+    parser.add_argument("--tls-cert", type=Path, help="PEM certificate chain for HTTPS/HTTP3")
+    parser.add_argument("--tls-key", type=Path, help="PEM private key for HTTPS/HTTP3")
     return parser
 
 
@@ -103,11 +116,29 @@ def _load_auth[T: OAuthProvider](
         raise AuthError(msg) from None
 
 
+def _tls_paths(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, origin: str
+) -> tuple[Path, Path] | None:
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key must be given together.")
+    if args.https and args.tls_cert:
+        parser.error("Use either --https or --tls-cert/--tls-key, not both.")
+    if args.tls_cert and args.tls_key:
+        return args.tls_cert, args.tls_key
+    if args.https:
+        host = urlsplit(origin).hostname or ""
+        return ensure_self_signed_cert(args.state_dir / "tls", (host,) if host else ())
+    return None
+
+
 def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
-    loopback = f"http://127.0.0.1:{args.port}"
+    tls_enabled = bool(args.https or args.tls_cert or args.tls_key)
+    scheme = "https" if tls_enabled else "http"
+    loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
     if origin != loopback and (origin.startswith("http:") or args.local):
         parser.error(f"The HTTP origin must be {loopback}.")
+    tls_pair = _tls_paths(parser, args, origin)
     try:
         discord = _load_auth(DiscordAuth, args.discord, origin, store)
         google = _load_auth(GoogleAuth, args.google, origin, store)
@@ -122,7 +153,11 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     spotify = cfg.spotify.client_id if args.spotify else ""
     if args.spotify and (not spotify or not (discord or google) or disks is None):
         parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
-    sandbox = Sandbox(disks, spotify, cfg.research.searxng_url) if disks else None
+    sandbox = (
+        Sandbox(disks, spotify, cfg.research.searxng_url, agent_browser=args.agent_browser)
+        if disks
+        else None
+    )
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
@@ -144,8 +179,12 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         google=google,
     )
     try:
-        with Server(args.port, site) as server:
-            print(f"Jarvis Chat is listening at {site.origin}", flush=True)
+        listener: Server | TlsHttp3Server = (
+            TlsHttp3Server(args.port, site, *tls_pair) if tls_pair else Server(args.port, site)
+        )
+        with listener as server:
+            protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
+            print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
             server.serve_forever()
     finally:
         if disks is not None:

@@ -922,8 +922,11 @@ alone never scored above 0.052. The full table and the choice are in
 
 | Package | Version | Licence (package metadata) |
 |---|---|---|
+| aioquic (HTTP/3 and TLS certificate handling) | 1.9.2 | BSD-3-Clause |
+| cryptography (local TLS certificates) | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
+| h2 (HTTP/2) | 4.4.1 | MIT |
 | httpcore (used directly by the web guard) | 1.0.9 | BSD-3-Clause |
-| httpx | 0.28.1 | BSD-3-Clause |
+| httpx | 0.29.0 | BSD-3-Clause |
 | livekit-wakeword | 2.1.3 | Apache-2.0 |
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | onnxruntime | 1.32.0 | MIT |
@@ -966,3 +969,6 @@ in `tests/`), which needs only sortedcontainers 2.4.0 (Apache-2.0, already in th
 libFuzzer; the harnesses in `fuzz/`, Linux x86-64 only, so it is not installed elsewhere). Every other
 installed package, development tools included, is checked by `tools/check_licences.py` in CI: its licence must be
 compatible with GPL-3.0-or-later, and `uv.lock` must resolve and download only from PyPI.
+
+The HTTPS listener uses aioquic with cryptography, pylsqpack, PyOpenSSL and service-identity.
+The HTTP/2 stack uses h2 with hpack and hyperframe.

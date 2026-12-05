@@ -963,10 +963,10 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     questions: Questions | None = None,
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
+    web_turn: bool = False,
 ) -> Registry:
-    """Return every operation a channel's agent is offered, sized to its limits.
+    """Return the operations for a channel, sized to its limits.
 
-    A read page fills the chat's room for one result; spoken requests keep the configured length.
     Resetting the registry forgets what the web operations' searches returned, which are those of
     the channel's other mode too when both are given the same `found`. `voice_running` says whether
     a voice service is there to say the reminders set here. Where `auto` in `[coding.chat]` or
@@ -979,8 +979,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     and two more) are offered only with `watching`, the voice service's: a watch lives in that
     process. The chat channel also has `todo_write` and `ask_owner`, over the window's `todos` and
     `questions` (fresh ones when not given). The long-term memory tools work on `memory`, the
-    agent's own, so the lookup it makes for each request reads the same store (the one in the state
-    folder when not given).
+    agent's own store (in the state folder when not given).
     """
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
@@ -1107,7 +1106,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             *((questions.reset,) if questions is not None else ()),
             *((shell.reset,) if shell is not None else ()),
         ),
-        leaves=(shell.reset,) if shell is not None else (),
+        leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
     )
 
 
@@ -1357,6 +1356,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         questions=questions,
         additional=additional,
         reported_model=reported_model,
+        web_turn=via == "web",
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
 

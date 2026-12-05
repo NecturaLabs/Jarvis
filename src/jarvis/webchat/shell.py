@@ -1,22 +1,29 @@
-"""A short Bash command in one profile's workspace."""
+"""A short Bash command in one profile's workspace with public-only HTTP(S) egress."""
 
+import contextlib
 import os
 import select
+import shutil
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
+from jarvis.web.proxy import EgressProxy
 from jarvis.webchat.usrview import no_hardware
 
 if TYPE_CHECKING:
     from typing import Any
 
 WORKSPACE = "/workspace"
-LIMIT = 12
+LIMIT = 15
 MAX_OUTPUT = 8192
+MAX_EGRESS_BYTES = 25_000_000
+MAX_EGRESS_CONNECTIONS = 16
 BWRAP = "/usr/bin/bwrap"
 SYSTEM = (
     "--ro-bind",
@@ -35,15 +42,135 @@ SYSTEM = (
 ISOLATED = ("--unshare-all", "--die-with-parent", "--new-session", "--clearenv")
 # A command starts no sandbox or container of its own: each user namespace is kernel attack surface.
 NO_NAMESPACES = ("--unshare-user", "--disable-userns", "--assert-userns-disabled")
+_MAX_UNIX_PATH = 90
+
+# Runs inside the command's own isolated network namespace (`--unshare-all`): forwards inner
+# loopback proxy connections over the bind-mounted Unix socket to the worker's `EgressProxy`,
+# then runs the requested Bash command with `HTTP_PROXY`/`HTTPS_PROXY` pointed at that inner port.
+_EGRESS_BRIDGE = """
+import os, selectors, socket, subprocess, sys, threading
+
+sock_path, auth_path, *cmd = sys.argv[1:]
+cred = open(auth_path, encoding="ascii").read().strip()
+
+def relay(client, upstream):
+    client.setblocking(False)
+    upstream.setblocking(False)
+    peer = {client: upstream, upstream: client}
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(client, selectors.EVENT_READ)
+            sel.register(upstream, selectors.EVENT_READ)
+            while True:
+                ready = sel.select(30.0)
+                if not ready:
+                    return
+                for key, _ in ready:
+                    src = key.fileobj
+                    try:
+                        data = src.recv(65536)
+                    except BlockingIOError:
+                        continue
+                    if not data:
+                        return
+                    dst = peer[src]
+                    view = memoryview(data)
+                    while view:
+                        try:
+                            sent = dst.send(view)
+                        except BlockingIOError:
+                            with selectors.DefaultSelector() as wsel:
+                                wsel.register(dst, selectors.EVENT_WRITE)
+                                if not wsel.select(30.0):
+                                    return
+                            continue
+                        view = view[sent:]
+    except OSError:
+        pass
+    finally:
+        for s in (client, upstream):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+slots = threading.BoundedSemaphore(16)
+
+def handle(client):
+    try:
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        upstream.connect(sock_path)
+    except OSError:
+        client.close()
+        slots.release()
+        return
+    try:
+        relay(client, upstream)
+    finally:
+        slots.release()
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.bind(("127.0.0.1", 0))
+srv.listen(16)
+port = srv.getsockname()[1]
+
+def accept_loop():
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            return
+        if not slots.acquire(blocking=False):
+            conn.close()
+            continue
+        threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+threading.Thread(target=accept_loop, daemon=True).start()
+proxy_url = "http://" + cred + "@127.0.0.1:" + str(port)
+env = dict(os.environ)
+for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+    env[key] = proxy_url
+env["NO_PROXY"] = ""
+env["no_proxy"] = ""
+try:
+    sys.exit(subprocess.run(cmd, env=env, check=False).returncode)
+finally:
+    try:
+        srv.close()
+    except OSError:
+        pass
+""".lstrip()
+
+
+def _egress_tempdir() -> Path:
+    """Create a short `0700` directory whose `p.sock` fits Linux's 108-byte `AF_UNIX` limit."""
+    candidates = [os.environ.get("XDG_RUNTIME_DIR", ""), tempfile.gettempdir()]
+    for base in candidates:
+        if not base:
+            continue
+        parent = Path(base)
+        if len(str(parent / "jv-eg-XXXXXXXX" / "p.sock")) <= _MAX_UNIX_PATH:
+            with contextlib.suppress(OSError):
+                parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                return Path(tempfile.mkdtemp(prefix="jv-eg-", dir=parent))
+    return Path(tempfile.mkdtemp(prefix="jv-eg-"))
+
+
+def _write_private(path: Path, text: str, mode: int = 0o600) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(text)
 
 
 def operation() -> Operation:
     """Offer Bash only through the workspace sandbox."""
     return Operation(
         "run_command",
-        "Run Bash in the profile's /workspace for up to 12 seconds. "
+        f"Run Bash in the profile's /workspace for up to {LIMIT} seconds. "
         "The command can read and write this workspace and use installed programs. "
-        "The command has no network access and exits with its child processes.",
+        "Commands such as curl can reach public HTTP/HTTPS addresses (ports 80 and 443) "
+        "through the egress proxy; loopback, LAN and private addresses stay blocked, and "
+        "the command exits with its child processes.",
         {
             "type": "object",
             "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 4096}},
@@ -58,27 +185,22 @@ def operation() -> Operation:
     )
 
 
-def _run(args: dict[str, Any]) -> Result:
-    request = current_request()
-    refuse_unless_owner(
-        request,
-        "run a Bash command",
-        allowed_outside=frozenset({Origin.SHELL, Origin.FILE}),
-        allow_overlap=False,
-    )
-    if not os.path.ismount(WORKSPACE):
-        msg = "This profile's workspace is unavailable."
-        raise OperationError(msg)
-    command = str(args["command"])
-    line = [
+def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: Path) -> list[str]:
+    return [
         "/usr/bin/prlimit",
-        "--cpu=12",
-        "--nofile=64",
+        f"--cpu={LIMIT}",
+        "--nofile=128",
         "--",
         BWRAP,
         *ISOLATED,
         *NO_NAMESPACES,
         *SYSTEM,
+        "--ro-bind-try",
+        "/etc/ssl",
+        "/etc/ssl",
+        "--ro-bind-try",
+        "/etc/ca-certificates",
+        "/etc/ca-certificates",
         "--proc",
         "/proc",
         *no_hardware(),
@@ -88,6 +210,17 @@ def _run(args: dict[str, Any]) -> Result:
         "67108864",
         "--tmpfs",
         "/tmp",  # ruff: ignore[hardcoded-temp-file]
+        "--tmpfs",
+        "/run",
+        "--bind",
+        str(sock_path),
+        "/run/egress.sock",
+        "--ro-bind",
+        str(auth_path),
+        "/run/egress-auth",
+        "--ro-bind",
+        str(bridge_path),
+        "/run/egress-bridge.py",
         "--bind",
         WORKSPACE,
         WORKSPACE,
@@ -105,43 +238,83 @@ def _run(args: dict[str, Any]) -> Result:
         "--setenv",
         "TERM",
         "dumb",
+        "/usr/bin/python3",
+        "-I",
+        "/run/egress-bridge.py",
+        "/run/egress.sock",
+        "/run/egress-auth",
         "/usr/bin/bash",
         "--noprofile",
         "--norc",
         "-c",
         command,
     ]
-    with subprocess.Popen(
-        line,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ) as process:
-        if process.stdout is None:
-            msg = "The command could not open an output pipe."
-            raise OperationError(msg)
-        output = bytearray()
-        stop = "Command timed out."
-        end = time.monotonic() + LIMIT
-        try:
-            while time.monotonic() < end:
-                if request is not None and request.cancelled():
-                    stop = "Command stopped."
-                    break
-                if not select.select([process.stdout], [], [], 0.1)[0]:
-                    continue
-                chunk = os.read(process.stdout.fileno(), MAX_OUTPUT + 1 - len(output))
-                output.extend(chunk)
-                if not chunk:
-                    stop = ""
-                    break
-                if len(output) > MAX_OUTPUT:
-                    stop = "Command stopped at the output limit."
-                    break
-        finally:
-            if stop and process.poll() is None:
-                process.kill()
-            code = process.wait(timeout=2)
+
+
+def _make_proxy(sock_path: Path) -> EgressProxy:
+    """Build the per-command public-only Unix-socket egress proxy."""
+    return EgressProxy(
+        unix_socket=sock_path,
+        max_bytes=MAX_EGRESS_BYTES,
+        max_connections=MAX_EGRESS_CONNECTIONS,
+    )
+
+
+def _run(args: dict[str, Any]) -> Result:
+    request = current_request()
+    refuse_unless_owner(
+        request,
+        "run a Bash command",
+        allowed_outside=frozenset({Origin.SHELL, Origin.FILE}),
+        allow_overlap=False,
+    )
+    if not os.path.ismount(WORKSPACE):
+        msg = "This profile's workspace is unavailable."
+        raise OperationError(msg)
+    egress_dir = _egress_tempdir()
+    sock_path = egress_dir / "p.sock"
+    auth_path = egress_dir / "auth"
+    bridge_path = egress_dir / "bridge.py"
+    proxy = _make_proxy(sock_path)
+    try:
+        proxy.start()
+        _write_private(auth_path, proxy.credential + "\n", 0o600)
+        _write_private(bridge_path, _EGRESS_BRIDGE, 0o500)
+        line = _command_line(str(args["command"]), sock_path, auth_path, bridge_path)
+        with subprocess.Popen(
+            line,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            if process.stdout is None:
+                msg = "The command could not open an output pipe."
+                raise OperationError(msg)
+            output = bytearray()
+            stop = "Command timed out."
+            end = time.monotonic() + LIMIT
+            try:
+                while time.monotonic() < end:
+                    if request is not None and request.cancelled():
+                        stop = "Command stopped."
+                        break
+                    if not select.select([process.stdout], [], [], 0.1)[0]:
+                        continue
+                    chunk = os.read(process.stdout.fileno(), MAX_OUTPUT + 1 - len(output))
+                    output.extend(chunk)
+                    if not chunk:
+                        stop = ""
+                        break
+                    if len(output) > MAX_OUTPUT:
+                        stop = "Command stopped at the output limit."
+                        break
+            finally:
+                if stop and process.poll() is None:
+                    process.kill()
+                code = process.wait(timeout=2)
+    finally:
+        proxy.stop()
+        shutil.rmtree(egress_dir, ignore_errors=True)
     words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
     summary = stop or f"Exit status {code}."
     return Result(f"{summary}\n{words}", ok=code == 0 and not stop, acted=True, origin=Origin.SHELL)

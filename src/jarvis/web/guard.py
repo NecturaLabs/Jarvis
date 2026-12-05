@@ -458,6 +458,7 @@ class PublicOnlyTransport(httpx.BaseTransport):
         super().__init__()
         self._pool = httpcore.ConnectionPool(
             ssl_context=httpx.create_ssl_context(trust_env=False),
+            http2=True,
             max_connections=8,
             max_keepalive_connections=4,
             keepalive_expiry=30.0,

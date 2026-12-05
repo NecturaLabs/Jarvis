@@ -122,3 +122,59 @@ def test_an_update_that_renames_a_library_gets_a_new_view(
     (tmp_path / "zlib-1.5-1").mkdir()
 
     assert usrview.view() != first
+
+
+def test_usrview_includes_chromium_and_fonts_while_hiding_other_apps(tmp_path: Path) -> None:
+    usr, records = _usr(tmp_path)
+    (usr / "bin" / "chromium").write_text("#!/bin/bash\n")
+    (usr / "lib" / "chromium").mkdir(parents=True)
+    (usr / "share" / "fonts").mkdir(parents=True)
+    (usr / "share" / "fontconfig").mkdir(parents=True)
+
+    shown = _shown(usrview.build(usr, records))
+
+    assert {
+        str(usr / "bin/chromium"),
+        str(usr / "lib/chromium"),
+        str(usr / "share/fonts"),
+        str(usr / "share/fontconfig"),
+    } <= shown
+    assert str(usr / "bin/steam") not in shown
+
+
+def test_find_agent_browser_resolves_mise_shim_and_explicit_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    mise_bin = tmp_path / "usr" / "bin" / "mise"
+    mise_bin.parent.mkdir(parents=True)
+    mise_bin.write_text("mise")
+    real_ab = tmp_path / "mise" / "installs" / "agent-browser" / "latest" / "agent-browser"
+    real_ab.parent.mkdir(parents=True)
+    real_ab.write_text("binary")
+    shim = tmp_path / "mise" / "shims" / "agent-browser"
+    shim.parent.mkdir(parents=True)
+    shim.symlink_to(mise_bin)
+
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _name: str(shim))
+    assert sandbox.find_agent_browser() == real_ab.resolve()
+    assert sandbox.find_agent_browser(real_ab) == real_ab.resolve()
+    assert sandbox.find_agent_browser(tmp_path / "missing") is None
+
+
+def test_worker_command_binds_agent_browser_binary_only_never_host_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ab = tmp_path / "fake-home" / ".local" / "share" / "mise" / "agent-browser"
+    ab.parent.mkdir(parents=True)
+    ab.write_text("binary")
+    monkeypatch.setattr(sandbox, "view", lambda: ("--tmpfs", "/usr"))
+
+    cmd = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace", agent_browser=ab)
+
+    at = cmd.index("/jarvis/bin/agent-browser")
+    assert cmd[at - 2 : at + 1] == ["--ro-bind", str(ab), "/jarvis/bin/agent-browser"]
+    path_idx = cmd.index("PATH")
+    assert cmd[path_idx + 1] == "/jarvis/bin:/usr/bin"
+    assert "/dev/shm" in cmd  # ruff: ignore[hardcoded-temp-file] - sandbox mount
+    assert "/etc/fonts" in cmd
+    assert str(tmp_path / "fake-home") not in cmd

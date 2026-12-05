@@ -224,8 +224,8 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `paths.py` | XDG and profile paths. |  |
-| `webchat/__main__.py`, `webchat/server.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py`, `webchat/web_state.py`, `webchat/memories.py` | Chat, sign-in, memories. | [Web chat](web-chat.md) |
+| `paths.py` | XDG paths. |  |
+| `webchat/__main__.py`, `webchat/server.py`, `webchat/transport.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py`, `webchat/web_state.py`, `webchat/memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/sandbox.py`, `webchat/worker.py`, `webchat/workspaces.py`, `webchat/shell.py`, `webchat/usrview.py`, `webchat/profile.py` | Isolated workers. | |
 | `webchat/speech.py`, `webchat/images.py`, `webchat/reply_images.py`, `webchat/terms.py` | Speech, images, terms. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |

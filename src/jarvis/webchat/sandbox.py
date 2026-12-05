@@ -5,6 +5,7 @@ import json
 import math
 import os
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -34,6 +35,28 @@ MAX_TPS = 100_000
 SOURCE = Path(__file__).resolve().parents[2]
 
 
+def find_agent_browser(explicit: Path | None = None) -> Path | None:
+    """Return the real `agent-browser` executable on the host, resolving version-manager shims."""
+    if explicit is not None:
+        resolved = explicit.resolve()
+        return resolved if resolved.is_file() else None
+    found = shutil.which("agent-browser")
+    if not found:
+        return None
+    candidate = Path(found)
+    resolved = candidate.resolve()
+    if resolved.name == "mise":
+        # Under systemd --user, PATH often exposes only mise's shims dir, whose symlink points to
+        # /usr/bin/mise (which is not mounted in the sandbox). Locate the real binary beside it.
+        installed = (
+            candidate.parent.parent / "installs" / "agent-browser" / "latest" / "agent-browser"
+        )
+        if installed.is_file():
+            return installed.resolve()
+        return None
+    return resolved if resolved.is_file() else None
+
+
 @dataclass(frozen=True, slots=True)
 class Sandbox:
     """Mount a single profile's storage and launch the normal written agent."""
@@ -41,6 +64,7 @@ class Sandbox:
     workspaces: Workspaces
     spotify_client_id: str = ""
     search_url: str = ""
+    agent_browser: Path | None = None
 
     def reply(  # ruff: ignore[too-many-arguments] - one profile turn and its callbacks
         self,
@@ -94,7 +118,9 @@ class Sandbox:
             }
         ).encode()
         with subprocess.Popen(
-            worker_command(profile, workspace),
+            worker_command(
+                profile, workspace, agent_browser=find_agent_browser(self.agent_browser)
+            ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -119,9 +145,17 @@ class Sandbox:
                         process.wait()
 
 
-def worker_command(profile: Path, workspace: Path) -> list[str]:
+def worker_command(
+    profile: Path, workspace: Path, *, agent_browser: Path | None = None
+) -> list[str]:
     """Return the command that starts one turn's worker in its own scope and sandbox."""
     resolver = Path("/etc/resolv.conf").resolve()
+    browser_binds = (
+        ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")
+        if agent_browser is not None
+        else ()
+    )
+    worker_path = "/jarvis/bin:/usr/bin" if agent_browser is not None else "/usr/bin"
     return [
         "/usr/bin/systemd-run",
         "--user",
@@ -130,11 +164,11 @@ def worker_command(profile: Path, workspace: Path) -> list[str]:
         "--collect",
         "--expand-environment=no",
         "-p",
-        "MemoryMax=1G",
+        "MemoryMax=2G",
         "-p",
         "MemorySwapMax=0",
         "-p",
-        "TasksMax=64",
+        "TasksMax=256",
         "-p",
         "CPUQuota=100%",
         "--",
@@ -151,6 +185,7 @@ def worker_command(profile: Path, workspace: Path) -> list[str]:
         "--ro-bind",
         sys.prefix,
         "/jarvis/venv",
+        *browser_binds,
         "--ro-bind-try",
         str(resolver),
         "/etc/resolv.conf",
@@ -161,12 +196,19 @@ def worker_command(profile: Path, workspace: Path) -> list[str]:
         "/etc/ca-certificates",
         "/etc/ca-certificates",
         "--ro-bind-try",
+        "/etc/fonts",
+        "/etc/fonts",
+        "--ro-bind-try",
         "/etc/localtime",
         "/etc/localtime",
         "--proc",
         "/proc",
         "--dev",
         "/dev",
+        "--size",
+        "134217728",
+        "--tmpfs",
+        "/dev/shm",  # ruff: ignore[hardcoded-temp-file] - private sandbox mount
         "--size",
         "134217728",
         "--tmpfs",
@@ -201,7 +243,7 @@ def worker_command(profile: Path, workspace: Path) -> list[str]:
         "/jarvis/src",
         "--setenv",
         "PATH",
-        "/usr/bin",
+        worker_path,
         "--setenv",
         "PULSE_SERVER",
         "unix:/nonexistent",

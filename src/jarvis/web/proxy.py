@@ -36,6 +36,7 @@ from jarvis.web.guard import BlockedDestinationError, public_addresses
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from jarvis.web.guard import Resolver
 
@@ -185,21 +186,16 @@ class _Budget:
             return self._left >= 0
 
 
-class _Server(socketserver.ThreadingTCPServer):
+class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
     """Takes a pending slot and a total slot before making a connection thread."""
 
     daemon_threads = True
 
-    def __init__(
-        self,
-        handler: type[socketserver.BaseRequestHandler],
-        max_connections: int,
-    ) -> None:
+    def _init_admission(self, max_connections: int) -> None:
         self._limit = max_connections
         self._pending: set[socket.socket] = set()
         self._authenticated: set[socket.socket] = set()
         self._lock = threading.Lock()
-        super().__init__((LOOPBACK, 0), handler)
 
     def _admit(self, client: socket.socket) -> bool:
         with self._lock:
@@ -249,14 +245,40 @@ class _Server(socketserver.ThreadingTCPServer):
                 self._release(request)
 
 
+class _Server(_AdmittedServer, socketserver.ThreadingTCPServer):
+    """TCP loopback server with bounded pending and total connections."""
+
+    def __init__(
+        self,
+        handler: type[socketserver.BaseRequestHandler],
+        max_connections: int,
+    ) -> None:
+        self._init_admission(max_connections)
+        super().__init__((LOOPBACK, 0), handler)
+
+
+class _UnixServer(_AdmittedServer, socketserver.ThreadingUnixStreamServer):
+    """Private Unix-socket server with the same bounded admission control."""
+
+    def __init__(
+        self,
+        socket_path: Path,
+        handler: type[socketserver.BaseRequestHandler],
+        max_connections: int,
+    ) -> None:
+        self._init_admission(max_connections)
+        super().__init__(str(socket_path), handler)
+        socket_path.chmod(0o600)
+
+
 class EgressProxy:
-    """An HTTP proxy on 127.0.0.1 that reaches only public addresses on ports 80 and 443.
+    """An HTTP proxy on 127.0.0.1 (or a private Unix socket) reaching only public 80/443.
 
     With `local_port` it is a preview's proxy instead: it reaches `127.0.0.1` on that one port (a
     server Jarvis started over the owner's own project) and nothing else, not the internet either.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - fakes for tests, and a preview's port and header
+    def __init__(  # ruff: ignore[too-many-arguments] - fakes for tests, preview port/header, and unix socket
         self,
         *,
         resolve: Resolver | None = None,
@@ -265,21 +287,25 @@ class EgressProxy:
         max_connections: int = MAX_CONNECTIONS,
         local_port: int | None = None,
         local_header: tuple[str, str] | None = None,
+        unix_socket: Path | None = None,
     ) -> None:
         """Resolve with `resolve` and connect with `connect` (both real by default; for tests).
 
         With `local_port`, `local_header` (a name and a value) is put on every request sent on to
         that port, in place of any the browser sent: the preview's server answers only those.
+        With `unix_socket`, the proxy listens on that private `0600` Unix domain socket instead
+        of a TCP port so an `--unshare-net` sandbox can reach it through a bind mount.
         """
         super().__init__()
         self._local_port = local_port
         self._local_header = local_header
+        self._unix_socket = unix_socket
         self._resolve = resolve
         self._connect = connect
         self._budget = _Budget(max_bytes)
         self._max_connections = max_connections
         self._lookups = threading.BoundedSemaphore(MAX_LOOKUPS)
-        self._server: socketserver.ThreadingTCPServer | None = None
+        self._server: _Server | _UnixServer | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._refused = 0
@@ -288,12 +314,13 @@ class EgressProxy:
         self._open_sockets: set[socket.socket] = set()  # both ends of every connection served
         self._clients: set[socket.socket] = set()  # the browser's ends of them
         self._password = secrets.token_urlsafe(24)
-        token = base64.b64encode(f"{USER}:{self._password}".encode()).decode("ascii")
+        self.credential = f"{USER}:{self._password}"
+        token = base64.b64encode(self.credential.encode()).decode("ascii")
         self.authorization = f"Basic {token}"  # the browser's `Proxy-Authorization`
 
     def url(self, port: int) -> str:
         """Return the proxy's address with its credential, for the browser (never put in argv)."""
-        return f"http://{USER}:{self._password}@{LOOPBACK}:{port}"
+        return f"http://{self.credential}@{LOOPBACK}:{port}"
 
     @property
     def connections(self) -> int:
@@ -314,7 +341,7 @@ class EgressProxy:
 
     @property
     def port(self) -> int:
-        """The port the proxy listens on, on 127.0.0.1.
+        """The port the proxy listens on, on 127.0.0.1 (0 for a Unix-socket proxy).
 
         Raises:
             RuntimeError: it is not started.
@@ -322,10 +349,12 @@ class EgressProxy:
         if self._server is None:
             msg = "the proxy is not started"
             raise RuntimeError(msg)
+        if isinstance(self._server, _UnixServer):
+            return 0
         return int(self._server.server_address[1])
 
     def start(self) -> int:
-        """Listen on a free port of 127.0.0.1 and return it."""
+        """Start the loopback or Unix listener and return its TCP port (0 for Unix)."""
         proxy = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -333,7 +362,11 @@ class EgressProxy:
             def handle(self) -> None:
                 proxy.serve(self.request, server.authenticated)
 
-        server = _Server(Handler, self._max_connections)
+        server: _Server | _UnixServer = (
+            _UnixServer(self._unix_socket, Handler, self._max_connections)
+            if self._unix_socket is not None
+            else _Server(Handler, self._max_connections)
+        )
         thread = threading.Thread(
             target=server.serve_forever, args=(0.1,), name="jarvis-proxy", daemon=True
         )
@@ -354,6 +387,9 @@ class EgressProxy:
         if server is not None:
             server.shutdown()
             server.server_close()
+        if self._unix_socket is not None:
+            with contextlib.suppress(OSError):
+                self._unix_socket.unlink(missing_ok=True)
         with self._lock:
             self._stopped = True
             still_open = list(self._open_sockets)

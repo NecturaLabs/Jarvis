@@ -19,6 +19,9 @@ classifiers = [
     "Private :: Do Not Upload",
 ]
 dependencies = [
+    "aioquic==1.9.2",
+    "cryptography==51.0.1",
+    "h2==4.4.1",
     "httpcore==1.0.9",
     "httpx==0.29.0",
     "livekit-wakeword==2.1.3",

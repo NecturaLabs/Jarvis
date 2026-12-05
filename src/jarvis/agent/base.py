@@ -382,6 +382,11 @@ class AgentBase:
             how={"scheduled": request.scheduled, "noted": request.noted, "pasted": pasted},
         )
 
+    def release_operations(self) -> None:
+        """Stop resources that the registries own, without forgetting a conversation."""
+        for registry in self._used:
+            registry.leave()
+
     def _reset_operations(self) -> None:
         """Make the operations of every mode used forget what they kept from the conversation."""
         self._introduced.clear()

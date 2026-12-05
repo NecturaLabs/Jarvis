@@ -33,6 +33,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Serve browser chat over HTTPS with HTTP/3 and TCP fallback when enabled.
+- Let browser chat Coding commands use a public-only HTTP proxy and give the written agent a fresh
+  headless browser for each request when agent-browser and Chromium are available.
 - Configurable **Sending while replying** mode in browser chat Accessibility settings (default
   **Steer** to interrupt and redirect immediately, or **Queue** to send once the current reply
   finishes, with cancel and **Steer now** controls).

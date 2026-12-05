@@ -1,13 +1,17 @@
 """The browser profile's Bash sandbox: what a command can and cannot reach."""
 
+import contextlib
 import io
-from typing import TYPE_CHECKING, Self, override
+import socket
+import threading
+from pathlib import Path
+from typing import Self, override
+
+import pytest
 
 from jarvis.operations import request_scope
+from jarvis.web.proxy import EgressProxy
 from jarvis.webchat import shell
-
-if TYPE_CHECKING:
-    import pytest
 
 
 class _Pipe(io.BytesIO):
@@ -99,3 +103,106 @@ def test_a_command_may_reserve_the_address_space_node_needs(
     argv = _argv(monkeypatch)
 
     assert not [part for part in argv if part.startswith("--as=")]
+
+
+def test_proxy_credential_never_appears_in_bwrap_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    argv = _argv(monkeypatch)
+
+    assert "--bind" in argv
+    assert "/run/egress.sock" in argv
+    assert "/run/egress-auth" in argv
+    assert not any("jarvis:" in part for part in argv)
+
+
+@pytest.mark.local
+def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if not Path("/usr/bin/bwrap").is_file() or not Path("/usr/bin/curl").is_file():
+        pytest.skip("bwrap or curl not installed")
+
+    # Stand up two loopback servers on the host: one simulating a public destination via the
+    # proxy's fake resolver/connector, and one simulating a private host service that must stay
+    # completely unreachable (both through the proxy and directly via --noproxy '*').
+    public_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    public_srv.bind(("127.0.0.1", 0))
+    public_srv.listen(4)
+    public_port = int(public_srv.getsockname()[1])
+
+    private_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    private_srv.bind(("127.0.0.1", 0))
+    private_srv.listen(4)
+    private_port = int(private_srv.getsockname()[1])
+    private_hits: list[bytes] = []
+
+    def serve(srv: socket.socket, body: bytes, record: list[bytes] | None = None) -> None:
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            with conn, contextlib.suppress(OSError):
+                data = conn.recv(4096)
+                if record is not None:
+                    record.append(data)
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: "
+                    + str(len(body)).encode()
+                    + b"\r\nConnection: close\r\n\r\n"
+                    + body
+                )
+
+    threading.Thread(target=serve, args=(public_srv, b"public-ok"), daemon=True).start()
+    threading.Thread(
+        target=serve, args=(private_srv, b"secret-local", private_hits), daemon=True
+    ).start()
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    def fake_resolve(host: str, port: int, **_kw: object) -> list[tuple[object, ...]]:
+        ip = "93.184.215.14" if host == "public.example" else host
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    def fake_connect(address: str, _port: int, timeout: float) -> socket.socket:
+        assert address == "93.184.215.14"
+        return socket.create_connection(("127.0.0.1", public_port), timeout=timeout)
+
+    monkeypatch.setattr(shell, "WORKSPACE", str(workspace))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _p: True)
+    monkeypatch.setattr(
+        shell,
+        "_make_proxy",
+        lambda sock_path: EgressProxy(
+            resolve=fake_resolve, connect=fake_connect, unix_socket=sock_path
+        ),
+    )
+
+    try:
+        with request_scope(foreign=False, words="fetch public page with curl"):
+            ok_res = shell.operation().run({"command": "curl -fsS http://public.example/"})
+            blocked_proxy = shell.operation().run(
+                {
+                    "command": (
+                        "curl -sS -o /dev/null -w '%{http_code}' "
+                        f"http://127.0.0.1:{private_port}/"
+                    )
+                }
+            )
+            blocked_direct = shell.operation().run(
+                {
+                    "command": (
+                        f"curl --noproxy '*' -sS --max-time 2 http://127.0.0.1:{private_port}/"
+                    )
+                }
+            )
+    finally:
+        public_srv.close()
+        private_srv.close()
+
+    assert ok_res.ok, ok_res.text
+    assert "public-ok" in ok_res.text
+    assert "secret-local" not in blocked_proxy.text
+    assert "403" in blocked_proxy.text
+    assert not blocked_direct.ok
+    assert private_hits == []

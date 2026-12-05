@@ -44,8 +44,8 @@ HTTPCORE_FILES = {
 SUBPROCESS_FILES = {
     "webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope and bwrap "
     "with only its profile mounted (ADR 0046)",
-    "webchat/shell.py": "the browser profile's typed `run_command`, in an offline bwrap inside its "
-    "workspace (ADR 0046)",
+    "webchat/shell.py": "the browser profile's typed `run_command`, in a network namespace with "
+    "checked public proxy egress (ADR 0048)",
     "webchat/usrview.py": "ldd over the allowed programs, to show browser chat's sandboxes only "
     "the libraries those load",
     "webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's fixed-size "

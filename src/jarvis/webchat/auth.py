@@ -710,7 +710,9 @@ class OAuthProvider:
         if link_session and not hmac.compare_digest(link_session, session_key):
             raise AuthError
         try:
-            with httpx.Client(trust_env=False, transport=self.transport, timeout=8) as client:
+            with httpx.Client(
+                http2=self.transport is None, trust_env=False, transport=self.transport, timeout=8
+            ) as client:
                 return self._identify(client, code, verifier), bool(link_session)
         except httpx.HTTPError, KeyError, TypeError, ValueError:
             raise AuthError from None

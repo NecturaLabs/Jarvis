@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import socket
+import stat
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -514,3 +515,49 @@ def test_a_lookup_that_ends_after_stop_dials_nothing(upstream: Upstream) -> None
 
     settle(0.3)  # the lookup's thread has ended or dialled by then
     assert dialled == []
+
+
+def test_unix_socket_proxy_allows_public_blocks_private_and_cleans_up(
+    upstream: Upstream, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    def connect(address: str, _port: int, timeout: float) -> socket.socket:
+        assert address == PUBLIC
+        return socket.create_connection(("127.0.0.1", upstream.port), timeout=timeout)
+
+    # Keep the socket path inside pytest's basetemp (for conftest's Unix-socket guard) and
+    # short enough for Linux's 108-byte AF_UNIX sun_path limit.
+    sock_path = tmp_path_factory.getbasetemp() / "u.sock"
+    egress = EgressProxy(resolve=_resolve, connect=connect, unix_socket=sock_path)
+    assert egress.start() == 0
+    try:
+        assert stat.S_IMODE(sock_path.stat().st_mode) == 0o600
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(str(sock_path))
+            client.sendall(
+                _signed(
+                    egress, b"GET http://site.example/hi HTTP/1.1\r\nHost: site.example\r\n\r\n"
+                )
+            )
+            reply = b""
+            while chunk := client.recv(4096):
+                reply += chunk
+        assert reply.startswith(b"HTTP/1.1 200 OK")
+        assert reply.endswith(b"\r\n\r\nok")
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(str(sock_path))
+            client.sendall(
+                _signed(
+                    egress,
+                    b"CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n",
+                )
+            )
+            blocked = b""
+            while chunk := client.recv(4096):
+                blocked += chunk
+        assert blocked.startswith(b"HTTP/1.1 403")
+    finally:
+        egress.stop()
+    assert not sock_path.exists()

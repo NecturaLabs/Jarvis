@@ -218,11 +218,14 @@ def _assistant_name(root: Path) -> str:
 class Server(ThreadingHTTPServer):
     """Keep the application behind a loopback-only listener."""
 
-    def __init__(self, port: int, site: Site) -> None:
+    def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
+        self.alt_svc: str | None = None
         self._connections = threading.BoundedSemaphore(32)
-        super().__init__(("127.0.0.1", port), Handler)
+        super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
+        if not bind:
+            self.socket.close()
 
     @override
     def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
@@ -278,6 +281,13 @@ class Handler(BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Keep browser URLs and OAuth query strings out of service logs."""
+
+    @override
+    def end_headers(self) -> None:
+        """Advertise QUIC when a TLS listener is serving the request."""
+        if alt_svc := cast("Server", self.server).alt_svc:
+            self.send_header("Alt-Svc", alt_svc)
+        super().end_headers()
 
     def _headers(
         self,
