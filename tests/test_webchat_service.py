@@ -414,3 +414,133 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert "connect-src 'self' https://chat-api.example.com;" in headers
     assert "microphone=(self)" in headers
     assert (tmp_path / "terms.html").is_file()
+    assert (tmp_path / "theme.js").is_file()
+
+
+def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
+    from jarvis.webchat.auth import read_cookie  # ruff: ignore[import-outside-top-level]
+
+    token = "A" * 43
+    header = f"cf_clearance=odd:val; __Host-jarvis-chat={token}"
+    assert read_cookie(header, "__Host-jarvis-chat") == token
+    dup = f"__Host-jarvis-chat={token}; __Host-jarvis-chat={'B' * 43}"
+    assert not read_cookie(dup, "__Host-jarvis-chat")
+
+
+@pytest.fixture
+def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]:
+    from jarvis.webchat.auth import (  # ruff: ignore[import-outside-top-level]
+        AuthStore,
+        DiscordAuth,
+        Identity,
+    )
+    from jarvis.webchat.profile import SpotifyLink  # ruff: ignore[import-outside-top-level]
+
+    store = AuthStore(tmp_path / "access.sqlite3")
+    alice, bob = Identity("1111", "Alice"), Identity("2222", "Bob")
+    store.allow(alice.discord_id, permitted=True, owner=True)
+    store.allow(bob.discord_id, permitted=True)
+    alice_tok = store.grant(alice)
+    bob_tok = store.grant(bob)
+    assert alice_tok is not None
+    assert bob_tok is not None
+    auth = DiscordAuth("2000", "fixture", "http://127.0.0.1/auth/callback", store)
+    server = Server(
+        0,
+        Site(
+            "",
+            tmp_path,
+            ChatService(_model(), speech=_speech()),
+            auth=auth,
+            spotify=SpotifyLink("fixture", store),
+        ),
+    )
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield (
+        server,
+        origin,
+        {
+            "alice_tok": alice_tok,
+            "bob_tok": bob_tok,
+            "alice_profile": alice.profile,
+            "bob_profile": bob.profile,
+        },
+    )
+    server.shutdown()
+    server.server_close()
+
+
+def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    _, origin, ids = discord_site
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        assert client.get("/api/me").json()["subject"] is None
+        me_alice = client.get(
+            "/api/me", headers={"Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
+        ).json()
+        me_bob = client.get(
+            "/api/me", headers={"Cookie": f"{SESSION_COOKIE}={ids['bob_tok']}"}
+        ).json()
+        assert me_alice["subject"]
+        assert me_bob["subject"]
+        assert me_alice["subject"] != me_bob["subject"]
+        assert "1111" not in json.dumps(me_alice)
+        assert ids["alice_profile"] not in json.dumps(me_alice)
+        spotify = client.get(
+            "/spotify/start", headers={"Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
+        )
+        assert spotify.status_code == 403
+        assert spotify.json().get("terms") is True
+
+
+def test_logout_cancels_only_its_own_session_request(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    import hashlib  # ruff: ignore[import-outside-top-level]
+
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    service = server.site.chat
+    stop_a, stop_b = threading.Event(), threading.Event()
+
+    def queue_session(profile: str, tok: str, stop_ev: threading.Event, req: str) -> None:
+        try:
+            digest = hashlib.sha256(tok.encode()).hexdigest()
+            with service.claim(profile, req, stop_ev, session=digest):
+                pass
+        except ChatStoppedError:
+            pass
+
+    with service.claim("other", "r0", threading.Event()):
+        t_a = threading.Thread(
+            target=queue_session, args=(ids["alice_profile"], ids["alice_tok"], stop_a, "ra")
+        )
+        t_b = threading.Thread(
+            target=queue_session, args=(ids["bob_profile"], ids["bob_tok"], stop_b, "rb")
+        )
+        t_a.start()
+        t_b.start()
+        while (
+            service.line(ids["alice_profile"])["place"] == 0
+            or service.line(ids["bob_profile"])["place"] == 0
+        ):
+            threading.Event().wait(0.01)
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            logout = client.post(
+                "/auth/logout",
+                json={},
+                headers={"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"},
+            )
+            assert logout.status_code == 204
+        assert stop_a.is_set()
+        assert not stop_b.is_set()
+        stop_b.set()
+    t_a.join(5)
+    t_b.join(5)

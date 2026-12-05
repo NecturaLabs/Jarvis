@@ -61,6 +61,7 @@ class _Ticket:
     profile: str
     request: str
     stop: threading.Event
+    session: str = ""
 
 
 @dataclass(slots=True)
@@ -89,6 +90,8 @@ class ChatService:
         request: str,
         stop: threading.Event,
         waiting: Callable[[int], bool] = lambda _place: False,
+        *,
+        session: str = "",
     ) -> Generator[float]:
         """Wait in line for a model turn, then hold it for this profile until the stream ends.
 
@@ -99,7 +102,7 @@ class ChatService:
             ChatBusyError: the profile already has a request in line or running, or the line is
                 full.
         """
-        ticket = _Ticket(profile, request, stop)
+        ticket = _Ticket(profile, request, stop, session)
         began = self.clock()
         with self._turn:
             if self._holds(profile) or len(self._line) >= MAX_LINE:
@@ -159,6 +162,16 @@ class ChatService:
         with self._turn:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile:
+                    ticket.stop.set()
+            self._turn.notify_all()
+
+    def stop_session(self, profile: str, session: str) -> None:
+        """Cancel any request started by this specific browser session."""
+        if not session:
+            return
+        with self._turn:
+            for ticket in (*self._active.values(), *self._line):
+                if ticket.profile == profile and ticket.session == session:
                     ticket.stop.set()
             self._turn.notify_all()
 
@@ -223,6 +236,9 @@ class ChatService:
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
             self._last[root.name] = timings
+        if cancelled():
+            send("stopped")
+            return
         if not isinstance(reply, str) or not reply.strip():
             send("error", error="The model returned an empty reply. Try sending again.")
             return

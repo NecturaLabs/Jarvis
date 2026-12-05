@@ -3,7 +3,14 @@ const byId = (id) => document.getElementById(id);
 const API = document.querySelector('meta[name="jarvis-api"]')?.content || "";
 const call = (path, options = {}) => fetch(API + path, { ...options, credentials: "include" });
 const input = byId("message");
+const mobileQuery = window.matchMedia("(max-width: 48rem)");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+const numberFormat = new Intl.NumberFormat();
+
 let profile;
+let activeSubject = null;
+let sessionEpoch = 0;
 let active;
 let request;
 let coding = false;
@@ -12,15 +19,245 @@ let stopRequested = false;
 let history = [];
 let clip = null;
 let speakReplies = false;
-byId("login").href = API + "/auth/start";
-byId("spotify-connect").href = API + "/spotify/start";
 let playing = null;
 let recording = null;
+let drawerOpen = false;
+let statusTimer;
+let diagnosticsTimer;
+
+class SessionEndedError extends Error {}
+
 const MAX_RECORDING_S = 60;
+const MAX_MESSAGE_LEN = 4000;
 const RATE = 16000;
+const NBSP = "\u00a0";
+
+byId("login").href = API + "/auth/start";
+byId("spotify-connect").href = API + "/spotify/start";
+
 const currentId = () => new URLSearchParams(window.location.search).get("chat");
 const show = (id, visible) => { byId(id).hidden = !visible; };
 const text = (id, value) => { byId(id).textContent = value; };
+
+function svgIcon(paths, size = 14) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 16 16");
+  for (const [tag, attrs] of paths) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.append(el);
+  }
+  return svg;
+}
+
+const ICONS = {
+  play: () => svgIcon([["polygon", { points: "4.5,3 13,8 4.5,13", fill: "currentColor", stroke: "none" }]]),
+  stop: () => svgIcon([["rect", { x: "3.5", y: "3.5", width: "9", height: "9", rx: "1.5", fill: "currentColor", stroke: "none" }]]),
+  copy: () => svgIcon([
+    ["rect", { x: "5.5", y: "5.5", width: "8", height: "8", rx: "1.5" }],
+    ["path", { d: "M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" }],
+  ]),
+  check: () => svgIcon([["path", { d: "M3 8.5 6.5 12 13 4.5" }]]),
+  sun: () => svgIcon([
+    ["circle", { cx: "8", cy: "8", r: "3" }],
+    ["path", { d: "M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" }],
+  ], 16),
+  moon: () => svgIcon([["path", { d: "M13.2 10.4A5.5 5.5 0 0 1 5.6 2.8a5.5 5.5 0 1 0 7.6 7.6Z" }]], 16),
+  auto: () => svgIcon([
+    ["circle", { cx: "8", cy: "8", r: "5.75" }],
+    ["path", { d: "M8 2.25v11.5" }],
+    ["path", { d: "M8 2.25a5.75 5.75 0 0 1 0 11.5", fill: "currentColor", stroke: "none" }],
+  ], 16),
+};
+
+function setButtonContent(button, iconFn, label) {
+  const span = document.createElement("span");
+  span.textContent = label;
+  button.replaceChildren(iconFn(), span);
+}
+
+/* --- Theme switcher (System -> Dark -> Light) ---------------------------------------- */
+
+const THEME_ORDER = ["system", "dark", "light"];
+const THEME_META = {
+  system: { label: "Theme: System", icon: ICONS.auto },
+  dark: { label: "Theme: Dark", icon: ICONS.moon },
+  light: { label: "Theme: Light", icon: ICONS.sun },
+};
+
+function currentTheme() {
+  const val = document.documentElement.dataset.theme;
+  return val === "dark" || val === "light" ? val : "system";
+}
+
+function applyTheme(mode) {
+  const metaColorScheme = document.querySelector('meta[name="color-scheme"]');
+  if (mode === "dark" || mode === "light") {
+    document.documentElement.dataset.theme = mode;
+    if (metaColorScheme) metaColorScheme.setAttribute("content", mode);
+    try { localStorage.setItem("jarvis-theme", mode); } catch { /* ignore */ }
+  } else {
+    delete document.documentElement.dataset.theme;
+    if (metaColorScheme) metaColorScheme.setAttribute("content", "light dark");
+    try { localStorage.removeItem("jarvis-theme"); } catch { /* ignore */ }
+  }
+  const meta = THEME_META[mode];
+  const railBtn = byId("theme-toggle");
+  if (railBtn) setButtonContent(railBtn, meta.icon, meta.label);
+  const gateBtn = byId("gate-theme-toggle");
+  if (gateBtn) {
+    gateBtn.replaceChildren(meta.icon());
+    gateBtn.setAttribute("aria-label", meta.label);
+    gateBtn.title = meta.label;
+  }
+}
+
+function cycleTheme() {
+  const next = THEME_ORDER[(THEME_ORDER.indexOf(currentTheme()) + 1) % THEME_ORDER.length];
+  applyTheme(next);
+}
+
+byId("theme-toggle").addEventListener("click", cycleTheme);
+byId("gate-theme-toggle").addEventListener("click", cycleTheme);
+applyTheme(currentTheme());
+
+/* --- Mobile navigation drawer -------------------------------------------------------- */
+
+function setDrawer(open, { returnFocus = false } = {}) {
+  const sidebar = byId("sidebar");
+  const backdrop = byId("drawer-backdrop");
+  const toggle = byId("menu-toggle");
+  const main = byId("main");
+  if (!mobileQuery.matches) open = false;
+  drawerOpen = open;
+  sidebar.dataset.drawer = open ? "open" : "closed";
+  toggle.setAttribute("aria-expanded", String(open));
+  backdrop.hidden = !open;
+  backdrop.dataset.open = String(open);
+  main.inert = open;
+  if (open) byId("drawer-close").focus();
+  else if (returnFocus) toggle.focus();
+}
+
+byId("menu-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
+byId("drawer-close").addEventListener("click", () => setDrawer(false, { returnFocus: true }));
+byId("drawer-backdrop").addEventListener("click", () => setDrawer(false, { returnFocus: true }));
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && drawerOpen) setDrawer(false, { returnFocus: true });
+});
+mobileQuery.addEventListener("change", () => {
+  if (!mobileQuery.matches && drawerOpen) setDrawer(false);
+});
+
+/* --- Dialog light-dismiss fallback (for browsers without native closedby="any") ------ */
+
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (event, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+  };
+  for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+    let pressedOutside = false;
+    dialog.addEventListener("pointerdown", (event) => { pressedOutside = outside(event, dialog); });
+    dialog.addEventListener("pointerup", (event) => { if (pressedOutside && outside(event, dialog)) dialog.close(); });
+  }
+}
+
+/* --- Composer autosize and character counter ----------------------------------------- */
+
+function syncComposer() {
+  if (!window.CSS?.supports?.("field-sizing", "content")) {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+  }
+  const len = input.value.length;
+  byId("send").dataset.empty = String(!input.value.trim());
+  const counter = byId("char-count");
+  if (len >= 3200) {
+    counter.hidden = false;
+    counter.textContent = `${numberFormat.format(len)} / ${numberFormat.format(MAX_MESSAGE_LEN)}`;
+    counter.dataset.warn = String(len >= 3800);
+  } else {
+    counter.hidden = true;
+  }
+}
+input.addEventListener("input", syncComposer);
+window.addEventListener("resize", syncComposer);
+
+/* --- Scroll-to-latest floating control ----------------------------------------------- */
+
+function updateJumpButton() {
+  const scroll = byId("scroll");
+  const away = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 140;
+  const hasMessages = byId("messages").childElementCount > 0;
+  show("jump-latest", away && hasMessages);
+}
+
+byId("scroll").addEventListener("scroll", updateJumpButton, { passive: true });
+byId("jump-latest").addEventListener("click", () => {
+  const scroll = byId("scroll");
+  scroll.scrollTo({ top: scroll.scrollHeight, behavior: reducedMotion.matches ? "auto" : "smooth" });
+});
+
+/* --- API helper ---------------------------------------------------------------------- */
+
+function speakKey() {
+  return activeSubject ? `jarvis-speak-replies:${activeSubject}` : "jarvis-speak-replies";
+}
+
+function loadSpeakPreference() {
+  try {
+    speakReplies = localStorage.getItem(speakKey()) === "1";
+  } catch {
+    speakReplies = false;
+  }
+  byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
+}
+
+function clearSessionState({ resetUrl = false } = {}) {
+  sessionEpoch++;
+  opening++;
+  active = undefined;
+  history = [];
+  clip = null;
+  coding = false;
+  byId("coding").setAttribute("aria-pressed", "false");
+  stopPlaying();
+  if (recording) {
+    clearInterval(recording.timer);
+    recording.node.port.onmessage = null;
+    for (const track of recording.stream.getTracks()) track.stop();
+    void recording.context.close().catch(() => {});
+    recording = null;
+    setMic(false, "Speak your message");
+  }
+  byId("messages").replaceChildren();
+  byId("chats").replaceChildren();
+  byId("diagnostics-list").replaceChildren();
+  text("diagnostics-status", "");
+  text("settings-status", "");
+  text("error", "");
+  text("status", "");
+  text("profile", "");
+  renderAvatar("J", "");
+  input.value = "";
+  syncComposer();
+  updateChatTitle("");
+  setEmpty(true);
+  for (const id of ["profile-settings", "diagnostics-panel"]) {
+    const dialog = byId(id);
+    if (dialog?.open) dialog.close();
+  }
+  if (resetUrl && window.location.search) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("chat");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }
+}
 
 async function api(path, body) {
   const options = body === undefined ? {} : {
@@ -29,10 +266,16 @@ async function api(path, body) {
     body: JSON.stringify(body),
   };
   const response = await call(path, options);
-  if (response.status === 401) await connect();
+  if (response.status === 401) {
+    await connect();
+    throw new SessionEndedError("Sign in to Jarvis first.");
+  }
   if (response.status === 403) {
     const error = await response.clone().json().catch(() => ({}));
-    if (error.terms) await connect();
+    if (error.terms) {
+      await connect();
+      throw new SessionEndedError("Accept the terms of use first.");
+    }
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -41,17 +284,42 @@ async function api(path, body) {
   return response;
 }
 
+/* --- Chat list & safe DOM markdown rendering ----------------------------------------- */
+
+function updateChatTitle(title) {
+  const clean = title || "New chat";
+  const heading = byId("chat-title");
+  heading.textContent = clean;
+  heading.title = clean;
+  document.title = title ? `${title} · Jarvis Chat` : "Jarvis Chat";
+}
+
+function setHistoryDisabled(disabled) {
+  for (const link of byId("chats").querySelectorAll("a")) {
+    if (disabled) link.setAttribute("aria-disabled", "true");
+    else link.removeAttribute("aria-disabled");
+  }
+}
+
 async function listChats() {
-  history = await (await api("/api/chats")).json();
+  const epoch = sessionEpoch;
+  const recent = await (await api("/api/chats")).json();
+  if (epoch !== sessionEpoch) return;
+  history = recent;
   byId("chats").replaceChildren(...history.map(({ id, title }) => {
     const link = document.createElement("a");
     link.href = "/?chat=" + encodeURIComponent(id);
     link.textContent = title;
+    link.title = title;
     if (id === active) link.setAttribute("aria-current", "page");
+    if (request) link.setAttribute("aria-disabled", "true");
     link.addEventListener("click", (event) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      if (!request) void openChat(id, true);
+      if (!request) {
+        setDrawer(false);
+        void openChat(id, true);
+      }
     });
     return link;
   }));
@@ -62,43 +330,226 @@ function setEmpty(empty) {
   byId("chat").toggleAttribute("data-empty", empty);
   show("welcome", empty);
   show("examples", empty);
+  if (empty) show("jump-latest", false);
+}
+
+function renderInline(target, line) {
+  const parts = line.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (i % 2 === 0) {
+      target.append(document.createTextNode(part));
+    } else if (part.startsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2);
+      target.append(strong);
+    } else if (part.startsWith("`")) {
+      const code = document.createElement("code");
+      code.setAttribute("translate", "no");
+      code.textContent = part.slice(1, -1);
+      target.append(code);
+    } else {
+      const em = document.createElement("em");
+      em.textContent = part.slice(1, -1);
+      target.append(em);
+    }
+  }
+}
+
+function makeCodeBlock(lang, codeText) {
+  const wrap = document.createElement("div");
+  wrap.className = "code-block";
+
+  const head = document.createElement("div");
+  head.className = "code-head";
+  const label = document.createElement("span");
+  label.className = "code-lang";
+  label.setAttribute("translate", "no");
+  label.textContent = lang || "code";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "code-copy";
+  setButtonContent(copyBtn, ICONS.copy, "Copy");
+  copyBtn.addEventListener("click", () => { void copyText(codeText, copyBtn); });
+
+  head.append(label, copyBtn);
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.setAttribute("translate", "no");
+  code.textContent = codeText;
+  pre.append(code);
+  wrap.append(head, pre);
+  return wrap;
+}
+
+function appendMarkdownBlocks(target, segment) {
+  const lines = segment.replace(/^\n+|\n+$/g, "").split("\n");
+  if (!lines.length || (lines.length === 1 && !lines[0])) return;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    // Heading (# .. ####)
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      const h = document.createElement(heading[1].length <= 2 ? "h3" : "h4");
+      renderInline(h, heading[2].trim());
+      target.append(h);
+      i++;
+      continue;
+    }
+
+    // Blockquote (> ...)
+    if (/^>\s?/.test(line)) {
+      const quote = document.createElement("blockquote");
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        qLines.push(lines[i].replace(/^>\s?/, ""));
+        i++;
+      }
+      const p = document.createElement("p");
+      renderInline(p, qLines.join("\n"));
+      quote.append(p);
+      target.append(quote);
+      continue;
+    }
+
+    // Unordered list (- or *)
+    if (/^\s*[-*]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        renderInline(li, lines[i].replace(/^\s*[-*]\s+/, ""));
+        ul.append(li);
+        i++;
+      }
+      target.append(ul);
+      continue;
+    }
+
+    // Ordered list (1. ...)
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const ol = document.createElement("ol");
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        renderInline(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+        ol.append(li);
+        i++;
+      }
+      target.append(ol);
+      continue;
+    }
+
+    // Regular paragraph until blank line or structural block
+    const para = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,4}\s+|>\s?|\s*[-*]\s+|\s*\d+\.\s+)/.test(lines[i])
+    ) {
+      para.push(lines[i]);
+      i++;
+    }
+    const p = document.createElement("p");
+    renderInline(p, para.join("\n"));
+    target.append(p);
+  }
 }
 
 function formatReply(target, content) {
-  target.replaceChildren(...content.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, i) => {
-    if (i % 2 === 0) return document.createTextNode(part);
-    const bold = part.startsWith("**");
-    const span = document.createElement(bold ? "b" : "code");
-    span.textContent = bold ? part.slice(2, -2) : part.slice(1, -1);
-    return span;
-  }));
+  target.replaceChildren();
+  if (!content) {
+    const wait = document.createElement("p");
+    wait.className = "thinking";
+    wait.textContent = "Thinking…";
+    target.append(wait);
+    return;
+  }
+  const fence = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = fence.exec(content)) !== null) {
+    appendMarkdownBlocks(target, content.slice(lastIndex, match.index));
+    target.append(makeCodeBlock(match[1], match[2].replace(/\n$/, "")));
+    lastIndex = fence.lastIndex;
+  }
+  appendMarkdownBlocks(target, content.slice(lastIndex));
+}
+
+async function copyText(value, button) {
+  if (!navigator.clipboard?.writeText) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    setButtonContent(button, ICONS.check, "Copied");
+    clearTimeout(button._copyTimer);
+    button._copyTimer = setTimeout(() => {
+      setButtonContent(button, ICONS.copy, "Copy");
+    }, 2000);
+  } catch {
+    text("error", "Couldn’t copy to the clipboard.");
+  }
 }
 
 function addMessage(role, content, turn) {
   setEmpty(false);
   const item = document.createElement("li");
   item.className = role;
-  const who = document.createElement("strong");
-  who.textContent = role === "user" ? "You" : "Jarvis";
-  const words = document.createElement("p");
-  if (role === "assistant") formatReply(words, content);
-  else words.textContent = content;
-  item.append(who, words);
-  if (role === "assistant" && turn !== undefined && profile?.speech) item.append(replyTools(turn));
+  const body = document.createElement("div");
+  body.className = "msg-body";
+
+  if (role === "assistant") {
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const badge = document.createElement("img");
+    badge.className = "msg-badge";
+    badge.src = "/mark.svg";
+    badge.alt = "";
+    badge.width = 22;
+    badge.height = 22;
+    const who = document.createElement("strong");
+    who.className = "msg-author";
+    who.setAttribute("translate", "no");
+    who.textContent = "Jarvis";
+    head.append(badge, who);
+    formatReply(body, content);
+    item.append(head, body);
+    if (turn !== undefined) item.append(replyTools(turn, content));
+  } else {
+    const sr = document.createElement("span");
+    sr.className = "visually-hidden";
+    sr.textContent = "You: ";
+    const p = document.createElement("p");
+    p.textContent = content;
+    body.append(sr, p);
+    item.append(body);
+  }
+
   byId("messages").append(item);
-  return words;
+  return body;
 }
 
-function replyTools(turn) {
+function replyTools(turn, content) {
   const tools = document.createElement("div");
   tools.className = "reply-tools";
-  const play = document.createElement("button");
-  play.type = "button";
-  play.dataset.turn = String(turn);
-  play.setAttribute("aria-pressed", "false");
-  play.textContent = "Play";
-  play.addEventListener("click", () => { void togglePlay(play); });
-  tools.append(play);
+  const copy = document.createElement("button");
+  copy.type = "button";
+  setButtonContent(copy, ICONS.copy, "Copy");
+  copy.addEventListener("click", () => { void copyText(content, copy); });
+  tools.append(copy);
+
+  if (profile?.speech) {
+    const play = document.createElement("button");
+    play.type = "button";
+    play.dataset.turn = String(turn);
+    play.dataset.playing = "false";
+    play.className = "play-btn";
+    setButtonContent(play, ICONS.play, "Play");
+    play.addEventListener("click", () => { void togglePlay(play); });
+    tools.append(play);
+  }
   return tools;
 }
 
@@ -106,8 +557,8 @@ function stopPlaying() {
   if (!playing) return;
   playing.audio.pause();
   URL.revokeObjectURL(playing.audio.src);
-  playing.button.setAttribute("aria-pressed", "false");
-  playing.button.textContent = "Play";
+  playing.button.dataset.playing = "false";
+  setButtonContent(playing.button, ICONS.play, "Play");
   playing = null;
 }
 
@@ -115,19 +566,19 @@ async function togglePlay(button) {
   const mine = playing?.button === button;
   stopPlaying();
   if (mine || !active) return;
-  button.textContent = "Loading…";
+  setButtonContent(button, ICONS.play, "Loading…");
   button.disabled = true;
   try {
     const response = await api("/api/speak", { chat: active, turn: Number(button.dataset.turn) });
     const audio = new Audio(URL.createObjectURL(await response.blob()));
     playing = { audio, button };
-    button.setAttribute("aria-pressed", "true");
-    button.textContent = "Stop";
+    button.dataset.playing = "true";
+    setButtonContent(button, ICONS.stop, "Stop");
     audio.addEventListener("ended", stopPlaying);
     await audio.play();
   } catch (error) {
     stopPlaying();
-    button.textContent = "Play";
+    setButtonContent(button, ICONS.play, "Play");
     if (error.name !== "NotAllowedError") text("error", error.message);
   } finally {
     button.disabled = false;
@@ -137,17 +588,20 @@ async function togglePlay(button) {
 function scrollDown() {
   const scroll = byId("scroll");
   scroll.scrollTop = scroll.scrollHeight;
+  updateJumpButton();
 }
 
 async function openChat(id, navigate) {
   const load = ++opening;
+  const epoch = sessionEpoch;
   if (navigate) window.history.pushState(null, "", id ? "/?chat=" + encodeURIComponent(id) : "/");
   text("error", "");
+  stopPlaying();
   try {
     const chat = id ? await (await api("/api/chat?chat=" + encodeURIComponent(id))).json() : null;
-    if (load !== opening) return;
+    if (load !== opening || epoch !== sessionEpoch) return;
     active = chat?.id;
-    text("chat-title", chat?.title || "New chat");
+    updateChatTitle(chat?.title || "");
     byId("messages").replaceChildren();
     setEmpty(!chat?.messages.length);
     let turn = 0;
@@ -158,13 +612,58 @@ async function openChat(id, navigate) {
       if (new URL(link.href).searchParams.get("chat") === active) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
-    if (navigate && window.matchMedia("(max-width: 45rem)").matches) byId("history").open = false;
     scrollDown();
   } catch (error) {
-    if (load === opening) {
+    if (error instanceof SessionEndedError) return;
+    if (load === opening && epoch === sessionEpoch) {
       await openChat(null, false);
       text("error", error.message);
     }
+  }
+}
+
+function renderAvatar(name, url) {
+  const slot = byId("avatar-slot");
+  const initial = byId("initial");
+  initial.textContent = (Array.from(name || "J")[0] || "J").toUpperCase();
+  slot.querySelector("img")?.remove();
+  if (!url) {
+    initial.hidden = false;
+    return;
+  }
+  const img = document.createElement("img");
+  img.alt = "";
+  img.width = 34;
+  img.height = 34;
+  img.src = url;
+  img.addEventListener("error", () => {
+    img.remove();
+    initial.hidden = false;
+  });
+  initial.hidden = true;
+  slot.append(img);
+}
+
+function setShellMode(mode) {
+  const shell = byId("shell");
+  shell.dataset.mode = mode;
+  const isGate = mode === "gate";
+  show("gate-bar", isGate);
+  show("gate", isGate);
+  show("sidebar", !isGate);
+  show("chat", !isGate);
+  if (isGate) setDrawer(false);
+}
+
+function revealShell() {
+  byId("shell").removeAttribute("data-loading");
+}
+
+function syncModeBadges(isLocal) {
+  for (const id of ["mode", "gate-mode"]) {
+    const el = byId(id);
+    el.textContent = isLocal ? "Local preview" : "";
+    el.hidden = !isLocal;
   }
 }
 
@@ -172,48 +671,54 @@ async function connect() {
   try {
     const response = await call("/api/me");
     if (!response.ok) throw new Error("Couldn’t reach Jarvis.");
-    profile = await response.json();
+    const nextProfile = await response.json();
+    const nextSubject = nextProfile.subject ?? null;
+    const switchedUser = activeSubject !== null && nextSubject !== activeSubject;
+    profile = nextProfile;
     const signedIn = Boolean(profile.name);
-    show("sidebar", signedIn);
-    show("chat", signedIn);
-    show("gate", !signedIn);
     show("reload", false);
     show("terms", false);
-    text("mode", profile.local ? "Local preview" : "");
+    show("signin-facts", false);
+    syncModeBadges(Boolean(profile.local));
     if (!signedIn) {
+      clearSessionState({ resetUrl: true });
+      activeSubject = null;
+      setShellMode("gate");
       const denied = new URLSearchParams(window.location.search).get("access");
       text("gate-title", "Sign in to Jarvis");
       text("gate-copy", denied === "denied" ? "This Discord account hasn’t been invited."
         : denied === "retry" ? "Sign-in couldn’t finish. Try again."
-        : "Use the Discord account that was invited to this pilot.");
+        : "Private local-assistant pilot. Use your invited Discord account.");
       show("login", true);
+      show("signin-facts", true);
+      revealShell();
       return;
     }
     if (!profile.consented) {
-      show("sidebar", false);
-      show("chat", false);
-      show("gate", true);
+      clearSessionState({ resetUrl: true });
+      activeSubject = nextSubject;
+      setShellMode("gate");
       show("login", false);
       text("gate-title", "Before you start");
       text("gate-copy", "Jarvis Chat is a recorded pilot. Read what that means and agree to continue.");
       show("terms", true);
+      revealShell();
       return;
     }
+    if (switchedUser) clearSessionState({ resetUrl: true });
+    activeSubject = nextSubject;
+    loadSpeakPreference();
+    setShellMode("app");
     text("profile", profile.name);
-    text("initial", Array.from(profile.name)[0].toUpperCase());
     text("profile-role", profile.owner ? "Owner" : "Profile");
-    const avatar = byId("avatar");
-    if (profile.avatar) {
-      avatar.src = profile.avatar;
-      show("avatar", true);
-      show("initial", false);
-    }
+    renderAvatar(profile.name, profile.avatar);
     show("logout", !profile.local);
     show("settings", profile.sandbox);
     show("coding", profile.sandbox);
     show("diagnostics", true);
     show("mic", profile.speech && Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode));
     show("speak-replies", profile.speech);
+    show("switches", profile.sandbox || profile.speech);
     const spotifyResult = new URLSearchParams(location.search).get("spotify");
     if (spotifyResult && profile.sandbox) {
       historyWithoutSpotify();
@@ -221,14 +726,33 @@ async function connect() {
         : "Spotify couldn’t connect. Check that the account is approved for this pilot.");
     }
     await listChats();
-    await openChat(currentId(), false);
+    await openChat(switchedUser ? null : currentId(), false);
+    syncComposer();
+    revealShell();
   } catch (error) {
-    show("chat", false);
-    show("sidebar", false);
+    clearSessionState();
+    setShellMode("gate");
     show("login", false);
-    show("gate", true);
+    show("terms", false);
+    show("signin-facts", false);
     show("reload", true);
+    text("gate-title", "Jarvis Chat");
     text("gate-copy", error.message);
+    revealShell();
+  }
+}
+
+async function verifySessionIdentity() {
+  if (!activeSubject || request) return;
+  try {
+    const response = await call("/api/me");
+    if (!response.ok) return;
+    const latest = await response.json();
+    if (!latest.name || !latest.consented || (latest.subject ?? null) !== activeSubject) {
+      await connect();
+    }
+  } catch {
+    // Transient network error; leave status polling to surface offline state.
   }
 }
 
@@ -237,8 +761,10 @@ function busy(value) {
   show("stop", value);
   byId("stop").disabled = false;
   byId("new").disabled = value;
+  byId("mobile-new").disabled = value;
   byId("coding").disabled = value;
   byId("mic").disabled = value;
+  setHistoryDisabled(value);
 }
 
 async function readReply(response, onEvent) {
@@ -264,6 +790,7 @@ byId("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = input.value.trim();
   if (!message || request) return;
+  const epoch = sessionEpoch;
   request = crypto.randomUUID().replaceAll("-", "");
   stopRequested = false;
   text("error", "");
@@ -273,12 +800,16 @@ byId("form").addEventListener("submit", async (event) => {
   let errorText = "";
   let startedChat;
   let draft;
+  let draftText = "";
   let timings;
   try {
     const sentClip = clip;
     clip = null;
     const response = await api("/api/send", { chat: active ?? null, message, request, coding, clip: sentClip });
-    if (input.value.trim() === message) input.value = "";
+    if (input.value.trim() === message) {
+      input.value = "";
+      syncComposer();
+    }
     await readReply(response, (event) => {
       if (event.type === "queued") {
         const ahead = event.place - 1;
@@ -287,19 +818,30 @@ byId("form").addEventListener("submit", async (event) => {
         text("status", "Waiting for the model to start…");
       } else if (event.type === "started") {
         startedChat = event.id;
-        text("chat-title", event.title);
+        updateChatTitle(event.title);
         addMessage("user", message);
         draft = addMessage("assistant", "");
+        draftText = "";
         scrollDown();
       } else if (event.type === "draft") {
         text("status", "Jarvis is replying…");
-        draft.textContent = event.text;
+        draftText = event.text;
+        const p = document.createElement("p");
+        p.textContent = draftText;
+        draft.replaceChildren(p);
         scrollDown();
       } else if (event.type === "text") {
         text("status", "Jarvis is replying…");
         const scroll = byId("scroll");
         const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
-        draft.append(document.createTextNode(event.text));
+        if (!draftText) {
+          const p = document.createElement("p");
+          p.textContent = event.text;
+          draft.replaceChildren(p);
+        } else {
+          draft.firstChild.append(document.createTextNode(event.text));
+        }
+        draftText += event.text;
         if (follow) scrollDown();
       } else if (event.type === "done") {
         active = startedChat;
@@ -315,27 +857,34 @@ byId("form").addEventListener("submit", async (event) => {
     });
     if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
   } catch (error) {
-    errorText = error.message;
+    if (!(error instanceof SessionEndedError)) errorText = error.message;
   } finally {
     request = undefined;
     busy(false);
+    if (epoch !== sessionEpoch) return;
     text("status", outcome && timings ? `${outcome} ${describeTimings(timings)}` : outcome);
-    if (profile?.name) {
+    if (profile?.name && profile?.consented) {
       await openChat(active, false);
-      await listChats().catch((error) => text("error", error.message));
+      await listChats().catch((error) => {
+        if (!(error instanceof SessionEndedError)) text("error", error.message);
+      });
     }
+    if (epoch !== sessionEpoch) return;
     if (outcome === "Reply ready." && speakReplies) {
-      const buttons = byId("messages").querySelectorAll(".reply-tools button");
+      const buttons = byId("messages").querySelectorAll(".reply-tools .play-btn");
       if (buttons.length) void togglePlay(buttons[buttons.length - 1]);
     }
-    if (outcome !== "Reply ready." && !input.value) input.value = message;
+    if (outcome !== "Reply ready." && !input.value) {
+      input.value = message;
+      syncComposer();
+    }
     if (errorText) text("error", errorText);
     if (stopRequested || errorText) input.focus();
   }
 });
 
 function seconds(value) {
-  return value < 10 ? `${value.toFixed(1)} s` : `${Math.round(value)} s`;
+  return value < 10 ? `${value.toFixed(1)}${NBSP}s` : `${Math.round(value)}${NBSP}s`;
 }
 
 function describeTimings(t) {
@@ -346,17 +895,24 @@ function describeTimings(t) {
   return parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ".";
 }
 
+function startNewChat() {
+  if (request) return;
+  setDrawer(false);
+  input.value = "";
+  syncComposer();
+  void openChat(null, true);
+  input.focus();
+}
+
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !request) {
     event.preventDefault();
     byId("form").requestSubmit();
   }
 });
-byId("new").addEventListener("click", () => {
-  input.value = "";
-  void openChat(null, true);
-  input.focus();
-});
+byId("new").addEventListener("click", startNewChat);
+byId("mobile-new").addEventListener("click", startNewChat);
+
 byId("stop").addEventListener("click", async () => {
   if (!request) return;
   byId("stop").disabled = true;
@@ -369,33 +925,40 @@ byId("stop").addEventListener("click", async () => {
   }
 });
 byId("logout").addEventListener("click", async () => {
+  const btn = byId("logout");
+  btn.disabled = true;
   try {
     await api("/auth/logout", {});
+    clearSessionState({ resetUrl: true });
+    activeSubject = null;
+    try { localStorage.setItem("jarvis-auth-event", String(Date.now())); } catch { /* ignore */ }
     window.location.assign("/");
   } catch (error) {
-    text("error", error.message);
+    btn.disabled = false;
+    if (!(error instanceof SessionEndedError)) text("error", error.message);
   }
-});
-byId("avatar").addEventListener("error", () => {
-  show("avatar", false);
-  show("initial", true);
 });
 byId("reload").addEventListener("click", connect);
 byId("coding").addEventListener("click", () => {
   coding = !coding;
   byId("coding").setAttribute("aria-pressed", String(coding));
 });
+
 function historyWithoutSpotify() {
   const url = new URL(location.href);
   url.searchParams.delete("spotify");
   window.history.replaceState(null, "", url.pathname + url.search);
 }
+
 async function showSettings(status = "") {
+  const epoch = sessionEpoch;
+  setDrawer(false);
   const dialog = byId("profile-settings");
   if (!dialog.open) dialog.showModal();
   text("settings-status", status || "Loading settings…");
   try {
     const data = await (await api("/api/profile")).json();
+    if (epoch !== sessionEpoch) return;
     byId("assistant-name").value = data.name;
     byId("personality").value = data.personality;
     const select = byId("voice");
@@ -407,12 +970,17 @@ async function showSettings(status = "") {
     text("spotify-status", data.spotify_linked ? "Connected to this profile." : "Use your own Spotify account.");
     text("settings-status", status);
   } catch (error) {
+    if (error instanceof SessionEndedError) return;
     text("settings-status", error.message);
   }
 }
+
 byId("settings").addEventListener("click", () => { void showSettings(); });
 byId("profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const saveBtn = byId("save-settings");
+  saveBtn.disabled = true;
+  saveBtn.textContent = "Saving…";
   try {
     await api("/api/profile", {
       name: byId("assistant-name").value,
@@ -422,6 +990,9 @@ byId("profile-form").addEventListener("submit", async (event) => {
     text("settings-status", "Settings saved for your next reply.");
   } catch (error) {
     text("settings-status", error.message);
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = "Save settings";
   }
 });
 byId("spotify-disconnect").addEventListener("click", async () => {
@@ -432,21 +1003,32 @@ byId("spotify-disconnect").addEventListener("click", async () => {
     text("settings-status", error.message);
   }
 });
+
 for (const button of document.querySelectorAll("[data-prompt]")) {
   button.addEventListener("click", () => {
     input.value = button.dataset.prompt;
+    syncComposer();
     input.focus();
   });
 }
+
 byId("terms").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submitBtn = byId("terms-submit");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Continuing…";
   try {
     await api("/api/consent", { version: profile.terms });
     await connect();
   } catch (error) {
     text("gate-copy", error.message);
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Agree and continue";
   }
 });
+
+/* --- Microphone & WAV recording ------------------------------------------------------ */
 
 function writeWav(samples) {
   const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
@@ -476,8 +1058,10 @@ async function resample(chunks, rate) {
 }
 
 function setMic(on, label) {
-  byId("mic").setAttribute("aria-pressed", String(on));
-  text("mic-label", label);
+  const mic = byId("mic");
+  mic.dataset.recording = String(on);
+  mic.setAttribute("aria-label", label);
+  mic.title = label;
 }
 
 async function startRecording() {
@@ -491,7 +1075,7 @@ async function startRecording() {
   const began = Date.now();
   const timer = setInterval(() => {
     const elapsed = (Date.now() - began) / 1000;
-    text("status", `Listening… ${Math.floor(elapsed)} s. Select the microphone again to finish.`);
+    text("status", `Listening… ${Math.floor(elapsed)}${NBSP}s. Select the microphone again to finish.`);
     if (elapsed >= MAX_RECORDING_S) void finishRecording();
   }, 250);
   recording = { stream, context, node, chunks, timer };
@@ -519,6 +1103,7 @@ async function finishRecording() {
     if (!response.ok) throw new Error(result.error || "Jarvis couldn’t make out that recording.");
     if (!result.text) throw new Error("Jarvis didn’t hear any words. Try again a little closer to the microphone.");
     input.value = input.value.trim() ? `${input.value.trim()} ${result.text}` : result.text;
+    syncComposer();
     clip = result.clip;
     text("status", "Check the text, then send it.");
     input.focus();
@@ -540,14 +1125,14 @@ byId("mic").addEventListener("click", async () => {
   }
 });
 
-try { speakReplies = localStorage.getItem("jarvis-speak-replies") === "1"; } catch { speakReplies = false; }
-byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
 byId("speak-replies").addEventListener("click", () => {
   speakReplies = !speakReplies;
   byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
   if (!speakReplies) stopPlaying();
-  try { localStorage.setItem("jarvis-speak-replies", speakReplies ? "1" : "0"); } catch { /* kept for this page only */ }
+  try { localStorage.setItem(speakKey(), speakReplies ? "1" : "0"); } catch { /* kept for this page only */ }
 });
+
+/* --- Live service status ------------------------------------------------------------- */
 
 async function showStatus() {
   let label = "Offline";
@@ -557,70 +1142,158 @@ async function showStatus() {
     const response = await call("/api/status");
     if (!response.ok) throw new Error();
     const s = await response.json();
-    const busy = s.line.waiting + s.line.running;
+    const busyCount = s.line.waiting + s.line.running;
     state = "partial";
     if (!s.model.reachable) [label, detail] = ["Model offline", "Jarvis is up, but its model server isn’t answering."];
     else if (s.model.state === "loading") [label, detail] = ["Starting", "Jarvis is loading its model."];
     else if (s.model.state === "failed") [label, detail] = ["Model failed", "Jarvis’s model failed to load."];
     else {
       state = "up";
-      [label, detail] = busy ? [`Online · ${busy} busy`, `Jarvis is online, with ${busy} ${busy === 1 ? "request" : "requests"} in progress.`]
+      [label, detail] = busyCount
+        ? [`Online · ${busyCount}${NBSP}busy`, `Jarvis is online, with ${busyCount} ${busyCount === 1 ? "request" : "requests"} in progress.`]
         : ["Online", "Jarvis is online and ready."];
     }
   } catch {
     // The backend did not answer: the PC or its tunnel is down.
   }
-  for (const id of ["status-pill", "gate-status"]) {
+  for (const id of ["status-pill", "gate-pill", "gate-status"]) {
     const node = byId(id);
-    node.textContent = id === "gate-status" ? detail : label;
+    const nextText = id === "gate-status" ? detail : label;
+    const textEl = node.querySelector(".status-text") || node;
+    if (textEl.textContent !== nextText) textEl.textContent = nextText;
     node.title = detail;
     node.dataset.state = state;
   }
 }
-void showStatus();
-setInterval(showStatus, 15000);
 
-let diagnosticsTimer;
-function fact(list, label, value, bad = false) {
+function startStatusPolling() {
+  clearInterval(statusTimer);
+  void showStatus();
+  statusTimer = setInterval(() => {
+    if (!document.hidden) void showStatus();
+  }, 15000);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    void showStatus();
+    void verifySessionIdentity();
+  }
+});
+window.addEventListener("storage", (event) => {
+  if (event.key === "jarvis-auth-event") void connect();
+});
+startStatusPolling();
+
+/* --- Diagnostics telemetry ----------------------------------------------------------- */
+
+function capitalize(word) {
+  return word ? word[0].toUpperCase() + word.slice(1) : "Unknown";
+}
+
+function fact(list, label, value, { tone = "", numeric = false, meter = null } = {}) {
   const term = document.createElement("dt");
   term.textContent = label;
   const detail = document.createElement("dd");
-  detail.textContent = value;
-  if (bad) detail.className = "bad";
+  const row = document.createElement("span");
+  row.className = "fact-val";
+  if (tone) {
+    row.classList.add(tone);
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.setAttribute("aria-hidden", "true");
+    row.append(dot);
+  }
+  if (numeric) row.classList.add("num");
+  row.append(document.createTextNode(value));
+  detail.append(row);
+  if (meter) {
+    const bar = document.createElement("progress");
+    bar.className = "disk-meter";
+    bar.max = meter.max;
+    bar.value = meter.value;
+    bar.setAttribute("aria-label", label);
+    detail.append(bar);
+  }
   list.append(term, detail);
 }
 
 function size(bytes) {
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+  return bytes >= 1e9
+    ? `${(bytes / 1e9).toFixed(1)}${NBSP}GB`
+    : `${Math.round(bytes / 1e6)}${NBSP}MB`;
 }
 
 async function loadDiagnostics() {
+  const epoch = sessionEpoch;
   try {
     const d = await (await api("/api/diagnostics")).json();
+    if (epoch !== sessionEpoch) return;
     const list = document.createElement("dl");
     const model = d.model;
-    fact(list, "Model", model.reachable ? (model.name || "Unknown") : "Unreachable", !model.reachable);
-    fact(list, "Model state", model.reachable ? `${model.state || "unknown"}, answered in ${model.latency_ms} ms` : "The model server isn’t answering.", !model.reachable || model.state === "failed");
+    fact(list, "Model", model.reachable ? (model.name || "Unknown") : "Unreachable", {
+      tone: model.reachable ? "" : "bad",
+    });
+    const modelBad = !model.reachable || model.state === "failed";
+    const modelGood = model.reachable && model.state === "loaded";
+    fact(
+      list,
+      "Model state",
+      model.reachable
+        ? `${capitalize(model.state)}, answered in ${model.latency_ms}${NBSP}ms`
+        : "The model server isn’t answering.",
+      { tone: modelBad ? "bad" : modelGood ? "good" : "", numeric: model.reachable },
+    );
     const line = d.line;
-    fact(list, "Requests", `${line.running} of ${line.slots} running, ${line.waiting} waiting`);
-    fact(list, "Your request", line.mine_running ? "Running now" : line.place ? `Number ${line.place} in line` : "None");
-    if (line.last?.reply_s !== undefined) fact(list, "Your last reply", describeTimings(line.last));
-    fact(list, "Speech to text", d.speech.transcribe ? "Available" : "Unavailable", !d.speech.transcribe);
-    fact(list, "Spoken replies", d.speech.speak ? "Available" : "Unavailable", !d.speech.speak);
-    if (d.workspace) fact(list, "Workspace", d.workspace.used === null ? `${size(d.workspace.size)}, mounted when needed` : `${size(d.workspace.used)} of ${size(d.workspace.size)} used`);
-    fact(list, "Recorded", d.recorded.speech ? "Messages, replies, steps, voice recordings and spoken replies" : "Messages, replies and steps");
+    fact(list, "Requests", `${line.running} of ${line.slots} running, ${line.waiting} waiting`, { numeric: true });
+    fact(
+      list,
+      "Your request",
+      line.mine_running ? "Running now" : line.place ? `Number ${line.place} in line` : "None",
+      { numeric: Boolean(line.place) },
+    );
+    if (line.last?.reply_s !== undefined) {
+      fact(list, "Your last reply", describeTimings(line.last), { numeric: true });
+    }
+    fact(list, "Speech to text", d.speech.transcribe ? "Available" : "Unavailable", {
+      tone: d.speech.transcribe ? "good" : "bad",
+    });
+    fact(list, "Spoken replies", d.speech.speak ? "Available" : "Unavailable", {
+      tone: d.speech.speak ? "good" : "bad",
+    });
+    if (d.workspace) {
+      fact(
+        list,
+        "Workspace",
+        d.workspace.used === null
+          ? `${size(d.workspace.size)}, mounted when needed`
+          : `${size(d.workspace.used)} of ${size(d.workspace.size)} used`,
+        {
+          numeric: true,
+          meter: d.workspace.used === null ? null : { value: d.workspace.used, max: d.workspace.size },
+        },
+      );
+    }
+    fact(
+      list,
+      "Recorded",
+      d.recorded.speech
+        ? "Messages, replies, steps, voice recordings and spoken replies"
+        : "Messages, replies and steps",
+    );
     fact(list, "Terms of use", `Accepted, version ${d.terms}`);
     fact(list, "Jarvis version", d.version);
     list.id = "diagnostics-list";
     list.className = "facts";
     byId("diagnostics-list").replaceWith(list);
-    text("diagnostics-status", `Updated ${new Date().toLocaleTimeString()}.`);
+    text("diagnostics-status", `Updated ${timeFormat.format(new Date())}.`);
   } catch (error) {
+    if (error instanceof SessionEndedError) return;
     text("diagnostics-status", error.message);
   }
 }
 
 byId("diagnostics").addEventListener("click", () => {
+  setDrawer(false);
   byId("diagnostics-panel").showModal();
   void loadDiagnostics();
   clearInterval(diagnosticsTimer);
@@ -629,5 +1302,4 @@ byId("diagnostics").addEventListener("click", () => {
 byId("diagnostics-panel").addEventListener("close", () => clearInterval(diagnosticsTimer));
 
 window.addEventListener("popstate", () => { if (!request) void openChat(currentId(), false); });
-if (window.matchMedia("(max-width: 45rem)").matches) byId("history").open = false;
 void connect();

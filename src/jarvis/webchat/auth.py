@@ -10,7 +10,6 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from http.cookies import CookieError, SimpleCookie
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
@@ -51,13 +50,20 @@ def cookie(name: str, value: str, max_age: int, *, secure: bool) -> str:
 
 
 def read_cookie(header: str | None, name: str) -> str:
-    """Read one opaque token from the browser's cookies."""
-    try:
-        item = SimpleCookie(header or "").get(name)
-    except CookieError:
+    """Read one opaque token from the browser's cookies, refusing duplicate names."""
+    if not header:
         return ""
-    value = item.value if item else ""
-    return value if TOKEN.fullmatch(value) else ""
+    matches: list[str] = []
+    for part in header.split(";"):
+        key, sep, value = part.partition("=")
+        if sep and key.strip() == name:
+            cleaned = value.strip()
+            if cleaned.startswith('"') and cleaned.endswith('"') and cleaned != '"':
+                cleaned = cleaned[1:-1]
+            matches.append(cleaned)
+    if len(matches) != 1:
+        return ""
+    return matches[0] if TOKEN.fullmatch(matches[0]) else ""
 
 
 @dataclass(frozen=True, slots=True)

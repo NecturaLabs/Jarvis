@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
-FILES = ("index.html", "chat.css", "chat.js", "recorder.js", "mark.svg", "terms.html")
+FILES = ("index.html", "chat.css", "chat.js", "theme.js", "recorder.js", "mark.svg", "terms.html")
 AVATARS = "https://cdn.discordapp.com"
 
 

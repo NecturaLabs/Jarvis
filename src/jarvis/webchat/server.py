@@ -1,5 +1,6 @@
 """Loopback HTTP service for Jarvis Chat."""
 
+import hashlib
 import json
 import logging
 import sqlite3
@@ -44,6 +45,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/chat.css": ("chat.css", "text/css; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
     "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
     "/terms": ("terms.html", "text/html; charset=utf-8"),
@@ -264,6 +266,19 @@ class Handler(BaseHTTPRequestHandler):
     def _profile(user: Identity) -> str:
         return user.profile if user.discord_id else "local"
 
+    @staticmethod
+    def _subject(user: Identity | None) -> str | None:
+        """Return an opaque per-principal token for the browser UI without exposing IDs or paths."""
+        if user is None:
+            return None
+        key = user.profile if user.discord_id else "local"
+        return hashlib.sha256(f"web-ui:{key}".encode()).hexdigest()[:16]
+
+    def _session_key(self) -> str:
+        """Hash the current session cookie so requests bind to this exact browser session."""
+        token = self._cookie(SESSION_COOKIE)
+        return hashlib.sha256(token.encode()).hexdigest() if token else ""
+
     def _consented(self, user: Identity) -> bool:
         return self._site.terms().accepted(self._profile(user))
 
@@ -344,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
         user = self._identity()
         self._json(
             {
+                "subject": self._subject(user),
                 "name": user.name if user else None,
                 "avatar": user.avatar if user else "",
                 "owner": bool(user and user.owner),
@@ -395,6 +411,15 @@ class Handler(BaseHTTPRequestHandler):
         user = self._identity()
         if link is None or user is None or not user.discord_id:
             self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            return
+        if not self._consented(user):
+            if path == "/spotify/callback":
+                self._redirect(self._back("/"), self._set_cookie(SPOTIFY_COOKIE))
+            else:
+                self._json(
+                    {"error": "Accept the terms of use first.", "terms": True},
+                    HTTPStatus.FORBIDDEN,
+                )
             return
         session = self._cookie(SESSION_COOKIE)
         callback = self._origin() + "/spotify/callback"
@@ -468,7 +493,13 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
         if self.path == "/auth/logout" and site.auth is not None:
-            site.auth.store.close(self._cookie(SESSION_COOKIE))
+            user = self._identity()
+            token = self._cookie(SESSION_COOKIE)
+            if user is not None and token:
+                site.chat.stop_session(
+                    self._profile(user), hashlib.sha256(token.encode()).hexdigest()
+                )
+            site.auth.store.close(token)
             self._headers(
                 HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
             )
@@ -547,7 +578,13 @@ class Handler(BaseHTTPRequestHandler):
         check = self._check_session(stop, profile)
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         try:
-            with service.claim(profile, request, stop, self._in_line(check)) as waited:
+            with service.claim(
+                profile,
+                request,
+                stop,
+                self._in_line(check),
+                session=self._session_key(),
+            ) as waited:
                 self._stream(profile, chat, words.strip(), check, waited, coding=coding, clip=clip)
         except ChatBusyError:
             self._event(
