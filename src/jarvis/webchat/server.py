@@ -1,0 +1,674 @@
+"""Loopback HTTP service for Jarvis Chat."""
+
+import json
+import logging
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, replace
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, cast, override
+from urllib.parse import parse_qs, urlsplit
+
+from jarvis import __version__
+from jarvis.config import ConfigError
+from jarvis.spotify.auth import SpotifyAuthError
+from jarvis.webchat.auth import (
+    FLOW_AGE,
+    FLOW_COOKIE,
+    SESSION_AGE,
+    SESSION_COOKIE,
+    AuthError,
+    Identity,
+    cookie,
+    read_cookie,
+)
+from jarvis.webchat.chat import MAX_INPUT, ChatBusyError, ChatStoppedError
+from jarvis.webchat.profile import SpotifyLink, change, preferences
+from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
+from jarvis.webchat.store import Chats, chat_id
+from jarvis.webchat.terms import TERMS_VERSION, Consent
+from jarvis.webchat.workspaces import WORKSPACE_BYTES
+
+if TYPE_CHECKING:
+    import socket
+    from collections.abc import Callable
+
+    from jarvis.webchat.auth import DiscordAuth
+    from jarvis.webchat.chat import ChatService
+
+LOG = logging.getLogger(__name__)
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/chat.css": ("chat.css", "text/css; charset=utf-8"),
+    "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
+    "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
+    "/terms": ("terms.html", "text/html; charset=utf-8"),
+}
+AVATARS = "https://cdn.discordapp.com"  # where testers' Discord pictures come from
+CSP = (
+    f"default-src 'self'; img-src 'self' {AVATARS}; media-src 'self' blob:; "
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+)
+# Only the browser's own microphone, asked for by this page; nothing else it could reach.
+PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+ASSET_DIR = Path(__file__).parent / "ui"
+SPOTIFY_COOKIE = "jarvis-spotify"
+MAX_BODY = 25000
+
+
+@dataclass(frozen=True, slots=True)
+class Site:
+    """What an HTTP connection can reach."""
+
+    origin: str
+    root: Path
+    chat: ChatService
+    auth: DiscordAuth | None = None
+    loopback: str = ""
+    spotify: SpotifyLink | None = None
+    consent: Consent | None = None
+    page: str = ""  # the origin that serves the page when it is hosted apart (Netlify), else ""
+
+    def terms(self) -> Consent:
+        """Return the consent records, beside the site's other state when none were given."""
+        return self.consent or Consent(self.root / "consent.sqlite3")
+
+
+class Server(ThreadingHTTPServer):
+    """Keep the application behind a loopback-only listener."""
+
+    def __init__(self, port: int, site: Site) -> None:
+        """Bind the site's local port with a bounded number of connections."""
+        self.site = site
+        self._connections = threading.BoundedSemaphore(32)
+        super().__init__(("127.0.0.1", port), Handler)
+
+    @override
+    def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
+        """Set a timeout before reading incoming requests."""
+        client, address = super().get_request()
+        client.settimeout(10)
+        return client, address
+
+    @override
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Reserve a connection slot before creating a handler thread."""
+        if not self._connections.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._connections.release()
+            raise
+
+    @override
+    def process_request_thread(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Release the slot when the handler exits."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connections.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Serve the site, its chat routes, and its newline-delimited reply streams."""
+
+    @property
+    def _site(self) -> Site:
+        return cast("Server", self.server).site
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep browser URLs and OAuth query strings out of service logs."""
+
+    def _headers(
+        self,
+        status: int,
+        kind: str,
+        length: int | None = None,
+        *,
+        cookies: tuple[str, ...] = (),
+        location: str = "",
+    ) -> None:
+        self.send_response_only(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", PERMISSIONS)
+        self.send_header("Connection", "close")
+        if self._secure():
+            self.send_header("Strict-Transport-Security", "max-age=86400")
+        if self._from_page():
+            self.send_header("Access-Control-Allow-Origin", self._site.page)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Vary", "Origin")
+        if location:
+            self.send_header("Location", location)
+        for value in cookies:
+            self.send_header("Set-Cookie", value)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self.end_headers()
+
+    def _send(self, status: int, kind: str, data: bytes) -> None:
+        self._headers(status, kind, len(data))
+        self.wfile.write(data)
+
+    def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
+        self._send(status, "application/json", json.dumps(data).encode())
+
+    def _error(self, status: int, message: str) -> None:
+        self._json({"error": message}, status)
+
+    def _origin(self) -> str:
+        site = self._site
+        host = self.headers.get_all("Host")
+        return next(
+            (
+                origin
+                for origin in (site.origin, site.loopback)
+                if origin and host == [urlsplit(origin).netloc]
+            ),
+            "",
+        )
+
+    def _from_page(self) -> bool:
+        """Say whether the request came from the separately hosted page."""
+        page = self._site.page
+        return bool(page) and self.headers.get_all("Origin") == [page]
+
+    def _back(self, path: str) -> str:
+        """Return where the browser goes after a sign-in step: the page, wherever it is hosted."""
+        return self._site.page + path
+
+    def do_OPTIONS(self) -> None:
+        """Let the separately hosted page send its JSON and recordings, and nothing else."""
+        method = self.headers.get("Access-Control-Request-Method", "")
+        if not self._origin() or not self._from_page() or method not in {"GET", "POST"}:
+            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            return
+        self.send_response_only(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Origin", self._site.page)
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _secure(self) -> bool:
+        return self._origin().startswith("https://")
+
+    def _history(self, profile: str) -> Chats:
+        return Chats(self._site.root / "profiles" / profile / "chat.sqlite3")
+
+    def _cookie(self, name: str) -> str:
+        prefix = "__Host-" if self._secure() else ""
+        headers = self.headers.get_all("Cookie", [])
+        return read_cookie(headers[0], prefix + name) if len(headers) == 1 else ""
+
+    def _set_cookie(self, name: str, value: str = "", age: int = 0) -> str:
+        return cookie(name, value, age, secure=self._secure())
+
+    def _identity(self) -> Identity | None:
+        auth = self._site.auth
+        if auth is None:
+            return Identity("", "Local")
+        return auth.store.session(self._cookie(SESSION_COOKIE))
+
+    def _redirect(self, location: str, *cookies: str) -> None:
+        self._headers(HTTPStatus.SEE_OTHER, "text/plain", 0, location=location, cookies=cookies)
+
+    def _login(self, path: str, query: str) -> None:
+        auth = self._site.auth
+        if auth is None:
+            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+            return
+        auth = replace(auth, redirect_uri=self._origin() + "/auth/callback")
+        if path == "/auth/start":
+            location, state = auth.begin()
+            self._redirect(location, self._set_cookie(FLOW_COOKIE, state, FLOW_AGE))
+            return
+        expired = self._set_cookie(FLOW_COOKIE)
+        try:
+            values = parse_qs(query, max_num_fields=8)
+            (code,) = values.get("code", [])
+            (state,) = values.get("state", [])
+            user = auth.finish(code, state, self._cookie(FLOW_COOKIE))
+        except ValueError, AuthError:
+            self._redirect(self._back("/?access=retry"), expired)
+            return
+        token = auth.store.grant(user)
+        if token is None:
+            self._redirect(self._back("/?access=denied"), expired)
+        else:
+            auth.store.close(self._cookie(SESSION_COOKIE))
+            self._redirect(
+                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, SESSION_AGE)
+            )
+
+    @staticmethod
+    def _profile(user: Identity) -> str:
+        return user.profile if user.discord_id else "local"
+
+    def _consented(self, user: Identity) -> bool:
+        return self._site.terms().accepted(self._profile(user))
+
+    def _status(self) -> dict[str, object]:
+        """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles."""
+        chat = self._site.chat
+        status = chat.model.probe()
+        line = chat.line("")
+        return {
+            "online": True,
+            "model": {"reachable": status.reachable, "state": status.state},
+            "line": {key: line[key] for key in ("slots", "running", "waiting")},
+            "speech": chat.speech is not None,
+            "version": __version__,
+        }
+
+    def _diagnostics(self, profile: str) -> dict[str, object]:
+        """Report what a tester may see of the service: no paths, keys or other profiles."""
+        chat = self._site.chat
+        status = chat.model.probe()
+        disk = None
+        if chat.sandbox is not None:
+            used = chat.sandbox.workspaces.used(profile)
+            disk = {"size": WORKSPACE_BYTES, "used": used}
+        return {
+            "version": __version__,
+            "model": {
+                "reachable": status.reachable,
+                "state": status.state,
+                "name": status.name,
+                "latency_ms": status.latency_ms,
+            },
+            "line": chat.line(profile),
+            "speech": chat.speech.ready() if chat.speech else {"transcribe": False, "speak": False},
+            "workspace": disk,
+            "recorded": {"transcripts": True, "speech": chat.speech is not None},
+            "terms": TERMS_VERSION,
+        }
+
+    def do_GET(self) -> None:
+        """Fetch static files, the profile or a chat."""
+        if not self._origin():
+            self._error(HTTPStatus.MISDIRECTED_REQUEST, "Use the configured site address.")
+            return
+        url = urlsplit(self.path)
+        if asset := ASSETS.get(url.path):
+            name, mime = asset
+            self._send(HTTPStatus.OK, mime, (ASSET_DIR / name).read_bytes())
+        elif url.path in {"/auth/start", "/auth/callback"}:
+            self._login(url.path, url.query)
+        elif url.path in {"/spotify/start", "/spotify/callback"}:
+            self._spotify(url.path, url.query)
+        elif url.path == "/api/status":
+            self._json(self._status())
+        elif url.path in {"/api/me", "/api/chat", "/api/chats", "/api/profile", "/api/diagnostics"}:
+            self._read_api(url.path, url.query)
+        else:
+            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _admitted(self) -> Identity | None:
+        """Return the signed-in user who accepted the terms, answering for anyone else."""
+        user = self._identity()
+        if user is None:
+            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to Jarvis first.")
+            return None
+        if not self._consented(user):
+            self._json(
+                {"error": "Accept the terms of use first.", "terms": True}, HTTPStatus.FORBIDDEN
+            )
+            return None
+        return user
+
+    def _read_api(self, path: str, query: str) -> None:
+        if path != "/api/me":
+            if user := self._admitted():
+                self._read_for(user, path, query)
+            return
+        user = self._identity()
+        self._json(
+            {
+                "name": user.name if user else None,
+                "avatar": user.avatar if user else "",
+                "owner": bool(user and user.owner),
+                "local": self._site.auth is None,
+                "sandbox": self._site.chat.sandbox is not None,
+                "speech": self._site.chat.speech is not None,
+                "terms": TERMS_VERSION,
+                "consented": bool(user and self._consented(user)),
+            }
+        )
+
+    def _read_for(self, user: Identity, path: str, query: str) -> None:
+        history = self._history(self._profile(user))
+        if path == "/api/diagnostics":
+            self._json(self._diagnostics(self._profile(user)))
+            return
+        if path == "/api/profile":
+            try:
+                profile = preferences(history.file.parent)
+            except ConfigError:
+                self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
+                return
+            link = self._site.spotify
+            self._json(
+                {
+                    **profile,
+                    "spotify": link is not None,
+                    "spotify_linked": bool(link and link.linked(history.file.parent)),
+                }
+            )
+            return
+        if path == "/api/chats":
+            self._json(history.recent())
+            return
+        key = ""
+        try:
+            (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
+            found = history.get(chat_id(key))
+        except ValueError, TypeError:
+            found = None
+        if found is None:
+            self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
+        else:
+            title, messages = found
+            self._json({"id": key, "title": title, "messages": messages})
+
+    def _spotify(self, path: str, query: str) -> None:
+        link = self._site.spotify
+        user = self._identity()
+        if link is None or user is None or not user.discord_id:
+            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            return
+        session = self._cookie(SESSION_COOKIE)
+        callback = self._origin() + "/spotify/callback"
+        if path == "/spotify/start":
+            location, state = link.begin(callback, session)
+            self._redirect(location, self._set_cookie(SPOTIFY_COOKIE, state, FLOW_AGE))
+            return
+        expired = self._set_cookie(SPOTIFY_COOKIE)
+        try:
+            values = parse_qs(query, max_num_fields=8)
+            (state,) = values.get("state", [])
+            (code,) = values.get("code", [])
+            link.finish(
+                self._history(user.profile).file.parent,
+                callback,
+                session,
+                browser=self._cookie(SPOTIFY_COOKIE),
+                state=state,
+                code=code,
+            )
+        except AuthError, SpotifyAuthError, OSError, ValueError:
+            self._redirect(self._back("/?spotify=failed"), expired)
+        else:
+            self._redirect(self._back("/?spotify=connected"), expired)
+
+    def _audio(self) -> bytes:
+        """Read a recording the page sent as one WAV body.
+
+        Raises:
+            ValueError: the body is not one WAV of a size a recording can have.
+        """
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            len(lengths) != 1
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() != "audio/wav"
+            or not 0 < int(lengths[0]) <= MAX_AUDIO_BYTES
+        ):
+            raise ValueError
+        return self.rfile.read(int(lengths[0]))
+
+    def _body(self) -> dict[str, object]:
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            len(lengths) != 1
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() != "application/json"
+        ):
+            raise ValueError
+        length = int(lengths[0])
+        if not 0 < length <= MAX_BODY:
+            raise ValueError
+        body = json.loads(self.rfile.read(length))
+        if not isinstance(body, dict):
+            raise TypeError
+        return body
+
+    def do_POST(self) -> None:
+        """Accept only same-origin mutations."""
+        site = self._site
+        origin = self._origin()
+        if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
+            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            return
+        if self.path == "/api/transcribe":
+            self._transcribe()
+            return
+        try:
+            body = self._body()
+        except ValueError, TypeError, TimeoutError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+            return
+        if self.path == "/auth/logout" and site.auth is not None:
+            site.auth.store.close(self._cookie(SESSION_COOKIE))
+            self._headers(
+                HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
+            )
+            return
+        if self.path == "/api/consent":
+            self._consent(body)
+        elif user := self._admitted():
+            self._post_for(user, body)
+
+    def _consent(self, body: dict[str, object]) -> None:
+        user = self._identity()
+        if user is None:
+            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to Jarvis first.")
+            return
+        try:
+            self._site.terms().accept(self._profile(user), body.get("version"))
+        except ValueError:
+            self._error(HTTPStatus.CONFLICT, "The terms changed. Reload the page to read them.")
+        else:
+            self._json({})
+
+    def _post_for(self, user: Identity, body: dict[str, object]) -> None:
+        site = self._site
+        profile = self._profile(user)
+        if self.path == "/api/speak":
+            self._speak(profile, body)
+            return
+        if self.path == "/api/profile":
+            try:
+                change(self._history(profile).file.parent, body)
+            except ValueError, ConfigError, OSError:
+                self._error(HTTPStatus.BAD_REQUEST, "Use a valid name, personality, and voice.")
+            else:
+                self._json({})
+            return
+        if self.path == "/spotify/disconnect" and site.spotify is not None and user.discord_id:
+            site.chat.stop_profile(profile)
+            site.spotify.disconnect(self._history(profile).file.parent)
+            self._json({})
+            return
+        try:
+            request = chat_id(body.get("request"))
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+            return
+        if self.path == "/api/stop":
+            site.chat.stop(profile, request)
+            self._json({})
+        elif self.path == "/api/send":
+            self._reply(body, request, profile)
+        else:
+            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _reply(self, body: dict[str, object], request: str, profile: str) -> None:
+        words = body.get("message")
+        if not isinstance(words, str) or not words.strip() or len(words) > MAX_INPUT:
+            self._error(HTTPStatus.BAD_REQUEST, "Enter a message of up to 4,000 characters.")
+            return
+        try:
+            key = body.get("chat")
+            chat = None if key is None else chat_id(key)
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid chat.")
+            return
+        service = self._site.chat
+        coding = body.get("coding", False)
+        if not isinstance(coding, bool) or (coding and service.sandbox is None):
+            self._error(HTTPStatus.BAD_REQUEST, "Coding mode is unavailable.")
+            return
+        try:
+            clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid recording.")
+            return
+        stop = threading.Event()
+        check = self._check_session(stop, profile)
+        self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        try:
+            with service.claim(profile, request, stop, self._in_line(check)) as waited:
+                self._stream(profile, chat, words.strip(), check, waited, coding=coding, clip=clip)
+        except ChatBusyError:
+            self._event(
+                "error",
+                error="You already have a request in line, or the line is full. Try again shortly.",
+            )
+        except ChatStoppedError:
+            self._event("stopped")
+        except OSError:
+            return
+
+    def _in_line(self, check: Callable[[], bool]) -> Callable[[int], bool]:
+        """Tell the browser its place in line when it changes; give the place up when it ends."""
+        told = 0
+
+        def waiting(place: int) -> bool:
+            nonlocal told
+            if place != told:
+                told = place
+                self._event("queued", place=place)
+            return check()
+
+        return waiting
+
+    def _stream(  # ruff: ignore[too-many-arguments] - one request and what came with it
+        self,
+        profile: str,
+        chat: str | None,
+        words: str,
+        check: Callable[[], bool],
+        waited: float,
+        *,
+        coding: bool,
+        clip: str,
+    ) -> None:
+        try:
+            self._site.chat.reply(
+                self._history(profile),
+                chat,
+                words,
+                check,
+                self._event,
+                coding=coding,
+                waited=waited,
+                clip=clip,
+            )
+        except sqlite3.Error:
+            LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._event("error", error="Could not save this reply. Try again.")
+
+    def _transcribe(self) -> None:
+        """Turn a page recording into words for the message box, keeping the recording."""
+        speech = self._site.chat.speech
+        user = self._admitted()
+        if user is None:
+            return
+        if speech is None:
+            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            return
+        try:
+            data = self._audio()
+            words, clip = speech.hear(self._history(self._profile(user)).file.parent, data)
+        except ValueError, TimeoutError:
+            self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and a minute.")
+            return
+        except SpeechError:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
+            return
+        self._json({"text": words, "clip": clip})
+
+    def _speak(self, profile: str, body: dict[str, object]) -> None:
+        """Send one saved reply of a chat, spoken in the profile's voice."""
+        speech = self._site.chat.speech
+        history = self._history(profile)
+        turn = body.get("turn")
+        key = ""
+        try:
+            key = chat_id(body.get("chat"))
+            found = history.get(key)
+        except ValueError, TypeError:
+            found = None
+        replies = [m["content"] for m in found[1] if m["role"] == "assistant"] if found else []
+        if (
+            speech is None
+            or not isinstance(turn, int)
+            or isinstance(turn, bool)
+            or not 0 <= turn < len(replies)
+        ):
+            self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
+            return
+        try:
+            audio = speech.say(history.file.parent, history.session(key), replies[turn])
+        except SpeechError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
+            return
+        self._send(HTTPStatus.OK, "audio/wav", audio)
+
+    def _check_session(self, stop: threading.Event, profile: str) -> Callable[[], bool]:
+        auth = self._site.auth
+        token = self._cookie(SESSION_COOKIE)
+        checked = 0.0
+        ping_at = time.monotonic() + 5
+
+        def ended() -> bool:
+            nonlocal checked, ping_at
+            if stop.is_set():
+                return True
+            now = time.monotonic()
+            if auth is not None and now >= checked + 0.25:
+                checked = now
+                user = auth.store.session(token)
+                if user is None or user.profile != profile:
+                    stop.set()
+                    return True
+            if now >= ping_at:
+                ping_at = now + 5
+                self._event("ping")
+            return False
+
+        return ended
+
+    def _event(self, kind: str, **values: object) -> None:
+        self.wfile.write(json.dumps({"type": kind, **values}).encode() + b"\n")
+        self.wfile.flush()

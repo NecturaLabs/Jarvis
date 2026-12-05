@@ -6,19 +6,19 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `paths.py`
 
-**Owns.** XDG config, state and data folders, and the fixed file names inside them. The environment in use (`live` or `sandbox`, [ADR 0043](../adr/0043-sandbox-environment.md)) is chosen once per process by `select_environment`; `config_dir()` and `state_dir()` then name that environment's folders, so every store, the memory database included, opens only files there. `live_config_dir()` and `live_state_dir()` always name live's, which hold the sandbox's folders (`sandbox/`) inside them and the one-word `environment` file that keeps the choice.
+**Owns.** XDG config, state and data folders, and the fixed file names inside them. The profile in use (`live` or `sandbox`, [ADR 0043](../adr/0043-sandbox-environment.md)) is chosen once per process by `select_profile`; `config_dir()` and `state_dir()` then name that profile's folders, so every store, the memory database included, opens only files there. `live_config_dir()` and `live_state_dir()` always name live's, which hold the sandbox's folders (`sandbox/`) inside them and the one-word `profile` file that keeps the choice.
 
-**Must not.** Change environment in a process that has opened a store.
+**Must not.** Change profile in a process that has opened a store.
 
-### `environment.py`
+### `profiles.py`
 
-**Owns.** The choice (`chosen`, `switch`, default `live`), `start_process` (each command runs in the environment chosen as it starts), `provision` (the sandbox's folders, 0700, and the model server's key copied into its state folder by a process that runs in live), `stale` (this process runs in another environment than the one chosen), and the status keys `environment` and `switching_to`. A switch audits `environment_switched` in both environments' logs. `refuse_links` and `linked` (a switch into the sandbox, and a process that starts in it, refuse a symbolic link in its folders: `SandboxLinkError`; `start_process` then returns the reason and chooses live), and `own_files_refused` (what `read_jarvis_file` refuses; in the sandbox it reads only the sandbox's own config folder, on the resolved path).
+**Owns.** The choice (`chosen`, `switch`, default `live`), `start_process` (each command runs in the profile chosen as it starts), `provision` (the sandbox's folders, 0700, and the model server's key copied into its state folder by a process that runs in live), `stale` (this process runs in another profile than the one chosen), and the status keys `profile` and `switching_to`. A switch audits `profile_switched` in both profiles' logs. `refuse_links` and `linked` (a switch into the sandbox, and a process that starts in it, refuse a symbolic link in its folders: `SandboxLinkError`; `start_process` then returns the reason and chooses live), and `own_files_refused` (what `read_jarvis_file` refuses; in the sandbox it reads only the sandbox's own config folder, on the resolved path).
 
-**Must not.** Read anything of live's from the sandbox but the `environment` file; touch a store.
+**Must not.** Read anything of live's from the sandbox but the `profile` file; touch a store.
 
-### `envops.py`
+### `profileops.py`
 
-**Owns.** `switch_environment`: serious in both directions, so the gate refuses PC audio (granted or not), a scheduled job and a request made over PC audio; the tool itself refuses a request that read outside text. It writes the choice and the restart note.
+**Owns.** `switch_profile`: serious in both directions, so the gate refuses PC audio (granted or not), a scheduled job and a request made over PC audio; the tool itself refuses a request that read outside text. It writes the choice and the restart note.
 
 **Must not.** Switch for anyone but the owner's own request.
 

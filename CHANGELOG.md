@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Browser chat with Discord sign-in, an operator-managed tester allowlist and private conversation history.
+  Requests wait in a first-come line while the model is busy, and the page shows the place in line. Testers
+  can speak a message (Voxtype) and hear replies in their profile's voice (Kokoro). A diagnostics panel shows
+  the model, the line, speech and the workspace. Each chat keeps a desktop-format transcript and its
+  recordings in the profile. Testers must accept the terms of use before they can chat.
+- Use `jarvis profile` to select Live or Sandbox. The new selector defaults to Live.
 - Jarvis downloads a video, or only its sound, from an address you give it (`media_download`), into
   `~/Downloads` in the background, and says or shows when it is done. Only an address in your own words of
   the request is taken, never one from a page, a file, PC audio or a scheduled job. The system's `yt-dlp`

@@ -7,13 +7,13 @@ import sys
 import traceback
 from typing import TYPE_CHECKING, cast
 
-from jarvis import cliout, config, environment, paths, pluginsync, update, voices
+from jarvis import cliout, config, paths, pluginsync, profiles, update, voices
 from jarvis.cli.data import cmd_archive, cmd_forget
 from jarvis.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
-from jarvis.cli.env import cmd_env
 from jarvis.cli.frontends import cmd_acp, cmd_ask, cmd_chat
 from jarvis.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
 from jarvis.cli.parser import build_parser, cmd_help
+from jarvis.cli.profile import cmd_profile
 from jarvis.cli.run import cmd_run
 from jarvis.cli.say import cmd_say
 from jarvis.cli.settings import (
@@ -85,7 +85,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "wake": cmd_wake,
     "language": cmd_language,
     "model": cmd_model,
-    "env": cmd_env,
+    "profile": cmd_profile,
     "speech-test": cmd_speech_test,
     "say": cmd_say,
 }
@@ -97,11 +97,11 @@ LIVE_ONLY = frozenset({"setup", "start", "update", "model", "unload"})
 
 def _live_only(command: str | None) -> bool:
     """Say that `command` runs in live only, when the sandbox was asked for it; return whether."""
-    if command not in LIVE_ONLY or paths.environment() == paths.LIVE:
+    if command not in LIVE_ONLY or paths.profile() == paths.LIVE:
         return False
     print(
         f"jarvis: `{command}` manages the model server, which the sandbox only shares; "
-        "run `jarvis env live` first.",
+        "run `jarvis profile live` first.",
         file=sys.stderr,
     )
     return True
@@ -113,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if cliout.agent_mode(asked=any(word in AGENT_FLAGS for word in words)):
         return _agent_main(words)
     args = build_parser().parse_args(words)
-    if left := environment.start_process():
+    if left := profiles.start_process():
         print(f"jarvis: {left}", file=sys.stderr)
     if args.command is None:
         return cmd_overview(args)
@@ -140,7 +140,7 @@ def _agent_main(words: list[str]) -> int:
         except SystemExit as exc:  # --help, or arguments argparse refused
             code = exc.code if isinstance(exc.code, int) else 2
     if args is not None:
-        if left := environment.start_process():
+        if left := profiles.start_process():
             print(f"jarvis: {left}", file=sys.stderr)
         return answer_agent(args)
     command = next((word for word in words if word in COMMANDS), None)
@@ -218,8 +218,8 @@ def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", args.archive_summary)
 
 
-def _agent_env(_args: argparse.Namespace) -> dict[str, object]:
-    return environment.status_fields() | {"chosen": environment.chosen()}
+def _agent_profile(_args: argparse.Namespace) -> dict[str, object]:
+    return profiles.status_fields() | {"chosen": profiles.chosen()}
 
 
 def _agent_logs(args: argparse.Namespace) -> dict[str, object]:
@@ -241,7 +241,7 @@ def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
 
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
-    "env": _agent_env,
+    "profile": _agent_profile,
     "language": _agent_language,
     "logs": _agent_logs,
     "memory": memory_cli.agent_fields,

@@ -21,7 +21,7 @@ import pytest
 from router_bench import CASES_FILE, load_cases
 from test_agent import SHOT, Clock, Counter, ScriptedModel
 
-from jarvis import environment, paths
+from jarvis import paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
@@ -205,10 +205,10 @@ def test_in_live_a_contained_operation_gets_what_any_other_gets_from_every_origi
 
 @pytest.fixture
 def in_the_sandbox() -> Iterator[None]:
-    environment.switch(paths.SANDBOX, source="test")
-    environment.start_process()
+    profiles.switch(paths.SANDBOX, source="test")
+    profiles.start_process()
     yield
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
 
 
 @pytest.mark.usefixtures("in_the_sandbox")

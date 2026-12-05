@@ -26,7 +26,7 @@ agent before merging.
   - no class: every operation ships `safe` and the owner can only set it to `deny` (`boundaries.classes`,
     `src/jarvis/policy.py`), so whatever the tool can do, it does when called. Build its limits into `run`
     and the schema;
-  - `contained=True` only when the effect stays inside the environment's own folders or the call only reads from
+  - `contained=True` only when the effect stays inside the profile's own folders or the call only reads from
     the web ([ADR 0043](../../../docs/adr/0043-sandbox-environment.md)): in the sandbox, PC audio then runs it with
     no grant. Default False; never on a PC operation, Spotify, the browser, files or the shell, or a serious call;
   - `side_effect=False` only for a pure read (a request heard in PC audio without the owner's grant may still

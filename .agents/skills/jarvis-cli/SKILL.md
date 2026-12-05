@@ -33,10 +33,10 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 
 | Command | Own keys |
 |---|---|
-| `status` | `state`, `paused`, `model`, `running`, `environment`, and `switching_to` while the voice service has not followed a switch (as `jarvis status --json`) |
+| `status` | `state`, `paused`, `model`, `running`, `profileironment`, and `switching_to` while the voice service has not followed a switch (as `jarvis status --json`) |
 | `doctor` | `checks` (each `status` `ok` or `fail`, `what`, `fix`), `notes`, `summary` |
 | `tools` | `tools` (each `name`, `setting`, `state`, `shipped`, `changed`, `description` in full); after `tools NAME SETTING`, `tool` |
-| `env` | `environment` (where the voice service runs), `switching_to` (only while it has not followed), `chosen` (the saved choice); `env sandbox` and `env live` switch it |
+| `profile` | `profileironment` (where the voice service runs), `switching_to` (only while it has not followed), `chosen` (the saved choice); `profile sandbox` and `profile live` switch it |
 | `speed` | `speech_speed` |
 | `voice` | `voice`, `voices` (catalogue entries with `id`, `accent`, `gender`, `grade`, `about`, `current`), including configured RVC voices |
 | `archive` | `path`, `transcripts`, `user_recordings`, `jarvis_recordings` |

@@ -1,15 +1,7 @@
 # Architecture
 
-This is a map of how Jarvis is put together. If it differs from the code, the code wins; fix
-this file. The decisions behind the shape are in [plan.md](plan.md) and the [ADRs](adr/); this file
-does not repeat them.
-
-Jarvis is one Python process, `jarvis run`, started as a systemd user unit. One thread owns the
-microphone and runs the whole request path: wake word, speech capture, transcription, the agent, the
-spoken reply. There is one agent and no subagents. Strata runs as a separate service on loopback
-or on another machine you own. Every tool call goes
-through a typed operation and a policy decision before it runs, and
-every step is written to an audit log.
+The decisions behind Jarvis are in [plan.md](plan.md) and the [ADRs](adr/). The voice service
+owns the microphone. Strata serves the local model, and typed operations pass through policy.
 
 ```text
  jarvis.service (jarvis run)                          jarvis-strata.service
@@ -93,6 +85,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
 | `app.py` | `build`: the model client, operations, prompt, audit log and agent from the config. | Hold state beyond what it returns. |
+| `noaction.py` | `no_action`: an answer without a tool. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
@@ -231,8 +224,11 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `paths.py` | XDG folders and the fixed file names; the environment's folders. |  |
-| `environment.py`, `envops.py`, `cli/env.py` | Live or sandbox: the choice, `switch_environment`, `jarvis env`. | Switch for PC audio. |
+| `paths.py` | XDG folders and the fixed file names; the profile's folders. |  |
+| `webchat/__main__.py`, `webchat/server.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py` | Browser chat, sign-in, the line, chats. | [Web chat](web-chat.md) |
+| `webchat/sandbox.py`, `webchat/worker.py`, `webchat/workspaces.py`, `webchat/shell.py`, `webchat/profile.py` | Isolated profile workers. | [Web chat](web-chat.md) |
+| `webchat/speech.py`, `webchat/terms.py` | Speech; terms. | [Web chat](web-chat.md) |
+| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py` | `write_atomic`: temp file and rename. |  |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |
 | `redact.py` | `redact`: token-shaped secrets masked in the audit log. | Mask what the model reads. |
@@ -275,7 +271,6 @@ covers the rest). The code:
 - the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
-- the environments that keep the sandbox apart: `paths.py`, `environment.py`, `envops.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;

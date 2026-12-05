@@ -453,7 +453,7 @@ class AgentGate(AgentWords):
     @staticmethod
     def _grants_contained(op: Operation) -> bool:
         """Whether `op` is a contained operation in the sandbox (ADR 0043)."""
-        return op.contained and paths.environment() == paths.SANDBOX
+        return op.contained and paths.profile() == paths.SANDBOX
 
     def _contained_scope(self, op: Operation) -> AbstractContextManager[None]:
         """Return the scope `op`'s `prepare` and `run` go in: the sandbox's, for a contained one."""
@@ -467,7 +467,7 @@ class AgentGate(AgentWords):
         operations (`_sandbox_refused`).
         """
         delegated = turn.request is not None and turn.request.delegated
-        return turn.foreign and not (delegated and paths.environment() == paths.LIVE)
+        return turn.foreign and not (delegated and paths.profile() == paths.LIVE)
 
     def _sandbox_refused(self, op: Operation, turn: TurnState) -> Result | None:
         """Refuse a call of a caller heard in PC audio to what is not the sandbox's (ADR 0043).
@@ -476,11 +476,11 @@ class AgentGate(AgentWords):
         operations and `SANDBOX_CALLER_READS`: read-only or not, nothing else reaches the PC's
         files, windows or programs. That is no question of a side effect or of a grant.
         """
-        if paths.environment() == paths.SANDBOX and op.name in SANDBOX_NEVER:
+        if paths.profile() == paths.SANDBOX and op.name in SANDBOX_NEVER:
             self._audit.record("tool_denied", op=op.name, reason="not available in the sandbox")
             return _SANDBOX_NEVER
         if (
-            paths.environment() != paths.SANDBOX
+            paths.profile() != paths.SANDBOX
             or not turn.foreign
             or op.contained
             or op.name in SANDBOX_CALLER_READS
@@ -501,7 +501,7 @@ class AgentGate(AgentWords):
         """
         if self._grants_contained(op):
             return False
-        if op.name in SANDBOX_PLAYBACK and paths.environment() == paths.SANDBOX:
+        if op.name in SANDBOX_PLAYBACK and paths.profile() == paths.SANDBOX:
             return False
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 

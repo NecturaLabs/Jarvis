@@ -114,11 +114,18 @@ out over the network. It still runs as you, so it can read your files and local 
 reach the network ([ADR 0010](adr/0010-azure-keyword-wake-word.md)).
 Jarvis sends no telemetry and checks for no updates.
 
-The sandbox environment ([ADR 0043](adr/0043-sandbox-environment.md)) keeps its own copy of all of this in
+Browser chat ([ADR 0046](adr/0046-browser-chat-profiles.md), [setup](web-chat.md)) keeps each tester's
+records in their own profile, below the state directory the operator chooses. That covers a transcript
+of every chat, spoken requests with what Voxtype heard, and spoken replies. It also keeps their Discord
+ID, name and avatar address and when they accepted the terms of use. Testers must accept terms that
+say all this before they can use it. Their speech is transcribed and spoken on this PC. Only their
+web searches, the pages Jarvis reads and their own Spotify account reach outside services.
+
+The sandbox profile ([ADR 0043](adr/0043-sandbox-environment.md)) keeps its own copy of all of this in
 `~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/` (mode 0700): its memory, conversation,
 transcripts, reminders, notes, persona and audit log. It reads nothing from yours, apart from the
-`environment` file that records which one is in use and a copy of the model server's key made when it is
-chosen. `jarvis forget` and `jarvis archive` act on the environment in use, with one exception: run in
+`profile` file that records which one is in use and a copy of the model server's key made when it is
+chosen. `jarvis forget` and `jarvis archive` act on the profile in use, with one exception: run in
 live, `jarvis forget`, the chat's `/forget all` and the days kept (`privacy.keep_days`) also delete the
 sandbox's session transcripts, and live reads the sandbox's transcripts back, each marked `(sandbox)`, as
 text from outside (what people heard in PC audio may have steered). The sandbox reads only its own.

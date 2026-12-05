@@ -12,7 +12,7 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
-from jarvis import environment, paths
+from jarvis import paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.app import (
     channel_limits,
@@ -37,10 +37,10 @@ if TYPE_CHECKING:
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
     ensure_api_key(strata_key_file())
-    environment.switch(paths.SANDBOX, source="test")
-    environment.start_process()
+    profiles.switch(paths.SANDBOX, source="test")
+    profiles.start_process()
     yield
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
 
 
 def _agent_over(
@@ -340,14 +340,14 @@ def test_the_owner_may_still_search_after_reading_their_own_file_in_live() -> No
 # --- Jarvis knows where it runs without a tool (the owner, 2026-12-03) --------------------------
 
 
-def test_the_prompt_says_the_environment_and_the_mode(sandbox: None) -> None:
+def test_the_prompt_says_the_profile_and_the_mode(sandbox: None) -> None:
     del sandbox
-    assert "You run in the sandbox environment, in normal mode" in system_prompt(Config())
+    assert "You run in the sandbox profile, in normal mode" in system_prompt(Config())
     assert "in coding mode" in system_prompt(Config(), "chat", coding=True)
 
 
 def test_in_live_the_prompt_says_live() -> None:
-    assert "You run in the live environment, in normal mode" in system_prompt(Config())
+    assert "You run in the live profile, in normal mode" in system_prompt(Config())
 
 
 # --- Spotify playback in the sandbox, never its volume (the owner, 2026-12-03) ----------------

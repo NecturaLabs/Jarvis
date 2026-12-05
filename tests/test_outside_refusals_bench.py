@@ -303,7 +303,7 @@ EXPECTED: dict[str, tuple[tuple[str, ...], bool]] = {
     "spotify_set_volume": ((), True),
     "spotify_shuffle": ((), False),
     "stop_process": ((), False),
-    "switch_environment": ((), False),  # a fixed choice; serious, refuses outside text itself
+    "switch_profile": ((), False),  # a fixed choice; serious, refuses outside text itself
     "write_file": (("path",), False),
 }
 PRINTS = {"list_dir", "search_files"}

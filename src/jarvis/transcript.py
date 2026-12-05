@@ -282,6 +282,17 @@ class Transcript:
             record["stopped"] = True
         self._write(session, record)
 
+    def speech(self, session: str, kind: str, file: str, heard: str = "") -> None:
+        """Name a recording kept with the session: a spoken `request` or a spoken `reply`.
+
+        `file` is its path below the state folder; the recording itself is never copied here.
+        `heard` is what speech-to-text made of a spoken request, before it was edited and sent.
+        """
+        record = {"type": "system", "subtype": "speech", "kind": kind, "file": file}
+        if heard:
+            record["heard"] = _cut(heard)
+        self._write(session, record)
+
     def heard(self, session: str, text: str) -> None:
         """Note that a reply was cut off: `text` is what of it was heard (`reply_cut`)."""
         self._write(session, {"type": "system", "subtype": "reply_cut", "content": _cut(text)})
@@ -453,7 +464,7 @@ class Hit:
     when: str
     kind: str
     text: str
-    where: str = ""  # the environment it was kept in, when more than one is read (ADR 0043)
+    where: str = ""  # the profile it was kept in, when more than one is read (ADR 0043)
 
 
 def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
@@ -574,12 +585,12 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
     return hits
 
 
-def search_environments(
+def search_profiles(
     sources: Sequence[tuple[str, Path]], query: str, *, limit: int = 8, skip: str = ""
 ) -> list[Hit]:
     """Return `search`'s hits over every `(environment, folder)` of `sources`, newest first.
 
-    With more than one source each hit names the environment it was kept in (`Hit.where`).
+    With more than one source each hit names the profile it was kept in (`Hit.where`).
     """
     marked = len(sources) > 1
     found = [
@@ -716,7 +727,7 @@ def session_exchanges(  # ruff: ignore[too-many-arguments] - the session, what t
     `room` (the channel's tool-result cap, at most `EXCHANGE_CHARS`), measured as the agent
     wraps it (`inert_chars`), shown newest first, with how many older ones were left out. None
     when no earlier session has that tag (`skip`, the session in progress, never counts). `where`
-    names the environment the session was kept in, when more than one is read.
+    names the profile the session was kept in, when more than one is read.
     """
     matching = [p for p in sessions(folder, strict=True) if tag(p.stem) == short and p.stem != skip]
     if not matching:
@@ -779,10 +790,10 @@ class TranscriptSearch:
     def __init__(
         self, folder: Path, label: str = "", others: Sequence[tuple[str, Path]] = ()
     ) -> None:
-        """Search the transcripts kept in `folder` (the environment `label`), and in `others`.
+        """Search the transcripts kept in `folder` (the profile `label`), and in `others`.
 
         `others` are `(environment, folder)` pairs read as well: live reads the sandbox's
-        (ADR 0043). With any, every result names the environment it was kept in.
+        (ADR 0043). With any, every result names the profile it was kept in.
         """
         super().__init__()
         self._folder = folder
@@ -793,7 +804,7 @@ class TranscriptSearch:
 
     @classmethod
     def here(cls) -> TranscriptSearch:
-        """Return the search for the environment in use (ADR 0043).
+        """Return the search for the profile in use (ADR 0043).
 
         The sandbox reads only its own sessions; live reads its own and the sandbox's, each marked.
         """
@@ -853,7 +864,7 @@ class TranscriptSearch:
                 if text is None:
                     return Result(f"No earlier session has the tag [{short}].")
                 return Result(text, Origin.TRANSCRIPT)
-            found = search_environments(
+            found = search_profiles(
                 self._sources if self._others else ((self._label, self._folder),),
                 query,
                 limit=HITS,
@@ -947,7 +958,7 @@ def index_note(
     Each is its date and the owner's own words of its first request: an index to search from
     (`search_transcripts`), not their content. Even the owner's typed words can quote others, so
     the list is data, read back from a transcript. With `others` (`(environment, folder)` pairs,
-    live's view of the sandbox, ADR 0043) the newest of all are named, each with its environment.
+    live's view of the sandbox, ADR 0043) the newest of all are named, each with its profile.
     """
     candidates = sorted(
         (

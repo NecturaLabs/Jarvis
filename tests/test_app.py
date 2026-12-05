@@ -1612,7 +1612,7 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
     [("voice", 12_000, 29_150), ("chat", 11_000, 30_350)],
 )
 def test_the_default_prompt_and_tools_stay_within_their_size(
-    channel: Channel, prompt_chars: int, schema_chars: int
+    channel: Channel, prompt_chars: int, schema_chars: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Every request reads all of it (G6): growth here costs each request's time to first word.
     # The schemas' room grew from 26,000 for long-term memory's three tools (ADR 0040): 1,755
@@ -1621,11 +1621,14 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # The voice's grew to 28,200 the same day for the model's own lines about its research and a
     # thorough look (#120, ADR 0045): `progress` on four look-ups and `depth` on two searches, 480
     # characters, measured 28,159 (27,679 before).
-    # Both grew by 550 for `switch_environment` and the `contained` wording (#116): the tool's
+    # Both grew by 550 for `switch_profile` and the `contained` wording (#116): the tool's
     # schema is 519 characters, measured 28,191 on the voice and 29,832 on the chat.
     # With both: 28,678 on the voice and 29,839 on the chat, measured 2026-12-03.
     # Both grew by 450 for `media_download` (the owner's request, 2026-12-04), its schema 436
     # characters with the web group's line for it: measured 29,136 and 30,297 on 2026-12-04.
+    # The Omarchy skills installed on the machine running the test are left out: they are the
+    # OS's, capped by their own catalog, and made this test pass or fail by machine.
+    monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: ())
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

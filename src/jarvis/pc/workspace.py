@@ -41,8 +41,8 @@ def sandbox_files(config: FilesConfig) -> FilesConfig:
 
 
 def files_in_use(config: FilesConfig) -> FilesConfig:
-    """Return the files settings of the environment Jarvis runs in: the sandbox's there."""
-    return sandbox_files(config) if paths.environment() == paths.SANDBOX else config
+    """Return the files settings of the profile Jarvis runs in: the sandbox's there."""
+    return sandbox_files(config) if paths.profile() == paths.SANDBOX else config
 
 
 def workspace_path(config: FilesConfig, home: Path) -> Path:

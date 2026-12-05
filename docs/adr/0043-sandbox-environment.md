@@ -270,6 +270,6 @@ The owner decided the sandbox may play, queue and control Spotify on their accou
   `_ungranted` reads; amended here for a contained operation in the sandbox.
 - [ADR 0033](0033-serious-actions-and-coding-commands.md), [ADR 0041](0041-nothing-asks-before-an-action.md):
   the serious refusals and the outside-text refusals, unchanged.
-- `src/jarvis/paths.py`, `src/jarvis/environment.py`, `src/jarvis/envops.py`, `src/jarvis/cli/env.py`,
+- `src/jarvis/paths.py`, `src/jarvis/profiles.py`, `src/jarvis/profileops.py`, `src/jarvis/cli/profile.py`,
   `src/jarvis/agent/gate.py` (`_ungranted`, `_contained_scope`), `src/jarvis/operations.py`
   (`Operation.contained`, `Request.sandboxed`, `Request.said`), `src/jarvis/persona.py`, `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.

@@ -352,13 +352,14 @@ def _t3_facts(config: Config) -> tuple[str, str]:
     )
 
 
-def facts(
+def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
     config: Config,
     channel: str,
     limits: Limits,
     *,
     readable: Iterable[str] | None = None,
     session_file: Path | None = None,
+    reported_model: str | None = None,
 ) -> str:
     """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
 
@@ -376,12 +377,16 @@ def facts(
         if config.strata.mode == "remote"
         else "running only on this PC; one agent, no hosted model"
     )
-    model, model_details = _model_lines(config)
+    model, model_details = (
+        _model_lines(config)
+        if reported_model is None
+        else (f"Model: {reported_model}, served by Strata.", [])
+    )
     t3, t3_details = _t3_facts(config)
     plain = [
         (
             f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, {where}."
-            f" Environment: {paths.environment()}."
+            f" Profile: {paths.profile()}."
         ),
         persona_line(config.persona),
         f"This conversation: the {channel}; replies are {replies}.",
@@ -485,6 +490,7 @@ class AboutOps:
         refused: Callable[[Path], bool] = lambda _path: False,
         files: Callable[[], dict[str, Path]] | None = None,
         session_file: Callable[[], Path | None] = lambda: None,
+        reported_model: str | None = None,
     ) -> None:
         """Answer for `channel` with its `limits`.
 
@@ -505,6 +511,7 @@ class AboutOps:
         self._refused = refused
         self._files = files or (lambda: jarvis_files(self._config()))
         self._session_file = session_file
+        self._reported_model = reported_model
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
@@ -514,6 +521,7 @@ class AboutOps:
             self._limits,
             readable=self.readable(),
             session_file=self._session_file(),
+            reported_model=self._reported_model,
         )
         return Result(text, Origin.TOOL_STATUS)
 

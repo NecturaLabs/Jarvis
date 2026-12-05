@@ -210,7 +210,7 @@ GROUPS = (
         "jarvis",
         "Jarvis itself: its version, model, voice, settings, limits, config files and which "
         "environment, live or sandbox, it runs in.",
-        ("about_jarvis", "read_jarvis_file", "switch_environment"),
+        ("about_jarvis", "read_jarvis_file", "switch_profile"),
     ),
 )
 

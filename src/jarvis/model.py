@@ -59,6 +59,10 @@ class ModelError(Exception):
     """The model server could not answer."""
 
 
+class ModelCancelledError(ModelError):
+    """The caller stopped waiting for the model."""
+
+
 class ModelContextError(ModelError):
     """The request is longer than the model's context window, so the server refused it.
 
@@ -693,6 +697,7 @@ class StrataModel:
         max_tokens: int | None = None,
         load_s: float = 0.0,
         thinking: Thinking | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Send one chat completion; retry once after a dropped connection.
 
@@ -704,6 +709,7 @@ class StrataModel:
         counts the thinking too) is the answer's cap plus the thinking's, so the answer keeps all of
         its room.
 
+        `cancelled` is checked while waiting for output, and raises ModelCancelledError.
         A failed request raises ModelError. A local server that is down with its model file
         missing raises ModelMissingError.
 
@@ -741,16 +747,20 @@ class StrataModel:
         limit = self.config.request_timeout_s + load_s
         if timeout_s is not None:
             limit = min(limit, timeout_s)
-        return self._complete(body, self.clock() + limit, on_delta)
+        return self._complete(body, self.clock() + limit, on_delta, cancelled)
 
     def _complete(
-        self, body: dict[str, Any], deadline: float, on_delta: Callable[[Delta], None] | None
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+        cancelled: Callable[[], bool] | None,
     ) -> dict[str, Any]:
         passed_on: list[Delta] = []
         body = cast("dict[str, Any]", unbroken_json(body))  # httpx sends UTF-8: no lone surrogate
         for attempt in (1, 2):
             try:
-                return self._exchange(body, deadline, on_delta, passed_on)
+                return self._exchange(body, deadline, on_delta, passed_on, cancelled)
             except ModelError as exc:
                 # The bias is only a nudge against stock openers (`replyguard`): an engine that
                 # refuses it is asked again without it, and never sent it again.
@@ -759,7 +769,7 @@ class StrataModel:
                 self._unbiased.note(self.served_file())
                 log.info("the model's engine takes no token biases: asking without them")
                 body = {key: value for key, value in body.items() if key != "logit_bias"}
-                return self._exchange(body, deadline, on_delta, passed_on)
+                return self._exchange(body, deadline, on_delta, passed_on, cancelled)
             except httpx.TransportError as exc:
                 retry = attempt == 1 and not passed_on and not isinstance(exc, httpx.ReadTimeout)
                 self._recover_connection(exc, deadline, retry=retry)
@@ -777,6 +787,7 @@ class StrataModel:
         deadline: float,
         on_delta: Callable[[Delta], None] | None,
         passed_on: list[Delta],
+        cancelled: Callable[[], bool] | None,
     ) -> dict[str, Any]:
         """Make one request on a thread of its own and wait for its answer until `deadline`.
 
@@ -812,7 +823,7 @@ class StrataModel:
 
         threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
         try:
-            return self._awaited(out, deadline, on_delta)
+            return self._awaited(out, deadline, on_delta, cancelled)
         finally:
             stop.set()
             if not ended.is_set():
@@ -847,17 +858,24 @@ class StrataModel:
         out: queue.Queue[tuple[str, Any]],
         deadline: float,
         on_delta: Callable[[Delta], None] | None,
+        cancelled: Callable[[], bool] | None,
     ) -> dict[str, Any]:
         """Pass on each piece `out` brings and return the answer, or raise, by `deadline`.
 
         Raises:
+            ModelCancelledError: the caller cancelled the request.
             ModelError: the time ran out.
         """
         late = "model server took too long to answer"
         while True:
+            if cancelled is not None and cancelled():
+                raise ModelCancelledError
+            left = max(0.0, deadline - self.clock())
             try:
-                kind, value = out.get(timeout=max(0.0, deadline - self.clock()))
+                kind, value = out.get(timeout=left if cancelled is None else min(0.25, left))
             except queue.Empty:
+                if cancelled is not None and self.clock() < deadline:
+                    continue
                 raise ModelError(late) from None
             if kind == "error":
                 raise value

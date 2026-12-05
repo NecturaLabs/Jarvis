@@ -264,7 +264,7 @@ def test_status_reports_the_loop_the_pause_and_the_model() -> None:
         "state": "speaking",
         "paused": False,
         "model": "loaded",
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -275,7 +275,7 @@ def test_an_unreachable_model_server_shows_unavailable() -> None:
         "state": "unavailable",
         "paused": False,
         "model": "unreachable",
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -287,7 +287,7 @@ def test_a_model_server_down_for_a_missing_model_file_says_so() -> None:
         "state": "unavailable",
         "paused": False,
         "model": "missing",
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -697,7 +697,7 @@ def test_status_json_when_jarvis_is_not_running(
         "paused": False,
         "model": "loaded",
         "running": False,
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -713,7 +713,7 @@ def test_status_without_jarvis_names_a_missing_model_file(
     assert json.loads(capsys.readouterr().out)["model"] == "missing"
     assert cli.main(["status"]) == 1
     assert capsys.readouterr().out == (
-        "jarvis: not running, model: file missing (is its drive mounted?), environment: live\n"
+        "jarvis: not running, model: file missing (is its drive mounted?), profile: live\n"
     )
 
 
@@ -724,7 +724,7 @@ def test_status_without_jarvis_or_model_server_fails(
 
     assert cli.main(["status"]) == 1
     assert capsys.readouterr().out == (
-        "jarvis: not running, model: server unreachable, environment: live\n"
+        "jarvis: not running, model: server unreachable, profile: live\n"
     )
 
 
@@ -740,7 +740,7 @@ def test_status_json_from_the_running_jarvis(capsys: pytest.CaptureFixture[str])
         "paused": False,
         "model": "loaded",
         "running": True,
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -751,7 +751,7 @@ def test_status_text_from_the_running_jarvis(capsys: pytest.CaptureFixture[str])
     finally:
         server.close()
 
-    assert capsys.readouterr().out == "jarvis: idle, model: loaded, environment: live\n"
+    assert capsys.readouterr().out == "jarvis: idle, model: loaded, profile: live\n"
 
 
 @pytest.mark.parametrize(
@@ -917,7 +917,7 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
             "state": "model loading",
             "paused": False,
             "model": "loading",
-            "environment": "live",
+            "profile": "live",
         }
     finally:
         release.set()
@@ -929,19 +929,19 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
     [
         (
             {"state": "model loading", "paused": False, "model": "loading"},
-            "jarvis: model loading, environment: live\n",
+            "jarvis: model loading, profile: live\n",
         ),
         (
             {"state": "unavailable", "paused": False, "model": "unreachable"},
-            "jarvis: unavailable, model: server unreachable, environment: live\n",
+            "jarvis: unavailable, model: server unreachable, profile: live\n",
         ),
         (
             {"state": "unavailable", "paused": False, "model": "missing"},
-            "jarvis: unavailable, model: file missing (is its drive mounted?), environment: live\n",
+            "jarvis: unavailable, model: file missing (is its drive mounted?), profile: live\n",
         ),
         (
             {"state": "paused", "paused": True, "model": "unloaded"},
-            "jarvis: paused, model: unloaded, environment: live\n",
+            "jarvis: paused, model: unloaded, profile: live\n",
         ),
     ],
 )

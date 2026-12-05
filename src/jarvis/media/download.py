@@ -59,7 +59,7 @@ log = logging.getLogger(__name__)
 NAME = "media_download"
 NO_NOTICE = frozenset({"ask", "speech-test", "acp"})  # front ends that cannot say how one ended
 FOLDER = Path("~/Downloads")
-SANDBOX_FOLDER = Path(SANDBOX_WORKSPACE) / "Downloads"  # the sandbox environment's own (ADR 0043)
+SANDBOX_FOLDER = Path(SANDBOX_WORKSPACE) / "Downloads"  # the sandbox profile's own (ADR 0043)
 YT_DLP = "/usr/bin/yt-dlp"
 NODE = "node"  # the JavaScript runtime yt-dlp needs to read YouTube's pages
 BWRAP = "/usr/bin/bwrap"
@@ -228,7 +228,7 @@ def sandboxed(folder: Path, sockets: Path, unit: str, deadline_s: float) -> list
 
 
 def job_environment(proxy_url: str) -> dict[str, str]:
-    """Return yt-dlp's whole environment: the proxy under every name its helpers read, no sound."""
+    """Return yt-dlp's whole profile: the proxy under every name its helpers read, no sound."""
     proxies = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
     return {
         "PATH": "/usr/bin",
@@ -244,8 +244,8 @@ def job_environment(proxy_url: str) -> dict[str, str]:
 
 
 def downloads_folder() -> Path:
-    """Return where downloads go: `~/Downloads`, or the sandbox environment's own folder."""
-    sandbox = paths.environment() == paths.SANDBOX
+    """Return where downloads go: `~/Downloads`, or the sandbox profile's own folder."""
+    sandbox = paths.profile() == paths.SANDBOX
     return (SANDBOX_FOLDER if sandbox else FOLDER).expanduser()
 
 

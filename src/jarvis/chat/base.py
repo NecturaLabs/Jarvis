@@ -393,7 +393,7 @@ class ChatBase(App[None]):
         mode, name = self._who
         model = name or (f"{mode} mode" if mode else "")
         project = self._project if mode == "coding" else None
-        return footer_items(model, self._effort, project, self._status, paths.environment())
+        return footer_items(model, self._effort, project, self._status, paths.profile())
 
     def _draw_toolbar(self) -> None:
         use = self._session.context_use() if self._session is not None else None

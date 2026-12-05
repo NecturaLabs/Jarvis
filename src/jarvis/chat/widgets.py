@@ -890,12 +890,12 @@ def status_text(said: str) -> Text:
 
 
 def footer_items(
-    model: str, effort: str, project: Project | None, status: str, environment: str = ""
+    model: str, effort: str, project: Project | None, status: str, profile: str = ""
 ) -> list[FooterItem]:
     """Return what the footer has to say, in the order it says it.
 
     The model in the terminal's own colour, labels and healthy states dim, trouble in colour. The
-    environment comes last: the sandbox in yellow and kept as long as trouble is, so nobody takes
+    profile comes last: the sandbox in yellow and kept as long as trouble is, so nobody takes
     it for the owner's own Jarvis; live dim and dropped first.
     """
     items: list[FooterItem] = []
@@ -922,9 +922,9 @@ def footer_items(
         if project.tests:
             count = Text(f"{project.tests:,} tests", style="bright_black")
             items.append(FooterItem(count, count, TESTS))
-    if environment:
-        sandbox = environment == "sandbox"
-        shown = Text(environment, style="yellow" if sandbox else "bright_black")
+    if profile:
+        sandbox = profile == "sandbox"
+        shown = Text(profile, style="yellow" if sandbox else "bright_black")
         items.append(FooterItem(shown, shown, TROUBLE if sandbox else LIVE))
     for part in status.split(SEPARATOR):
         if part:

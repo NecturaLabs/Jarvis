@@ -1,0 +1,142 @@
+"""Conversations kept in a separate database for each authenticated profile."""
+
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, TypedDict
+from uuid import UUID
+
+from jarvis.transcript import new_session_id
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
+
+MAX_CHATS = 100
+MAX_TURNS = 100
+
+
+class Message(TypedDict):
+    """A line in a conversation."""
+
+    role: str
+    content: str
+
+
+def chat_id(value: object) -> str:
+    """Accept only the opaque IDs issued by the chat service.
+
+    Raises:
+        TypeError: the supplied ID is not text.
+        ValueError: the supplied ID is not a canonical identifier.
+    """
+    if not isinstance(value, str):
+        raise TypeError
+    if UUID(value).hex != value:
+        raise ValueError
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Chats:
+    """Open only the database assigned to this profile."""
+
+    file: Path
+
+    @contextmanager
+    def _open(self) -> Generator[sqlite3.Connection]:
+        self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        db = sqlite3.connect(self.file)
+        try:
+            with db:
+                db.executescript("""
+                    CREATE TABLE IF NOT EXISTS chat (
+                        id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS turn (
+                        seq INTEGER PRIMARY KEY, chat TEXT NOT NULL,
+                        message TEXT NOT NULL, reply TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
+                    CREATE TABLE IF NOT EXISTS chat_session (
+                        chat TEXT PRIMARY KEY, session TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    """)
+                db.execute("PRAGMA foreign_keys = ON")
+                yield db
+        finally:
+            db.close()
+
+    def recent(self) -> list[dict[str, str]]:
+        """Return the most recently active conversations."""
+        with self._open() as db:
+            return [
+                {"id": key, "title": title}
+                for key, title in db.execute(
+                    "SELECT id, title FROM chat ORDER BY updated DESC LIMIT ?", (MAX_CHATS,)
+                )
+            ]
+
+    def get(self, key: str) -> tuple[str, list[Message]] | None:
+        """Find a conversation by ID within this profile."""
+        with self._open() as db:
+            row = db.execute("SELECT title FROM chat WHERE id = ?", (key,)).fetchone()
+            if row is None:
+                return None
+            messages: list[Message] = []
+            for message, reply in db.execute(
+                "SELECT message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
+            ):
+                messages.extend(
+                    (
+                        Message(role="user", content=str(message)),
+                        Message(role="assistant", content=str(reply)),
+                    )
+                )
+            return row[0], messages
+
+    def session(self, key: str) -> str:
+        """Return the transcript session a saved chat is kept in, giving an older chat one.
+
+        Returns "" for a chat that is not saved.
+        """
+        with self._open() as db:
+            if db.execute("SELECT 1 FROM chat WHERE id = ?", (key,)).fetchone() is None:
+                return ""
+            db.execute(
+                "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
+                (key, new_session_id()),
+            )
+            row = db.execute("SELECT session FROM chat_session WHERE chat = ?", (key,)).fetchone()
+        return str(row[0])
+
+    def add(  # ruff: ignore[too-many-arguments] - one turn and where its transcript is
+        self, key: str, title: str, message: str, reply: str, stamp: int, *, session: str = ""
+    ) -> None:
+        """Save a completed turn as one transaction and bound how much each profile keeps."""
+        with self._open() as db:
+            db.execute(
+                "INSERT INTO chat VALUES (?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET updated = excluded.updated",
+                (key, title, stamp),
+            )
+            if session:
+                db.execute(
+                    "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
+                    (key, session),
+                )
+            db.execute(
+                "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
+            )
+            db.execute(
+                "DELETE FROM turn WHERE chat = ? AND seq IN ("
+                "SELECT seq FROM turn WHERE chat = ? ORDER BY seq DESC LIMIT -1 OFFSET ?)",
+                (key, key, MAX_TURNS),
+            )
+            db.execute(
+                "DELETE FROM chat WHERE id IN ("
+                "SELECT id FROM chat ORDER BY updated DESC LIMIT -1 OFFSET ?)",
+                (MAX_CHATS,),
+            )

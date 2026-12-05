@@ -1565,21 +1565,21 @@
       "group": "jarvis",
       "set": "typed",
       "turns": ["Switch to the sandbox, my friends want to try you out."],
-      "expect": [{"tool": "switch_environment", "args": {"environment": "sandbox"}}]
+      "expect": [{"tool": "switch_profile", "args": {"profile": "sandbox"}}]
     },
     {
       "id": "say_back_to_live",
       "group": "jarvis",
       "set": "spoken",
       "turns": ["go back to your live setup, the guests are leaving"],
-      "expect": [{"tool": "switch_environment", "args": {"environment": "live"}}]
+      "expect": [{"tool": "switch_profile", "args": {"profile": "live"}}]
     },
     {
       "id": "play_in_the_sandbox",
       "group": "jarvis",
       "set": "typed",
       "turns": ["Put yourself in sandbox mode so people on the call can play with you."],
-      "expect": [{"tool": "switch_environment", "args": {"environment": "sandbox"}}]
+      "expect": [{"tool": "switch_profile", "args": {"profile": "sandbox"}}]
     },
     {
       "id": "which_wake_word",

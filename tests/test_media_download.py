@@ -259,7 +259,7 @@ def test_a_link_left_in_place_of_the_file_is_not_moved_in(tmp_path: Path) -> Non
 def test_the_sandbox_environment_downloads_into_its_own_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(paths, "environment", lambda: paths.SANDBOX)
+    monkeypatch.setattr(paths, "profile", lambda: paths.SANDBOX)
 
     assert download.downloads_folder() == download.SANDBOX_FOLDER.expanduser()
 

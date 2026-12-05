@@ -81,11 +81,18 @@ def make_pkce() -> tuple[str, str]:
 def authorize_url(
     client_id: str, port: int, challenge: str, state: str, asked: tuple[str, ...] = SCOPES
 ) -> str:
-    """Return the URL the owner opens to grant access to the `asked` scopes."""
+    """Return the loopback login URL."""
+    return authorize_callback(client_id, redirect_uri(port), challenge, state, asked)
+
+
+def authorize_callback(
+    client_id: str, callback: str, challenge: str, state: str, asked: tuple[str, ...] = SCOPES
+) -> str:
+    """Return the Spotify consent URL for the configured callback and permissions."""
     query = {
         "client_id": client_id,
         "response_type": "code",
-        "redirect_uri": redirect_uri(port),
+        "redirect_uri": callback,
         "code_challenge_method": "S256",
         "code_challenge": challenge,
         "state": state,
@@ -209,12 +216,32 @@ def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test sea
             result.error or "no authorization code came back",
             origin=Origin.SPOTIFY if result.error else Origin.TOOL_STATUS,
         )
+    save_callback(
+        client_id, token_path, redirect_uri(port), result.code, verifier, http=http, clock=clock
+    )
+
+
+def save_callback(  # ruff: ignore[too-many-arguments] - one authorization code exchange
+    client_id: str,
+    token_path: Path,
+    callback: str,
+    code: str,
+    verifier: str,
+    *,
+    http: httpx.Client | None = None,
+    clock: Callable[[], float] = time.time,
+) -> None:
+    """Exchange a verified Spotify callback and safely save the profile's grant.
+
+    Raises:
+        SpotifyAuthError: the authorization did not return a usable grant.
+    """
     grant = _token_request(
         http,
         {
             "grant_type": "authorization_code",
-            "code": result.code,
-            "redirect_uri": redirect_uri(port),
+            "code": code,
+            "redirect_uri": callback,
             "client_id": client_id,
             "code_verifier": verifier,
         },
@@ -372,6 +399,12 @@ class TokenStore:
         """
         with self._lock, self._file_lock():
             self._save(record)
+
+    def forget(self) -> None:
+        """Delete the saved grant under the same lock a refresh uses."""
+        with self._file_lock():
+            self._path.unlink(missing_ok=True)
+            self._last = None
 
     def granted(self) -> frozenset[str] | None:
         """Return the scopes the stored login was granted, or None when that is not known."""

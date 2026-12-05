@@ -197,9 +197,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
 # lines about its research (`progress`) and for a thorough look (`depth`). And (2026-12-03): the
 # prompt ends by naming the environment and the mode Jarvis runs in.
+# Changed on purpose again (2026-12-05): live and the sandbox are profiles now, not environments,
+# so the prompt names the profile and `switch_environment` became `switch_profile`.
 _PROMPT_SHA256 = {
-    "voice": "3d99a0b67f6bea986fd0c27d4a880ec4a5ac6509bbe3e9100ccac6feeaa30466",
-    "chat": "c7410d5914acccf6522259530f11b478f015f15e63ec7d4355db71b0e216b855",
+    "voice": "dfc1bd9233d61a307389126f92795e058167eb7571f056ed04bc3a8c0515818e",
+    "chat": "85806b75762dbd407b50a84ca867d2da4710a78c18a04ee7c74cb181033426a2",
 }
 
 

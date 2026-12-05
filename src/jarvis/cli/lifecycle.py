@@ -163,7 +163,7 @@ def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
 
 def cmd_stop(_args: argparse.Namespace) -> int:
     """Stop the voice service, then the model server (which frees the model)."""
-    if paths.environment() == paths.SANDBOX:  # the model server is live's too (ADR 0043)
+    if paths.profile() == paths.SANDBOX:  # the model server is live's too (ADR 0043)
         code = systemctl("stop", JARVIS_UNIT)
         print(
             f"jarvis: {unit_state(JARVIS_UNIT)}; the model server is shared and was left as it is"
@@ -241,7 +241,7 @@ def _refresh_strata() -> None:
     """Write Strata's profile and unit from the config, so a setting changed there reaches it.
 
     Files that already hold the same text keep their time, so an unchanged Strata is not
-    restarted. Only `jarvis setup` writes the voice unit, which names the environment Jarvis
+    restarted. Only `jarvis setup` writes the voice unit, which names the profile Jarvis
     runs from, and before setup has written Strata's unit nothing is written. A config that
     cannot be read or built, or a file that cannot be written, is said and Jarvis restarts anyway.
     """
@@ -272,7 +272,7 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     it cut one, and requests are not held off then. It is also made when the modes' lock cannot
     be opened, which is said.
     """
-    if paths.environment() == paths.SANDBOX:  # the sandbox's settings never reach the shared server
+    if paths.profile() == paths.SANDBOX:  # the sandbox's settings never reach the shared server
         reset_failed(JARVIS_UNIT)
         return systemctl("restart", JARVIS_UNIT)
     try:

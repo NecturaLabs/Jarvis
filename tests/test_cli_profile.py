@@ -1,4 +1,4 @@
-"""`jarvis env`, and where `jarvis status`, the chat footer and the sandbox's commands show it."""
+"""The local profile, its command, and how status and the chat footer show it."""
 
 import json
 from contextlib import contextmanager
@@ -7,27 +7,27 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from rich.text import Text
 
-from jarvis import app, cliout, config, environment, paths
+from jarvis import app, cliout, config, paths, profiles
 from jarvis.chat.widgets import fit_footer, footer_items
-from jarvis.cli import env as cli_env
 from jarvis.cli import main
+from jarvis.cli import profile as cli_profile
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
 
-@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - `main` selects the environment, and it must not outlive the test
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - `main` selects the profile, and it must not outlive the test
 def _live_after(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv(cliout.AGENT_ENV, raising=False)
     yield
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
 
 
 @pytest.fixture
 def restarts(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Fake the voice service's restart; the list holds one entry for each one asked for."""
     asked: list[bool] = []
-    monkeypatch.setattr(cli_env, "restart_if_running", lambda: asked.append(True) or True)
+    monkeypatch.setattr(cli_profile, "restart_if_running", lambda: asked.append(True) or True)
     return asked
 
 
@@ -40,17 +40,17 @@ def _answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def test_env_without_an_argument_shows_the_environment(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["env"]) == 0
-    assert capsys.readouterr().out == "environment: live\n"
+    assert main(["profile"]) == 0
+    assert capsys.readouterr().out == "profile: live\n"
 
 
 def test_env_switches_to_the_sandbox_and_restarts_the_voice_service_once_idle(
     capsys: pytest.CaptureFixture[str], restarts: list[bool]
 ) -> None:
-    assert main(["env", "sandbox"]) == 0
+    assert main(["profile", "sandbox"]) == 0
 
-    assert capsys.readouterr().out == "environment: sandbox\n"
-    assert environment.chosen() == paths.SANDBOX
+    assert capsys.readouterr().out == "profile: sandbox\n"
+    assert profiles.chosen() == paths.SANDBOX
     assert restarts == [True]
     assert not paths.restart_pending_file().exists()
     assert paths.sandbox_state_dir().is_dir()
@@ -65,9 +65,9 @@ def test_env_leaves_a_note_for_the_voice_service_while_a_request_is_under_way(
     def busy() -> Generator[bool]:
         yield False
 
-    monkeypatch.setattr(cli_env.modes, "voice_idle", busy)
+    monkeypatch.setattr(cli_profile.modes, "voice_idle", busy)
 
-    assert main(["env", "sandbox"]) == 0
+    assert main(["profile", "sandbox"]) == 0
 
     assert restarts == []
     assert paths.restart_pending_file().is_file()
@@ -77,9 +77,9 @@ def test_env_leaves_a_note_for_the_voice_service_while_a_request_is_under_way(
 def test_env_says_when_the_voice_service_did_not_restart(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_env, "restart_if_running", lambda: False)
+    monkeypatch.setattr(cli_profile, "restart_if_running", lambda: False)
 
-    assert main(["env", "sandbox"]) == 1
+    assert main(["profile", "sandbox"]) == 1
 
     assert "did not restart" in capsys.readouterr().err
 
@@ -87,22 +87,22 @@ def test_env_says_when_the_voice_service_did_not_restart(
 def test_env_for_the_environment_in_use_changes_nothing(
     capsys: pytest.CaptureFixture[str], restarts: list[bool]
 ) -> None:
-    assert main(["env", "live"]) == 0
-    assert capsys.readouterr().out == "environment: live\n"
+    assert main(["profile", "live"]) == 0
+    assert capsys.readouterr().out == "profile: live\n"
     assert restarts == []
-    assert not paths.environment_file().exists()
+    assert not paths.profile_file().exists()
 
 
 def test_env_answers_an_agent_in_one_line_with_where_jarvis_runs_and_the_choice(
     capsys: pytest.CaptureFixture[str], restarts: list[bool]
 ) -> None:
-    assert main(["env", "sandbox", "--agent"]) == 0
+    assert main(["profile", "sandbox", "--agent"]) == 0
 
     assert _answer(capsys) == {
-        "command": "env",
+        "command": "profile",
         "ok": True,
         "exit": 0,
-        "environment": "live",
+        "profile": "live",
         "switching_to": "sandbox",
         "chosen": "sandbox",
     }
@@ -113,13 +113,13 @@ def test_env_answers_an_agent_in_one_line_with_where_jarvis_runs_and_the_choice(
 def test_the_next_command_runs_in_the_environment_chosen(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    main(["env", "sandbox"])
+    main(["profile", "sandbox"])
     capsys.readouterr()
 
-    assert main(["env", "--agent"]) == 0
+    assert main(["profile", "--agent"]) == 0
 
-    assert _answer(capsys)["environment"] == "sandbox"
-    assert paths.environment() == paths.SANDBOX
+    assert _answer(capsys)["profile"] == "sandbox"
+    assert paths.profile() == paths.SANDBOX
 
 
 @pytest.mark.usefixtures("restarts")
@@ -127,26 +127,26 @@ def test_the_next_command_runs_in_the_environment_chosen(
 def test_the_sandbox_refuses_the_commands_that_manage_the_model_server(
     command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(["env", "sandbox"])
+    main(["profile", "sandbox"])
     capsys.readouterr()
 
     assert main([command]) == 2
 
     captured = capsys.readouterr()
-    assert "jarvis env live" in captured.err
+    assert "jarvis profile live" in captured.err
     assert not captured.out
 
 
 @pytest.mark.usefixtures("restarts")
 def test_the_sandbox_refuses_them_for_an_agent_too(capsys: pytest.CaptureFixture[str]) -> None:
-    main(["env", "sandbox"])
+    main(["profile", "sandbox"])
     capsys.readouterr()
 
     assert main(["start", "--agent"]) == 2
 
     answer = _answer(capsys)
     assert (answer["command"], answer["ok"], answer["exit"]) == ("start", False, 2)
-    assert "jarvis env live" in " ".join(answer["errors"])
+    assert "jarvis profile live" in " ".join(answer["errors"])
 
 
 class _IdleModel:
@@ -169,18 +169,18 @@ def test_status_shows_the_environment_in_the_line_and_the_json(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert main(["status"]) == 0
-    assert capsys.readouterr().out.strip().endswith("environment: live")
+    assert capsys.readouterr().out.strip().endswith("profile: live")
 
     assert main(["status", "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)
-    assert shown["environment"] == "live"
+    assert shown["profile"] == "live"
     assert "switching_to" not in shown
 
 
 def test_status_says_where_jarvis_is_going_while_the_service_has_not_switched() -> None:
-    environment.switch(paths.SANDBOX, source="test")  # the voice service still runs in live
+    profiles.switch(paths.SANDBOX, source="test")  # the voice service still runs in live
 
-    assert environment.status_fields("live") == {"environment": "live", "switching_to": "sandbox"}
+    assert profiles.status_fields("live") == {"profile": "live", "switching_to": "sandbox"}
 
 
 def test_the_chat_footer_names_the_environment_in_colour_for_the_sandbox() -> None:

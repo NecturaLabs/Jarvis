@@ -1,0 +1,281 @@
+"""Spoken requests and spoken replies for web profiles, each kept with its chat's transcript.
+
+A spoken request arrives as a 16 kHz mono WAV the page records. It is checked, written again
+from its samples, and transcribed by Voxtype with the same settings and command as the voice
+(`jarvis.cli.run.transcribers`, Jarvis's own Voxtype config file). Until its request is sent it
+waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next to the chat's
+transcript, which names it. A reply is spoken by Kokoro in the profile's own voice, from the text
+saved in the chat (never from text the browser sends), and kept in the same folder.
+
+Each kind runs one at a time: Voxtype's model and Kokoro are loaded per run and per voice, and
+the PC runs the owner's own Jarvis and games beside them.
+"""
+
+import contextlib
+import hashlib
+import io
+import logging
+import re
+import shutil
+import threading
+import time
+import wave
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+import numpy as np
+
+from jarvis import config, voices
+from jarvis.files import write_atomic_bytes
+from jarvis.transcript import SESSION_ID, Transcript
+from jarvis.webchat.chat import state_folder, transcript_folder
+from jarvis.webchat.profile import settings_path
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+    from jarvis.kokoro import Kokoro
+
+log = logging.getLogger(__name__)
+
+RATE = 16_000  # what Voxtype reads and the page records
+MAX_HEARD_S = 60
+MAX_AUDIO_BYTES = 44 + MAX_HEARD_S * RATE * 2
+MIN_HEARD_S = 0.3
+MAX_SPOKEN_CHARS = 4000
+PENDING = "pending"
+PENDING_AGE_S = 86_400
+_CLIP = re.compile(r"[0-9a-f]{32}")
+
+
+class SpeechError(Exception):
+    """A recording could not be read or turned into words, or a reply could not be spoken."""
+
+
+def speech_folder(root: Path) -> Path:
+    """Return where a web profile's recordings are kept, one folder per transcript session."""
+    return state_folder(root) / "speech"
+
+
+def read_wav(data: bytes) -> NDArray[np.int16]:
+    """Return the samples of a page recording: 16 kHz, mono, 16-bit, 0.3 to 60 seconds.
+
+    Raises:
+        ValueError: the data is not such a recording.
+    """
+    if len(data) > MAX_AUDIO_BYTES:
+        raise ValueError
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            shape = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getcomptype())
+            frames = wav.readframes(MAX_HEARD_S * RATE + 1)
+    except (EOFError, wave.Error) as exc:
+        raise ValueError from exc
+    samples = np.frombuffer(frames, dtype="<i2").astype(np.int16)
+    if (
+        shape != (1, 2, RATE, "NONE")
+        or not MIN_HEARD_S * RATE <= len(samples) <= MAX_HEARD_S * RATE
+    ):
+        raise ValueError
+    return samples
+
+
+def wav_bytes(samples: NDArray[np.int16], rate: int) -> bytes:
+    """Return mono 16-bit samples as a WAV file."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(samples.astype("<i2").tobytes())
+    return out.getvalue()
+
+
+def _voxtype(cfg: config.Config) -> Callable[[NDArray[np.int16]], str]:
+    from jarvis.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - loads the audio stack only when speech is used
+
+    _, plain = transcribers(cfg, lambda: "", "voxtype-web.toml")
+    return plain
+
+
+@dataclass(slots=True)
+class Speech:
+    """Turn recordings into words and replies into speech, keeping both per profile."""
+
+    cfg: config.Config
+    transcribe: Callable[[NDArray[np.int16]], str] | None = None
+    speaker: Callable[[str, str], bytes] | None = None  # (voice setting, text) to WAV; tests
+    _hearing: threading.Lock = field(default_factory=threading.Lock)
+    _speaking: threading.Lock = field(default_factory=threading.Lock)
+    _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
+
+    def hear(self, root: Path, data: bytes) -> tuple[str, str]:
+        """Transcribe a recording and keep it until its request is sent; return words and clip.
+
+        A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError.
+
+        Raises:
+            SpeechError: Voxtype could not transcribe it.
+        """
+        samples = read_wav(data)
+        from jarvis.audio import AudioError  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
+
+        with self._hearing:
+            if self.transcribe is None:
+                self.transcribe = _voxtype(self.cfg)
+            try:
+                words = self.transcribe(samples).strip()
+            except AudioError as exc:
+                log.warning("a web recording could not be transcribed: %s", exc)
+                raise SpeechError from exc
+        clip = uuid4().hex
+        pending = speech_folder(root) / PENDING
+        _private(pending)
+        _expire(pending)
+        write_atomic_bytes(pending / f"{clip}.wav", wav_bytes(samples, RATE), 0o600)
+        write_atomic_bytes(pending / f"{clip}.txt", words.encode(), 0o600)
+        return words, clip
+
+    @staticmethod
+    def keep_heard(root: Path, session: str, clip: str) -> None:
+        """Move a sent request's recording beside its transcript and name it there."""
+        if not _CLIP.fullmatch(clip) or not SESSION_ID.fullmatch(session):
+            return
+        source = speech_folder(root) / PENDING / f"{clip}.wav"
+        heard = source.with_suffix(".txt")
+        target = speech_folder(root) / session / f"{_stamp()}-request.wav"
+        try:
+            words = heard.read_text(encoding="utf-8")
+            _private(target.parent)
+            source.rename(target)
+            heard.unlink()
+        except OSError, UnicodeDecodeError:
+            return
+        _record(root, session, target, "request", words)
+
+    def say(self, root: Path, session: str, text: str) -> bytes:
+        """Return a saved reply spoken in the profile's voice, keeping it in the chat's folder.
+
+        A reply is spoken once: playing it again sends the kept recording, named by its text.
+
+        Raises:
+            SpeechError: the voice could not be loaded or said nothing.
+        """
+        name = hashlib.sha256(text.encode()).hexdigest()[:16]
+        kept = (
+            speech_folder(root) / session / f"reply-{name}.wav"
+            if SESSION_ID.fullmatch(session)
+            else None
+        )
+        if kept is not None and kept.is_file():
+            return kept.read_bytes()
+        setting = _profile_voice(root, self.cfg)
+        with self._speaking:
+            try:
+                data = self._synthesize(setting, text)
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.warning("a web reply could not be spoken: %s", exc)
+                raise SpeechError from exc
+        if kept is not None:
+            _private(kept.parent)
+            write_atomic_bytes(kept, data, 0o600)
+            _record(root, session, kept, "reply")
+        return data
+
+    def _synthesize(self, setting: str, text: str) -> bytes:
+        if self.speaker is not None:
+            return self.speaker(setting, text)
+        from jarvis.voice.speakable import speakable  # ruff: ignore[import-outside-top-level] - the speech stack, loaded only when speech is used
+        from jarvis.wordtimes import speak  # ruff: ignore[import-outside-top-level] - imports the voice model's module
+
+        spoken = speak(
+            self._kokoro(setting), speakable(text)[:MAX_SPOKEN_CHARS], self.cfg.audio.speech_speed
+        )
+        if not len(spoken.audio):
+            msg = "nothing was spoken"
+            raise ValueError(msg)
+        return wav_bytes((np.clip(spoken.audio, -1, 1) * 32767).astype(np.int16), spoken.rate)
+
+    def _kokoro(self, setting: str) -> Kokoro:
+        if (loaded := self._voices.get(setting)) is not None:
+            return loaded
+        from jarvis.audio.speaker import KOKORO_PREFIX, voice_files  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
+        from jarvis.kokoro import Kokoro
+
+        chosen = voices.find(setting)
+        if chosen is None or chosen.prefix != voices.KOKORO:
+            msg = "not a Kokoro voice"
+            raise ValueError(msg)
+        model, pack = voice_files(self.cfg.data_dir, KOKORO_PREFIX + chosen.id)
+        kokoro = Kokoro(model, pack, chosen.id, phoneme_map=self.cfg.audio.kokoro_phoneme_map)
+        self._voices.clear()  # one voice in memory at a time
+        self._voices[setting] = kokoro
+        return kokoro
+
+    def ready(self) -> dict[str, bool]:
+        """Say whether each half can run here, without loading or running either."""
+        return {
+            "transcribe": self.transcribe is not None or shutil.which("voxtype") is not None,
+            "speak": self.speaker is not None or bool(self._voices) or _voice_files(self.cfg),
+        }
+
+
+def _voice_files(cfg: config.Config) -> bool:
+    """Say whether the Kokoro model is on disk, without loading it."""
+    return (cfg.data_dir / "voices" / "kokoro").is_dir()
+
+
+def _profile_voice(root: Path, cfg: config.Config) -> str:
+    try:
+        setting = config.load(settings_path(root)).audio.synth_voice
+    except config.ConfigError:
+        setting = ""
+    chosen = voices.find(setting) if setting else None
+    if chosen is None or chosen.prefix != voices.KOKORO:
+        chosen = voices.find(cfg.audio.synth_voice)
+    return (
+        chosen.setting
+        if chosen is not None and chosen.prefix == voices.KOKORO
+        else "kokoro:af_heart"
+    )
+
+
+def _record(root: Path, session: str, file: Path, kind: str, heard: str = "") -> None:
+    """Name a kept recording in the chat's transcript, by its path below the state folder."""
+    relative = str(file.relative_to(state_folder(root)))
+    Transcript(transcript_folder(root), "web").speech(session, kind, relative, heard)
+
+
+def _stamp() -> str:
+    return time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+
+
+def _private(folder: Path) -> None:
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def _expire(pending: Path) -> None:
+    """Delete recordings that were transcribed but never sent, a day after."""
+    cutoff = time.time() - PENDING_AGE_S
+    for item in (*pending.glob("*.wav"), *pending.glob("*.txt")):
+        with contextlib.suppress(OSError):
+            if item.stat().st_mtime < cutoff:
+                item.unlink()
+
+
+def clip_id(value: object) -> str:
+    """Accept only clip ids this service issued.
+
+    Raises:
+        TypeError: the clip is not text.
+        ValueError: it is not a canonical identifier.
+    """
+    if not isinstance(value, str):
+        raise TypeError
+    if UUID(value).hex != value:
+        raise ValueError
+    return value

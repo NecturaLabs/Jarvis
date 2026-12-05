@@ -35,7 +35,7 @@ from jarvis.memory import tokens
 # to 17,800 for the model's own lines about its research and a thorough look when asked (#120, the
 # owner's ask): `progress` on the four web and Reddit look-ups, `depth` on the two searches and the
 # voice prompt's rule for both, measured 17,794 on 2026-12-03 (dev 17,544 before: 250 more), and
-# to 18,000 with the `switch_environment` tool beside it (#116, 173 tokens, all in the tool schema):
+# to 18,000 with the `switch_profile` tool beside it (#116, 173 tokens, all in the tool schema):
 # measured 17,967 on 2026-12-03, the sum of both; and to 18,150 for `media_download` (the owner's
 # request, 2026-12-04; 181 tokens, in the tool schema), measured 18,148 on 2026-12-04.
 VOICE_FIRST_CALL_CEILING = 18_150

@@ -26,26 +26,26 @@ def xdg_state_home() -> Path:
 
 LIVE = "live"
 SANDBOX = "sandbox"
-ENVIRONMENTS = (LIVE, SANDBOX)
-_selected = [LIVE]  # the environment this process runs in; `select_environment` sets it once
+PROFILES = (LIVE, SANDBOX)
+_selected = [LIVE]  # the profile this process runs in; `select_profile` sets it once
 
 
-def environment() -> str:
-    """Return the environment this process runs in: `live` or `sandbox` (ADR 0043)."""
+def profile() -> str:
+    """Return the profile this process runs in: `live` or `sandbox` (ADR 0043)."""
     return _selected[0]
 
 
-def select_environment(name: str) -> None:
-    """Make every store of this process use environment `name`'s folders.
+def select_profile(name: str) -> None:
+    """Make every store of this process use profile `name`'s folders.
 
     It is called once, as the process starts, before any store is made: a process never changes
-    environment (a switch restarts the voice service), so no store keeps the other one's path.
+    profile (a switch restarts the voice service), so no store keeps the other one's path.
 
     Raises:
-        ValueError: `name` is not an environment.
+        ValueError: `name` is not a profile.
     """
-    if name not in ENVIRONMENTS:
-        msg = f"{name!r} is not an environment ({', '.join(ENVIRONMENTS)})"
+    if name not in PROFILES:
+        msg = f"{name!r} is not a profile ({', '.join(PROFILES)})"
         raise ValueError(msg)
     _selected[0] = name
 
@@ -71,12 +71,12 @@ def sandbox_state_dir() -> Path:
 
 
 def config_dir() -> Path:
-    """Return the config folder of the environment in use (`live`: `$XDG_CONFIG_HOME/jarvis`)."""
+    """Return the config folder of the profile in use (`live`: `$XDG_CONFIG_HOME/jarvis`)."""
     return sandbox_config_dir() if _selected[0] == SANDBOX else live_config_dir()
 
 
 def state_dir() -> Path:
-    """Return the state folder of the environment in use, which holds its tokens and audit log."""
+    """Return the state folder of the profile in use, which holds its tokens and audit log."""
     return sandbox_state_dir() if _selected[0] == SANDBOX else live_state_dir()
 
 
@@ -85,9 +85,9 @@ def protected_dirs() -> tuple[Path, ...]:
     return (live_state_dir(), live_config_dir())
 
 
-def environment_file() -> Path:
-    """Return the file, in live's state folder, that keeps the chosen environment (one word)."""
-    return live_state_dir() / "environment"
+def profile_file() -> Path:
+    """Return the file, in live's state folder, that keeps the chosen profile (one word)."""
+    return live_state_dir() / "profile"
 
 
 def logs_dir() -> Path:
@@ -136,7 +136,7 @@ def spotify_token_file() -> Path:
     """Return the Spotify token file: live's, in the sandbox too (ADR 0043, amended).
 
     The owner shares their Spotify sign-in with the sandbox for playback: one file, so a refresh
-    that brings a new token in either environment leaves no stale copy behind.
+    that brings a new token in either profile leaves no stale copy behind.
     """
     return live_state_dir() / "spotify-token.json"
 
@@ -177,12 +177,12 @@ def transcripts_dir() -> Path:
 
 
 def transcript_folders() -> tuple[tuple[str, Path], ...]:
-    """Return the session transcripts this process reads, each with the environment it keeps.
+    """Return the session transcripts this process reads, each with the profile it keeps.
 
-    The environment in use first, then, in live only, the sandbox's: live reads, forgets and
+    The profile in use first, then, in live only, the sandbox's: live reads, forgets and
     expires both, the sandbox only its own (ADR 0043).
     """
-    own = (environment(), transcripts_dir())
+    own = (profile(), transcripts_dir())
     if _selected[0] == SANDBOX:
         return (own,)
     return (own, (SANDBOX, sandbox_state_dir() / "transcripts"))

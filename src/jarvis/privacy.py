@@ -224,7 +224,7 @@ def kept() -> list[Kept]:
         *(
             Kept("the sandbox's session transcripts", (folder,))
             for where, folder in paths.transcript_folders()
-            if where == paths.SANDBOX and paths.environment() == paths.LIVE
+            if where == paths.SANDBOX and paths.profile() == paths.LIVE
         ),
         Kept("T3 Code sessions", (paths.acp_sessions_dir(),)),
         Kept(

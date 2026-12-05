@@ -24,6 +24,7 @@ SOURCE = Path(__file__).resolve().parent.parent / "src" / "jarvis"
 # Files that may import httpx: the only places that talk to a server.
 HTTPX_FILES = {
     "model.py": "the client of the local Strata server",
+    "webchat/auth.py": "Discord sign-in for the browser chat's invited testers (ADR 0046)",
     "spotify/api.py": "the Spotify Web API client",
     "spotify/auth.py": "the Spotify OAuth token exchange",
     "web/guard.py": "the client that reaches only public addresses, for every outside web service",
@@ -41,6 +42,12 @@ HTTPCORE_FILES = {
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
+    "webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope and bwrap "
+    "with only its profile mounted (ADR 0046)",
+    "webchat/shell.py": "the browser profile's typed `run_command`, in an offline bwrap inside its "
+    "workspace (ADR 0046)",
+    "webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's fixed-size "
+    "workspace image (ADR 0046)",
     "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
     "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
     "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",
@@ -128,6 +135,8 @@ ALLOWED_HOSTS = {
     "geocoding-api.open-meteo.com": "Open-Meteo's place lookup, for weather and time abroad",
     "arctic-shift.photon-reddit.com": "the Reddit archive, since Reddit refuses automated clients",
     "github.com": "where a plugin marketplace given as owner/repo is cloned (docs/adr/0027)",
+    "discord.com": "Discord's OAuth and identity API, sign-in for browser chat testers (ADR 0046)",
+    "cdn.discordapp.com": "testers' Discord pictures, which their own browsers load (ADR 0046)",
 }
 
 # Words an operation or tool name may not contain: one agent does all the work.

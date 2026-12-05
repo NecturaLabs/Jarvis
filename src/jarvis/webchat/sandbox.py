@@ -1,0 +1,211 @@
+"""Run one browser turn with only its profile and workspace mounted."""
+
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from jarvis.model import ModelCancelledError, ModelError
+from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
+from jarvis.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.model import StrataModel
+    from jarvis.webchat.store import Message
+    from jarvis.webchat.workspaces import Workspaces
+
+MAX_EVENT = 131072
+SOURCE = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True, slots=True)
+class Sandbox:
+    """Mount a single profile's storage and launch the normal written agent."""
+
+    workspaces: Workspaces
+    spotify_client_id: str = ""
+    search_url: str = ""
+
+    def reply(  # ruff: ignore[too-many-arguments] - one profile turn and its callbacks
+        self,
+        profile: Path,
+        model: StrataModel,
+        history: list[Message],
+        words: str,
+        *,
+        cancelled: Callable[[], bool],
+        draft: Callable[[str], None],
+        coding: bool = False,
+        session: str = "",
+    ) -> str:
+        """Run the agent and relay its final reply after its last preview.
+
+        Raises:
+            WorkspaceError: the workspace or worker pipes are unavailable.
+        """
+        workspace = self.workspaces.mount(profile.name)
+        request = json.dumps(
+            {
+                "model": model.config.model_dump(mode="json"),
+                "key": model.api_key,
+                "history": history,
+                "words": words,
+                "shell": True,
+                "spotify": self.spotify_client_id,
+                "search_url": self.search_url,
+                "coding": coding,
+                "session": session,
+            }
+        ).encode()
+        with subprocess.Popen(
+            _command(profile, workspace),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            if process.stdin is None or process.stdout is None:
+                raise WorkspaceError
+            try:
+                process.stdin.write(request)
+                process.stdin.close()
+                return _reply(
+                    process.stdout.fileno(), cancelled, draft, timeout=180 if coding else 100
+                )
+            finally:
+                if process.poll() is None:
+                    try:
+                        process.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
+
+def _command(profile: Path, workspace: Path) -> list[str]:
+    resolver = Path("/etc/resolv.conf").resolve()
+    return [
+        "/usr/bin/systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--expand-environment=no",
+        "-p",
+        "MemoryMax=1G",
+        "-p",
+        "MemorySwapMax=0",
+        "-p",
+        "TasksMax=64",
+        "-p",
+        "CPUQuota=100%",
+        "--",
+        BWRAP,
+        *ISOLATED,
+        "--share-net",
+        *SYSTEM,
+        "--hostname",
+        "jarvis-profile",
+        "--ro-bind",
+        str(SOURCE),
+        "/jarvis/src",
+        "--ro-bind",
+        sys.prefix,
+        "/jarvis/venv",
+        "--ro-bind-try",
+        str(resolver),
+        "/etc/resolv.conf",
+        "--ro-bind-try",
+        "/etc/ssl",
+        "/etc/ssl",
+        "--ro-bind-try",
+        "/etc/ca-certificates",
+        "/etc/ca-certificates",
+        "--ro-bind-try",
+        "/etc/localtime",
+        "/etc/localtime",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--size",
+        "134217728",
+        "--tmpfs",
+        "/tmp",  # ruff: ignore[hardcoded-temp-file]
+        "--tmpfs",
+        "/run",
+        "--bind",
+        str(profile),
+        "/profile",
+        "--bind",
+        str(workspace),
+        "/workspace",
+        "--chdir",
+        "/workspace",
+        "--setenv",
+        "HOME",
+        "/profile/home",
+        "--setenv",
+        "XDG_CONFIG_HOME",
+        "/profile/config",
+        "--setenv",
+        "XDG_STATE_HOME",
+        "/profile/state",
+        "--setenv",
+        "XDG_DATA_HOME",
+        "/profile/data",
+        "--setenv",
+        "XDG_RUNTIME_DIR",
+        "/run/profile",
+        "--setenv",
+        "PYTHONPATH",
+        "/jarvis/src",
+        "--setenv",
+        "PATH",
+        "/usr/bin",
+        "--setenv",
+        "PULSE_SERVER",
+        "unix:/nonexistent",
+        "--setenv",
+        "PIPEWIRE_REMOTE",
+        "/nonexistent",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
+        "/jarvis/venv/bin/python",
+        "-m",
+        "jarvis.webchat.worker",
+    ]
+
+
+def _reply(
+    fd: int, cancelled: Callable[[], bool], draft: Callable[[str], None], *, timeout: int
+) -> str:
+    end = time.monotonic() + timeout
+    pending = b""
+    while time.monotonic() < end:
+        if cancelled():
+            raise ModelCancelledError
+        if not select.select([fd], [], [], 0.2)[0]:
+            continue
+        chunk = os.read(fd, 16384)
+        if not chunk or len(pending) > MAX_EVENT:
+            break
+        lines = (pending + chunk).split(b"\n")
+        pending = lines.pop()
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError as exc:
+                raise WorkspaceError from exc
+            if "done" in event:
+                return str(event["done"])
+            if "draft" in event:
+                draft(str(event["draft"]))
+    msg = "The profile's agent stopped before finishing its reply."
+    raise ModelError(msg)

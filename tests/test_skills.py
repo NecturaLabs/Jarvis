@@ -326,7 +326,9 @@ def test_a_skill_names_the_tools_it_needs_and_a_channel_without_them_does_not_li
     assert sales in skills.usable(found, {"pc_watch", "nothing_else"}.__contains__)
     assert sales not in skills.usable(found, {"pc_watch"}.__contains__)
     assert skills.usable(found, None) == found
-    assert next(s for s in skills.shipped()).requires == ()
+    shipped = {s.name: s.requires for s in skills.shipped()}
+    assert () in shipped.values()  # a shipped skill without the line needs no tool
+    assert shipped["coding-workspace"] == ("run_command", "read_file", "write_file")
 
 
 # --- read_skill in parts ------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import config, control, environment, modes, paths, ramguard, services
+from jarvis import config, control, modes, paths, profiles, ramguard, services
 from jarvis.app import voice_busy, with_remote_metadata
 from jarvis.audit import AuditLog
 from jarvis.cli.common import load_config, probe_fields, probe_strata, strata_client
@@ -67,7 +67,7 @@ def _no_switch(to: str) -> str:
     """Return why mode `to` is not switched to, "" when it may be."""
     if to not in modes.MODES:
         return f"No mode {to}: it is normal or coding."
-    if paths.environment() == paths.SANDBOX:  # the server is live's too, and never switched here
+    if paths.profile() == paths.SANDBOX:  # the server is live's too, and never switched here
         return "The sandbox shares the model server and never switches its mode."
     return ""
 
@@ -157,11 +157,11 @@ def cmd_status(args: argparse.Namespace) -> int:
         if reply is not None:
             shown["error"] = str(reply.get("error", "no answer"))
     shown["running"] = running
-    shown |= environment.status_fields(shown.get("environment"))
+    shown |= profiles.status_fields(shown.get("profile"))
     if args.json:  # a status bar reads the state from the JSON, whatever it is
         print(json.dumps(shown))
         return 0
-    where = f"environment: {shown['environment']}"
+    where = f"profile: {shown['profile']}"
     if "error" in shown:
         said = f"running but not answering ({shown['error']}), model: {shown['model']}"
         print(f"jarvis: {said}, {where}")
@@ -193,7 +193,7 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
         shown["state"] = str(reply.get("state", "unavailable")) if reply else "unavailable"
         shown["paused"] = bool(reply and reply.get("paused"))
     shown["running"] = running
-    shown |= environment.status_fields(shown.get("environment"))
+    shown |= profiles.status_fields(shown.get("profile"))
     if as_json:
         print(json.dumps(shown))
         return 0

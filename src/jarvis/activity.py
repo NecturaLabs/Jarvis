@@ -499,7 +499,7 @@ _LABELS = {
     "no_action": "Writing",
     "think_harder": "Thinking harder",
     "switch_model": "Switching the model",
-    "switch_environment": "Switching the environment",
+    "switch_profile": "Switching the profile",
 }
 
 

@@ -1,0 +1,416 @@
+"""The browser chat's line, transcripts, speech, terms of use and diagnostics."""
+
+import json
+import threading
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+import numpy as np
+import pytest
+
+from jarvis.config import Config, ModelConfig
+from jarvis.model import StrataModel
+from jarvis.transcript import SESSION_ID
+from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError, transcript_folder
+from jarvis.webchat.server import Server, Site
+from jarvis.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
+from jarvis.webchat.store import Chats
+from jarvis.webchat.terms import TERMS_VERSION
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+def _model(states: list[str] | None = None) -> StrataModel:
+    """A fake Strata: its model list walks through `states`, and every reply says "Ready."."""
+    left = list(states or ["loaded"])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            state = left.pop(0) if len(left) > 1 else left[0]
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": state}}]}
+            )
+        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    return StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+
+
+def _records(folder: Path) -> list[dict[str, object]]:
+    return [
+        json.loads(line)
+        for file in folder.glob("*.jsonl")
+        for line in file.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _speech(cfg: Config | None = None) -> Speech:
+    return Speech(
+        cfg or Config(),
+        transcribe=lambda _samples: "play something calm",
+        speaker=lambda setting, text: (
+            wav_bytes(np.zeros(2400, np.int16), 24_000) + f"{setting}|{text}".encode()
+        ),
+    )
+
+
+def _recording(seconds: float = 1.0, rate: int = 16_000) -> bytes:
+    return wav_bytes(np.zeros(int(seconds * rate), np.int16), rate)
+
+
+# --- the line --------------------------------------------------------------------------------
+
+
+def test_requests_wait_in_line_first_come_first_served() -> None:
+    service = ChatService(_model(), slots=1)
+    order: list[str] = []
+    places: dict[str, list[int]] = {"b": [], "c": []}
+    first = threading.Event()
+    release = threading.Event()
+
+    def run(name: str) -> None:
+        def told(place: int) -> bool:
+            places[name].append(place)
+            return False
+
+        with service.claim(name, name, threading.Event(), told):
+            order.append(name)
+
+    with service.claim("a", "a", threading.Event()):
+        first.set()
+        b = threading.Thread(target=run, args=("b",))
+        b.start()
+        while service.line("b")["place"] != 1:
+            release.wait(0.01)
+        c = threading.Thread(target=run, args=("c",))
+        c.start()
+        while service.line("c")["place"] != 2:
+            release.wait(0.01)
+        line = service.line("c")
+        assert (line["running"], line["waiting"], line["mine_running"]) == (1, 2, False)
+    b.join(5)
+    c.join(5)
+    assert order == ["b", "c"]
+    assert 1 in places["b"]
+    assert places["c"][0] == 2
+
+
+def test_a_profile_has_one_request_at_a_time_and_a_stopped_one_leaves_the_line() -> None:
+    service = ChatService(_model(), slots=1)
+    waiting = threading.Event()
+    outcome: list[str] = []
+
+    def queued() -> None:
+        try:
+            with service.claim("b", "req-b", waiting):
+                outcome.append("ran")
+        except ChatStoppedError:
+            outcome.append("stopped")
+
+    with service.claim("a", "req-a", threading.Event()):
+        with pytest.raises(ChatBusyError), service.claim("a", "again", threading.Event()):
+            pytest.fail("The same profile got a second request in line.")
+        thread = threading.Thread(target=queued)
+        thread.start()
+        while service.line("b")["place"] != 1:
+            waiting.wait(0.01)
+        service.stop("b", "someone-else's")
+        assert not waiting.is_set()
+        service.stop("b", "req-b")
+        thread.join(5)
+        assert outcome == ["stopped"]
+        assert service.line("b")["waiting"] == 0
+
+
+def test_a_request_waits_while_the_model_server_is_loading(tmp_path: Path) -> None:
+    service = ChatService(_model(["loading", "loaded"]), model_poll_s=0.0)
+    events: list[tuple[str, dict[str, object]]] = []
+    chats = Chats(tmp_path / "local" / "chat.sqlite3")
+    service.reply(chats, None, "Hello", lambda: False, lambda kind, **v: events.append((kind, v)))
+    kinds = [kind for kind, _ in events]
+    assert kinds.count("waiting") == 1
+    assert kinds[-1] == "done"
+    timings = events[-1][1]["timings"]
+    assert isinstance(timings, dict)
+    assert set(timings) == {"waited_s", "model_wait_s", "reply_s"}
+
+
+# --- transcripts and speech ---------------------------------------------------------------------
+
+
+def test_each_chat_keeps_one_transcript_in_its_profile(tmp_path: Path) -> None:
+    service = ChatService(_model())
+    root = tmp_path / "profiles" / "local"
+    chats = Chats(root / "chat.sqlite3")
+    started: list[str] = []
+
+    def send(kind: str, **values: object) -> None:
+        if kind == "started":
+            started.append(str(values["id"]))
+
+    service.reply(chats, None, "First question", lambda: False, send)
+    key = started[0]
+    service.reply(chats, key, "Second question", lambda: False, send)
+    service.reply(chats, None, "Another chat", lambda: False, send)
+    files = sorted(transcript_folder(root).glob("*.jsonl"))
+    assert len(files) == 2
+    session = chats.session(key)
+    assert SESSION_ID.fullmatch(session)
+    kept = [
+        json.loads(line)
+        for line in (transcript_folder(root) / f"{session}.jsonl").read_text().splitlines()
+    ]
+    asked = [r["words"] for r in kept if r["type"] == "user"]
+    assert asked == ["First question", "Second question"]
+    assert [r["content"] for r in kept if r.get("subtype") == "reply"] == ["Ready.", "Ready."]
+    assert not (tmp_path / "profiles" / "other").exists()
+
+
+def test_a_chat_saved_before_sessions_gets_one_and_unknown_chats_none(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add("a" * 32, "Old", "Hi", "Hello", 1)
+    session = chats.session("a" * 32)
+    assert SESSION_ID.fullmatch(session)
+    assert chats.session("a" * 32) == session
+    assert not chats.session("b" * 32)
+
+
+def test_recordings_must_be_short_16_khz_mono_wav() -> None:
+    assert len(read_wav(_recording())) == 16_000
+    for bad in (
+        _recording(0.1),
+        _recording(61),
+        _recording(1, 8_000),
+        wav_bytes(np.zeros((16_000, 2), np.int16), 16_000)[:44] + b"\0" * 10,
+        b"RIFF not a wave",
+    ):
+        with pytest.raises(ValueError):  # ruff: ignore[pytest-raises-too-broad] - the one error a bad recording raises
+            read_wav(bad)
+
+
+def test_a_spoken_request_is_kept_with_its_chat_and_named_in_the_transcript(
+    tmp_path: Path,
+) -> None:
+    speech = _speech()
+    service = ChatService(_model(), speech=speech)
+    root = tmp_path / "local"
+    words, clip = speech.hear(root, _recording())
+    assert words == "play something calm"
+    assert (speech_folder(root) / "pending" / f"{clip}.wav").is_file()
+    chats = Chats(root / "chat.sqlite3")
+    service.reply(
+        chats, None, "play something calm, please", lambda: False, lambda *_a, **_k: None, clip=clip
+    )
+    assert list((speech_folder(root) / "pending").iterdir()) == []
+    (kept,) = speech_folder(root).glob("*/*-request.wav")
+    assert SESSION_ID.fullmatch(kept.parent.name)
+    (named,) = [r for r in _records(transcript_folder(root)) if r.get("subtype") == "speech"]
+    assert named["kind"] == "request"
+    assert named["heard"] == "play something calm"
+    assert named["file"] == f"speech/{kept.parent.name}/{kept.name}"
+
+
+def test_a_reply_is_spoken_once_in_the_profile_voice_and_kept(tmp_path: Path) -> None:
+    calls: list[tuple[str, str]] = []
+    speech = Speech(
+        Config(),
+        speaker=lambda setting, text: calls.append((setting, text)) or _recording(),
+    )
+    root = tmp_path / "local"
+    settings = root / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('[audio]\nvoice = "kokoro:bf_emma"\n')
+    session = "20261205-120000-abcdef"
+    first = speech.say(root, session, "The answer is four.")
+    again = speech.say(root, session, "The answer is four.")
+    assert first == again
+    assert calls == [("kokoro:bf_emma", "The answer is four.")]
+    assert len(list((speech_folder(root) / session).glob("reply-*.wav"))) == 1
+    (named,) = [r for r in _records(transcript_folder(root)) if r.get("subtype") == "speech"]
+    assert named["kind"] == "reply"
+
+
+# --- the site: terms, speech routes and diagnostics -------------------------------------------
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[tuple[Server, str]]:
+    server = Server(0, Site("", tmp_path, ChatService(_model(), speech=_speech())))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server, origin
+    server.shutdown()
+    server.server_close()
+
+
+def _call(
+    origin: str, method: str, path: str, body: bytes = b"", kind: str = "application/json"
+) -> tuple[int, str, bytes]:
+    headers = {"Origin": origin, "Content-Type": kind} if method == "POST" else {}
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        response = client.request(method, path, content=body or None, headers=headers)
+    return response.status_code, response.headers.get("Content-Type", ""), response.content
+
+
+def _consent(origin: str) -> None:
+    body = json.dumps({"version": TERMS_VERSION}).encode()
+    assert _call(origin, "POST", "/api/consent", body)[0] == 200
+
+
+def test_nothing_is_served_until_the_current_terms_are_accepted(site: tuple[Server, str]) -> None:
+    _, origin = site
+    status, _, body = _call(origin, "GET", "/api/me")
+    me = json.loads(body)
+    assert (me["consented"], me["terms"]) == (False, TERMS_VERSION)
+    for method, path in (("GET", "/api/chats"), ("GET", "/api/diagnostics")):
+        status, _, body = _call(origin, method, path)
+        assert (status, json.loads(body).get("terms")) == (403, True)
+    status, _, _ = _call(origin, "POST", "/api/transcribe", _recording(), "audio/wav")
+    assert status == 403
+    old = json.dumps({"version": "2000-01-01"}).encode()
+    assert _call(origin, "POST", "/api/consent", old)[0] == 409
+    assert _call(origin, "GET", "/terms")[0] == 200
+    _consent(origin)
+    assert json.loads(_call(origin, "GET", "/api/me")[2])["consented"] is True
+    assert _call(origin, "GET", "/api/chats")[0] == 200
+
+
+def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server, str]) -> None:
+    server, origin = site
+    _consent(origin)
+    status, _, body = _call(origin, "POST", "/api/transcribe", _recording(), "audio/wav")
+    assert status == 200
+    assert json.loads(body)["text"] == "play something calm"
+    assert _call(origin, "POST", "/api/transcribe", b"{}", "application/json")[0] == 400
+    assert _call(origin, "POST", "/api/transcribe", _recording(0.1), "audio/wav")[0] == 400
+    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
+    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
+    speak = json.dumps({"chat": "c" * 32, "turn": 0}).encode()
+    status, kind, audio = _call(origin, "POST", "/api/speak", speak)
+    assert (status, kind) == (200, "audio/wav")
+    assert audio.endswith(b"|Four.")
+    for wrong in (
+        {"chat": "c" * 32, "turn": 1},
+        {"chat": "d" * 32, "turn": 0},
+        {"chat": "c" * 32, "turn": True},
+    ):
+        assert _call(origin, "POST", "/api/speak", json.dumps(wrong).encode())[0] == 404
+
+
+def test_a_post_from_another_site_is_refused(site: tuple[Server, str]) -> None:
+    _, origin = site
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        response = client.post(
+            "/api/consent",
+            json={"version": TERMS_VERSION},
+            headers={"Origin": "https://elsewhere.example"},
+        )
+    assert response.status_code == 403
+    assert _call(origin, "GET", "/api/chats")[0] == 403
+
+
+def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, str]) -> None:
+    server, origin = site
+    _consent(origin)
+    status, _, body = _call(origin, "GET", "/api/diagnostics")
+    assert status == 200
+    report = json.loads(body)
+    assert report["model"]["name"] == "fixture-model"
+    assert report["line"]["slots"] == 1
+    assert report["speech"] == {"transcribe": True, "speak": True}
+    assert report["recorded"] == {"transcripts": True, "speech": True}
+    assert str(server.site.root) not in body.decode()
+
+
+def test_a_reply_streams_its_place_in_line_while_another_profile_runs(
+    site: tuple[Server, str],
+) -> None:
+    server, origin = site
+    _consent(origin)
+    service = server.site.chat
+    body = json.dumps({"message": "Hello", "request": "e" * 32}).encode()
+    with service.claim("someone-else", "x", threading.Event()):
+        result: list[bytes] = []
+        thread = threading.Thread(
+            target=lambda: result.append(_call(origin, "POST", "/api/send", body)[2])
+        )
+        thread.start()
+        while service.line("local")["place"] != 1:
+            threading.Event().wait(0.01)
+    thread.join(10)
+    events = [json.loads(line) for line in result[0].splitlines()]
+    assert events[0] == {"type": "queued", "place": 1}
+    assert events[-1]["type"] == "done"
+
+
+def test_a_page_hosted_apart_may_call_the_backend_and_nothing_else_may(
+    site: tuple[Server, str],
+) -> None:
+    server, origin = site
+    page = "https://chat.example.com"
+    server.site = replace(server.site, page=page)
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        preflight = client.options(
+            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
+        )
+        assert preflight.status_code == 204
+        assert preflight.headers["Access-Control-Allow-Origin"] == page
+        assert preflight.headers["Access-Control-Allow-Credentials"] == "true"
+        other = client.options(
+            "/api/send",
+            headers={
+                "Origin": "https://elsewhere.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert other.status_code == 403
+        accepted = client.post(
+            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
+        )
+        assert accepted.status_code == 200
+        assert accepted.headers["Access-Control-Allow-Origin"] == page
+        me = client.get("/api/me", headers={"Origin": "https://elsewhere.example"})
+        assert "Access-Control-Allow-Origin" not in me.headers
+
+
+def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
+    site: tuple[Server, str],
+) -> None:
+    _, origin = site
+    status, _, body = _call(origin, "GET", "/api/status")
+    assert status == 200
+    report = json.loads(body)
+    assert report["online"] is True
+    assert report["model"] == {"reachable": True, "state": "loaded"}
+    assert set(report["line"]) == {"slots", "running", "waiting"}
+    assert "fixture-model" not in body.decode()
+
+
+def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
+    import importlib.util  # ruff: ignore[import-outside-top-level] - the tool is a script
+
+    spec = importlib.util.spec_from_file_location(
+        "webchat_site", Path(__file__).parents[1] / "tools" / "webchat_site.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    tool.build("https://chat-api.example.com", tmp_path)
+    assert (
+        '<meta name="jarvis-api" content="https://chat-api.example.com">'
+        in (tmp_path / "index.html").read_text()
+    )
+    headers = (tmp_path / "_headers").read_text()
+    assert "connect-src 'self' https://chat-api.example.com;" in headers
+    assert "microphone=(self)" in headers
+    assert (tmp_path / "terms.html").is_file()

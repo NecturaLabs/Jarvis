@@ -411,7 +411,7 @@ def test_the_not_running_reading_is_what_jarvis_status_json_prints_without_a_jar
     assert cli.main(["status", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)
     assert printed.pop("model") == "unreachable"  # a field the script leaves out
-    assert printed.pop("environment") == "live"  # and the bar does not show which one
+    assert printed.pop("profile") == "live"  # and the bar does not show which one
     assert printed == json.loads(NOT_RUNNING)
 
 

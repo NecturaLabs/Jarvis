@@ -109,8 +109,8 @@ _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 # Its commands (`jarvis --help` lists them; a test keeps this the same list).
 JARVIS_COMMANDS = frozenset({
-    "acp", "archive", "ask", "chat", "doctor", "env", "forget", "help", "hush", "language",
-    "logs", "memory", "model", "pause", "pc-audio", "plugins", "restart", "resume", "run",
+    "acp", "archive", "ask", "chat", "doctor", "forget", "help", "hush", "language", "logs",
+    "memory", "model", "pause", "pc-audio", "plugins", "profile", "restart", "resume", "run",
     "say", "setup", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools",
     "uninstall", "unload", "update", "voice", "wake",
 })  # fmt: skip

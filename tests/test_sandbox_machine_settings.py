@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import config, environment, paths
+from jarvis import config, paths, profiles
 from jarvis.app import strata_key_file
 from jarvis.secretfile import ensure_api_key
 
@@ -71,8 +71,8 @@ def _live_config(tmp_path: Path) -> Path:
 
 def _into_the_sandbox() -> None:
     ensure_api_key(strata_key_file())
-    environment.switch(paths.SANDBOX, source="test")
-    environment.start_process()
+    profiles.switch(paths.SANDBOX, source="test")
+    profiles.start_process()
 
 
 def test_a_sandbox_with_no_config_gets_the_machine_settings_of_lives(tmp_path: Path) -> None:
@@ -93,7 +93,7 @@ def test_a_sandbox_with_no_config_gets_the_machine_settings_of_lives(tmp_path: P
         assert loaded.audio.voice == "kokoro:am_michael"
         assert loaded.audio.speech_speed == pytest.approx(1.1)
     finally:
-        paths.select_environment(paths.LIVE)
+        paths.select_profile(paths.LIVE)
 
 
 def test_the_sandbox_gets_nothing_of_the_owners_own_in_it(tmp_path: Path) -> None:
@@ -114,13 +114,13 @@ def test_the_sandbox_gets_nothing_of_the_owners_own_in_it(tmp_path: Path) -> Non
         for private in ("Marlowe", "Springfield", "abc123", "/home/owner/private", "something"):
             assert private not in text
     finally:
-        paths.select_environment(paths.LIVE)
+        paths.select_profile(paths.LIVE)
 
 
 def test_the_sandbox_config_is_private(tmp_path: Path) -> None:
     _live_config(tmp_path)
 
-    environment.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
 
     assert stat.S_IMODE((paths.sandbox_config_dir() / "config.toml").stat().st_mode) == 0o600
 
@@ -132,19 +132,19 @@ def test_a_sandbox_config_that_exists_is_left_alone(tmp_path: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(mine, encoding="utf-8")
 
-    environment.switch(paths.SANDBOX, source="test")
-    environment.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
 
     assert target.read_text(encoding="utf-8") == mine
 
 
 def test_the_seed_is_made_once_and_later_changes_of_lives_do_not_follow(tmp_path: Path) -> None:
     data = _live_config(tmp_path)
-    environment.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
     live = paths.live_config_dir() / "config.toml"
     live.write_text(live.read_text(encoding="utf-8").replace("9191", "9292"), encoding="utf-8")
 
-    environment.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
 
     seeded = tomllib.loads((paths.sandbox_config_dir() / "config.toml").read_text("utf-8"))
     assert seeded["strata"]["port"] == 9191
@@ -158,7 +158,7 @@ def test_without_a_usable_live_config_the_sandbox_runs_on_the_defaults(live: str
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(live, encoding="utf-8")
 
-    environment.switch(paths.SANDBOX, source="test")
+    profiles.switch(paths.SANDBOX, source="test")
 
     assert not (paths.sandbox_config_dir() / "config.toml").exists()
-    assert environment.chosen() == paths.SANDBOX
+    assert profiles.chosen() == paths.SANDBOX

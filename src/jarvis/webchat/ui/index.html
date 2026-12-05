@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <meta name="jarvis-api" content="">
+  <title>Jarvis Chat</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/chat.css">
+  <script src="/chat.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to chat</a>
+  <div class="shell">
+    <header class="mast">
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="32" height="32"><span>Jarvis</span></a>
+      <div class="mast-right">
+        <p id="status-pill" class="status-pill" data-state="unknown" role="status">Checking Jarvis…</p>
+        <p id="mode" class="mode" aria-live="polite"></p>
+      </div>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="Chat history" hidden>
+      <button id="new" type="button" class="new"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>New chat</button>
+      <details id="history" open>
+        <summary>Recent chats</summary>
+        <nav id="chats" aria-label="Recent chats"></nav>
+        <p id="empty-history" class="muted">Your chats will appear here.</p>
+      </details>
+      <div class="profile-controls">
+        <button id="settings" class="plain" type="button" hidden>Profile settings</button>
+        <button id="diagnostics" class="plain" type="button" hidden>Diagnostics</button>
+        <div class="profile">
+        <span class="avatar" aria-hidden="true"><span id="initial">J</span><img id="avatar" alt="" width="35" height="35" hidden></span>
+        <div class="identity"><strong id="profile"></strong><small id="profile-role">Profile</small></div>
+        <button id="logout" type="button" class="plain" hidden>Sign out</button>
+        </div>
+      </div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <section id="gate" class="gate">
+        <div class="welcome">
+          <img class="emblem" src="/mark.svg" alt="" width="52" height="52">
+          <h1 id="gate-title">Jarvis Chat</h1>
+          <p id="gate-copy" role="status">Connecting…</p>
+          <p id="gate-status" class="status-pill" data-state="unknown">Checking Jarvis…</p>
+          <a id="login" class="primary" href="/auth/start" hidden>Continue with Discord</a>
+          <form id="terms" class="terms" hidden>
+            <ul>
+              <li>Everything you type or say here, Jarvis’s replies and the steps it takes are recorded in your profile.</li>
+              <li>Your voice recordings and the replies Jarvis speaks to you are kept too.</li>
+              <li>The person who runs this pilot can read them to fix and improve Jarvis. They are not sold or published.</li>
+            </ul>
+            <p><a href="/terms" target="_blank" rel="noopener">Read the full terms of use</a></p>
+            <label class="check"><input id="terms-accept" type="checkbox" required> I have read the terms of use and agree to them.</label>
+            <button class="primary" type="submit">Continue</button>
+          </form>
+          <button id="reload" class="primary" type="button" hidden>Try again</button>
+          <noscript>Enable JavaScript to use Jarvis Chat.</noscript>
+        </div>
+      </section>
+      <section id="chat" class="chat" aria-labelledby="chat-title" data-empty hidden>
+        <header class="thread-head">
+          <h1 id="chat-title">New chat</h1>
+          <div class="switches">
+            <button id="speak-replies" class="mode-switch" type="button" aria-pressed="false" hidden>Speak replies</button>
+            <button id="coding" class="mode-switch" type="button" aria-pressed="false" hidden>Coding</button>
+          </div>
+        </header>
+        <div id="scroll" class="scroll" tabindex="0" aria-label="Conversation">
+          <div id="welcome" class="welcome">
+            <img class="emblem" src="/mark.svg" alt="" width="52" height="52">
+            <h2>How can I help?</h2>
+          </div>
+          <ol id="messages" class="messages" aria-label="Messages"></ol>
+        </div>
+        <footer class="compose">
+          <p id="error" role="alert"></p>
+          <form id="form" action="/api/send" method="post">
+            <div class="field">
+              <label for="message">Message Jarvis</label>
+              <textarea name="message" id="message" rows="2" maxlength="4000" required autocomplete="off" placeholder="Type your message…"></textarea>
+              <button id="mic" class="icon-button" type="button" aria-pressed="false" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></svg><span id="mic-label" class="visually-hidden">Speak your message</span></button>
+              <button id="send" class="primary" type="submit">Send <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3m-4 4 4-4 4 4"/></svg></button>
+              <button id="stop" class="primary" type="button" hidden>Stop</button>
+            </div>
+          </form>
+          <div class="compose-foot"><span><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span><span id="status" role="status"></span></div>
+          <div id="examples" class="examples" aria-label="Starter prompts">
+            <button type="button" data-prompt="Help me turn a rough idea into a plan."><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="M6 4h7M6 8h7m-7 4h7M3 4h.01M3 8h.01M3 12h.01"/></svg>Make a plan</button>
+            <button type="button" data-prompt="Explain a topic step by step. First, ask me which topic."><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="M5.5 11c0-1.2-2-1.7-2-4a4.5 4.5 0 0 1 9 0c0 2.3-2 2.8-2 4Zm1 2h3"/></svg>Explain something</button>
+            <button type="button" data-prompt="Help me improve a draft. First, ask me to share it."><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="m3.5 10.5-.5 3 3-.5 7-7-2.5-2.5Zm5.5-5.5 2.5 2.5"/></svg>Improve a draft</button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+  <dialog id="diagnostics-panel" aria-labelledby="diagnostics-title">
+    <header class="settings-heading">
+      <h2 id="diagnostics-title">Diagnostics</h2>
+      <form method="dialog"><button type="submit" class="plain">Close</button></form>
+    </header>
+    <dl id="diagnostics-list" class="facts"></dl>
+    <p id="diagnostics-status" class="muted-line" role="status"></p>
+  </dialog>
+  <dialog id="profile-settings" aria-labelledby="settings-title">
+    <header class="settings-heading">
+      <h2 id="settings-title">Profile settings</h2>
+      <form method="dialog"><button type="submit" class="plain">Close</button></form>
+    </header>
+    <form id="profile-form" method="post" action="/api/profile">
+      <label for="assistant-name">Assistant name</label>
+      <input id="assistant-name" name="name" maxlength="50" autocomplete="off" required>
+      <label for="personality">Personality</label>
+      <textarea id="personality" name="personality" maxlength="500" rows="2"></textarea>
+      <label for="voice">Voice preference</label>
+      <select id="voice" name="voice"></select>
+      <button class="primary" type="submit">Save settings</button>
+    </form>
+    <section id="spotify-settings" class="spotify-settings" aria-labelledby="spotify-title" hidden>
+      <h3 id="spotify-title">Spotify</h3>
+      <p id="spotify-status"></p>
+      <a id="spotify-connect" href="/spotify/start">Connect Spotify</a>
+      <button id="spotify-disconnect" class="plain" type="button" hidden>Disconnect Spotify</button>
+    </section>
+    <p id="settings-status" role="status"></p>
+  </dialog>
+</body>
+</html>

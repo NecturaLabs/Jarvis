@@ -264,7 +264,7 @@ def test_pause_with_the_model_drive_missing_still_lets_go_of_the_microphone() ->
         "state": "paused",
         "paused": True,
         "model": "missing",
-        "environment": "live",
+        "profile": "live",
     }
 
 
@@ -281,7 +281,7 @@ def test_resume_with_the_model_drive_missing_listens_again_and_asks_for_the_mode
         "state": "unavailable",
         "paused": False,
         "model": "missing",
-        "environment": "live",
+        "profile": "live",
     }
 
 

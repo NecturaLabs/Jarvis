@@ -14,13 +14,13 @@ from jarvis import (
     __version__,
     askowner,
     calc,
-    environment,
-    envops,
     handoff,
     osskills,
     paths,
     plugins,
     privacy,
+    profileops,
+    profiles,
     ramguard,
     replyguard,
     services,
@@ -35,6 +35,9 @@ from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MemoryStore
 from jarvis.media import download
 from jarvis.model import StrataModel
+from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
+from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
+from jarvis.noaction import no_action_operation as no_action_operation  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.notes import NotesStore
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -71,7 +74,6 @@ from jarvis.recording import NAME as RECORD_NAME
 from jarvis.recording import OutputRecorder
 from jarvis.router import toolbox_section, use_tools_operation
 from jarvis.schedule import JobStore, ScheduleOps
-from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis.session import Session
 from jarvis.sing.engines import sing_ops
@@ -103,8 +105,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_REPLY_CHARS = 4000
-MAX_REPEATS = 100  # how many times one reply may be said; its length is checked as well
 CHARS_PER_REPLY_TOKEN = 8  # generous: the token cap, not this, keeps a reply to length
 WORDS_PER_TOKEN = 0.5  # a cautious count of English words a reply token holds
 
@@ -257,67 +257,6 @@ class Forgetter:
         )
 
 
-def no_action_operation(
-    max_reply_chars: int = MAX_REPLY_CHARS, *, allow_repeat: bool = False
-) -> Operation:
-    """Return the explicit "nothing to do" choice the model makes for questions and chat.
-
-    Its `reply` is the model's own answer. Voice replies can repeat a phrase by count.
-    """
-    properties: dict[str, Any] = {
-        "reply": {
-            "type": "string",
-            "maxLength": max_reply_chars,
-            "description": "Your reply to the owner, as they will hear or read it.",
-        }
-    }
-    repetition_limit = min(max_reply_chars, MAX_SPOKEN_CHARS)
-    if allow_repeat:
-        properties["repeat"] = {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": MAX_REPEATS,
-            "description": "How many times to say reply when explicitly asked to repeat aloud.",
-        }
-
-    def answer(args: dict[str, Any]) -> Result:
-        reply = str(args.get("reply", ""))
-        count = int(args.get("repeat", 1)) if allow_repeat else 1
-        if count > 1:
-            reply = reply.strip()
-            # Past the limit it is said as often as fits, never refused: a refused reply was sent
-            # again and again, the request's steps spent and nothing said (owner, 2026-12-03).
-            said = max(1, min(count, (repetition_limit + 1) // (len(reply) + 1)))
-            reply = " ".join([reply] * said)
-            if said < count:
-                return Result(
-                    f"Your reply was given to the owner {said} times, not {count}: that is all "
-                    f"that fits in the {repetition_limit}-character spoken limit. Nothing else "
-                    "was done.",
-                    spoken=reply,
-                )
-        return Result("Your reply was given to the owner. Nothing else was done.", spoken=reply)
-
-    repeat = "repeat playback" if allow_repeat else "repeat"
-    return Operation(
-        "no_action",
-        "Call this when the request needs no tool (a greeting, chat, or a request you can't do), "
-        "with your answer in `reply`, or to answer from what earlier tools returned. Never "
-        "use it when the owner asks you to play, pause, resume, skip, change volume, shuffle, "
-        f"{repeat}, queue or like something, or for the time, the weather or facts you would have "
-        "to look up.",
-        {
-            "type": "object",
-            "properties": properties,
-            "additionalProperties": False,
-        },
-        answer,
-        side_effect=False,
-        spoken_summary=lambda _args: "do nothing",
-        contained=True,
-    )
-
-
 def _served_model(config: Config) -> str:
     """Return which model Strata serves, from its run config, as the prompt says it."""
     if config.strata.mode == "remote":
@@ -448,13 +387,14 @@ def persona_block(persona: PersonaConfig) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(
+def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are keyword-only
     config: Config,
     channel: Channel = "voice",
     *,
     coding: bool = False,
     registry: Registry | None = None,
     via: str | None = None,
+    reported_model: str | None = None,
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
@@ -490,7 +430,7 @@ def system_prompt(
         "persona": persona_block(config.persona),
         "name": config.persona.name,
         "version": __version__,
-        "model": _served_model(config),
+        "model": _served_model(config) if reported_model is None else reported_model,
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
         "format": fill_template(
@@ -503,7 +443,9 @@ def system_prompt(
         "abilities": abilities(registry),
         "pictures_seen": PICTURES_SEEN if reads_pictures(config) else PICTURES_UNSEEN,
         "hearing": PRINTED if via == "ask" else HEARD_ALOUD,
-        "front_end": "a coding app's thread" if via == "acp" else "a chat window",
+        "front_end": {"acp": "a coding app's thread", "web": "a browser chat"}.get(
+            via or "", "a chat window"
+        ),
         "coding_channel": _coding_channel(channel, registry),
         "where": "full paths" if channel == "chat" else "the folder's name, never a path",
         "workspace": _workspace_rule(config),
@@ -517,8 +459,7 @@ def system_prompt(
     text += extra.text(slot)
     # Where Jarvis runs, so it can say so without a tool (the owner, 2026-12-03).
     text += (
-        f"\nYou run in the {paths.environment()} environment, "
-        f"in {'coding' if coding else 'normal'} mode.\n"
+        f"\nYou run in the {paths.profile()} profile, in {'coding' if coding else 'normal'} mode.\n"
     )
     if config.persona.addendum.strip():
         text += (
@@ -1042,6 +983,8 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
     questions: Questions | None = None,
+    additional: Sequence[Operation] = (),
+    reported_model: str | None = None,
 ) -> Registry:
     """Return every operation a channel's agent is offered, sized to its limits.
 
@@ -1093,6 +1036,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     )
     ops = [
         *spotify,
+        *additional,
         *online.operations(),
         *(browsing.operations() if browsing is not None else []),
         *pc_operations(config, limits, shown=shown, watching=watching, address=online.address),
@@ -1101,10 +1045,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),
             channel,
             limits,
-            refused=environment.own_files_refused(files_boundary(config)),
+            refused=profiles.own_files_refused(files_boundary(config)),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
+            reported_model=reported_model,
         ).operations(),
-        envops.operation(),
+        profileops.operation(),
         *download.operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
@@ -1225,7 +1170,7 @@ CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
 MAKES_SOUND = frozenset({"sing"})
 SOUNDLESS = frozenset({"ask", "speech-test", "acp"})
 # Chat-style callers: typed requests answered in writing, with the chat's limits.
-WRITTEN = frozenset({"chat", "acp"})
+WRITTEN = frozenset({"chat", "acp", "web"})
 
 
 def shared_turns(config: Config, via: str | None, session: str) -> Session | None:
@@ -1389,6 +1334,8 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
     questions: Questions | None = None,
+    additional: Sequence[Operation] = (),
+    reported_model: str | None = None,
 ) -> Registry:
     """Return the operations an agent offers in a mode, without what is switched off.
 
@@ -1430,6 +1377,8 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         watching=watching,
         todos=todos,
         questions=questions,
+        additional=additional,
+        reported_model=reported_model,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
 
@@ -1502,7 +1451,7 @@ def _screen_watch(audit: AuditLog) -> ScreenWatch:
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
 
-def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each front end sets, and the setup of both modes
+def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
     config: Config,
     *,
     via: str | None = None,
@@ -1512,6 +1461,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     mode: mode_state.Mode | None = None,
+    model_client: StrataModel | None = None,
+    additional: Sequence[Operation] = (),
 ) -> Jarvis:
     """Assemble the agent from the config.
 
@@ -1534,8 +1485,11 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     if config.strata.mode == "backend":
         msg = "backend mode only serves the model. Run this command on the Jarvis client."
         raise SetupError(msg)
-    units = None if mode is not None or paths.environment() == paths.SANDBOX else units
-    config, key, model = _agent_model(config)
+    units = None if mode is not None or paths.profile() == paths.SANDBOX else units
+    if model_client is None:
+        config, key, model = _agent_model(config)
+    else:
+        model, key = model_client, ""
     privacy.expire_kept(config.privacy)
     ops = _spotify_ops(config)
     available = ops.operations()
@@ -1570,6 +1524,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
 
     found = Found()  # what this agent's searches found, reached from both modes
 
+    reported_model = model.probe().name or "a local model" if model_client is not None else None
+
     def setup(
         mode: mode_state.Mode,
         chat: ChatConfig | None = None,
@@ -1602,9 +1558,22 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             watching=watch,
             todos=todos,
             questions=questions,
+            additional=additional,
+            reported_model=reported_model,
         )
-        prompt = system_prompt(cfg, channel, coding=coding, registry=registry, via=via)
-        client = model if shared_profile and model.remote else strata_model(cfg, key)
+        prompt = system_prompt(
+            cfg,
+            channel,
+            coding=coding,
+            registry=registry,
+            via=via,
+            reported_model=reported_model,
+        )
+        client = (
+            model
+            if model_client is not None or (shared_profile and model.remote)
+            else strata_model(cfg, key)
+        )
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
     fresh = via == "chat" and not config.chat.resume  # a chat window that starts anew

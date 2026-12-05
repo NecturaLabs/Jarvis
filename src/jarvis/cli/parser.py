@@ -56,7 +56,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("ask", "send one typed request, as if spoken"),
             ("acp", "talk to Jarvis from a coding app, over ACP on stdio"),
             ("model", "show the model in use, or switch mode: normal or coding"),
-            ("env", "show the environment, or switch between live and sandbox"),
+            ("profile", "show the profile, or switch between live and sandbox"),
         ),
     ),
     (
@@ -498,11 +498,11 @@ def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
-    made["env"].add_argument(
+    made["profile"].add_argument(
         "name",
         nargs="?",
         choices=["live", "sandbox"],
-        help="the environment to switch to; without it, show the one in use",
+        help="the profile to switch to; without it, show the one in use",
     )
     made["speed"].add_argument(
         "value",

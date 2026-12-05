@@ -3,7 +3,7 @@
 import logging
 from typing import TYPE_CHECKING, Any
 
-from jarvis import environment, paths
+from jarvis import paths, profiles
 from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
 from jarvis.agent.constants import (
@@ -84,12 +84,12 @@ class AgentMemory(AgentBase):
         Such a process holds the other environment's stores, so it runs nothing until it is
         restarted: the model is not called and nothing is kept.
         """
-        reply = environment.stale_reply()
+        reply = profiles.stale_reply()
         self._audit.record(
             "request_refused",
             reason="environment changed",
-            running=paths.environment(),
-            chosen=environment.chosen(),
+            running=paths.profile(),
+            chosen=profiles.chosen(),
         )
         if hooks.speak is not None:
             hooks.speak(reply)

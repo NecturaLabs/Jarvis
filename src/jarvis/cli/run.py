@@ -11,7 +11,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from jarvis import config, control, environment, modes, paths, privacy, strataguard, voices
+from jarvis import config, control, modes, paths, privacy, profiles, strataguard, voices
 from jarvis.activity import VOICE_VIA
 from jarvis.app import SetupError, build, echoes_hint
 from jarvis.audit import AuditLog
@@ -131,10 +131,10 @@ def restart_when_pending(loop: VoiceLoop, stop: threading.Event) -> None:
     note = paths.restart_pending_file()
     while not stop.wait(PENDING_CHECK_S):
         try:
-            # The note, or the choice moved on from the environment this runs in: the choice is
+            # The note, or the choice moved on from the profile this runs in: the choice is
             # the record, so a note that was never written or lies in the other environment's
             # folder does not strand the service (ADR 0043).
-            if (note.exists() or environment.stale()) and str(loop.state) == "idle":
+            if (note.exists() or profiles.stale()) and str(loop.state) == "idle":
                 _restart_now(note, stop)
         except Exception:
             log.exception("could not restart for the settings the chat changed")

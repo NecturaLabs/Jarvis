@@ -1,10 +1,10 @@
-"""The two environments, `live` and `sandbox` (ADR 0043): the choice, getting one ready, a switch.
+"""The two profiles, `live` and `sandbox` (ADR 0043): the choice, getting one ready, a switch.
 
 `live` is Jarvis as the owner runs it. `sandbox` has a config folder and a state folder of its
 own, inside live's (`paths.sandbox_config_dir`, `paths.sandbox_state_dir`), and shares only what
 is not about the owner: the model server, the microphone and speakers, and the downloaded models
-and voices. A process runs in one environment from its start to its end
-(`paths.select_environment`), so a switch takes effect by a restart of the voice service, never by
+and voices. A process runs in one profile from its start to its end
+(`paths.select_profile`), so a switch takes effect by a restart of the voice service, never by
 changing the paths of a process that already holds stores open.
 """
 
@@ -37,12 +37,12 @@ STALE = (
 
 
 def chosen() -> str:
-    """Return the environment the owner chose; `live` when none was or the file is unreadable."""
+    """Return the profile the owner chose; `live` when none was or the file is unreadable."""
     try:
-        word = paths.environment_file().read_text(encoding="utf-8").strip()
+        word = paths.profile_file().read_text(encoding="utf-8").strip()
     except OSError, UnicodeDecodeError:
         return paths.LIVE
-    return word if word in paths.ENVIRONMENTS else paths.LIVE
+    return word if word in paths.PROFILES else paths.LIVE
 
 
 class SandboxLinkError(OSError):
@@ -80,7 +80,7 @@ def refuse_links() -> None:
 
 
 def start_process() -> str:
-    """Run this process in the environment chosen, as it starts (the command line's first step).
+    """Run this process in the profile chosen, as it starts (the command line's first step).
 
     A sandbox whose folders hold a link is not entered: live is chosen again and the reason is
     returned for the caller to say. Else it returns "".
@@ -90,12 +90,12 @@ def start_process() -> str:
         try:
             refuse_links()
         except SandboxLinkError as exc:
-            write_atomic(paths.environment_file(), f"{paths.LIVE}\n", 0o600)
+            write_atomic(paths.profile_file(), f"{paths.LIVE}\n", 0o600)
             for log_ in audit_files().values():
-                log_.record("environment_switched", was=want, to=paths.LIVE, source="link")
-            paths.select_environment(paths.LIVE)
+                log_.record("profile_switched", was=want, to=paths.LIVE, source="link")
+            paths.select_profile(paths.LIVE)
             return f"the sandbox was left, and this runs in live: {exc}"
-    paths.select_environment(want)
+    paths.select_profile(want)
     return ""
 
 
@@ -111,7 +111,7 @@ def own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
     own = replace(boundary, protected=tuple(p for p in boundary.protected if p not in configs))
     live = Path(os.path.realpath(paths.live_config_dir()))
     sandbox = Path(os.path.realpath(paths.sandbox_config_dir()))
-    in_sandbox = paths.environment() == paths.SANDBOX
+    in_sandbox = paths.profile() == paths.SANDBOX
 
     def refused(path: Path) -> bool:
         if own.secret(path):
@@ -122,13 +122,13 @@ def own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
 
 
 def stale() -> bool:
-    """Whether the choice moved on from the environment this process runs in."""
-    return chosen() != paths.environment()
+    """Whether the choice moved on from the profile this process runs in."""
+    return chosen() != paths.profile()
 
 
 def stale_reply() -> str:
     """Return what a request refused as stale is answered with, without the model."""
-    return STALE.format(chosen=chosen(), running=paths.environment())
+    return STALE.format(chosen=chosen(), running=paths.profile())
 
 
 # What the sandbox takes from live's config the first time it is chosen: this PC's own settings,
@@ -199,7 +199,7 @@ def provision() -> None:
 
 
 def audit_files() -> dict[str, AuditLog]:
-    """Return each environment's own audit log."""
+    """Return each profile's own audit log."""
     return {
         paths.LIVE: AuditLog(paths.live_state_dir() / "audit.jsonl"),
         paths.SANDBOX: AuditLog(paths.sandbox_state_dir() / "audit.jsonl"),
@@ -207,35 +207,35 @@ def audit_files() -> dict[str, AuditLog]:
 
 
 def switch(to: str, *, source: str) -> str:
-    """Choose environment `to` and audit it in both logs; return the one it was before.
+    """Choose profile `to` and audit it in both logs; return the one it was before.
 
     Nothing changes in this process: the voice service restarts to run in `to`, and a window
     runs on until it is opened again, refusing requests meanwhile (`stale`). Into the sandbox it
     refuses while a link lies in the sandbox's folders (`refuse_links`).
 
     Raises:
-        ValueError: `to` is not an environment.
+        ValueError: `to` is not a profile.
     """
-    if to not in paths.ENVIRONMENTS:
-        msg = f"{to!r} is not an environment ({', '.join(paths.ENVIRONMENTS)})"
+    if to not in paths.PROFILES:
+        msg = f"{to!r} is not a profile ({', '.join(paths.PROFILES)})"
         raise ValueError(msg)
     was = chosen()
     if to == paths.SANDBOX:
         provision()
-    write_atomic(paths.environment_file(), f"{to}\n", 0o600)
+    write_atomic(paths.profile_file(), f"{to}\n", 0o600)
     for log_ in audit_files().values():
-        log_.record("environment_switched", was=was, to=to, source=source)
+        log_.record("profile_switched", was=was, to=to, source=source)
     return was
 
 
 def status_fields(running: object = None) -> dict[str, object]:
-    """Return the status keys for the environment: where Jarvis runs, and where it is moving.
+    """Return the status keys for the profile: where Jarvis runs, and where it is moving.
 
-    `running` is the environment the running voice service reports; without one, the process's own
+    `running` is the profile the running voice service reports; without one, the process's own
     is used. `switching_to` is there only while the choice is ahead of the service.
     """
-    here = running if isinstance(running, str) else paths.environment()
-    fields: dict[str, object] = {"environment": here}
+    here = running if isinstance(running, str) else paths.profile()
+    fields: dict[str, object] = {"profile": here}
     if chosen() != here:
         fields["switching_to"] = chosen()
     return fields

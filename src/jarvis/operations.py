@@ -175,7 +175,7 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
-    `sandboxed` marks a request heard in PC audio, while the sandbox is the environment in use
+    `sandboxed` marks a request heard in PC audio, while the sandbox is the profile in use
     (ADR 0043), as it is seen by an operation declared `contained`: it counts as the owner's own,
     since what the operation changes is the sandbox's and nothing of the owner's. The agent makes
     that copy for the one call (`Request.as_contained`); no other operation sees it. `said` is what
@@ -590,7 +590,7 @@ class Operation:
     aloud about its work while the call runs (#120). `deepens` offers `DEPTH`, which raises the
     request's ceilings on look-ups and time when "thorough". Both are the agent's arguments:
     `validate_args` takes them out, so the operation, its hash and the audit never see them.
-    `contained` declares that the operation's effect stays inside the environment's own folders,
+    `contained` declares that the operation's effect stays inside the profile's own folders,
     or that it only reads from the web (ADR 0043). In the sandbox such an operation runs for a
     request heard in PC audio with no grant, as if the owner had granted it; in live, and for
     every operation that is not contained, nothing changes. A serious call is never contained.

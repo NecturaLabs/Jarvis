@@ -1,7 +1,7 @@
 """The sandbox's own memory and session transcripts (ADR 0043, #116 follow-up).
 
 The sandbox keeps its memory, notes and session transcripts in its own state folder and reads
-nothing of live's. Live reads past sessions from both environments, each marked with the
+nothing of live's. Live reads past sessions from both profiles, each marked with the
 environment it came from, as outside text; `forget` and the days kept cover both from live and
 only the sandbox's from the sandbox.
 """
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import environment, paths, privacy
+from jarvis import paths, privacy, profiles
 from jarvis.agent import Hooks
 from jarvis.app import build, strata_key_file
 from jarvis.config import Config, PrivacyConfig
@@ -46,10 +46,10 @@ BOX_WORDS = "the caller wants a pizza with anchovies"
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
     ensure_api_key(strata_key_file())
-    environment.switch(paths.SANDBOX, source="test")
-    environment.start_process()
+    profiles.switch(paths.SANDBOX, source="test")
+    profiles.start_process()
     yield
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
 
 
 def _keep(folder: Path, session: str, words: str, *, channel: str = "chat") -> None:
@@ -117,11 +117,11 @@ def test_the_sandbox_reads_nothing_of_lives_memory_notes_or_transcripts(
     sandbox: None, via: str
 ) -> None:
     del sandbox
-    paths.select_environment(paths.LIVE)  # live's own files are written while live runs
+    paths.select_profile(paths.LIVE)  # live's own files are written while live runs
     MemoryStore(paths.memory_file()).save("The owner's cat is called Tabitha.")
     NotesStore(paths.notes_file()).save(["Buy tabitha-brand cat food."])
     _seed_both()
-    paths.select_environment(paths.SANDBOX)
+    paths.select_profile(paths.SANDBOX)
 
     model = _run(
         [
@@ -184,9 +184,9 @@ def test_the_sandbox_index_names_no_session_of_lives_even_with_none_of_its_own(
     sandbox: None,
 ) -> None:
     del sandbox
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
     _keep(paths.live_state_dir() / "transcripts", LIVE_SESSION, LIVE_WORDS)
-    paths.select_environment(paths.SANDBOX)
+    paths.select_profile(paths.SANDBOX)
 
     model = _run([say("Ok.")])
 
@@ -274,9 +274,9 @@ def test_live_reads_its_own_session_by_tag_unmarked_by_the_sandbox() -> None:
 
 def test_the_sandbox_cannot_read_a_live_session_by_its_tag(sandbox: None) -> None:
     del sandbox
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
     _seed_both()
-    paths.select_environment(paths.SANDBOX)
+    paths.select_profile(paths.SANDBOX)
 
     model = _run([call("search_transcripts", {"session": "aaaaaa"}), say("Nothing.")])
 
@@ -384,9 +384,9 @@ def test_forgetting_everything_from_live_deletes_the_sandboxs_transcripts_too() 
 
 def test_forgetting_everything_from_the_sandbox_leaves_lives_transcripts(sandbox: None) -> None:
     del sandbox
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
     _seed_both()
-    paths.select_environment(paths.SANDBOX)
+    paths.select_profile(paths.SANDBOX)
     live, box = _both_transcripts()
 
     privacy.forget_everything()
@@ -431,9 +431,9 @@ def test_the_chats_forget_all_deletes_only_the_sandboxs_transcripts_in_the_sandb
     sandbox: None,
 ) -> None:
     del sandbox
-    paths.select_environment(paths.LIVE)
+    paths.select_profile(paths.LIVE)
     _seed_both()
-    paths.select_environment(paths.SANDBOX)
+    paths.select_profile(paths.SANDBOX)
 
     assert privacy.forget_transcripts() == 1
     assert list(_both_transcripts()[0].glob(f"*{SUFFIX}"))

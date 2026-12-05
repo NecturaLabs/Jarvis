@@ -21,7 +21,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   custom keyword model can listen instead, still on the PC with no network (`jarvis wake azure`; setup in
   [Azure wake word](docs/configuration.md#azure-wake-word)). Silero VAD finds the end of your request.
 - **Sandbox:** a second environment with its own config, memory and persona, for letting other people try
-  Jarvis; switch with `jarvis env` or by asking ([configuration](docs/configuration.md#the-sandbox-environment)).
+  Jarvis; switch with `jarvis profile` or by asking ([configuration](docs/configuration.md#the-sandbox-profile)).
 - **Speech to text:** Voxtype, run with Jarvis's own settings file. Your own Voxtype configuration is never
   edited.
 - **Reasoning:** one agent on a local model served by Strata, whichever Strata's run config names
@@ -168,6 +168,11 @@ Jarvis is pre-1.0 software; see [Status](#status).
 Not built yet: switching workspaces and running Omarchy's commands. The plan marks each
 as planned.
 
+## Browser chat
+
+Run Jarvis in a browser on loopback or serve an invite-only site with Discord sign-in.
+Each approved account has its own conversations. See [browser chat setup](docs/web-chat.md).
+
 ## Install
 
 Use an Omarchy desktop session on Arch Linux with PipeWire, WirePlumber, Voxtype, Git, uv,
@@ -295,7 +300,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis tools [NAME on\|off]` | List tools and their settings, or switch one on or off. |
 | `jarvis speed [RATE]` | Show or set speaking speed (0.5 to 3.0; 1.0 is normal). |
 | `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry, or a blend such as `'bf_emma*0.6+af_nicole*0.4'`. |
-| `jarvis env [live\|sandbox]` | Show the environment Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-environment)). |
+| `jarvis profile [live\|sandbox]` | Show the profile Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-profile)). |
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis say TEXT --wav FILE [--timings FILE]` | Speak text into a WAV file in a Kokoro voice or blend, with each word's and sentence's time in a JSON file, for narration and captions made elsewhere. Plays nothing. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |

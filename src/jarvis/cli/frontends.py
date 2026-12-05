@@ -326,7 +326,7 @@ def acp_models(cfg: config.Config, *, coding_first: bool) -> list[acp.ModelChoic
             mode, titles[mode], modes.PURPOSE[mode], modes.effective(cfg, mode).chat.thinking
         )
         for mode in modes.MODES
-        if not (mode == "coding" and paths.environment() == paths.SANDBOX)  # ADR 0043
+        if not (mode == "coding" and paths.profile() == paths.SANDBOX)  # ADR 0043
     ]
     return sorted(choices, key=lambda choice: choice.id != "coding") if coding_first else choices
 
@@ -360,7 +360,7 @@ def model_choices() -> dict[str, tuple[str, str]]:
     return {
         mode: (modes.list_name(cfg, mode), modes.PURPOSE[mode])
         for mode in modes.MODES
-        if not (mode == "coding" and paths.environment() == paths.SANDBOX)  # ADR 0043
+        if not (mode == "coding" and paths.profile() == paths.SANDBOX)  # ADR 0043
     }
 
 
@@ -495,7 +495,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
     cfg = load_config()
     setup_logging("acp")
     first = _CodingFirst()
-    coding = paths.environment() != paths.SANDBOX  # the sandbox takes none (ADR 0043)
+    coding = paths.profile() != paths.SANDBOX  # the sandbox takes none (ADR 0043)
     default: modes.Mode = "coding" if args.coding and coding else "normal"
 
     def make(session_id: str, model: str = "") -> acp.AgentSession:
