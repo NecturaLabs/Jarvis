@@ -24,7 +24,7 @@ SOURCE = Path(__file__).resolve().parent.parent / "src" / "jarvis"
 # Files that may import httpx: the only places that talk to a server.
 HTTPX_FILES = {
     "model.py": "the client of the local Strata server",
-    "webchat/auth.py": "Discord sign-in for the browser chat's invited testers (ADR 0046)",
+    "webchat/auth.py": "Discord and Google sign-in for approved testers (ADRs 0046 and 0047)",
     "spotify/api.py": "the Spotify Web API client",
     "spotify/auth.py": "the Spotify OAuth token exchange",
     "web/guard.py": "the client that reaches only public addresses, for every outside web service",
@@ -140,6 +140,12 @@ ALLOWED_HOSTS = {
     "discord.com": "Discord's OAuth and identity API, sign-in for browser chat testers (ADR 0046)",
     "cdn.discordapp.com": "testers' Discord pictures, which their own browsers load (ADR 0046)",
 }
+# Google is used only by the browser sign-in client. It is outside the model and tool paths.
+WEBCHAT_AUTH_HOSTS = {
+    "accounts.google.com": "authorization endpoint and identity issuer (ADR 0047)",
+    "oauth2.googleapis.com": "backend authorization code exchange (ADR 0047)",
+    "lh3.googleusercontent.com": "browser display of approved Google profile pictures (ADR 0047)",
+}
 
 # Words an operation or tool name may not contain: one agent does all the work.
 FORBIDDEN_NAME_WORDS = ("delegate", "subagent", "spawn", "agent", "assistant", "handoff")
@@ -225,17 +231,20 @@ scan_subprocess = _import_scanner(
 
 def scan_urls(path: str, source: str) -> list[Finding]:
     """Flag a string literal holding a web address whose host is not allowed."""
+    allowed = ALLOWED_HOSTS.keys() | (
+        WEBCHAT_AUTH_HOSTS.keys() if path == "webchat/auth.py" else ()
+    )
     findings: list[Finding] = []
     for line, text in _strings(ast.parse(source)):
         for match in re.finditer(r"(?:https?|wss?)://[^\s\"'<>]+", text):
             host = urlsplit(match.group()).hostname
-            if host is not None and host not in ALLOWED_HOSTS:
+            if host is not None and host not in allowed:
                 findings.append(
                     Finding(
                         path,
                         line,
                         f"names {host}; Jarvis is local and free, with no hosted model or paid "
-                        f"API. Only {', '.join(sorted(ALLOWED_HOSTS))} may appear.",
+                        f"API. Only {', '.join(sorted(allowed))} may appear.",
                     )
                 )
     return findings
@@ -646,6 +655,7 @@ def test_the_allow_lists_name_real_files() -> None:
         *SUBPROCESS_FILES.values(),
         *VOXTYPE_PATH_FILES.values(),
         *ALLOWED_HOSTS.values(),
+        *WEBCHAT_AUTH_HOSTS.values(),
     ]
     assert all(reasons), "every allow-list entry needs a one-line reason"
 

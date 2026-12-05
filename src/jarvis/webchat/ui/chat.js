@@ -70,6 +70,7 @@ const memory = { query: "", offset: 0, more: false, items: [], selected: new Map
 let forgetting = null; // the memories the forget dialog asks about: [{ id, stamp }]
 
 byId("login").href = API + "/auth/start";
+byId("login-google").href = API + "/auth/google/start";
 byId("spotify-connect").href = API + "/spotify/start";
 
 const currentId = () => new URLSearchParams(window.location.search).get("chat");
@@ -1207,18 +1208,21 @@ async function connect() {
     const signedIn = Boolean(profile.name);
     show("reload", false);
     show("terms", false);
+    show("login", false);
+    show("login-google", false);
     show("signin-facts", false);
     syncModeBadges(Boolean(profile.local));
     if (!signedIn) {
+      const denied = new URLSearchParams(location.search).get("access");
       clearSessionState({ resetUrl: true });
       activeSubject = null;
       setShellMode("gate");
-      const denied = new URLSearchParams(window.location.search).get("access");
       text("gate-title", "Sign in to Jarvis");
-      text("gate-copy", denied === "denied" ? "This Discord account hasn’t been invited."
+      text("gate-copy", denied === "denied" ? "Use an approved account."
         : denied === "retry" ? "Sign-in couldn’t finish. Try again."
-        : "Private local-assistant pilot. Use your invited Discord account.");
-      show("login", true);
+        : "Use your invited account.");
+      show("login", profile.login?.discord ?? true);
+      show("login-google", profile.login?.google);
       show("signin-facts", true);
       revealShell();
       return;
@@ -1227,7 +1231,6 @@ async function connect() {
       clearSessionState({ resetUrl: true });
       activeSubject = nextSubject;
       setShellMode("gate");
-      show("login", false);
       text("gate-title", "Before you start");
       text("gate-copy", "Jarvis Chat is a recorded pilot. Read what that means and agree to continue.");
       show("terms", true);
@@ -1252,9 +1255,18 @@ async function connect() {
     show("mic", profile.speech && Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode));
     show("speak-replies", profile.speech);
     show("switches", profile.sandbox || profile.speech);
+    const signInResult = new URLSearchParams(location.search).get("link");
+    if (signInResult && profile.sandbox) {
+      historyWithoutResult("link");
+      await showSettings(
+        signInResult === "connected" ? "Sign-in methods linked."
+          : "Couldn’t link sign-ins. Check that the other account isn’t already linked to a different profile.",
+        signInResult === "connected" ? "ok" : "error",
+      );
+    }
     const spotifyResult = new URLSearchParams(location.search).get("spotify");
     if (spotifyResult && profile.sandbox) {
-      historyWithoutSpotify();
+      historyWithoutResult("spotify");
       await showSettings(
         spotifyResult === "connected" ? "Spotify connected."
           : "Spotify couldn’t connect. Check that the account is approved for this pilot.",
@@ -1289,6 +1301,7 @@ async function connect() {
     clearSessionState();
     setShellMode("gate");
     show("login", false);
+    show("login-google", false);
     show("terms", false);
     show("signin-facts", false);
     show("reload", true);
@@ -2575,9 +2588,9 @@ byId("logout").addEventListener("click", async () => {
 byId("reload").addEventListener("click", connect);
 byId("coding").addEventListener("click", () => setCoding(!coding));
 
-function historyWithoutSpotify() {
+function historyWithoutResult(parameter) {
   const url = new URL(location.href);
-  url.searchParams.delete("spotify");
+  url.searchParams.delete(parameter);
   window.history.replaceState(null, "", url.pathname + url.search);
 }
 
@@ -2665,6 +2678,16 @@ async function showSettings(status = "", tone = "") {
     syncPersonalityCount();
     saveBtn.disabled = false;
     show("voice-preview", Boolean(profile?.speech));
+    const linked = profile?.linked_signins ?? [];
+    const providers = ["discord", "google"].filter((provider) => profile?.login?.[provider]);
+    show("connections-settings", providers.length > 0 || data.spotify);
+    show("connections-detail", providers.length === 2 && linked.length === 1);
+    for (const provider of ["discord", "google"]) {
+      const connected = linked.includes(provider);
+      show(`${provider}-connection`, providers.includes(provider));
+      show(`link-${provider}`, !connected && linked.length === 1);
+      text(`${provider}-connection-status`, connected ? "Connected" : "Available to link");
+    }
     show("spotify-settings", data.spotify);
     show("spotify-connect", !data.spotify_linked);
     show("spotify-disconnect", data.spotify_linked);
@@ -2677,6 +2700,20 @@ async function showSettings(status = "", tone = "") {
 }
 
 byId("settings").addEventListener("click", () => { void showSettings(); });
+for (const provider of ["discord", "google"]) {
+  const button = byId(`link-${provider}`);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const result = await (await api("/auth/link", { provider })).json();
+      location.assign(result.url);
+    } catch (error) {
+      if (!(error instanceof SessionEndedError)) setSettingsStatus(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 byId("voice-preview").addEventListener("click", () => { void toggleVoicePreview(byId("voice-preview")); });
 byId("voice").addEventListener("change", () => {
   if (playing?.button === byId("voice-preview")) stopPlaying();

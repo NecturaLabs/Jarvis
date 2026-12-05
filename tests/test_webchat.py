@@ -1,7 +1,11 @@
 """Verified Discord identities and independent browser chats."""
 
+import base64
+import hashlib
 import json
 import threading
+import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,7 +14,7 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, Identity
+from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis.webchat.chat import ChatBusyError, ChatService
 from jarvis.webchat.store import Chats
 
@@ -62,6 +66,8 @@ def test_discord_grants_only_verified_approved_accounts(tmp_path: Path) -> None:
                 "global_name": "Tester Name",
                 "username": "tester",
                 "avatar": "a" * 32,
+                "email": "Tester@example.com",
+                "verified": True,
             },
         )
 
@@ -70,12 +76,13 @@ def test_discord_grants_only_verified_approved_accounts(tmp_path: Path) -> None:
     location, state = auth.begin()
     query = parse_qs(urlsplit(location).query)
     assert query["redirect_uri"] == [callback]
-    assert query["scope"] == ["identify"]
+    assert query["scope"] == ["identify email"]
     assert query["code_challenge_method"] == ["S256"]
     with pytest.raises(AuthError):
         auth.finish("code", state, "different browser")
     assert not seen
-    user = auth.finish("code", state, state)
+    user, linking = auth.finish("code", state, state)
+    assert not linking
     token_request = parse_qs(seen[0].content.decode())
     assert token_request["redirect_uri"] == [callback]
     assert token_request["code_verifier"]
@@ -85,16 +92,141 @@ def test_discord_grants_only_verified_approved_accounts(tmp_path: Path) -> None:
         auth.finish("code", state, state)
     assert store.grant(user) is None
 
-    store.allow(user.discord_id, permitted=True, owner=True)
+    store.allow_discord(user.principal, permitted=True, owner=True)
     first, second = store.grant(user), store.grant(user)
     assert first
     assert second
     assert first != second
-    assert store.session(first) == Identity(user.discord_id, user.name, user.avatar, True)
-    store.allow(user.discord_id, permitted=False)
+    session = store.session(first)
+    assert session is not None
+    assert (session.principal, session.name, session.avatar, session.owner, session.profile) == (
+        user.principal,
+        user.name,
+        user.avatar,
+        True,
+        user.profile,
+    )
+    store.allow_discord(user.principal, permitted=False)
     assert store.session(first) is None
     assert store.session(second) is None
     assert store.grant(user) is None
+
+
+def test_reapproval_does_not_transfer_profile_to_reassigned_email(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    address = "tester@example.com"
+    original = Identity("1200", "First tester", email=address)
+    replacement = Identity("1201", "Second tester", email=address)
+    store.allow(address, permitted=True)
+    assert store.grant(original) is not None
+    store.allow(address, permitted=False)
+    store.allow(address, permitted=True)
+    assert store.grant(replacement) is None
+    assert store.grant(original) is not None
+
+
+def test_google_email_approval_also_admits_discord_with_matching_email(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    email = "tester@example.com"
+    discord = Identity("1200", "Discord user", email=email)
+    google = Identity("google:" + "a" * 64, "Google user", email=email)
+    assert store.grant(discord) is None
+    store.allow(email, permitted=True, owner=True)
+    discord_cookie = store.grant(discord)
+    google_cookie = store.grant(google)
+    assert discord_cookie is not None
+    assert google_cookie is not None
+    verified_discord, verified_google = store.session(discord_cookie), store.session(google_cookie)
+    assert verified_discord is not None
+    assert verified_google is not None
+    assert verified_discord.profile != verified_google.profile
+    assert verified_google.owner
+    assert not verified_discord.owner
+
+
+def test_approved_discord_id_updates_its_cross_sign_in_email(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    old = Identity("1200", "Discord user", email="old@example.com")
+    google = Identity("google:" + "a" * 64, "Google user", email=old.email)
+    new = replace(old, email="new@example.com")
+    store.allow_discord(old.principal, permitted=True)
+    assert store.grant(old) is not None
+    old_google_cookie = store.grant(google)
+    assert old_google_cookie is not None
+
+    discord_cookie = store.grant(new)
+    assert discord_cookie is not None
+    user = store.session(discord_cookie)
+    assert user is not None
+    assert user.profile == old.profile
+    assert store.session(old_google_cookie) is None
+    assert store.grant(google) is None
+    assert store.grant(replace(google, principal="google:" + "b" * 64, email=new.email)) is not None
+
+
+def test_link_cannot_take_an_account_from_another_profile(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    first = Identity("1200", "First tester", email="first@example.com")
+    second = Identity("1201", "Second tester", email="second@example.com")
+    google = Identity("google:" + "a" * 64, "Google user", email="google@example.com")
+    store.allow_discord(first.principal, permitted=True)
+    store.allow_discord(second.principal, permitted=True)
+    first_cookie = store.grant(first)
+    second_cookie = store.grant(second)
+    assert first_cookie is not None
+    assert second_cookie is not None
+    assert store.link(hashlib.sha256(first_cookie.encode()).hexdigest(), google)
+    assert not store.link(hashlib.sha256(second_cookie.encode()).hexdigest(), google)
+    google_cookie = store.grant(google)
+    assert google_cookie is not None
+    user = store.session(google_cookie)
+    assert user is not None
+    assert user.profile == first.profile
+
+
+@pytest.mark.parametrize(
+    ("claim", "value"),
+    [
+        ("iss", "https://other.example"),
+        ("aud", "different.apps.googleusercontent.com"),
+        ("azp", "different.apps.googleusercontent.com"),
+        ("exp", 0),
+        ("nonce", "from another request"),
+        ("sub", ""),
+        ("hd", None),
+        ("email_verified", False),
+        ("email_verified", "true"),
+    ],
+)
+def test_google_does_not_accept_mismatched_identity_claims(
+    tmp_path: Path, claim: str, value: object
+) -> None:
+    claims: dict[str, object] = {
+        "iss": "https://accounts.google.com",
+        "aud": "fixture.apps.googleusercontent.com",
+        "exp": int(time.time()) + 600,
+        "sub": "1234",
+        "email": "tester@example.com",
+        "email_verified": True,
+        "hd": "example.com",
+    }
+
+    def token(_: httpx.Request) -> httpx.Response:
+        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return httpx.Response(200, json={"id_token": f"header.{payload}.signature"})
+
+    google = GoogleAuth(
+        str(claims["aud"]),
+        "fixture",
+        "https://chat.example/auth/google/callback",
+        AuthStore(tmp_path / "access.sqlite3"),
+        httpx.MockTransport(token),
+    )
+    location, state = google.begin()
+    claims["nonce"] = parse_qs(urlsplit(location).query)["nonce"][0]
+    claims[claim] = value
+    with pytest.raises(AuthError):
+        google.finish("code", state, state)
 
 
 def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) -> None:
@@ -165,11 +297,17 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
     paths: list[Path] = []
     monkeypatch.setattr(profile, "save_callback", lambda _client, path, *_args: paths.append(path))
     callback = "https://jarvis.example/spotify/callback"
-    _, stolen = link.begin(callback, "session-one")
+    _, stolen = link.begin(first, callback, "session-one")
     with pytest.raises(AuthError):
         link.finish(second, callback, "session-two", browser=stolen, state=stolen, code="code")
     assert paths == []
-    location, state = link.begin(callback, "session-one")
+    _, wrong_profile = link.begin(first, callback, "session-one")
+    with pytest.raises(AuthError):
+        link.finish(
+            second, callback, "session-one", browser=wrong_profile, state=wrong_profile, code="code"
+        )
+    assert paths == []
+    location, state = link.begin(first, callback, "session-one")
     assert parse_qs(urlsplit(location).query)["redirect_uri"] == [callback]
     link.finish(first, callback, "session-one", browser=state, state=state, code="code")
     assert paths == [profile.spotify_path(first)]

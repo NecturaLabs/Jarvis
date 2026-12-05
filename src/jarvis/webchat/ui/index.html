@@ -93,11 +93,14 @@
         <div class="welcome">
           <img class="emblem" src="/mark.svg" alt="" width="56" height="56">
           <h1 id="gate-title">Jarvis Chat</h1>
-          <p id="gate-copy">Connecting…</p>
+          <p id="gate-copy" role="status">Connecting…</p>
           <p id="gate-status" class="status-pill gate-status-pill" data-state="unknown" role="status"><span class="status-text">Checking Jarvis…</span></p>
           <a id="login" class="primary cta-discord" href="/auth/start" hidden>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.37-.44.86-.61 1.24a18.27 18.27 0 0 0-5.49 0c-.17-.39-.41-.87-.62-1.24a.08.08 0 0 0-.08-.04A19.74 19.74 0 0 0 3.67 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.07.07 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08.01c.12.1.24.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.83 19.83 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z"/></svg>
             <span>Continue with Discord</span>
+          </a>
+          <a id="login-google" class="cta-google" href="/auth/google/start" hidden>
+            <img src="/google-signin.png" alt="Sign in with Google" width="180" height="40">
           </a>
           <div id="signin-facts" class="signin-facts" hidden>
             <ul class="fact-chips" aria-label="Pilot overview">
@@ -366,13 +369,23 @@
         <p id="settings-status" class="settings-status" role="status"></p>
       </div>
     </form>
-    <section id="spotify-settings" class="spotify-settings" aria-labelledby="spotify-title" hidden>
-      <div class="spotify-row">
-        <div class="spotify-copy">
-          <h3 id="spotify-title">Spotify</h3>
+    <section id="connections-settings" class="connections-settings" aria-labelledby="connections-title" hidden>
+      <h3 id="connections-title">Connections</h3>
+      <p id="connections-detail" hidden>Both sign-ins will open this profile after linking. If the other account has a profile, its chats and files stay separate.</p>
+      <div id="discord-connection" class="connection-row" hidden>
+        <div class="connection-copy"><h4>Discord</h4><p id="discord-connection-status"></p></div>
+        <button id="link-discord" class="secondary-btn" type="button" hidden>Link Discord</button>
+      </div>
+      <div id="google-connection" class="connection-row" hidden>
+        <div class="connection-copy"><h4>Google</h4><p id="google-connection-status"></p></div>
+        <button id="link-google" class="secondary-btn" type="button" hidden>Link Google</button>
+      </div>
+      <div id="spotify-settings" class="connection-row" hidden>
+        <div class="connection-copy">
+          <h4>Spotify</h4>
           <p id="spotify-status"></p>
         </div>
-        <div class="spotify-actions">
+        <div class="connection-actions">
           <a id="spotify-connect" class="secondary-btn" href="/spotify/start">Connect</a>
           <button id="spotify-disconnect" class="secondary-btn danger-outline" type="button" hidden>Disconnect</button>
         </div>

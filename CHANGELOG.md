@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Browser chat approves Discord by user ID and Google by email. Matching verified emails
+  allow either sign-in. Link both accounts in Connections to open the same profile.
+
 - Browser chat has a Memory tab: the long-term memories Jarvis keeps for the profile, newest first or
   found by a search, with what each is found by and when it was saved and recalled. Forget one or
   several at once; a memory changed since the list loaded is kept and reported. The forgotten numbers

@@ -83,16 +83,16 @@ def change(root: Path, body: dict[str, object]) -> None:
 
 @dataclass(frozen=True, slots=True)
 class SpotifyLink:
-    """Bind an OAuth exchange to the same authenticated Discord session and profile."""
+    """Bind an OAuth exchange to the same authenticated browser session and profile."""
 
     client_id: str
     store: AuthStore
 
-    def begin(self, callback: str, session: str) -> tuple[str, str]:
+    def begin(self, root: Path, callback: str, session: str) -> tuple[str, str]:
         """Build the Spotify consent URL for this profile."""
         state = secrets.token_urlsafe(32)
         verifier, challenge = make_pkce()
-        key = hashlib.sha256(session.encode()).hexdigest()
+        key = hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
         self.store.begin(state, f"{key}:{verifier}")
         return authorize_callback(self.client_id, callback, challenge, state), state
 
@@ -116,7 +116,7 @@ class SpotifyLink:
             raise AuthError
         key, _, verifier = packed.partition(":")
         if not verifier or not hmac.compare_digest(
-            key, hashlib.sha256(session.encode()).hexdigest()
+            key, hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
         ):
             raise AuthError
         save_callback(self.client_id, spotify_path(root), callback, code, verifier)

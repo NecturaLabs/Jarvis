@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, services
 from jarvis.app import strata_model
-from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth
+from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.images import sweep
 from jarvis.webchat.profile import SpotifyLink
@@ -34,12 +34,15 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--state-dir", type=Path, required=True)
-    mode = parser.add_mutually_exclusive_group(required=True)
+    mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="single-user loopback preview")
-    mode.add_argument("--discord", type=Path, help="private Discord credentials JSON")
-    mode.add_argument("--allow", metavar="DISCORD_ID", help="allow a Discord account")
-    mode.add_argument("--revoke", metavar="DISCORD_ID", help="remove a Discord account")
-    parser.add_argument("--origin", type=_origin, help="browser origin for Discord sign-in")
+    mode.add_argument("--allow", metavar="DISCORD_ID", help="allow a Discord user ID")
+    mode.add_argument("--revoke", metavar="DISCORD_ID", help="revoke a Discord user ID")
+    mode.add_argument("--allow-google", metavar="EMAIL", help="allow a Google email address")
+    mode.add_argument("--revoke-google", metavar="EMAIL", help="revoke a Google email address")
+    parser.add_argument("--discord", type=Path, help="private Discord credentials JSON")
+    parser.add_argument("--google", type=Path, help="private Google OAuth credentials JSON")
+    parser.add_argument("--origin", type=_origin, help="backend origin for OAuth callbacks")
     parser.add_argument(
         "--page", type=_origin, help="origin of the separately hosted page (e.g. on Netlify)"
     )
@@ -56,23 +59,48 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    """Bind the loopback server or change which Discord accounts can enter."""
+    """Bind the loopback server or change which accounts can enter."""
     parser = _parser()
     args = parser.parse_args()
     if not 1 <= args.port <= MAX_PORT or not 1 <= args.slots <= MAX_SLOTS:
         parser.error(f"Use port 1 to {MAX_PORT} and 1 to {MAX_SLOTS} inference slots.")
-    if args.owner and not args.allow:
-        parser.error("--owner requires --allow.")
+    changes = (
+        (args.allow, False, True),
+        (args.revoke, False, False),
+        (args.allow_google, True, True),
+        (args.revoke_google, True, False),
+    )
+    change = next((entry for entry in changes if entry[0] is not None), None)
+    providers = bool(args.discord or args.google)
+    if providers == (args.local or change is not None):
+        parser.error("Choose --local, OAuth credentials, or an allowlist command.")
+    if args.owner and (change is None or not change[2]):
+        parser.error("--owner requires --allow or --allow-google.")
     os.umask(0o077)
     store = AuthStore(args.state_dir / "access.sqlite3")
-    if args.allow or args.revoke:
+    if change is not None:
+        account, google, permitted = change
+        update = store.allow if google else store.allow_discord
         try:
-            store.allow(args.allow or args.revoke, permitted=bool(args.allow), owner=args.owner)
+            update(account, permitted=permitted, owner=args.owner)
         except ValueError:
-            parser.error("Use the numeric Discord user ID.")
-        print("Tester approved." if args.allow else "Tester access revoked.")
+            parser.error("Use the primary Google email or numeric Discord ID.")
+        print("Tester approved." if permitted else "Tester access revoked.")
     else:
         _serve(parser, args, store)
+
+
+def _load_auth[T: OAuthProvider](
+    provider: type[T], path: Path | None, origin: str, store: AuthStore
+) -> T | None:
+    if path is None:
+        return None
+    try:
+        return provider.load(path, origin, store)
+    except AuthError, OSError, ValueError:
+        name = provider.__name__.removesuffix("Auth")
+        msg = f"The private {name} credentials file could not be read."
+        raise AuthError(msg) from None
 
 
 def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
@@ -80,21 +108,20 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     origin = args.origin or loopback
     if origin != loopback and (origin.startswith("http:") or args.local):
         parser.error(f"The HTTP origin must be {loopback}.")
-    auth = None
-    if args.discord:
-        try:
-            auth = DiscordAuth.load(args.discord, origin, store)
-        except AuthError, OSError, ValueError:
-            parser.error("The private Discord credentials file could not be read.")
-    if auth is not None and not args.workspaces:
-        parser.error("Discord sign-in requires isolated workspaces.")
+    try:
+        discord = _load_auth(DiscordAuth, args.discord, origin, store)
+        google = _load_auth(GoogleAuth, args.google, origin, store)
+    except AuthError as exc:
+        parser.error(str(exc))
+    if (discord or google) and not args.workspaces:
+        parser.error("Web sign-in requires isolated workspaces.")
     if bool(args.workspaces) != bool(args.fuse2fs):
         parser.error("--workspaces and --fuse2fs must be given together.")
     disks = Workspaces(args.workspaces, args.fuse2fs) if args.workspaces and args.fuse2fs else None
     cfg = config.load()
     spotify = cfg.spotify.client_id if args.spotify else ""
-    if args.spotify and (not spotify or auth is None or disks is None):
-        parser.error("--spotify requires isolated profiles, Discord and a configured Spotify app.")
+    if args.spotify and (not spotify or not (discord or google) or disks is None):
+        parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
     sandbox = Sandbox(disks, spotify, cfg.research.searxng_url) if disks else None
     key = services.read_key(cfg)
     if not key:
@@ -110,10 +137,11 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
             Speech(cfg),
             vision=services.reads_pictures(cfg),
         ),
-        auth,
+        discord,
         loopback,
         SpotifyLink(spotify, store) if spotify else None,
         page=args.page or "",
+        google=google,
     )
     try:
         with Server(args.port, site) as server:

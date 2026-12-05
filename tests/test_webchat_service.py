@@ -1,5 +1,6 @@
 """The browser chat's line, transcripts, speech, terms of use and diagnostics."""
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -10,6 +11,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import numpy as np
@@ -19,6 +21,7 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat import workspaces
+from jarvis.webchat.auth import GoogleAuth
 from jarvis.webchat.chat import (
     ChatBusyError,
     ChatService,
@@ -442,6 +445,7 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert f'<meta name="jarvis-build" content="{build_id}">' in html
     headers = (tmp_path / "_headers").read_text()
     assert "connect-src 'self' https://chat-api.example.com;" in headers
+    assert "https://lh3.googleusercontent.com" in headers
     assert "microphone=(self)" in headers
     assert "Cache-Control: no-cache" in headers
     assert "Cache-Control: public, max-age=31536000, immutable" in headers
@@ -453,6 +457,7 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         ("theme", "js"),
         ("recorder", "js"),
         ("mark", "svg"),
+        ("google-signin", "png"),
     ):
         matches = list(tmp_path.glob(f"{prefix}.*.{ext}"))
         assert len(matches) == 1
@@ -490,9 +495,10 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
     from jarvis.webchat.profile import SpotifyLink  # ruff: ignore[import-outside-top-level]
 
     store = AuthStore(tmp_path / "access.sqlite3")
-    alice, bob = Identity("1111", "Alice"), Identity("2222", "Bob")
-    store.allow(alice.discord_id, permitted=True, owner=True)
-    store.allow(bob.discord_id, permitted=True)
+    alice = Identity("1111", "Alice", email="alice@example.com")
+    bob = Identity("2222", "Bob", email="bob@example.com")
+    store.allow_discord(alice.principal, permitted=True, owner=True)
+    store.allow_discord(bob.principal, permitted=True)
     alice_tok = store.grant(alice)
     bob_tok = store.grant(bob)
     assert alice_tok is not None
@@ -550,6 +556,189 @@ def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
         )
         assert spotify.status_code == 403
         assert spotify.json().get("terms") is True
+
+
+@pytest.fixture
+def google_site(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> tuple[Server, str, dict[str, str], dict[str, object]]:
+    server, origin, discord = discord_site
+    auth = server.site.auth
+    assert auth is not None
+    claims: dict[str, object] = {
+        "iss": "https://accounts.google.com",
+        "aud": "fixture.apps.googleusercontent.com",
+        "exp": int(time.time()) + 600,
+        "sub": "1111",
+        "email": "tester@example.com",
+        "email_verified": True,
+        "hd": "example.com",
+        "name": "Alice",
+        "picture": "https://lh3.googleusercontent.com/a/fixture=s96-c",
+    }
+
+    def google_token(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://oauth2.googleapis.com/token"
+        body = parse_qs(request.content.decode())
+        assert body["redirect_uri"] == [origin + GoogleAuth.callback]
+        assert body["client_id"] == [claims["aud"]]
+        assert body["client_secret"] == ["fixture"]
+        verifier = body["code_verifier"][0]
+        assert claims["nonce"] == hashlib.sha256(f"nonce:{verifier}".encode()).hexdigest()
+        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return httpx.Response(200, json={"id_token": f"header.{payload}.signature"})
+
+    google = GoogleAuth(
+        str(claims["aud"]),
+        "fixture",
+        origin + GoogleAuth.callback,
+        auth.store,
+        httpx.MockTransport(google_token),
+    )
+    server.site = replace(server.site, google=google, page="https://chat.example")
+    return server, origin, discord, claims
+
+
+def _google_params(location: str, claims: dict[str, object]) -> dict[str, str]:
+    url = urlsplit(location)
+    params = parse_qs(url.query)
+    assert url.netloc == "accounts.google.com"
+    assert params["scope"] == ["openid email profile"]
+    assert params["code_challenge_method"] == ["S256"]
+    claims["nonce"] = params["nonce"][0]
+    return {"code": "fixture", "state": params["state"][0]}
+
+
+def _google_sign_in(client: httpx.Client, claims: dict[str, object]) -> httpx.Response:
+    start = client.get("/auth/google/start")
+    return client.get(GoogleAuth.callback, params=_google_params(start.headers["location"], claims))
+
+
+def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(
+    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
+) -> None:
+    server, origin, discord, claims = google_site
+    auth = server.site.auth
+    assert auth is not None
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        assert client.get("/api/me").json()["login"] == {"discord": True, "google": True}
+
+        def google_params() -> dict[str, str]:
+            start = client.get("/auth/google/start")
+            assert start.status_code == 303
+            return _google_params(start.headers["location"], claims)
+
+        params = google_params()
+        wrong = client.get(
+            "/auth/callback",
+            params=params,
+            headers={"Cookie": f"{auth.flow_cookie}={params['state']}"},
+        )
+        assert wrong.headers["location"] == "https://chat.example/?access=retry"
+        denied = client.get(GoogleAuth.callback, params=params)
+        assert denied.headers["location"] == "https://chat.example/?access=denied"
+        assert client.get("/api/chats").status_code == 401
+        assert (
+            client.get(GoogleAuth.callback, params=params)
+            .headers["location"]
+            .endswith("?access=retry")
+        )
+
+        auth.store.allow("Tester@example.com", permitted=True)
+        signed_in = client.get(GoogleAuth.callback, params=google_params())
+        assert signed_in.headers["location"] == "https://chat.example/"
+        me_google = client.get("/api/me").json()
+        me_discord = client.get(
+            "/api/me", headers={"Cookie": f"jarvis-chat={discord['alice_tok']}"}
+        ).json()
+        assert me_google["name"] == "Alice"
+        assert me_google["avatar"] == claims["picture"]
+        assert me_google["subject"] != me_discord["subject"]
+        assert me_google["owner"] is False
+        assert me_discord["owner"] is True
+        assert client.get("/api/chats").status_code == 403  # terms still apply
+
+        auth.store.allow("tester@example.com", permitted=False)
+        assert client.get("/api/chats").status_code == 401
+        assert auth.store.session(discord["alice_tok"]) is not None
+
+
+def test_google_and_discord_share_a_profile_after_linking_in_the_same_session(
+    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
+) -> None:
+    server, origin, discord, claims = google_site
+    auth = server.site.auth
+    assert auth is not None
+    server.site.terms().accept(discord["alice_profile"], TERMS_VERSION)
+    claims["email"] = "alice@example.com"
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        assert _google_sign_in(client, claims).headers["location"] == "https://chat.example/"
+        before_link = client.get("/api/me").json()["subject"]
+        old_google = client.cookies.get("jarvis-chat")
+
+        client.cookies.delete("jarvis-chat")
+        client.cookies.set("jarvis-chat", discord["alice_tok"])
+        discord_subject = client.get("/api/me").json()["subject"]
+        assert discord_subject != before_link
+        headers = {"Origin": "https://chat.example"}
+        start = client.post("/auth/link", headers=headers, json={"provider": "google"})
+        params = _google_params(start.json()["url"], claims)
+        wrong_session = client.get(
+            GoogleAuth.callback,
+            params=params,
+            headers={
+                "Cookie": f"jarvis-chat={discord['bob_tok']}; jarvis-google={params['state']}"
+            },
+        )
+        assert wrong_session.headers["location"].endswith("?link=failed")
+
+        start = client.post("/auth/link", headers=headers, json={"provider": "google"})
+        params = _google_params(start.json()["url"], claims)
+        linked = client.get(GoogleAuth.callback, params=params)
+        assert linked.headers["location"].endswith("?link=connected")
+        assert client.get("/api/me").json()["linked_signins"] == ["discord", "google"]
+        assert old_google is not None
+        assert auth.store.session(old_google) is None
+
+        client.cookies.delete("jarvis-chat")
+        assert _google_sign_in(client, claims).headers["location"] == "https://chat.example/"
+        me = client.get("/api/me").json()
+        assert me["subject"] == discord_subject
+        assert me["owner"] is True
+        assert client.get("/api/chats").status_code == 200
+
+        auth.store.allow_discord("1111", permitted=False)
+        assert client.get("/api/chats").status_code == 401
+        assert auth.store.session(discord["alice_tok"]) is None
+        assert auth.store.session(discord["bob_tok"]) is not None
+
+
+@pytest.mark.parametrize("disable_discord", [True, False])
+def test_link_with_a_different_email_requires_an_enabled_source_session(
+    google_site: tuple[Server, str, dict[str, str], dict[str, object]], disable_discord: bool
+) -> None:
+    server, origin, discord, claims = google_site
+    site = server.site
+    site.terms().accept(discord["alice_profile"], TERMS_VERSION)
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        client.cookies.set("jarvis-chat", discord["alice_tok"])
+        start = client.post(
+            "/auth/link", headers={"Origin": site.page}, json={"provider": "google"}
+        )
+        params = _google_params(start.json()["url"], claims)
+        if disable_discord:
+            server.site = replace(site, auth=None)
+        result = client.get(GoogleAuth.callback, params=params)
+        assert result.headers["location"].endswith(
+            "?access=retry" if disable_discord else "?link=connected"
+        )
+        server.site = site
+        me = client.get("/api/me").json()
+        assert me["linked_signins"] == (["discord"] if disable_discord else ["discord", "google"])
+        if not disable_discord:
+            client.cookies.delete("jarvis-chat")
+            assert _google_sign_in(client, claims).headers["location"] == "https://chat.example/"
+            assert client.get("/api/me").json()["subject"] == me["subject"]
 
 
 def test_logout_cancels_only_its_own_session_request(

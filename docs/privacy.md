@@ -119,10 +119,11 @@ records in their own profile, below the state directory the operator chooses. Th
 of every chat, the images attached to it (re-encoded without their metadata, once, with the transcript),
 spoken requests with what Voxtype heard, and spoken replies. An image waits outside the profile until its
 message is sent; one not sent within a day is deleted at the next upload or send, or when the service
-starts. It also keeps their Discord ID, name and avatar address and when
-they accepted the terms of use. Testers must accept terms that
-say all this before they can use it. Their speech is transcribed and spoken on this PC. Only their
-web searches, the pages Jarvis reads and their own Spotify account reach outside services.
+starts. It keeps a hash of their approved email, their Discord ID if they use Discord, a hash
+of their Google account ID if they use Google, their sign-in names and avatar addresses, and
+when they accepted the terms. Discord and Google verify sign-ins and supply those account
+details. Their speech is transcribed and spoken on this PC. Web searches, pages Jarvis reads,
+and Spotify requests for connected accounts also reach outside services.
 
 The chat database keeps a bounded list of recent search result links and hashes of links
 admitted from the tester's own request so follow-up turns can read them. These records stay

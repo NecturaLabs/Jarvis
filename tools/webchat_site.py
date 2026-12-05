@@ -17,9 +17,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
-LEAF_ASSETS = ("chat.css", "theme.js", "recorder.js", "mark.svg")
+LEAF_ASSETS = ("chat.css", "theme.js", "recorder.js", "mark.svg", "google-signin.png")
 PAGES = ("index.html", "terms.html")
-AVATARS = "https://cdn.discordapp.com"
+AVATARS = "https://cdn.discordapp.com https://lh3.googleusercontent.com"
 
 
 def _origin(value: str) -> str:

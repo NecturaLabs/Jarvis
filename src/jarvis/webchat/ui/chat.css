@@ -695,14 +695,6 @@ p, li { text-wrap: pretty; }
   text-align: start;
 }
 
-.cta-discord {
-  margin-block-start: 0.45rem;
-  min-block-size: 2.9rem;
-  padding: 0.65rem 1.35rem;
-  font-size: 0.9375rem;
-  gap: 0.55rem;
-}
-
 .signin-facts {
   display: flex;
   flex-direction: column;
@@ -1598,6 +1590,18 @@ p, li { text-wrap: pretty; }
   transition: background-color 140ms ease, opacity 140ms ease;
 }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
+.cta-discord {
+  margin-block-start: 0.45rem;
+  min-block-size: 2.9rem;
+  padding: 0.65rem 1.35rem;
+  font-size: 0.9375rem;
+  gap: 0.55rem;
+}
+.cta-google {
+  display: inline-flex;
+  border-radius: 999px;
+  margin-block-start: 0.45rem;
+}
 .send-btn[data-empty="true"] { opacity: 0.65; }
 .stop-btn {
   background: var(--danger-solid);
@@ -1967,12 +1971,15 @@ dialog[open]::backdrop { background-color: var(--scrim); }
 }
 .settings-status[data-tone="error"]::before { background: var(--error); }
 
-.spotify-settings {
+.connections-settings {
+  display: grid;
+  gap: 0.65rem;
   margin-block-start: 1.25rem;
   border-top: 1px solid var(--rule);
   padding-top: 1rem;
 }
-.spotify-row {
+.connections-settings > p { color: var(--muted); font-size: 0.84rem; }
+.connection-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1982,10 +1989,10 @@ dialog[open]::backdrop { background-color: var(--scrim); }
   background: var(--subtle);
   border: 1px solid var(--rule);
 }
-.spotify-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.15rem; min-inline-size: 0; }
-.spotify-copy h3 { font-size: 0.92rem; font-weight: 650; }
-.spotify-copy p { color: var(--muted); font-size: 0.84rem; }
-.spotify-actions { display: flex; flex: none; gap: 0.5rem; }
+.connection-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.15rem; min-inline-size: 0; }
+.connection-copy h4 { font-size: 0.92rem; font-weight: 650; }
+.connection-copy p { color: var(--muted); font-size: 0.84rem; }
+.connection-actions { display: flex; flex: none; gap: 0.5rem; }
 
 .facts {
   display: grid;

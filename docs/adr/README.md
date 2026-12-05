@@ -55,3 +55,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0043](0043-sandbox-environment.md) | A sandbox environment beside live, where PC audio may use what cannot touch the PC (amends 0031) | proposed; amended 2026-12-03: a persona set from PC audio in the sandbox |
 | [0045](0045-model-narrates-its-research.md) | The model narrates its research in a look-up's own `progress` argument, said while the look-up runs, and asks for a thorough look with `depth`, whose ceilings stay in code | proposed |
 | [0046](0046-browser-chat-profiles.md) | Isolated profiles for browser chat on the existing Strata model | proposed |
+| [0047](0047-browser-chat-google-login.md) | Link Discord and Google sign-ins to one browser profile | proposed |

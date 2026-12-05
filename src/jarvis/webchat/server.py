@@ -20,10 +20,12 @@ from jarvis.spotify.auth import SpotifyAuthError
 from jarvis.sysinfo import Sampler, short_cpu_name
 from jarvis.webchat.auth import (
     FLOW_AGE,
-    FLOW_COOKIE,
+    GOOGLE_AVATAR_ORIGIN,
     SESSION_AGE,
     SESSION_COOKIE,
     AuthError,
+    DiscordAuth,
+    GoogleAuth,
     Identity,
     cookie,
     read_cookie,
@@ -59,7 +61,7 @@ if TYPE_CHECKING:
     import socket
     from collections.abc import Callable
 
-    from jarvis.webchat.auth import DiscordAuth
+    from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
 
 LOG = logging.getLogger(__name__)
@@ -69,10 +71,11 @@ ASSETS = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/google-signin.png": ("google-signin.png", "image/png"),
     "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
     "/terms": ("terms.html", "text/html; charset=utf-8"),
 }
-AVATARS = "https://cdn.discordapp.com"  # where testers' Discord pictures come from
+AVATARS = f"https://cdn.discordapp.com {GOOGLE_AVATAR_ORIGIN}"
 CSP = (
     f"default-src 'self'; img-src 'self' blob: {AVATARS}; media-src 'self' blob:; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -177,6 +180,13 @@ class Site:
     spotify: SpotifyLink | None = None
     consent: Consent | None = None
     page: str = ""  # the origin that serves the page when it is hosted apart (Netlify), else ""
+    google: GoogleAuth | None = None
+
+    @property
+    def auth_store(self) -> AuthStore | None:
+        """The common allowlist and session store for hosted sign-in."""
+        provider = self.auth or self.google
+        return provider.store if provider else None
 
     def terms(self) -> Consent:
         """Return the consent records, beside the site's other state when none were given."""
@@ -349,34 +359,47 @@ class Handler(BaseHTTPRequestHandler):
         return cookie(name, value, age, secure=self._secure())
 
     def _identity(self) -> Identity | None:
-        auth = self._site.auth
-        if auth is None:
+        site = self._site
+        store = site.auth_store
+        if store is None:
             return Identity("", "Local")
-        return auth.store.session(self._cookie(SESSION_COOKIE))
+        user = store.session(self._cookie(SESSION_COOKIE))
+        if (
+            user is not None
+            and (site.google if user.provider == "google" else site.auth) is not None
+        ):
+            return user
+        return None
 
     def _redirect(self, location: str, *cookies: str) -> None:
         self._headers(
             HTTPStatus.SEE_OTHER, "text/plain", 0, cookies=cookies, extra=(("Location", location),)
         )
 
-    def _login(self, path: str, query: str) -> None:
-        auth = self._site.auth
+    def _login(self, auth: OAuthProvider | None, path: str, query: str) -> None:
         if auth is None:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
-        auth = replace(auth, redirect_uri=self._origin() + "/auth/callback")
-        if path == "/auth/start":
+        auth = replace(auth, redirect_uri=self._origin() + auth.callback)
+        if path != auth.callback:
             location, state = auth.begin()
-            self._redirect(location, self._set_cookie(FLOW_COOKIE, state, FLOW_AGE))
+            self._redirect(location, self._set_cookie(auth.flow_cookie, state, FLOW_AGE))
             return
-        expired = self._set_cookie(FLOW_COOKIE)
+        expired = self._set_cookie(auth.flow_cookie)
+        signed_in = self._identity() is not None
         try:
             values = parse_qs(query, max_num_fields=8)
             (code,) = values.get("code", [])
             (state,) = values.get("state", [])
-            user = auth.finish(code, state, self._cookie(FLOW_COOKIE))
+            session_key = self._session_key() if signed_in else ""
+            user, linking = auth.finish(code, state, self._cookie(auth.flow_cookie), session_key)
         except ValueError, AuthError:
-            self._redirect(self._back("/?access=retry"), expired)
+            retry = "/?link=failed" if signed_in else "/?access=retry"
+            self._redirect(self._back(retry), expired)
+            return
+        if linking:
+            result = "connected" if auth.store.link(session_key, user) else "failed"
+            self._redirect(self._back(f"/?link={result}"), expired)
             return
         token = auth.store.grant(user)
         if token is None:
@@ -389,15 +412,14 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _profile(user: Identity) -> str:
-        return user.profile if user.discord_id else "local"
+        return user.profile
 
     @staticmethod
     def _subject(user: Identity | None) -> str | None:
         """Return an opaque per-principal token for the browser UI without exposing IDs or paths."""
         if user is None:
             return None
-        key = user.profile if user.discord_id else "local"
-        return hashlib.sha256(f"web-ui:{key}".encode()).hexdigest()[:16]
+        return hashlib.sha256(f"web-ui:{user.profile}".encode()).hexdigest()[:16]
 
     def _session_key(self) -> str:
         """Hash the current session cookie so requests bind to this exact browser session."""
@@ -460,8 +482,10 @@ class Handler(BaseHTTPRequestHandler):
         if asset := ASSETS.get(url.path):
             name, mime = asset
             self._send(HTTPStatus.OK, mime, (ASSET_DIR / name).read_bytes())
-        elif url.path in {"/auth/start", "/auth/callback"}:
-            self._login(url.path, url.query)
+        elif url.path in {"/auth/start", DiscordAuth.callback}:
+            self._login(self._site.auth, url.path, url.query)
+        elif url.path in {"/auth/google/start", GoogleAuth.callback}:
+            self._login(self._site.google, url.path, url.query)
         elif url.path in {"/spotify/start", "/spotify/callback"}:
             self._spotify(url.path, url.query)
         elif url.path == "/api/status":
@@ -506,7 +530,11 @@ class Handler(BaseHTTPRequestHandler):
             "name": user.name if user else None,
             "avatar": user.avatar if user else "",
             "owner": bool(user and user.owner),
-            "local": self._site.auth is None,
+            "local": self._site.auth_store is None,
+            "login": {
+                "discord": self._site.auth is not None,
+                "google": self._site.google is not None,
+            },
             "sandbox": self._site.chat.sandbox is not None,
             "speech": self._site.chat.speech is not None,
             "vision": self._site.chat.vision_enabled(),
@@ -516,6 +544,8 @@ class Handler(BaseHTTPRequestHandler):
         if user is not None and consented:
             payload["context_window"] = self._site.chat.model_status().context
             payload["file_rename"] = self._site.chat.sandbox is not None
+            if store := self._site.auth_store:
+                payload["linked_signins"] = store.providers(user)
         try:
             params = parse_qs(query, max_num_fields=4) if query else {}
         except ValueError:
@@ -685,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify
         user = self._identity()
-        if link is None or user is None or not user.discord_id:
+        if link is None or user is None or not user.principal:
             self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
             return
         if not self._consented(user):
@@ -699,8 +729,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         session = self._cookie(SESSION_COOKIE)
         callback = self._origin() + "/spotify/callback"
+        root = self._history(user.profile).file.parent
         if path == "/spotify/start":
-            location, state = link.begin(callback, session)
+            location, state = link.begin(root, callback, session)
             self._redirect(location, self._set_cookie(SPOTIFY_COOKIE, state, FLOW_AGE))
             return
         expired = self._set_cookie(SPOTIFY_COOKIE)
@@ -709,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
             (state,) = values.get("state", [])
             (code,) = values.get("code", [])
             link.finish(
-                self._history(user.profile).file.parent,
+                root,
                 callback,
                 session,
                 browser=self._cookie(SPOTIFY_COOKIE),
@@ -828,14 +859,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError, TypeError, TimeoutError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
-        if self.path == "/auth/logout" and site.auth is not None:
+        if self.path == "/auth/logout" and (store := site.auth_store) is not None:
             user = self._identity()
             token = self._cookie(SESSION_COOKIE)
             if user is not None and token:
                 site.chat.stop_session(
                     self._profile(user), hashlib.sha256(token.encode()).hexdigest()
                 )
-            site.auth.store.close(token)
+            store.close(token)
             self._headers(
                 HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
             )
@@ -857,10 +888,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json({})
 
+    def _link_signin(self, user: Identity, provider: object) -> None:
+        session_key = self._session_key()
+        auth: OAuthProvider | None = None
+        if provider == "google":
+            auth = self._site.google
+        elif provider == "discord":
+            auth = self._site.auth
+        if not session_key or auth is None or user.provider == provider:
+            self._error(HTTPStatus.BAD_REQUEST, "Choose another available sign-in method.")
+            return
+        auth = replace(auth, redirect_uri=self._origin() + auth.callback)
+        location, state = auth.begin(session_key)
+        data = json.dumps({"url": location}).encode()
+        self._headers(
+            HTTPStatus.OK,
+            "application/json",
+            len(data),
+            cookies=(self._set_cookie(auth.flow_cookie, state, FLOW_AGE),),
+        )
+        self.wfile.write(data)
+
     def _post_for(self, user: Identity, body: dict[str, object]) -> None:
         site = self._site
         profile = self._profile(user)
         simple: dict[str, Callable[[], None]] = {
+            "/auth/link": lambda: self._link_signin(user, body.get("provider")),
             "/api/speak": lambda: self._speak(profile, body),
             "/api/voice-preview": lambda: self._voice_preview(body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
@@ -879,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({})
             return
-        if self.path == "/spotify/disconnect" and site.spotify is not None and user.discord_id:
+        if self.path == "/spotify/disconnect" and site.spotify is not None and user.principal:
             site.chat.stop_profile(profile)
             site.spotify.disconnect(self._history(profile).file.parent)
             self._json({})
@@ -1211,8 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, "audio/wav", audio)
 
     def _check_session(self, stop: threading.Event, profile: str) -> Callable[[], bool]:
-        auth = self._site.auth
-        token = self._cookie(SESSION_COOKIE)
+        authenticated = self._site.auth_store is not None
         checked = 0.0
         ping_at = time.monotonic() + 5
 
@@ -1221,9 +1273,9 @@ class Handler(BaseHTTPRequestHandler):
             if stop.is_set():
                 return True
             now = time.monotonic()
-            if auth is not None and now >= checked + 0.25:
+            if authenticated and now >= checked + 0.25:
                 checked = now
-                user = auth.store.session(token)
+                user = self._identity()
                 if user is None or user.profile != profile:
                     stop.set()
                     return True

@@ -1,7 +1,7 @@
 # Browser chat
 
-Jarvis Chat uses the Strata model already running on this PC. Approved Discord accounts get
-their own conversations, persona, voice preference, memories and workspace.
+Jarvis Chat uses the Strata model already running on this PC. Each approved profile gets
+its own conversations, persona, voice preference, memories and workspace.
 
 ## Run it
 
@@ -11,7 +11,7 @@ For a single-user preview at http://127.0.0.1:8765:
 uv run python -m jarvis.webchat --local --state-dir /path/to/preview-state
 ~~~
 
-For a tester site, save the Discord app's client_id and client_secret as a JSON object in a mode
+To enable Discord sign-in, save the Discord app's `client_id` and `client_secret` as a JSON object in a mode
 0600 file. Register the HTTPS site's /auth/callback URL in Discord. Forward HTTPS to the loopback
 listener with the original Host header.
 
@@ -21,11 +21,50 @@ uv run python -m jarvis.webchat --port 8767 --origin https://chat.example.com \
   --workspaces /path/to/large-drive/workspaces --fuse2fs /path/to/fuse2fs
 ~~~
 
-Use --allow ID with the same state directory to approve a Discord user ID. Add --owner to mark
-an owner account. Use --revoke ID to end that user's site sessions and stop future access.
+Approve Discord accounts by user ID and Google accounts by their primary Gmail or Google
+Workspace email. Use the same state directory as the server.
+
+~~~sh
+uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow 123456789
+uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow-google tester@example.com
+~~~
+
+Jarvis checks Discord's verified email at sign-in. A Google email approval also admits
+a matching verified Discord account. After the approved Discord account signs in, its
+verified email can admit the matching Google account.
+
+Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
+`--revoke DISCORD_ID` or `--revoke-google EMAIL`. Revocation ends affected sessions.
+An independent approval can still admit the user again.
 
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a
 private Tailscale TCP Serve listener on the PC. Publish only the authenticated port.
+
+### Google sign-in
+
+In [Google Auth Platform](https://console.cloud.google.com/auth/overview), set up Branding and
+Audience, then create a **Web application** client under **Clients**. Add
+`https://chat-api.example.com/auth/google/callback` under **Authorized redirect URIs**, using
+the backend's exact `--origin`. For an external app in testing, add invited Google accounts
+under **Audience → Test users** if Google's project settings require it. Jarvis requests
+`openid email profile`. Browser origins are unnecessary for this server-side flow.
+
+Google documents creating this client in the Cloud Console. The OAuth client commands in
+`gcloud iam` apply to Workforce Identity Federation.
+
+Download the client's JSON and install it with `install -m 600` into the private state
+directory. Start the server with `--google /path/to/private-state/google.json`. Supply
+`--discord` as well to offer both methods. Both use the same state directory and require
+isolated workspaces.
+
+### Link sign-in methods
+
+Sign in to the profile you want both accounts to open. In **Profile settings → Connections**,
+choose **Link Google** or **Link Discord** and sign in to that account. The two verified
+accounts can use different email addresses. Once linked, both methods open the profile
+where you started. Any chats and files from a separate profile stay separate.
+
+The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
 
 ## Profiles and tools
 
@@ -66,8 +105,8 @@ reached through a tunnel on its own HTTPS name under the same site (for example 
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
 working across both names. Build the page with tools/webchat_site.py --api <backend origin>
 --out <folder>, deploy the folder, and start the backend with --origin <backend origin> and
---page <page origin>. Register the backend's /auth/callback and /spotify/callback with Discord
-and Spotify. The backend answers the page's own requests (CORS with credentials) and no other
+--page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
+/spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
 any profile. The page shows it in the header and on the sign-in screen.
 
@@ -172,8 +211,9 @@ terms of use say so.
 
 ## Check and stop it
 
-The public root should return 200, anonymous /api/chats requests should return 401, and
-/auth/start should redirect to Discord with the public callback. A tester should keep the same
-name, avatar and conversations between sign-ins. To stop the site, stop its user service and
+The public root should return 200 and anonymous /api/chats requests should return 401.
+/auth/start and /auth/google/start should redirect to their configured providers with the public
+callback. After linking, both sign-in methods open the same conversations and workspace.
+To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

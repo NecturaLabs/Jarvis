@@ -170,8 +170,9 @@ as planned.
 
 ## Browser chat
 
-Run Jarvis in a browser on loopback or serve an invite-only site with Discord sign-in.
-Each approved account has its own conversations. See [browser chat setup](docs/web-chat.md).
+Run Jarvis in a browser on loopback or serve an invite-only site with Discord and Google sign-in.
+Approve Discord testers by user ID and Google testers by email. Testers can link both sign-in methods to one profile.
+See [browser chat setup](docs/web-chat.md).
 
 ## Install
 

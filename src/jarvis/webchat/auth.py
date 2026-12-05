@@ -1,4 +1,4 @@
-"""Discord identity verification and Jarvis-owned tester access."""
+"""Web sign-in and Jarvis-owned tester access."""
 
 import base64
 import hashlib
@@ -11,7 +11,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar, Self, override
 from urllib.parse import urlencode
 
 import httpx
@@ -23,13 +23,15 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 DISCORD = re.compile(r"[0-9]{1,32}")
+EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+MAX_EMAIL = 254
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-FLOW_COOKIE = "jarvis-discord"
 SESSION_COOKIE = "jarvis-chat"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 SESSION_AGE = 86400
 DISCORD_API = "https://discord.com/api/v10"
+GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int]] = set()
 
@@ -44,6 +46,13 @@ def _digest(value: str) -> str:
 
 def _now() -> int:
     return int(time.time())
+
+
+def _email(value: str) -> str:
+    address = value.strip().lower()
+    if len(address) > MAX_EMAIL or not EMAIL.fullmatch(address):
+        raise ValueError
+    return address
 
 
 def cookie(name: str, value: str, max_age: int, *, secure: bool) -> str:
@@ -71,17 +80,26 @@ def read_cookie(header: str | None, name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Identity:
-    """The verified Discord principal name and its storage key."""
+    """The verified account name and its provider-scoped storage key."""
 
-    discord_id: str
+    principal: str
     name: str
     avatar: str = ""
     owner: bool = False
+    email: str = field(default="", repr=False)
+    linked_profile: str = ""
+
+    @property
+    def provider(self) -> str:
+        """The provider that authenticated this session."""
+        return "google" if self.principal.startswith("google:") else "discord"
 
     @property
     def profile(self) -> str:
         """Derive an on-disk name independently of usernames and browser input."""
-        return "discord-" + _digest(self.discord_id)
+        if self.linked_profile:
+            return self.linked_profile
+        return "profile-" + _digest(self.principal) if self.principal else "local"
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,20 +128,40 @@ class AuthStore:
                 with db:
                     db.execute("PRAGMA journal_mode = WAL")
                     db.executescript("""
-                        CREATE TABLE IF NOT EXISTS allowed (
-                            discord TEXT PRIMARY KEY, owner INTEGER NOT NULL
+                        CREATE TABLE IF NOT EXISTS email_access (
+                            email TEXT PRIMARY KEY, permitted INTEGER NOT NULL,
+                            owner INTEGER NOT NULL
                         );
-                        CREATE TABLE IF NOT EXISTS account (
-                            discord TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL
+                        CREATE TABLE IF NOT EXISTS discord_access (
+                            principal TEXT PRIMARY KEY, owner INTEGER NOT NULL
                         );
+                        CREATE TABLE IF NOT EXISTS email_account (
+                            email TEXT NOT NULL REFERENCES email_access(email),
+                            provider TEXT NOT NULL, principal TEXT NOT NULL UNIQUE,
+                            profile TEXT NOT NULL,
+                            name TEXT NOT NULL, avatar TEXT NOT NULL,
+                            PRIMARY KEY (email, provider)
+                        );
+                        CREATE INDEX IF NOT EXISTS email_account_profile ON email_account(profile);
                         CREATE TABLE IF NOT EXISTS flow (
                             state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL
                         );
-                        CREATE TABLE IF NOT EXISTS session (
-                            token TEXT PRIMARY KEY, discord TEXT NOT NULL, expires INTEGER NOT NULL,
-                            FOREIGN KEY (discord) REFERENCES allowed(discord) ON DELETE CASCADE
+                        CREATE TABLE IF NOT EXISTS email_session (
+                            token TEXT PRIMARY KEY,
+                            principal TEXT NOT NULL,
+                            expires INTEGER NOT NULL,
+                            FOREIGN KEY (principal) REFERENCES email_account(principal)
                         );
-                        CREATE INDEX IF NOT EXISTS session_discord ON session(discord);
+                        CREATE INDEX IF NOT EXISTS email_session_principal
+                            ON email_session(principal);
+                        CREATE VIEW IF NOT EXISTS approved_email AS
+                            SELECT email FROM email_access WHERE permitted = 1
+                            UNION
+                            SELECT a.email FROM email_account a
+                            JOIN discord_access d ON d.principal = a.principal;
+                        CREATE VIEW IF NOT EXISTS approved_profile AS
+                            SELECT DISTINCT a.profile FROM email_account a
+                            JOIN approved_email e ON e.email = a.email;
                         """)
                 info = resolved.stat()
                 with _READY_LOCK:
@@ -133,23 +171,54 @@ class AuthStore:
         finally:
             db.close()
 
-    def allow(self, discord_id: str, *, permitted: bool, owner: bool = False) -> None:
-        """Add or revoke a Discord ID, invalidating all local sessions on removal.
+    def allow(self, email: str, *, permitted: bool, owner: bool = False) -> None:
+        """Change an email's approval and revoke all its sessions on removal."""
+        key = _digest(_email(email))
+        with self._open() as db:
+            if permitted:
+                db.execute(
+                    "INSERT INTO email_access (email, permitted, owner) VALUES (?, 1, ?) "
+                    "ON CONFLICT(email) DO UPDATE SET permitted = 1, "
+                    "owner = MAX(owner, excluded.owner)",
+                    (key, int(owner)),
+                )
+            else:
+                db.execute(
+                    "UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?", (key,)
+                )
+                self._end_email_sessions(db, key)
+
+    def allow_discord(self, principal: str, *, permitted: bool, owner: bool = False) -> None:
+        """Change a Discord ID's approval and revoke its email's sessions on removal.
 
         Raises:
-            ValueError: the ID is malformed.
+            ValueError: the Discord ID is malformed.
         """
-        if not DISCORD.fullmatch(discord_id):
+        if not DISCORD.fullmatch(principal):
             raise ValueError
         with self._open() as db:
             if permitted:
                 db.execute(
-                    "INSERT INTO allowed VALUES (?, ?) "
-                    "ON CONFLICT(discord) DO UPDATE SET owner = MAX(owner, excluded.owner)",
-                    (discord_id, int(owner)),
+                    "INSERT INTO discord_access VALUES (?, ?) "
+                    "ON CONFLICT(principal) DO UPDATE SET owner = MAX(owner, excluded.owner)",
+                    (principal, int(owner)),
                 )
             else:
-                db.execute("DELETE FROM allowed WHERE discord = ?", (discord_id,))
+                db.execute("DELETE FROM discord_access WHERE principal = ?", (principal,))
+                row = db.execute(
+                    "SELECT email FROM email_account WHERE principal = ?", (principal,)
+                ).fetchone()
+                if row:
+                    self._end_email_sessions(db, row[0])
+
+    @staticmethod
+    def _end_email_sessions(db: sqlite3.Connection, key: str) -> None:
+        db.execute(
+            "DELETE FROM email_session WHERE principal IN "
+            "(SELECT principal FROM email_account WHERE profile IN "
+            "(SELECT profile FROM email_account WHERE email = ?))",
+            (key,),
+        )
 
     def begin(self, state: str, verifier: str) -> None:
         """Remember a short-lived PKCE exchange."""
@@ -173,29 +242,118 @@ class AuthStore:
             ).fetchone()
             return str(row[0]) if row else None
 
+    def _remember_discord_email(self, db: sqlite3.Connection, principal: str, key: str) -> None:
+        db.execute(
+            "INSERT OR IGNORE INTO email_access SELECT ?, 0, 0 FROM discord_access "
+            "WHERE principal = ?",
+            (key, principal),
+        )
+        previous = db.execute(
+            "SELECT a.email FROM email_account a "
+            "JOIN discord_access d ON d.principal = a.principal "
+            "WHERE a.principal = ? AND a.email <> ?",
+            (principal, key),
+        ).fetchone()
+        if previous is not None:
+            changed = db.execute(
+                "UPDATE OR IGNORE email_account SET email = ? WHERE principal = ?", (key, principal)
+            )
+            if changed.rowcount:
+                self._end_email_sessions(db, previous[0])
+                db.execute("DELETE FROM email_session WHERE principal = ?", (principal,))
+
     def grant(self, user: Identity) -> str | None:
-        """Mint a session only if the verified Discord ID is still on the allowlist."""
+        """Mint a session only if the verified principal is still on the allowlist."""
+        if not user.email:
+            return None
         now = _now()
         token = secrets.token_urlsafe(32)
+        key = _digest(user.email)
         with self._open() as db:
-            db.execute("DELETE FROM session WHERE expires <= ?", (now,))
+            db.execute("DELETE FROM email_session WHERE expires <= ?", (now,))
+            if user.provider == "discord":
+                self._remember_discord_email(db, user.principal, key)
+            db.execute(
+                "INSERT OR IGNORE INTO email_account "
+                "SELECT email, ?, ?, ?, ?, ? FROM email_access WHERE email = ? AND "
+                "(email IN (SELECT email FROM approved_email) OR "
+                "? IN (SELECT principal FROM discord_access))",
+                (
+                    user.provider,
+                    user.principal,
+                    user.profile,
+                    user.name,
+                    user.avatar,
+                    key,
+                    user.principal,
+                ),
+            )
             result = db.execute(
-                "INSERT INTO session SELECT ?, discord, ? FROM allowed WHERE discord = ?",
-                (_digest(token), now + SESSION_AGE, user.discord_id),
+                "INSERT INTO email_session SELECT ?, a.principal, ? FROM email_account a "
+                "JOIN approved_profile p ON p.profile = a.profile "
+                "WHERE a.principal = ? AND a.email = ?",
+                (_digest(token), now + SESSION_AGE, user.principal, key),
             )
             if not result.rowcount:
                 return None
             db.execute(
-                "INSERT INTO account VALUES (?, ?, ?) "
-                "ON CONFLICT(discord) DO UPDATE SET name = excluded.name, avatar = excluded.avatar",
-                (user.discord_id, user.name, user.avatar),
+                "UPDATE email_account SET name = ?, avatar = ? WHERE principal = ?",
+                (user.name, user.avatar, user.principal),
             )
             db.execute(
-                "DELETE FROM session WHERE rowid IN (SELECT rowid FROM session WHERE discord = ? "
-                "ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
-                (user.discord_id,),
+                "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session "
+                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
+                (user.principal,),
             )
         return token
+
+    def link(self, session_key: str, user: Identity) -> bool:
+        """Link another verified provider account to the active approved profile."""
+        if not session_key or not user.email:
+            return False
+        key = _digest(user.email)
+        with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            source = db.execute(
+                "SELECT a.profile FROM email_session s "
+                "JOIN email_account a ON a.principal = s.principal "
+                "JOIN approved_profile p ON p.profile = a.profile "
+                "WHERE s.token = ? AND s.expires > ? AND a.provider <> ? "
+                "AND NOT EXISTS (SELECT 1 FROM email_account other "
+                "WHERE other.profile = a.profile AND other.provider = ?)",
+                (session_key, _now(), user.provider, user.provider),
+            ).fetchone()
+            if source is None:
+                return False
+            # A login which already shares a profile cannot transfer that profile to another one.
+            paired = db.execute(
+                "SELECT 1 FROM email_account a "
+                "JOIN email_account other ON other.profile = a.profile "
+                "WHERE a.principal = ? AND other.principal <> a.principal",
+                (user.principal,),
+            ).fetchone()
+            if paired is not None:
+                return False
+            db.execute("INSERT OR IGNORE INTO email_access VALUES (?, 0, 0)", (key,))
+            linked = db.execute(
+                "INSERT OR IGNORE INTO email_account "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email, provider) DO UPDATE "
+                "SET profile = excluded.profile, name = excluded.name, avatar = excluded.avatar "
+                "WHERE email_account.principal = excluded.principal",
+                (key, user.provider, user.principal, source[0], user.name, user.avatar),
+            )
+            if linked.rowcount:
+                db.execute("DELETE FROM email_session WHERE principal = ?", (user.principal,))
+            return linked.rowcount > 0
+
+    def providers(self, user: Identity) -> list[str]:
+        """List the sign-in providers linked to the account's current approval."""
+        with self._open() as db:
+            rows = db.execute(
+                "SELECT provider FROM email_account WHERE profile = ? ORDER BY provider",
+                (user.profile,),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     def session(self, token: str) -> Identity | None:
         """Check that this browser session is current and the account remains approved."""
@@ -203,70 +361,94 @@ class AuthStore:
             return None
         with self._open() as db:
             row = db.execute(
-                "SELECT s.discord, u.name, u.avatar, a.owner FROM session s "
-                "JOIN allowed a ON a.discord = s.discord JOIN account u ON u.discord = s.discord "
+                "SELECT s.principal, a.name, a.avatar, "
+                "EXISTS(SELECT 1 FROM email_account p "
+                "LEFT JOIN discord_access d ON d.principal = p.principal "
+                "JOIN email_access g ON g.email = p.email "
+                "WHERE p.profile = a.profile AND (d.owner = 1 OR "
+                "(p.provider = 'google' AND g.permitted = 1 AND g.owner = 1))), "
+                "a.profile FROM email_session s "
+                "JOIN email_account a ON a.principal = s.principal "
+                "JOIN approved_profile e ON e.profile = a.profile "
                 "WHERE s.token = ? AND s.expires > ?",
                 (_digest(token), _now()),
             ).fetchone()
-        return Identity(row[0], row[1], row[2], bool(row[3])) if row else None
+        return (
+            Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
+        )
 
     def close(self, token: str) -> None:
         """Expire the browser's current session."""
         if token:
             with self._open() as db:
-                db.execute("DELETE FROM session WHERE token = ?", (_digest(token),))
+                db.execute("DELETE FROM email_session WHERE token = ?", (_digest(token),))
 
 
 @dataclass(frozen=True, slots=True)
-class DiscordAuth:
-    """Server-side Discord authorization for a dedicated Discord application."""
+class OAuthProvider:
+    """A server-side authorization code exchange bound to a browser and callback."""
 
     client_id: str
     client_secret: str = field(repr=False)
     redirect_uri: str
     store: AuthStore
     transport: httpx.BaseTransport | None = None
+    authorization_url: ClassVar[str]
+    callback: ClassVar[str]
+    flow_cookie: ClassVar[str]
+    scope: ClassVar[str]
+    client_pattern: ClassVar[re.Pattern[str]]
+    section: ClassVar[str] = ""
+    openid: ClassVar[bool] = False
 
     @classmethod
-    def load(cls, file: Path, origin: str, store: AuthStore) -> DiscordAuth:
+    def load(cls, file: Path, origin: str, store: AuthStore) -> Self:
         """Read a private configuration from a file the operator supplies.
 
         Raises:
             AuthError: the client ID or secret is missing or invalid.
         """
         settings = json.loads(read_private(file) or "{}")
+        if cls.section and isinstance(settings, dict):
+            settings = settings.get(cls.section)
         if not isinstance(settings, dict):
             raise AuthError
         client, secret = settings.get("client_id"), settings.get("client_secret")
-        if not isinstance(client, str) or not DISCORD.fullmatch(client):
+        if not isinstance(client, str) or not cls.client_pattern.fullmatch(client):
             raise AuthError
         if not isinstance(secret, str) or not secret.strip():
             raise AuthError
-        return cls(client, secret, origin + "/auth/callback", store)
+        return cls(client, secret, origin + cls.callback, store)
 
-    def begin(self) -> tuple[str, str]:
-        """Build a Discord authorization request with a fresh PKCE verifier."""
+    def _flow_key(self, state: str) -> str:
+        return f"{self.flow_cookie}:{self.redirect_uri}:{self.client_id}:{state}"
+
+    def begin(self, link_session: str = "") -> tuple[str, str]:
+        """Build a provider authorization request with a fresh PKCE verifier."""
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
-        self.store.begin(state, verifier)
+        self.store.begin(self._flow_key(state), f"{verifier}:{link_session}")
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        query = urlencode(
-            {
-                "client_id": self.client_id,
-                "response_type": "code",
-                "redirect_uri": self.redirect_uri,
-                "scope": "identify",
-                "state": state,
-                "code_challenge": challenge.decode().rstrip("="),
-                "code_challenge_method": "S256",
-            }
-        )
-        return "https://discord.com/oauth2/authorize?" + query, state
+        params = {
+            "client_id": self.client_id,
+            "response_type": "code",
+            "redirect_uri": self.redirect_uri,
+            "scope": self.scope,
+            "state": state,
+            "code_challenge": challenge.decode().rstrip("="),
+            "code_challenge_method": "S256",
+        }
+        if self.openid:
+            params["nonce"] = _digest("nonce:" + verifier)
+            params["prompt"] = "select_account"
+        return self.authorization_url + "?" + urlencode(params), state
 
-    def finish(self, code: str, state: str, browser: str) -> Identity:
-        """Consume the callback and verify the Discord ID with the provider.
+    def finish(
+        self, code: str, state: str, browser: str, session_key: str = ""
+    ) -> tuple[Identity, bool]:
+        """Consume the callback and verify the account with its provider.
 
         Raises:
-            AuthError: the callback is invalid or Discord could not verify it.
+            AuthError: the callback is invalid or the provider could not verify it.
         """
         if (
             not code
@@ -275,15 +457,32 @@ class DiscordAuth:
             or not hmac.compare_digest(state, browser)
         ):
             raise AuthError
-        verifier = self.store.take(state)
-        if not verifier:
+        exchange = self.store.take(self._flow_key(state))
+        if exchange is None:
+            raise AuthError
+        verifier, _, link_session = exchange.partition(":")
+        if link_session and not hmac.compare_digest(link_session, session_key):
             raise AuthError
         try:
             with httpx.Client(trust_env=False, transport=self.transport, timeout=8) as client:
-                return self._identify(client, code, verifier)
+                return self._identify(client, code, verifier), bool(link_session)
         except httpx.HTTPError, KeyError, TypeError, ValueError:
             raise AuthError from None
 
+    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
+        raise NotImplementedError
+
+
+class DiscordAuth(OAuthProvider):
+    """Server-side Discord authorization for a dedicated Discord application."""
+
+    authorization_url = "https://discord.com/oauth2/authorize"
+    callback = "/auth/callback"
+    flow_cookie = "jarvis-discord"
+    scope = "identify email"
+    client_pattern = DISCORD
+
+    @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         token = client.post(
             f"{DISCORD_API}/oauth2/token",
@@ -306,11 +505,93 @@ class DiscordAuth:
         return _identity(response.json())
 
 
+class GoogleAuth(OAuthProvider):
+    """Verify a Google identity received from Google's TLS token endpoint."""
+
+    authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
+    callback = "/auth/google/callback"
+    flow_cookie = "jarvis-google"
+    scope = "openid email profile"
+    section = "web"
+    client_pattern = re.compile(r"[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com")
+    openid = True
+
+    @override
+    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
+        response = client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "grant_type": "authorization_code",
+                "code": code,
+                "code_verifier": verifier,
+                "redirect_uri": self.redirect_uri,
+            },
+        )
+        response.raise_for_status()
+        token = response.json()["id_token"]
+        # The OIDC code flow permits trusting direct TLS delivery from the token endpoint.
+        # A browser-supplied ID token must never enter this path.
+        if not isinstance(token, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{1,8192}\.[A-Za-z0-9_-]{1,1024}", token
+        ):
+            raise AuthError
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if not isinstance(claims, dict):
+            raise AuthError
+        issuer = claims.get("iss")
+        if (
+            not isinstance(issuer, str)
+            or issuer not in {"https://accounts.google.com", "accounts.google.com"}
+            or claims.get("aud") != self.client_id
+            or claims.get("azp", self.client_id) != self.client_id
+            or claims.get("nonce") != _digest("nonce:" + verifier)
+        ):
+            raise AuthError
+        expiry, subject = claims.get("exp"), claims.get("sub")
+        if (
+            type(expiry) is not int
+            or expiry <= _now()
+            or not isinstance(subject, str)
+            or not re.fullmatch(r"[!-~]{1,255}", subject)
+        ):
+            raise AuthError
+        email, hosted_domain = claims.get("email"), claims.get("hd")
+        if not isinstance(email, str) or claims.get("email_verified") is not True:
+            raise AuthError
+        address = _email(email)
+        hosted = isinstance(hosted_domain, str) and bool(hosted_domain)
+        if not (address.endswith("@gmail.com") or hosted):
+            raise AuthError
+        name, picture = claims.get("name"), claims.get("picture")
+        label = " ".join(name.split())[:80] if isinstance(name, str) else ""
+        avatar = (
+            picture
+            if isinstance(picture, str)
+            and picture.startswith(GOOGLE_AVATAR_ORIGIN)
+            and re.fullmatch(
+                r"/a-?/[A-Za-z0-9_=-]{1,512}", picture.removeprefix(GOOGLE_AVATAR_ORIGIN)
+            )
+            else ""
+        )
+        return Identity(
+            "google:" + _digest("google:" + subject),
+            label or "Google tester",
+            avatar,
+            email=address,
+        )
+
+
 def _identity(data: object) -> Identity:
     if not isinstance(data, dict):
         raise TypeError
     discord = data.get("id")
     if not isinstance(discord, str) or not DISCORD.fullmatch(discord) or data.get("bot"):
+        raise ValueError
+    email = data.get("email")
+    if not isinstance(email, str) or data.get("verified") is not True:
         raise ValueError
     name = data.get("global_name") or data.get("username")
     label = " ".join(name.split())[:80] if isinstance(name, str) else ""
@@ -325,4 +606,4 @@ def _identity(data: object) -> Identity:
             else (int(discord) >> 22) % 6
         )
         picture = f"https://cdn.discordapp.com/embed/avatars/{index}.png"
-    return Identity(discord, label or "Discord tester", picture)
+    return Identity(discord, label or "Discord tester", picture, email=_email(email))
