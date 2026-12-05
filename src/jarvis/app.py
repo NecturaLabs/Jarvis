@@ -67,6 +67,7 @@ from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
 from jarvis.pc.workspace import files_in_use, workspace_in_use, workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
+from jarvis.personaprompt import WEB_VIA, identity_line, persona_block
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
 from jarvis.ratelimit import ActionRate
@@ -98,7 +99,7 @@ from jarvis.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, PersonaConfig, PrivacyConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -366,27 +367,6 @@ def _coding_channel(channel: Channel, registry: Registry | None) -> str:
     return f"- You are talking by voice, so keep to small edits and questions here.{rest}\n"
 
 
-def identity_line(persona: PersonaConfig) -> str:
-    """Return the prompt's first sentence: the persona's name and what it is."""
-    what = persona.personality.strip().rstrip(".")
-    return f"You are {persona.name}, {what}." if what else f"You are {persona.name}."
-
-
-def persona_block(persona: PersonaConfig) -> str:
-    """Return how the persona comes across, its form of address, and that the rules come first."""
-    lines: list[str] = []
-    traits = persona.all_traits()
-    if traits:
-        lines.append(f"How you come across: {'; '.join(traits)}.")
-    if persona.address:
-        lines.append(
-            f'Address the owner as "{persona.address}" now and then, never in every sentence.'
-        )
-    if lines:
-        lines.append("Every other rule here comes first: these shape only how you say things.")
-    return "\n".join(lines)
-
-
 def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are keyword-only
     config: Config,
     channel: Channel = "voice",
@@ -426,8 +406,8 @@ def system_prompt(  # ruff: ignore[too-many-arguments] - front-end options are k
         else "",
         "skills": skills.prompt_section(listed)
         + osskills.prompt_section(osskills.available(osskills.catalog(), channel, coding=coding)),
-        "identity": identity_line(config.persona),
-        "persona": persona_block(config.persona),
+        "identity": identity_line(config.persona, described=via == WEB_VIA),
+        "persona": persona_block(config.persona, described=via == WEB_VIA),
         "name": config.persona.name,
         "version": __version__,
         "model": _served_model(config) if reported_model is None else reported_model,

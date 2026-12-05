@@ -491,3 +491,10 @@ def test_with_transcripts_off_it_says_no_session_is_kept() -> None:
     plain, _ = _split(facts(config, "chat", LIMITS))
 
     assert "not kept" in plain
+
+
+def test_the_facts_say_to_give_only_what_was_asked() -> None:
+    plain, _details = _split(facts(Config(), "chat", LIMITS))
+    assert plain.splitlines()[-1] == (
+        "Give only the facts the question asks for; leave the rest unsaid."
+    )

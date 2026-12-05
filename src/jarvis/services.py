@@ -372,15 +372,32 @@ def _current_paths(config: Config, value: object) -> object:
     return value
 
 
-def _reader(config: Config) -> Path:
-    """Return the picture reader of the newest Strata engine folder.
+def _reader(config: Config, declared: object = None) -> Path:
+    """Return the picture reader of the newest matching Strata engine folder.
 
-    Strata moves the reader to the engine in use when it starts, so any installed one serves.
+    Shape-specific engines (`components/shapes/<shape>/engine/<ver>/strata-vision`) use their own
+    newest reader when the run config names one; other models use `components/engine/*`.
 
     Raises:
         StrataSetupError: no engine folder carries the reader.
     """
-    engines = strata_components(config) / "engine"
+    root = strata_components(config)
+    if isinstance(declared, str) and declared:
+        declared_path = Path(declared)
+        if declared_path.name == READER:
+            try:
+                rel = declared_path.relative_to(root).parts
+            except ValueError:
+                rel = ()
+            if len(rel) > _SHAPE_ENGINE_PARTS and rel[0] == "shapes" and rel[2] == "engine":
+                folder = root / "shapes" / rel[1] / "engine"
+                if folder.is_dir():
+                    shaped = sorted(
+                        folder.glob(f"*/{READER}"), key=lambda f: version_key(f.parent.name)
+                    )
+                    if shaped:
+                        return shaped[-1]
+    engines = root / "engine"
     found = (
         sorted(engines.glob(f"*/{READER}"), key=lambda f: version_key(f.parent.name))
         if engines.is_dir()
@@ -717,7 +734,7 @@ def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
     threads = max(1, min((os.cpu_count() or 8) // 2, READER_THREADS_CAP))
     return {
         **cast("dict[str, object]", vision),
-        "exe": str(_reader(config)),
+        "exe": str(_reader(config, vision.get("exe"))),
         "gpu": False,
         "threads": threads,
         "elastic": True,

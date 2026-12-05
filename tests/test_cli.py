@@ -3522,7 +3522,7 @@ def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row() ->
     ("key", "value", "said"),
     [
         ("persona.name", "", "The name must not be empty"),
-        ("persona.personality", "x" * 301, "The personality must be one line of at most 300"),
+        ("persona.personality", "x" * 2001, "The personality must be one line of at most 2000"),
         ("persona.traits", ";".join(["t"] * 9), "The traits list holds at most 8 traits"),
         ("persona.traits", "t" * 101, "Each trait must be one line of at most 100"),
         ("persona.address", "a\x07", "The form of address must be one line of at most 30"),

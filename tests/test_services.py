@@ -896,6 +896,24 @@ def test_a_bare_vision_flag_without_a_reader_is_dropped(tmp_path: Path) -> None:
     assert not services.reads_pictures(cfg)
 
 
+def test_shape_engine_picture_reader_is_used_when_run_config_names_it(tmp_path: Path) -> None:
+    _engine(tmp_path, "0.1.75-x")  # a newer general engine is not the shape's
+    shapes = tmp_path / "components" / "strata" / "components" / "shapes" / "q4_lite" / "engine"
+    for version in ("0.1.73-x", "0.1.74-x"):
+        (shapes / version).mkdir(parents=True)
+        (shapes / version / "strata-vision").write_bytes(b"")
+    cfg = _config(tmp_path)
+    run = tmp_path / "install" / "strata-q4.json"
+    data = json.loads(run.read_text(encoding="utf-8"))
+    data["vision"]["exe"] = str(shapes / "0.1.73-x" / "strata-vision")  # named before an update
+    run.write_text(json.dumps(data), encoding="utf-8")
+
+    profile = services.strata_profile(cfg)
+    vision = profile["vision"]
+    assert isinstance(vision, dict)
+    assert vision["exe"] == str(shapes / "0.1.74-x" / "strata-vision")
+
+
 @pytest.mark.parametrize("arg", ["--host=192.0.2.1", "--port=9000"])
 def test_an_address_given_with_an_equals_sign_is_refused_too(tmp_path: Path, arg: str) -> None:
     cfg = _config(tmp_path)

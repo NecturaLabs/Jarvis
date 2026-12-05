@@ -1,5 +1,7 @@
 """Run the written Jarvis agent in an isolated browser profile."""
 
+import base64
+import binascii
 import json
 import sys
 from typing import TYPE_CHECKING
@@ -9,6 +11,7 @@ from jarvis.agent import Hooks
 from jarvis.app import build
 from jarvis.memory import Turn
 from jarvis.model import StrataModel
+from jarvis.pictures import Picture
 from jarvis.spotify.auth import TokenStore
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat.shell import operation
@@ -64,6 +67,38 @@ def _stats(agent: Agent) -> dict[str, object]:
     return stats
 
 
+MAX_PICTURES = 4
+MAX_PICTURE_BYTES = 10 * 1024 * 1024
+PICTURE_MIMES = frozenset({"image/png", "image/jpeg"})
+UNREAD_PICTURES = (
+    "The pictures sent with this message could not be read, so there is nothing to look at. "
+    "Attach them again."
+)
+
+
+def _pictures(raw: object) -> list[Picture]:
+    """Return the pictures the server checked and re-encoded, skipping any malformed entry."""
+    if not isinstance(raw, list):
+        return []
+    loaded: list[Picture] = []
+    for item in raw[:MAX_PICTURES]:
+        if not isinstance(item, dict):
+            continue
+        mime, data = item.get("mime"), item.get("data")
+        width, height = item.get("width"), item.get("height")
+        if mime not in PICTURE_MIMES or not isinstance(data, str):
+            continue
+        if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+            continue
+        try:
+            decoded = base64.b64decode(data, validate=True)
+        except binascii.Error, ValueError:
+            continue
+        if 0 < len(decoded) <= MAX_PICTURE_BYTES:
+            loaded.append(Picture("image", mime, decoded, width, height))
+    return loaded
+
+
 def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
@@ -75,13 +110,21 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     search_url: str = "",
     coding: bool = False,
     session: str = "",
+    vision: bool = False,
+    pictures: list[Picture] | None = None,
+    sent_pictures: int = 0,
     stats: dict[str, object] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
     `session` is the chat's transcript session: every turn of one chat is kept in one
-    transcript, which the terms of use say is always kept.
+    transcript, which the terms of use say is always kept. `sent_pictures` counts the pictures
+    the request carried; when any of them could not be read, the reply says so instead of
+    answering as if the model had seen them.
     """
+    pictures = (pictures or []) if vision else []
+    if sent_pictures and len(pictures) != sent_pictures:
+        return UNREAD_PICTURES
     saved = config.load()
     disabled = {**saved.boundaries.classes, **dict.fromkeys(UNAVAILABLE, "deny")}
     spotify = (
@@ -112,6 +155,15 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
             "channels": saved.channels.model_copy(update={"shared": False}),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
+            **(
+                {
+                    "strata": saved.strata.model_copy(
+                        update={"mode": "remote", "remote_pictures": True}
+                    )
+                }
+                if vision
+                else {}
+            ),
             "files": saved.files.model_copy(
                 update={
                     "workspace": "/workspace",
@@ -134,7 +186,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    reply = agent.handle(words, Hooks(preview=preview))
+    reply = agent.handle(words, Hooks(preview=preview), pictures=pictures)
     if stats is not None:
         stats.update(_stats(agent))
     return reply
@@ -155,6 +207,9 @@ def main() -> None:
         search_url=request.get("search_url", ""),
         coding=bool(request.get("coding")),
         session=str(request.get("session", "")),
+        vision=bool(request.get("vision")),
+        pictures=_pictures(request.get("pictures")),
+        sent_pictures=len(request.get("pictures") or ()),
         stats=stats,
     )
     payload: dict[str, object] = {"done": reply}

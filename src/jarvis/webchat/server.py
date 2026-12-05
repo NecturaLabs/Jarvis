@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.sysinfo import Sampler
+from jarvis.sysinfo import Sampler, short_cpu_name
 from jarvis.webchat.auth import (
     FLOW_AGE,
     FLOW_COOKIE,
@@ -28,6 +28,15 @@ from jarvis.webchat.auth import (
     read_cookie,
 )
 from jarvis.webchat.chat import MAX_INPUT, ChatBusyError, ChatStoppedError
+from jarvis.webchat.images import (
+    ALLOWED_MIMES,
+    MAX_IMAGE_BYTES,
+    MAX_IMAGES_PER_TURN,
+    ImageBusyError,
+    ImageRateError,
+    ImageUploadError,
+    image_id,
+)
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
 from jarvis.webchat.store import Chats, chat_id
@@ -61,14 +70,14 @@ ASSETS = {
 }
 AVATARS = "https://cdn.discordapp.com"  # where testers' Discord pictures come from
 CSP = (
-    f"default-src 'self'; img-src 'self' {AVATARS}; media-src 'self' blob:; "
+    f"default-src 'self'; img-src 'self' blob: {AVATARS}; media-src 'self' blob:; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
-MAX_BODY = 25000
+MAX_BODY = 64_000
 
 
 def _ui_build() -> str:
@@ -94,6 +103,7 @@ class _HardwareMonitor:
         self._sampler = Sampler()
         self._cpu_name = ""
         self._cpu_threads = 0
+        self._cpu_cores = 0
         self._gpu_name = ""
         self._initialized = False
         self._sampled_at = -10.0
@@ -106,8 +116,9 @@ class _HardwareMonitor:
                 return self._cached
             if not self._initialized:
                 specs = self._sampler.specs()
-                self._cpu_name = specs.cpu_model
+                self._cpu_name = short_cpu_name(specs.cpu_model)
                 self._cpu_threads = specs.cpu_threads
+                self._cpu_cores = specs.cpu_cores
                 self._gpu_name = self._sampler.gpu_name()
                 self._sampler.sample()  # prime CPU tick baseline
                 self._initialized = True
@@ -117,6 +128,7 @@ class _HardwareMonitor:
                 "cpu": {
                     "name": self._cpu_name,
                     "threads": self._cpu_threads,
+                    "cores": self._cpu_cores,
                     "percent": sample.cpu_percent,
                     "temp_c": round(sample.cpu_temperature_c, 1)
                     if sample.cpu_temperature_c is not None
@@ -166,6 +178,14 @@ class Site:
         return self.consent or Consent(self.root / "consent.sqlite3")
 
 
+def _assistant_name(root: Path) -> str:
+    """Return the name the profile gave its assistant, or "" when its settings can't be read."""
+    try:
+        return str(preferences(root)["name"])
+    except ConfigError, OSError:
+        return ""
+
+
 class Server(ThreadingHTTPServer):
     """Keep the application behind a loopback-only listener."""
 
@@ -209,6 +229,15 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     """Serve the site, its chat routes, and its newline-delimited reply streams."""
+
+    BODY_DEADLINE_S = 10.0  # a JSON body arrives whole within this, however it is sent
+    UPLOAD_DEADLINE_S = 15.0  # a picture or recording body, plus its time at `MIN_UPLOAD_RATE`
+    MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
+
+    @classmethod
+    def upload_deadline(cls, length: int) -> float:
+        """Return the seconds an upload of `length` bytes has to arrive whole."""
+        return cls.UPLOAD_DEADLINE_S + length / cls.MIN_UPLOAD_RATE
 
     @property
     def _site(self) -> Site:
@@ -402,12 +431,17 @@ class Handler(BaseHTTPRequestHandler):
                 "state": status.state,
                 "name": status.name,
                 "context": status.context,
+                "vision": chat.vision_enabled(),
                 "latency_ms": status.latency_ms,
             },
             "line": chat.line(profile),
             "speech": chat.speech.ready() if chat.speech else {"transcribe": False, "speak": False},
             "workspace": disk,
-            "recorded": {"transcripts": True, "speech": chat.speech is not None},
+            "recorded": {
+                "transcripts": True,
+                "speech": chat.speech is not None,
+                "images": chat.vision_enabled(),
+            },
             "hardware": _HARDWARE.snapshot(),
             "terms": TERMS_VERSION,
         }
@@ -469,6 +503,7 @@ class Handler(BaseHTTPRequestHandler):
             "local": self._site.auth is None,
             "sandbox": self._site.chat.sandbox is not None,
             "speech": self._site.chat.speech is not None,
+            "vision": self._site.chat.vision_enabled(),
             "terms": TERMS_VERSION,
             "consented": consented,
         }
@@ -483,6 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             if user is not None and consented:
                 history = self._history(self._profile(user))
                 payload["chats"] = history.recent()
+                payload["assistant"] = _assistant_name(history.file.parent)
                 if key_list := params.get("chat"):
                     payload["active"] = self._load_chat(history, key_list[0])
         self._json(payload)
@@ -647,6 +683,62 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._redirect(self._back("/?spotify=connected"), expired)
 
+    def _read_exact(self, length: int, *, deadline_s: float) -> bytes:
+        """Read exactly `length` bytes within a wall-clock deadline, rejecting slow or short reads.
+
+        A body that does not arrive whole within `deadline_s`, or a connection that ends first,
+        raises as `_receive` says and closes the connection after the answer.
+        """
+        before = self.connection.gettimeout()
+        try:
+            return self._receive(length, time.monotonic() + deadline_s)
+        except BaseException:
+            self.close_connection = True  # the rest of the body is still on the connection
+            raise
+        finally:
+            self.connection.settimeout(before)
+
+    def _receive(self, length: int, end: float) -> bytes:
+        """Read `length` bytes by single receives, each bounded by the time left until `end`.
+
+        `read1` returns after one receive, so a body sent a byte at a time is checked against
+        the deadline after every byte, not once per 64 KiB.
+
+        Raises:
+            TimeoutError: `end` passed first.
+            ValueError: the connection ended first.
+        """
+        chunks: list[bytes] = []
+        remaining = length
+        while remaining > 0:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            self.connection.settimeout(min(left, 5.0))
+            chunk = self.rfile.read1(min(remaining, 65536))
+            if not chunk:
+                raise ValueError
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def _image_upload(self) -> bytes:
+        """Read one uploaded image body within size, MIME, and wall-clock limits.
+
+        Raises:
+            ValueError: unsupported MIME type, bad Content-Length, or truncated body.
+        """
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            len(lengths) != 1
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() not in ALLOWED_MIMES
+            or not 0 < int(lengths[0]) <= MAX_IMAGE_BYTES
+        ):
+            raise ValueError
+        length = int(lengths[0])
+        return self._read_exact(length, deadline_s=self.upload_deadline(length))
+
     def _audio(self) -> bytes:
         """Read a recording the page sent as one WAV body.
 
@@ -661,7 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             or not 0 < int(lengths[0]) <= MAX_AUDIO_BYTES
         ):
             raise ValueError
-        return self.rfile.read(int(lengths[0]))
+        length = int(lengths[0])
+        return self._read_exact(length, deadline_s=self.upload_deadline(length))
 
     def _body(self) -> dict[str, object]:
         lengths = self.headers.get_all("Content-Length", [])
@@ -674,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if not 0 < length <= MAX_BODY:
             raise ValueError
-        body = json.loads(self.rfile.read(length))
+        body = json.loads(self._read_exact(length, deadline_s=self.BODY_DEADLINE_S))
         if not isinstance(body, dict):
             raise TypeError
         return body
@@ -688,6 +781,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/transcribe":
             self._transcribe()
+            return
+        if self.path == "/api/image":
+            self._upload_image()
             return
         try:
             body = self._body()
@@ -726,11 +822,13 @@ class Handler(BaseHTTPRequestHandler):
     def _post_for(self, user: Identity, body: dict[str, object]) -> None:
         site = self._site
         profile = self._profile(user)
-        if self.path == "/api/speak":
-            self._speak(profile, body)
-            return
-        if self.path == "/api/voice-preview":
-            self._voice_preview(body)
+        simple: dict[str, Callable[[], None]] = {
+            "/api/speak": lambda: self._speak(profile, body),
+            "/api/voice-preview": lambda: self._voice_preview(body),
+            "/api/chats/delete": lambda: self._delete_chat(profile, body),
+        }
+        if handler := simple.get(self.path):
+            handler()
             return
         if self.path == "/api/profile":
             try:
@@ -758,27 +856,52 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
 
-    def _reply(self, body: dict[str, object], request: str, profile: str) -> None:
+    def _parse_images(self, body: dict[str, object]) -> tuple[str, ...] | str:
+        raw_images = body.get("images")
+        if raw_images is None:
+            return ()
+        if not isinstance(raw_images, list) or len(raw_images) > MAX_IMAGES_PER_TURN:
+            return f"Attach up to {MAX_IMAGES_PER_TURN} valid images."
+        try:
+            images = tuple(image_id(item) for item in raw_images)
+        except ValueError, TypeError:
+            return "Invalid image attachment."
+        if images and not self._site.chat.vision_enabled():
+            return "Image attachments are unavailable here."
+        return images
+
+    def _parse_reply(
+        self, body: dict[str, object]
+    ) -> tuple[str | None, str, bool, str, tuple[str, ...]] | str:
+        """Validate `/api/send` fields, returning a tuple or a plain error message."""
+        images = self._parse_images(body)
+        if isinstance(images, str):
+            return images
         words = body.get("message")
-        if not isinstance(words, str) or not words.strip() or len(words) > MAX_INPUT:
-            self._error(HTTPStatus.BAD_REQUEST, "Enter a message of up to 4,000 characters.")
-            return
+        if (
+            not isinstance(words, str)
+            or len(words) > MAX_INPUT
+            or (not words.strip() and not images)
+        ):
+            return f"Enter a message of up to {MAX_INPUT:,} characters."
+        coding = body.get("coding", False)
+        if not isinstance(coding, bool) or (coding and self._site.chat.sandbox is None):
+            return "Coding mode is unavailable."
         try:
             key = body.get("chat")
             chat = None if key is None else chat_id(key)
-        except ValueError, TypeError:
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid chat.")
-            return
-        service = self._site.chat
-        coding = body.get("coding", False)
-        if not isinstance(coding, bool) or (coding and service.sandbox is None):
-            self._error(HTTPStatus.BAD_REQUEST, "Coding mode is unavailable.")
-            return
-        try:
             clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
         except ValueError, TypeError:
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid recording.")
+            return "Invalid chat or recording."
+        return chat, words.strip(), coding, clip, images
+
+    def _reply(self, body: dict[str, object], request: str, profile: str) -> None:
+        parsed = self._parse_reply(body)
+        if isinstance(parsed, str):
+            self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
+        chat, words, coding, clip, images = parsed
+        service = self._site.chat
         stop = threading.Event()
         check = self._check_session(stop, profile)
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
@@ -790,7 +913,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._in_line(check),
                 session=self._session_key(),
             ) as waited:
-                self._stream(profile, chat, words.strip(), check, waited, coding=coding, clip=clip)
+                self._stream(
+                    profile,
+                    chat,
+                    words,
+                    check,
+                    waited,
+                    coding=coding,
+                    clip=clip,
+                    images=images,
+                )
         except ChatBusyError:
             self._event(
                 "error",
@@ -824,6 +956,7 @@ class Handler(BaseHTTPRequestHandler):
         *,
         coding: bool,
         clip: str,
+        images: tuple[str, ...] = (),
     ) -> None:
         try:
             self._site.chat.reply(
@@ -835,6 +968,7 @@ class Handler(BaseHTTPRequestHandler):
                 coding=coding,
                 waited=waited,
                 clip=clip,
+                images=images,
             )
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
@@ -852,13 +986,87 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = self._audio()
             words, clip = speech.hear(self._history(self._profile(user)).file.parent, data)
-        except ValueError, TimeoutError:
+        except TimeoutError:
+            self._error(HTTPStatus.REQUEST_TIMEOUT, "The recording took too long to arrive.")
+            return
+        except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and a minute.")
+            return
+        except OSError as exc:  # the disk, or the connection: the error names no path
+            LOG.warning("A web recording could not be received or kept (%s).", type(exc).__name__)
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
             return
         except SpeechError:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
             return
         self._json({"text": words, "clip": clip})
+
+    def _delete_chat(self, profile: str, body: dict[str, object]) -> None:
+        """Remove one of the profile's chats from its list while none of its requests runs."""
+        try:
+            key = chat_id(body.get("chat"))
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid chat.")
+            return
+        if self._site.chat.holds(profile):
+            self._error(HTTPStatus.CONFLICT, "Wait for the reply to finish first.")
+            return
+        try:
+            deleted = self._history(profile).delete(key)
+        except sqlite3.Error:
+            LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete that chat.")
+            return
+        if not deleted:
+            self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
+            return
+        self._json({})
+
+    def _upload_image(self) -> None:
+        """Validate, re-encode, and hold one uploaded image until its message is sent."""
+        user = self._admitted()
+        if user is None:
+            return
+        if not self._site.chat.vision_enabled():
+            self._error(HTTPStatus.NOT_FOUND, "Image uploads are unavailable here.")
+            return
+        profile = self._profile(user)
+        images = self._site.chat.images
+        failure: tuple[HTTPStatus, str] | None = None
+        result: dict[str, object] = {}
+        try:
+            with images.admit(profile):
+                raw = self._image_upload()
+                result = images.store_pending(self._history(profile).file.parent, raw)
+        except TimeoutError:
+            failure = (
+                HTTPStatus.REQUEST_TIMEOUT,
+                "The image took too long to arrive. Try a smaller one.",
+            )
+        except ValueError:
+            self.close_connection = True
+            failure = HTTPStatus.BAD_REQUEST, "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB."
+        except ImageBusyError:
+            self.close_connection = True
+            failure = HTTPStatus.TOO_MANY_REQUESTS, "Wait for your current upload to finish."
+        except ImageRateError:
+            self.close_connection = True
+            failure = (
+                HTTPStatus.TOO_MANY_REQUESTS,
+                "That's a lot of images at once. Try again in a few minutes.",
+            )
+        except ImageUploadError as exc:
+            failure = HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)
+        except OSError as exc:  # the disk, or the connection: the error names no path
+            LOG.warning("A web image could not be received or kept (%s).", type(exc).__name__)
+            failure = (
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "Jarvis couldn't keep that image. Try again.",
+            )
+        if failure is None:
+            self._json(result)
+        else:
+            self._error(*failure)
 
     def _speak(self, profile: str, body: dict[str, object]) -> None:
         """Send one saved reply of a chat, spoken in the profile's voice."""

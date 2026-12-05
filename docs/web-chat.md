@@ -69,18 +69,51 @@ version change together.
 Requests wait in one first-come line for the model (--slots, default 1). A profile has one
 request in line or running at a time. While a request waits, the page shows how many requests
 are ahead of it. A request at the front waits up to ten minutes while Strata is unreachable or
-loading. It checks the model list only and generates nothing.
+loading. It checks the model list only and generates nothing. While a reply runs, the tester can
+open other chats or start a new one; a dot marks the chat that is replying, and its reply is in
+place when they come back to it. Sending waits until the reply is done.
+
+The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
+no reply runs. The chat can't be opened again; its transcript and recordings stay, as the terms
+of use say. The page names the signed-in person as Owner or Tester under their name.
 
 The microphone button records up to a minute in the browser. The page sends the recording as
 16 kHz mono WAV, and Voxtype turns it into text using the voice's own settings
 (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
 before sending. **Play** under a reply speaks it with Kokoro in the profile's chosen voice. With
 **Speak replies** on, each new reply is played as it arrives. Each kind of speech runs one
-request at a time.
+request at a time. A reply played again after the profile's voice changed is spoken anew in the
+new voice.
+
+## Images
+
+When the model can read pictures, testers can attach images to a message (the attach button,
+paste, drag and drop, or /image): PNG, JPEG, WebP, GIF or BMP, up to 10 MB and 24 million pixels
+each, and up to 4 per message. The server decodes each one and saves it again as PNG or JPEG
+from its pixels alone, which drops its metadata, comments and colour profile. It waits in
+uploads/<profile>/ in the state directory, outside the profile's sandbox, until its message is
+sent. Then it is removed from there and goes to the turn. A profile can have up to 16 images
+waiting (64 MB at most; the oldest go first). One not sent within a day can't be sent any more:
+it is deleted at the next upload or send of any profile, or when the service starts. A profile
+can send 20 uploads in ten minutes, and one at a time; an upload has 15 seconds plus a second
+for every 128 KB to arrive. The whole service decodes two images at once. When a message can't
+be sent, the page puts its images back on it; once the server has taken them for a reply that
+then fails or is stopped, the page asks for them again.
+
+## Persona
+
+Profile settings name the assistant, describe its personality and choose its voice. The voices
+are grouped by accent and voice, and the chosen one is described under the menu: what it sounds
+like and Kokoro's quality grade. The name is
+the assistant's identity in the browser chat. The personality is given to the model as the
+tester's description of how the assistant comes across, below every other rule, never as what it
+is. The page shows the name on replies and in its status lines. Earlier replies in a chat are
+sent back as history; the model is told that replies made under an earlier name or personality
+don't bind it, so a chat carries on under the current settings.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available, workspace use, the timings of the profile's last reply, the version and what
-is recorded. It never shows paths, keys or other profiles.
+speech is available, the PC's processor and graphics card by name with their load, workspace
+use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
 ## What is recorded
 
@@ -89,12 +122,15 @@ in the desktop Jarvis layout:
 
 - transcripts/<session>.jsonl: one transcript for each chat, in the same format as the desktop
   transcripts (ADR 0036): each request, the model's steps, tool results and the reply;
+- transcripts/pictures/: each image attached to a message, once, for as long as its transcript
+  is kept;
 - speech/<session>/: the chat's spoken requests (<time>-request.wav, with what Voxtype heard
   in the transcript) and spoken replies (reply-<hash>.wav, kept the first time a reply is
   played);
 - speech/pending/: recordings turned into text but not sent yet, deleted after a day.
 
-Transcripts cannot be turned off for a profile. The terms of use say so.
+Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
+terms of use say so.
 
 ## Check and stop it
 

@@ -77,8 +77,8 @@ def test_persona_text_that_is_not_one_printable_line_is_refused() -> None:
 def test_persona_limits_refuse_oversize_values() -> None:
     with pytest.raises(ValueError, match="at most 40"):
         config.PersonaConfig(name="n" * 41)
-    with pytest.raises(ValueError, match="at most 300"):
-        config.PersonaConfig(personality="p" * 301)
+    with pytest.raises(ValueError, match="at most 2000"):
+        config.PersonaConfig(personality="p" * 2001)
     with pytest.raises(ValueError, match="at most 8 traits"):
         config.PersonaConfig(traits=tuple("t" for _ in range(9)))
     with pytest.raises(ValueError, match="at most 100"):

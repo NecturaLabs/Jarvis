@@ -116,6 +116,14 @@ class Chats:
                 )
             return row[0], messages
 
+    def delete(self, key: str) -> bool:
+        """Remove a conversation and its turns from this profile's list; say if it was there.
+
+        Its transcript and recordings stay where they are kept (`jarvis.webchat.chat`).
+        """
+        with self._open() as db:
+            return db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
+
     def session(self, key: str) -> str:
         """Return the transcript session a saved chat is kept in, giving an older chat one.
 

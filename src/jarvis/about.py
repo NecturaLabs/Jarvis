@@ -352,6 +352,9 @@ def _t3_facts(config: Config) -> tuple[str, str]:
     )
 
 
+_ASKED = "Give only the facts the question asks for; leave the rest unsaid."
+
+
 def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
     config: Config,
     channel: str,
@@ -438,7 +441,7 @@ def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
         + ", ".join(jarvis_files(config) if readable is None else readable)
         + ".",
     ]
-    return "\n".join([*plain, "Details, only if the owner asks:", *details])
+    return "\n".join([*plain, _ASKED, "Details, only if the owner asks:", *details])
 
 
 def _sessions_line(config: Config) -> str:

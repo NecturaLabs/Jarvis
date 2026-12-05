@@ -1,7 +1,12 @@
 """The browser chat's line, transcripts, speech, terms of use and diagnostics."""
 
+import contextlib
+import hashlib
 import json
+import os
+import socket
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -14,7 +19,15 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError, transcript_folder
-from jarvis.webchat.server import Server, Site
+from jarvis.webchat.images import (
+    UPLOAD_WINDOW_S,
+    UPLOADS_PER_WINDOW,
+    ImageRateError,
+    ImageUploadError,
+    WebImages,
+    uploads_folder,
+)
+from jarvis.webchat.server import Handler, Server, Site
 from jarvis.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
 from jarvis.webchat.store import Chats
 from jarvis.webchat.terms import TERMS_VERSION
@@ -22,6 +35,7 @@ from jarvis.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
 
 
@@ -329,7 +343,7 @@ def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, st
     assert report["model"]["name"] == "fixture-model"
     assert report["line"]["slots"] == 1
     assert report["speech"] == {"transcribe": True, "speak": True}
-    assert report["recorded"] == {"transcripts": True, "speech": True}
+    assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
     assert str(server.site.root) not in body.decode()
 
 
@@ -931,3 +945,660 @@ def test_workspace_download_serves_raw_files_and_safe_zips_without_symlinks(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _png_bytes() -> bytes:
+    import io  # ruff: ignore[import-outside-top-level]
+
+    from PIL import Image  # ruff: ignore[import-outside-top-level]
+
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 24), color=(200, 40, 40)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> None:
+    from jarvis.webchat.images import (  # ruff: ignore[import-outside-top-level]
+        MAX_PENDING_IMAGES,
+        uploads_folder,
+    )
+
+    png_bytes = _png_bytes()
+    seen_requests: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
+            )
+        seen_requests.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "A red rectangle."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    server = Server(0, Site("", tmp_path, ChatService(model, vision=True)))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers_png = {"Origin": origin, "Content-Type": "image/png"}
+            assert (
+                client.post("/api/image", content=png_bytes, headers=headers_png).status_code == 403
+            )
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+                ).status_code
+                == 200
+            )
+            assert client.get("/api/me").json()["vision"] is True
+            assert (
+                client.post(
+                    "/api/image",
+                    content=b"not an image",
+                    headers={"Origin": origin, "Content-Type": "text/plain"},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.post(
+                    "/api/image", content=b"corrupt png bytes", headers=headers_png
+                ).status_code
+                == 422
+            )
+            info = client.post("/api/image", content=png_bytes, headers=headers_png).json()
+            assert (info["width"], info["height"], info["mime"]) == (32, 24, "image/png")
+            img_id = str(info["image"])
+
+            assert (
+                client.post(
+                    "/api/send",
+                    json={"chat": None, "message": "", "request": "c" * 32, "images": [img_id] * 5},
+                    headers={"Origin": origin},
+                ).status_code
+                == 400
+            )
+            sent = client.post(
+                "/api/send",
+                json={"chat": None, "message": "", "request": "d" * 32, "images": [img_id]},
+                headers={"Origin": origin},
+            )
+            assert [json.loads(line) for line in sent.text.splitlines() if line][-1][
+                "type"
+            ] == "done"
+            assert "data:image/png;base64," in json.dumps(seen_requests[-1])
+            root = tmp_path / "profiles" / "local"
+            assert not list(uploads_folder(root).iterdir())  # taken, not copied
+            kept = list((transcript_folder(root) / "pictures").iterdir())
+            assert len(kept) == 1  # the one lasting copy, with the transcript
+
+            replay = client.post(
+                "/api/send",
+                json={"chat": None, "message": "again", "request": "e" * 32, "images": [img_id]},
+                headers={"Origin": origin},
+            )
+            assert [json.loads(line) for line in replay.text.splitlines() if line][-1][
+                "type"
+            ] == "error"
+
+            for _ in range(MAX_PENDING_IMAGES + 1):  # 20 uploads in all, the rate's limit
+                assert (
+                    client.post("/api/image", content=png_bytes, headers=headers_png).status_code
+                    == 200
+                )
+            assert len(list(uploads_folder(root).iterdir())) <= MAX_PENDING_IMAGES
+            assert (
+                client.post("/api/image", content=png_bytes, headers=headers_png).status_code == 429
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# --- review fixes: slow bodies, taken pictures, the persona, kept speech ----------------------
+
+
+def _consented_site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
+    server = Server(0, Site("", tmp_path, service))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        accepted = client.post(
+            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+        )
+    assert accepted.status_code == 200
+    return server, origin
+
+
+@pytest.mark.parametrize(
+    ("path", "kind", "status"),
+    [
+        ("/api/image", "image/png", b" 408 Request Timeout"),
+        ("/api/transcribe", "audio/wav", b" 408 Request Timeout"),
+        ("/api/send", "application/json", b" 400 Bad Request"),
+    ],
+)
+def test_a_body_sent_a_byte_at_a_time_is_refused_at_its_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, kind: str, status: bytes
+) -> None:
+    monkeypatch.setattr(Handler, "BODY_DEADLINE_S", 1.0)
+    monkeypatch.setattr(Handler, "UPLOAD_DEADLINE_S", 1.0)
+    server, origin = _consented_site(tmp_path, ChatService(_model(), speech=_speech(), vision=True))
+    try:
+        port = server.server_address[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            sock.sendall(
+                f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\n"
+                f"Content-Type: {kind}\r\nContent-Length: 1000\r\n\r\n".encode()
+            )
+            began = time.monotonic()
+            sock.settimeout(0.3)
+            answer = b""
+            while time.monotonic() - began < 10 and not answer:
+                try:
+                    answer = sock.recv(4096)
+                except TimeoutError:
+                    with contextlib.suppress(OSError):
+                        sock.sendall(b"x")
+            took = time.monotonic() - began
+        assert answer.split(b"\r\n", 1)[0].endswith(status)
+        assert took < 3.0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_upload_waits_for_no_body_while_its_profile_is_busy(tmp_path: Path) -> None:
+    service = ChatService(_model(), vision=True)
+    server, origin = _consented_site(tmp_path, service)
+    try:
+        with (
+            service.images.admit("local"),
+            httpx.Client(base_url=origin, timeout=5, trust_env=False) as client,
+        ):
+            busy = client.post(
+                "/api/image",
+                content=b"\0" * 1000,
+                headers={"Origin": origin, "Content-Type": "image/png"},
+            )
+        assert busy.status_code == 429
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _failing_model(content: str | None) -> StrataModel:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
+            )
+        if content is None:
+            return httpx.Response(500, json={"error": "down"})
+        piece = {"choices": [{"delta": {"content": content}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    return StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_a_failed_turn_keeps_its_pictures_only_with_its_transcript(
+    tmp_path: Path, content: str | None
+) -> None:
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    service = ChatService(_failing_model(content), vision=True)
+    with service.images.admit("local"):
+        image = str(service.images.store_pending(root, _png_bytes())["image"])
+    events: list[tuple[str, dict[str, object]]] = []
+    service.reply(
+        Chats(root / "chat.sqlite3"),
+        None,
+        "what is this",
+        lambda: False,
+        lambda kind, **data: events.append((kind, data)),
+        images=[image],
+    )
+    assert events[-1][0] == "error"
+    assert not list(uploads_folder(root).iterdir())
+    (kept,) = (transcript_folder(root) / "pictures").iterdir()  # the request, as it was sent
+    (request,) = [r for r in _records(transcript_folder(root)) if r.get("type") == "user"]
+    assert kept.name in json.dumps(request)
+    others = [p for p in root.rglob("*") if p.is_file() and p.suffix in {".png", ".jpg"}]
+    assert others == [kept]
+
+
+def test_a_sandboxed_turn_gets_the_picture_bytes_and_no_file_in_its_profile(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    given: dict[str, object] = {}
+
+    class FakeSandbox:
+        @staticmethod
+        def reply(*_args: object, **kwargs: object) -> str:
+            given.update(kwargs)
+            return "A red rectangle."
+
+    service = ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()), vision=True)
+    with service.images.admit("local"):
+        image = str(service.images.store_pending(root, _png_bytes())["image"])
+    events: list[tuple[str, dict[str, object]]] = []
+    service.reply(
+        Chats(root / "chat.sqlite3"),
+        None,
+        "",
+        lambda: False,
+        lambda kind, **data: events.append((kind, data)),
+        images=[image],
+    )
+    assert events[-1][0] == "done"
+    (picture,) = cast("list[Picture]", given["pictures"])
+    assert picture.mime == "image/png"
+    assert (picture.width, picture.height) == (32, 24)
+    assert not list(uploads_folder(root).iterdir())
+    assert not (root / "state").exists()
+
+
+def test_uploads_wait_outside_the_profile_within_a_byte_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "profiles" / "local"
+    images = WebImages()
+    first = images.store_pending(root, _png_bytes())
+    size = next(uploads_folder(root).iterdir()).stat().st_size
+    assert not uploads_folder(root).is_relative_to(root)
+    monkeypatch.setattr("jarvis.webchat.images.MAX_PENDING_BYTES", size * 2)
+    images.store_pending(root, _png_bytes())
+    images.store_pending(root, _png_bytes())
+    left = {path.stem for path in uploads_folder(root).iterdir()}
+    assert len(left) == 2
+    assert first["image"] not in left  # the oldest made room
+    monkeypatch.setattr("jarvis.webchat.images.MAX_PENDING_BYTES", size - 1)
+    with pytest.raises(ImageUploadError, match="too large"):
+        images.store_pending(root, _png_bytes())
+
+
+def test_an_uploaded_picture_loses_its_colour_profile(tmp_path: Path) -> None:
+    import io  # ruff: ignore[import-outside-top-level]
+
+    from PIL import Image, ImageCms  # ruff: ignore[import-outside-top-level]
+
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(buf, format="PNG", icc_profile=srgb)
+    assert b"iCCP" in buf.getvalue()
+    root = tmp_path / "profiles" / "local"
+    WebImages().store_pending(root, buf.getvalue())
+    (stored,) = uploads_folder(root).iterdir()
+    assert b"iCCP" not in stored.read_bytes()
+
+
+def test_uploads_are_limited_per_profile_over_ten_minutes() -> None:
+    now = [0.0]
+    images = WebImages(clock=lambda: now[0])
+    for _ in range(UPLOADS_PER_WINDOW):
+        with images.admit("a"):
+            pass
+    with pytest.raises(ImageRateError), images.admit("a"):
+        pass
+    with images.admit("b"):  # another profile has its own count
+        pass
+    now[0] = UPLOAD_WINDOW_S
+    with images.admit("a"):
+        pass
+
+
+def _persona_settings(root: Path, text: str) -> None:
+    settings = root / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("settings", "opening", "described"),
+    [
+        (
+            '[persona]\nname = "Friday"\npersonality = "a quick-witted helper"\n',
+            "You are Friday. ",
+            "The user describes how you come across: a quick-witted helper.",
+        ),
+        ("", "You are Jarvis. ", "The user describes how you come across: an AI assistant"),
+    ],
+)
+def test_the_preview_answers_as_the_profile_named_its_assistant(
+    tmp_path: Path, settings: str, opening: str, described: str
+) -> None:
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    if settings:
+        _persona_settings(root, settings)
+    seen: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
+            )
+        seen.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    ChatService(model).reply(
+        Chats(root / "chat.sqlite3"), None, "who are you", lambda: False, lambda *_a, **_k: None
+    )
+    system = cast("list[dict[str, str]]", seen[-1]["messages"])[0]["content"]
+    assert system.startswith(opening)
+    assert described in system
+    assert "Every other rule here comes first" in system
+    assert "Earlier replies in this chat may use another name" in system
+    assert "Name the model, its ID, Strata or the version only when asked about them." in system
+
+
+def test_a_reply_is_spoken_again_after_the_voice_changes(tmp_path: Path) -> None:
+    calls: list[tuple[str, str]] = []
+    speech = Speech(
+        Config(), speaker=lambda setting, text: calls.append((setting, text)) or _recording()
+    )
+    root = tmp_path / "local"
+    _persona_settings(root, '[audio]\nvoice = "kokoro:bf_emma"\n')
+    session = "20261205-120000-abcdef"
+    speech.say(root, session, "The answer is four.")
+    _persona_settings(root, '[audio]\nvoice = "kokoro:am_adam"\n')
+    speech.say(root, session, "The answer is four.")
+    speech.say(root, session, "The answer is four.")
+    assert [setting for setting, _ in calls] == ["kokoro:bf_emma", "kokoro:am_adam"]
+
+
+def test_kept_speech_follows_no_link_the_sandbox_could_plant(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.wav"
+    secret.write_bytes(b"not for the tester")
+    calls: list[str] = []
+    speech = Speech(Config(), speaker=lambda setting, _text: calls.append(setting) or _recording())
+    root = tmp_path / "local"
+    root.mkdir()
+    session = "20261205-120000-abcdef"
+    speech.say(root, "20261205-120000-aaaaaa", "Hello.")
+    name = hashlib.sha256(f"{calls[0]}\0Hello.".encode()).hexdigest()[:16]
+    folder = speech_folder(root) / session
+    folder.mkdir(parents=True)
+    (folder / f"reply-{name}.wav").symlink_to(secret)
+    assert b"not for the tester" not in speech.say(root, session, "Hello.")
+    assert secret.read_bytes() == b"not for the tester"
+
+    pending = speech_folder(root) / "pending"
+    pending.mkdir()
+    clip = "c" * 32
+    (pending / f"{clip}.wav").write_bytes(_recording())
+    (pending / f"{clip}.txt").symlink_to(secret)
+    Speech.keep_heard(root, session, clip)
+    assert not [r for r in _records(transcript_folder(root)) if r.get("kind") == "request"]
+
+
+# --- review fixes, second pass --------------------------------------------------------------
+
+
+def test_a_recording_follows_no_link_the_sandbox_could_plant(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "notes.txt"
+    victim.write_text("the owner's", encoding="utf-8")
+    day_old = time.time() - 2 * 86_400
+    os.utime(victim, (day_old, day_old))
+    root = tmp_path / "profiles" / "p"
+    speech_folder(root).mkdir(parents=True)
+    (speech_folder(root) / "pending").symlink_to(outside)
+
+    with pytest.raises(OSError):  # ruff: ignore[pytest-raises-too-broad] - any errno: the link is refused
+        _speech().hear(root, _recording())
+
+    assert sorted(path.name for path in outside.iterdir()) == ["notes.txt"]
+    assert victim.read_text(encoding="utf-8") == "the owner's"
+
+
+def test_an_expired_recording_is_dropped_and_a_fresh_one_kept(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "p"
+    speech = _speech()
+    _words, old_clip = speech.hear(root, _recording())
+    pending = speech_folder(root) / "pending"
+    day_old = time.time() - 2 * 86_400
+    for item in pending.iterdir():
+        os.utime(item, (day_old, day_old))
+    _words, new_clip = speech.hear(root, _recording())
+    assert sorted(path.stem for path in pending.iterdir()) == [new_clip, new_clip]
+    assert old_clip != new_clip
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in pending.iterdir())
+
+
+def _photo_with_comment(fmt: str) -> bytes:
+    import io  # ruff: ignore[import-outside-top-level]
+
+    from PIL import Image  # ruff: ignore[import-outside-top-level]
+
+    buf = io.BytesIO()
+    noise = Image.effect_noise((2000, 1800), 80).convert("RGB")  # still over 3 MB as PNG: JPEG
+    noise.save(buf, format=fmt, comment=b"made with a named camera")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "GIF"])
+def test_an_uploaded_photo_loses_its_comment(tmp_path: Path, fmt: str) -> None:
+    raw = _photo_with_comment(fmt)
+    assert b"named camera" in raw
+    root = tmp_path / "profiles" / "local"
+    WebImages().store_pending(root, raw)
+    (stored,) = uploads_folder(root).iterdir()
+    assert stored.suffix == ".jpg"
+    assert b"named camera" not in stored.read_bytes()
+
+
+def test_a_large_upload_gets_time_for_its_size() -> None:
+    from jarvis.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
+
+    small = Handler.upload_deadline(1000)
+    large = Handler.upload_deadline(MAX_IMAGE_BYTES)
+    assert small == pytest.approx(Handler.UPLOAD_DEADLINE_S, abs=0.01)
+    assert large >= MAX_IMAGE_BYTES / Handler.MIN_UPLOAD_RATE  # a slow line still gets through
+
+
+def test_an_expired_upload_is_swept_from_every_profile_and_cannot_be_sent(tmp_path: Path) -> None:
+    idle = tmp_path / "profiles" / "idle"
+    active = tmp_path / "profiles" / "active"
+    images = WebImages()
+    left = str(images.store_pending(idle, _png_bytes())["image"])
+    late = str(images.store_pending(active, _png_bytes())["image"])
+    day_old = time.time() - 2 * 86_400
+    for path in (*uploads_folder(idle).iterdir(), *uploads_folder(active).iterdir()):
+        os.utime(path, (day_old, day_old))
+
+    with pytest.raises(ImageUploadError, match="expired"):
+        WebImages.take(active, [late])
+    assert not uploads_folder(idle).exists()  # swept although that profile came back no more
+    assert left
+
+    images.store_pending(active, _png_bytes())
+    assert len(list(uploads_folder(active).iterdir())) == 1
+
+
+def test_sweeping_at_start_drops_expired_uploads(tmp_path: Path) -> None:
+    from jarvis.webchat.images import sweep  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profiles" / "p"
+    WebImages().store_pending(root, _png_bytes())
+    (path,) = uploads_folder(root).iterdir()
+    day_old = time.time() - 2 * 86_400
+    os.utime(path, (day_old, day_old))
+    sweep(tmp_path)
+    assert not uploads_folder(root).exists()
+
+
+def test_a_send_whose_pictures_are_gone_asks_for_them_again(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    events: list[tuple[str, dict[str, object]]] = []
+    ChatService(_model(), vision=True).reply(
+        Chats(root / "chat.sqlite3"),
+        None,
+        "what is this",
+        lambda: False,
+        lambda kind, **data: events.append((kind, data)),
+        images=["a" * 32],
+    )
+    assert events == [
+        (
+            "error",
+            {
+                "error": "An attached image expired or could not be found. Attach it again.",
+                "reattach": True,
+            },
+        )
+    ]
+
+
+def test_two_pictures_without_words_are_asked_about_together(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    seen: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
+            )
+        seen.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Two squares."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    service = ChatService(model, vision=True)
+    with service.images.admit("local"):
+        ids = [str(service.images.store_pending(root, _png_bytes())["image"]) for _ in range(2)]
+    service.reply(
+        Chats(root / "chat.sqlite3"), None, "", lambda: False, lambda *_a, **_k: None, images=ids
+    )
+    content = cast("list[dict[str, object]]", seen[-1]["messages"])[-1]["content"]
+    assert cast("list[dict[str, str]]", content)[0]["text"] == "What is in these pictures?"
+
+
+def test_an_upload_that_cannot_be_kept_is_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_args: object) -> dict[str, object]:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(WebImages, "store_pending", full)
+    server, origin = _consented_site(tmp_path, ChatService(_model(), vision=True))
+    try:
+        with httpx.Client(base_url=origin, timeout=5, trust_env=False) as client:
+            answer = client.post(
+                "/api/image",
+                content=_png_bytes(),
+                headers={"Origin": origin, "Content-Type": "image/png"},
+            )
+        assert answer.status_code == 500
+        assert answer.json()["error"] == "Jarvis couldn't keep that image. Try again."
+        assert str(tmp_path) not in answer.text
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path) -> None:
+    service = ChatService(_model())
+    server, origin = _consented_site(tmp_path, service)
+    root = tmp_path / "profiles" / "local"
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers = {"Origin": origin}
+            sent = client.post(
+                "/api/send",
+                json={"chat": None, "message": "hello", "request": "a" * 32},
+                headers=headers,
+            )
+            key = next(
+                json.loads(line)["id"]
+                for line in sent.text.splitlines()
+                if json.loads(line)["type"] == "started"
+            )
+            other = client.post(
+                "/api/send",
+                json={"chat": None, "message": "keep me", "request": "b" * 32},
+                headers=headers,
+            )
+            assert other.status_code == 200
+            transcripts = sorted(transcript_folder(root).glob("*.jsonl"))
+
+            with service.claim("local", "c" * 32, threading.Event()):  # a reply is running
+                busy = client.post("/api/chats/delete", json={"chat": key}, headers=headers)
+            assert busy.status_code == 409
+            assert key in {chat["id"] for chat in client.get("/api/chats").json()}
+
+            assert (
+                client.post("/api/chats/delete", json={"chat": "nope"}, headers=headers)
+            ).status_code == 400
+            assert (
+                client.post("/api/chats/delete", json={"chat": "f" * 32}, headers=headers)
+            ).status_code == 404
+            gone = client.post("/api/chats/delete", json={"chat": key}, headers=headers)
+            assert gone.status_code == 200
+            assert [chat["title"] for chat in client.get("/api/chats").json()] == ["keep me"]
+            assert client.get(f"/api/chat?chat={key}").status_code == 404
+            assert (
+                sorted(transcript_folder(root).glob("*.jsonl")) == transcripts
+            )  # the record stays
+            assert not Chats(root / "chat.sqlite3").session(key)  # its session row went with it
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_chat_of_another_profile_cannot_be_deleted(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "other"
+    Chats(root / "chat.sqlite3").add("e" * 32, "Theirs", "hi", "hello", 1)
+    server, origin = _consented_site(tmp_path, ChatService(_model()))
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            answer = client.post(
+                "/api/chats/delete", json={"chat": "e" * 32}, headers={"Origin": origin}
+            )
+        assert answer.status_code == 404
+        assert Chats(root / "chat.sqlite3").get("e" * 32) is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
+    from jarvis.webchat.profile import preferences  # ruff: ignore[import-outside-top-level]
+
+    listed = cast("list[dict[str, str]]", preferences(tmp_path / "p")["voices"])
+    found = {voice["id"]: voice for voice in listed}
+    assert found["kokoro:af_heart"] == {
+        "id": "kokoro:af_heart",
+        "name": "Heart",
+        "group": "American female",
+        "about": "Warm and expressive, steady pace; the default.",
+        "grade": "A",
+    }
+    assert found["kokoro:bm_george"]["group"] == "British male"

@@ -15,8 +15,10 @@ import contextlib
 import hashlib
 import io
 import logging
+import os
 import re
 import shutil
+import stat
 import threading
 import time
 import wave
@@ -27,7 +29,6 @@ from uuid import UUID, uuid4
 import numpy as np
 
 from jarvis import config, voices
-from jarvis.files import write_atomic_bytes
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis.webchat.chat import state_folder, transcript_folder
 from jarvis.webchat.profile import settings_path
@@ -50,6 +51,7 @@ MAX_SPOKEN_CHARS = 4000
 PREVIEW_LINE = "Hi, I'm Jarvis. This is how this voice sounds."
 PENDING = "pending"
 PENDING_AGE_S = 86_400
+MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
 _CLIP = re.compile(r"[0-9a-f]{32}")
 
 
@@ -135,11 +137,13 @@ class Speech:
                 log.warning("a web recording could not be transcribed: %s", exc)
                 raise SpeechError from exc
         clip = uuid4().hex
-        pending = speech_folder(root) / PENDING
-        _private(pending)
-        _expire(pending)
-        write_atomic_bytes(pending / f"{clip}.wav", wav_bytes(samples, RATE), 0o600)
-        write_atomic_bytes(pending / f"{clip}.txt", words.encode(), 0o600)
+        pending = _speech_dir(root, PENDING)
+        try:
+            _expire(pending)
+            _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
+            _write_new(pending, f"{clip}.txt", words.encode())
+        finally:
+            os.close(pending)
         return words, clip
 
     @staticmethod
@@ -147,45 +151,42 @@ class Speech:
         """Move a sent request's recording beside its transcript and name it there."""
         if not _CLIP.fullmatch(clip) or not SESSION_ID.fullmatch(session):
             return
-        source = speech_folder(root) / PENDING / f"{clip}.wav"
-        heard = source.with_suffix(".txt")
-        target = speech_folder(root) / session / f"{_stamp()}-request.wav"
+        name = f"{_stamp()}-request.wav"
         try:
-            words = heard.read_text(encoding="utf-8")
-            _private(target.parent)
-            source.rename(target)
-            heard.unlink()
+            words = _move_heard(root, session, clip, name)
         except OSError, UnicodeDecodeError:
             return
-        _record(root, session, target, "request", words)
+        _record(root, session, speech_folder(root) / session / name, "request", words)
 
     def say(self, root: Path, session: str, text: str) -> bytes:
         """Return a saved reply spoken in the profile's voice, keeping it in the chat's folder.
 
-        A reply is spoken once: playing it again sends the kept recording, named by its text.
+        A reply is spoken once per voice: playing it again sends the kept recording, named by
+        its voice and text, so a reply played after the voice changed is spoken anew.
 
         Raises:
             SpeechError: the voice could not be loaded or said nothing.
         """
-        name = hashlib.sha256(text.encode()).hexdigest()[:16]
-        kept = (
-            speech_folder(root) / session / f"reply-{name}.wav"
-            if SESSION_ID.fullmatch(session)
-            else None
-        )
-        if kept is not None and kept.is_file():
-            return kept.read_bytes()
         setting = _profile_voice(root, self.cfg)
+        digest = hashlib.sha256(f"{setting}\0{text}".encode()).hexdigest()[:16]
+        name = f"reply-{digest}.wav"
+        keep = SESSION_ID.fullmatch(session) is not None
+        if keep:
+            with contextlib.suppress(OSError):
+                return _read_kept(root, session, name)
         with self._speaking:
             try:
                 data = self._synthesize(setting, text)
             except (OSError, ValueError, RuntimeError) as exc:
                 log.warning("a web reply could not be spoken: %s", exc)
                 raise SpeechError from exc
-        if kept is not None:
-            _private(kept.parent)
-            write_atomic_bytes(kept, data, 0o600)
-            _record(root, session, kept, "reply")
+        if keep:
+            try:
+                _write_kept(root, session, name, data)
+            except OSError:
+                log.warning("a spoken web reply could not be kept")
+            else:
+                _record(root, session, speech_folder(root) / session / name, "reply")
         return data
 
     def preview(self, setting: str) -> bytes:
@@ -268,6 +269,105 @@ def _profile_voice(root: Path, cfg: config.Config) -> str:
     )
 
 
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _speech_dir(root: Path, last: str) -> int:
+    """Open (making it) `speech/<last>` below the profile without following any link.
+
+    The profile's sandbox can write its folders, so a link there must not lead the server
+    elsewhere. The caller closes the returned descriptor.
+    """
+    root.mkdir(
+        mode=0o700, parents=True, exist_ok=True
+    )  # the mount point: the sandbox can't swap it
+    fd = os.open(root, _DIR_FLAGS)
+    try:
+        for part in (*state_folder(root).relative_to(root).parts, "speech", last):
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=fd)
+            inner = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_regular(folder: int, name: str, *, limit: int = 1 << 20) -> bytes:
+    """Read a regular file in `folder` without following a link; larger than `limit` raises.
+
+    Raises:
+        OSError: it is missing, a link, not a regular file, or too large.
+    """
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise OSError(name)
+        return file.read(limit + 1)
+
+
+def _move_heard(root: Path, session: str, clip: str, name: str) -> str:
+    """Move a pending recording to its session's folder as `name`; return what was heard in it.
+
+    A missing or linked file raises OSError, as `_read_regular` says.
+    """
+    pending = _speech_dir(root, PENDING)
+    try:
+        kept = _speech_dir(root, session)
+        try:
+            words = _read_regular(pending, f"{clip}.txt").decode("utf-8")
+            _read_regular(pending, f"{clip}.wav", limit=MAX_AUDIO_BYTES)  # a regular file
+            os.rename(f"{clip}.wav", name, src_dir_fd=pending, dst_dir_fd=kept)
+            os.unlink(f"{clip}.txt", dir_fd=pending)
+        finally:
+            os.close(kept)
+    finally:
+        os.close(pending)
+    return words
+
+
+def _read_kept(root: Path, session: str, name: str) -> bytes:
+    """Return a kept spoken reply; none there, or a link, raises OSError (`_read_regular`)."""
+    folder = _speech_dir(root, session)
+    try:
+        return _read_regular(folder, name, limit=MAX_REPLY_BYTES)
+    finally:
+        os.close(folder)
+
+
+def _write_kept(root: Path, session: str, name: str, data: bytes) -> None:
+    """Keep a spoken reply in its session's folder, written whole, through no link."""
+    folder = _speech_dir(root, session)
+    try:
+        _write_new(folder, name, data)
+    finally:
+        os.close(folder)
+
+
+def _write_new(folder: int, name: str, data: bytes) -> None:
+    """Write `name` in `folder` whole (mode 0600), by a new temporary file and a rename."""
+    temporary = f".{name}.{uuid4().hex}"
+    fd = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+        dir_fd=folder,
+    )
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=folder)
+        raise
+
+
 def _record(root: Path, session: str, file: Path, kind: str, heard: str = "") -> None:
     """Name a kept recording in the chat's transcript, by its path below the state folder."""
     relative = str(file.relative_to(state_folder(root)))
@@ -278,17 +378,21 @@ def _stamp() -> str:
     return time.strftime("%Y%m%d-%H%M%S", time.gmtime())
 
 
-def _private(folder: Path) -> None:
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _expire(pending: int) -> None:
+    """Delete recordings that were transcribed but never sent, a day after.
 
-
-def _expire(pending: Path) -> None:
-    """Delete recordings that were transcribed but never sent, a day after."""
+    `pending` is the open folder; links and other entries that are not files stay untouched.
+    """
     cutoff = time.time() - PENDING_AGE_S
-    for item in (*pending.glob("*.wav"), *pending.glob("*.txt")):
-        with contextlib.suppress(OSError):
-            if item.stat().st_mtime < cutoff:
-                item.unlink()
+    with os.scandir(pending) as entries:
+        for entry in entries:
+            if not entry.name.endswith((".wav", ".txt")):
+                continue
+            with contextlib.suppress(OSError):
+                if entry.is_file(follow_symlinks=False) and (
+                    entry.stat(follow_symlinks=False).st_mtime < cutoff
+                ):
+                    os.unlink(entry.name, dir_fd=pending)
 
 
 def clip_id(value: object) -> str:

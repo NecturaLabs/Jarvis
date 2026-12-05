@@ -116,8 +116,11 @@ Jarvis sends no telemetry and checks for no updates.
 
 Browser chat ([ADR 0046](adr/0046-browser-chat-profiles.md), [setup](web-chat.md)) keeps each tester's
 records in their own profile, below the state directory the operator chooses. That covers a transcript
-of every chat, spoken requests with what Voxtype heard, and spoken replies. It also keeps their Discord
-ID, name and avatar address and when they accepted the terms of use. Testers must accept terms that
+of every chat, the images attached to it (re-encoded without their metadata, once, with the transcript),
+spoken requests with what Voxtype heard, and spoken replies. An image waits outside the profile until its
+message is sent; one not sent within a day is deleted at the next upload or send, or when the service
+starts. It also keeps their Discord ID, name and avatar address and when
+they accepted the terms of use. Testers must accept terms that
 say all this before they can use it. Their speech is transcribed and spoken on this PC. Only their
 web searches, the pages Jarvis reads and their own Spotify account reach outside services.
 

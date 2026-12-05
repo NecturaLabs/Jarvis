@@ -10,8 +10,8 @@ from jarvis import config, voices
 from jarvis.spotify.auth import TokenStore, authorize_callback, make_pkce, save_callback
 from jarvis.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 
-MAX_NAME = 50
-MAX_PERSONALITY = 500
+MAX_NAME = config.MAX_PERSONA_NAME
+MAX_PERSONALITY = config.MAX_PERSONALITY
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,7 +36,19 @@ def preferences(root: Path) -> dict[str, object]:
         "name": cfg.persona.name,
         "personality": cfg.persona.personality,
         "voice": cfg.audio.voice,
-        "voices": [{"id": voice.setting, "name": voice.name} for voice in voices.catalogue()],
+        "voices": [_voice_choice(voice) for voice in voices.catalogue()],
+    }
+
+
+def _voice_choice(voice: voices.Voice) -> dict[str, str]:
+    """Return a voice as the settings list shows it: its name, its group and what it sounds like."""
+    about = voice.about.strip().rstrip(".")
+    return {
+        "id": voice.setting,
+        "name": voice.name,
+        "group": f"{voice.accent} {voice.gender}" if voice.accent else "Custom voices",
+        "about": f"{about[:1].upper()}{about[1:]}." if about else "",
+        "grade": voice.grade,
     }
 
 

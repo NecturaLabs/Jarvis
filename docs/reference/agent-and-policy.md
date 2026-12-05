@@ -162,6 +162,12 @@ admitting another batch, so several calls in one message still respect the reque
 
 **Must not.** Hold state of its own beyond the objects it returns.
 
+### `personaprompt.py`
+
+**Owns.** The persona's lines in the system prompt: `identity_line` opens it ("You are Jarvis, …") and `persona_block` puts the traits and form of address under the rules. For the browser chat (`via` `"web"`, whose tester writes the personality) the opening is the name alone and the personality follows as the user's description of how the assistant comes across, below every other rule, with a line saying that replies made under an earlier name or personality don't bind it.
+
+**Must not.** Put the personality a browser tester wrote above the rules or present it as what the assistant is. Only the name (one line, at most 40 characters) opens the prompt.
+
 ### `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md`
 
 **Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget. `voice.md` tells the model to look up only what the request asks for, to put one short line in a look-up's `progress` when a request takes several look-ups anyway, in its own words and style and never a page's words, and to search with `depth` thorough only when the owner asks it to look deeper (#120).

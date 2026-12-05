@@ -13,6 +13,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   can speak a message (Voxtype) and hear replies in their profile's voice (Kokoro). A diagnostics panel shows
   the model, the line, speech and the workspace. Each chat keeps a desktop-format transcript and its
   recordings in the profile. Testers must accept the terms of use before they can chat.
+- Browser chat testers can delete a chat from their list (its transcript stays, as the terms say), and
+  can open other chats or start a new one while a reply runs; a dot marks the chat that is replying.
+- Testers can attach images to a browser chat message when the model reads pictures. Each image is
+  checked and saved again without its metadata. It waits outside the profile's sandbox until it is
+  sent, then is kept once with the chat's transcript. Uploads are rate-limited per profile. The terms
+  of use list attached images, so testers accept them again.
 - Use `jarvis profile` to select Live or Sandbox. The new selector defaults to Live.
 - Jarvis downloads a video, or only its sound, from an address you give it (`media_download`), into
   `~/Downloads` in the background, and says or shows when it is done. Only an address in your own words of
@@ -1057,6 +1063,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A persona's personality can be up to 2,000 characters, on the desktop and in browser chat profiles. In
+  the browser chat the model gets it as the tester's description of how the assistant comes across, under
+  its other rules; the desktop prompt still opens with it.
+- Browser chat profile settings group the voices by accent and voice and describe the chosen one.
+- Browser chat diagnostics name the processor and graphics card plainly ("AMD Radeon RX 7900 XT", with the
+  processor's cores and threads) and drop the "Updated" line.
 - Jarvis knows the environment and mode it runs in without asking a tool: the prompt now says so.
 - Someone heard in PC audio may ask for the PC's load, temperatures, memory, disks, specs and volume in the
   sandbox too, read-only ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended); reading the volume no
@@ -1737,6 +1749,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The browser chat follows the profile's settings everywhere: the local preview answers under the
+  profile's assistant name and personality, the page shows that name on replies and status lines, a
+  reply played again after a voice change is spoken in the new voice, and a chat begun under an earlier
+  name or personality carries on under the current one.
+- Jarvis names its version, its model or Strata only when asked about them: a question about its
+  personality or settings no longer brings the version and model along.
+- The browser chat refuses a request body sent too slowly once its deadline passes, instead of holding a
+  connection for as long as the sender keeps trickling bytes. A large picture or recording gets time for
+  its size, and one that arrives too late is answered as such.
+- The browser chat no longer follows a link planted in a profile's speech folder when it transcribes a
+  recording, clears old ones, plays a kept reply or keeps a spoken request.
+- A personality of 301 to 500 characters could not be saved in browser chat settings.
+- The browser chat names a signed-in tester "Tester" under their name, not "Profile".
 - A capital "A" on its own inside a sentence is said as the letter: "option A or B", "plan A" and "vitamin A"
   were said with the article ("option uh or bee"), by the Kokoro voices and English Piper voices alike. At a
   sentence's start and before a capitalised word ("A Day in the Life") it stays the article.
