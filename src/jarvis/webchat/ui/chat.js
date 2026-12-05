@@ -4,7 +4,7 @@ const API = document.querySelector('meta[name="jarvis-api"]')?.content || "";
 const PAGE_BUILD = document.querySelector('meta[name="jarvis-build"]')?.content || "";
 const call = (path, options = {}) => fetch(API + path, { ...options, credentials: "include" });
 const input = byId("message");
-const mobileQuery = window.matchMedia("(max-width: 48rem)");
+const mobileQuery = window.matchMedia("(max-width: 48rem), (max-width: 60rem) and (max-height: 30rem)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const numberFormat = new Intl.NumberFormat();
 
@@ -75,6 +75,10 @@ byId("spotify-connect").href = API + "/spotify/start";
 const currentId = () => new URLSearchParams(window.location.search).get("chat");
 const show = (id, visible) => { byId(id).hidden = !visible; };
 const text = (id, value) => { byId(id).textContent = value; };
+const clipLabel = (value, max = 80) => {
+  const clean = String(value || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
 
 function svgIcon(paths, size = 14) {
   const ns = "http://www.w3.org/2000/svg";
@@ -359,7 +363,7 @@ function clearSessionState({ resetUrl = false } = {}) {
   syncComposer();
   updateChatTitle("");
   setEmpty(true);
-  for (const id of ["profile-settings", "diagnostics-panel", "rename-file"]) {
+  for (const id of ["profile-settings", "diagnostics-panel", "rename-file", "delete-chat", "forget-memory"]) {
     const dialog = byId(id);
     if (dialog?.open) dialog.close();
   }
@@ -443,18 +447,20 @@ function renderChatList(recent) {
     const link = document.createElement("a");
     link.href = "/?chat=" + encodeURIComponent(id);
     link.title = title;
+    link.tabIndex = selectingChats ? -1 : 0;
     const live = document.createElement("span");
     live.className = "visually-hidden chat-live";
     live.textContent = " (replying)";
     live.hidden = true;
     link.append(title, live);
     if (id === active) link.setAttribute("aria-current", "page");
+    const shortTitle = clipLabel(title);
     const pick = document.createElement("input");
     pick.type = "checkbox";
     pick.className = "chat-pick";
     pick.checked = selectedChats.has(id);
     pick.hidden = !selectingChats;
-    pick.setAttribute("aria-label", `Select “${title}”`);
+    pick.setAttribute("aria-label", `Select “${shortTitle}”`);
     pick.addEventListener("change", () => {
       if (pick.checked) selectedChats.add(id);
       else selectedChats.delete(id);
@@ -476,7 +482,7 @@ function renderChatList(recent) {
     remove.type = "button";
     remove.className = "chat-delete";
     remove.title = "Delete chat";
-    remove.setAttribute("aria-label", `Delete chat “${title}”`);
+    remove.setAttribute("aria-label", `Delete chat “${shortTitle}”`);
     remove.append(ICONS.trash());
     remove.disabled = Boolean(request);
     remove.hidden = selectingChats;
@@ -503,6 +509,7 @@ function setChatSelecting(on) {
     const pick = row.querySelector(".chat-pick");
     pick.hidden = !on;
     pick.checked = selectedChats.has(row.dataset.chat);
+    row.querySelector("a").tabIndex = on ? -1 : 0;
     row.querySelector(".chat-delete").hidden = on;
   }
   show("chats-bulk", on);
@@ -519,10 +526,13 @@ function syncChatSelection() {
 
 function askDeleteChat(ids, title) {
   if (request || !ids.length) return;
-  deleting = { ids, title };
+  const resolvedTitle = title || (ids.length === 1 ? history.find((item) => item.id === ids[0])?.title || "" : "");
+  deleting = { ids, title: resolvedTitle };
   text(
     "delete-chat-title",
-    ids.length === 1 ? `Delete “${title}”?` : `Delete ${ids.length} chats?`,
+    ids.length === 1
+      ? (resolvedTitle ? `Delete “${resolvedTitle}”?` : "Delete this chat?")
+      : `Delete ${ids.length} chats?`,
   );
   text(
     "delete-chat-body",
@@ -532,6 +542,8 @@ function askDeleteChat(ids, title) {
   );
   text("delete-chat-status", "");
   byId("delete-chat-confirm").disabled = false;
+  const cancelBtn = byId("delete-chat").querySelector('button[value="cancel"]');
+  if (cancelBtn) cancelBtn.disabled = false;
   byId("delete-chat").showModal();
 }
 
@@ -539,8 +551,11 @@ async function deleteChat() {
   if (!deleting || request) return;
   const { ids } = deleting;
   const epoch = sessionEpoch;
+  const dialog = byId("delete-chat");
   const button = byId("delete-chat-confirm");
+  const cancelBtn = dialog.querySelector('button[value="cancel"]');
   button.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
   try {
     if (ids.length === 1) await api("/api/chats/delete", { chat: ids[0] });
     else await api("/api/chats/delete-many", { chats: ids });
@@ -551,13 +566,14 @@ async function deleteChat() {
       selectedChats.delete(id);
     }
     renderChatList(history.filter((item) => !removed.has(item.id)));
-    byId("delete-chat").close();
+    dialog.close();
     if (ids.length > 1) setChatSelecting(false);
     if (removed.has(active)) void openChat(null, true);
   } catch (error) {
     if (error instanceof SessionEndedError || epoch !== sessionEpoch) return;
     text("delete-chat-status", error.message);
     button.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
   }
 }
 
@@ -1037,7 +1053,7 @@ async function toggleVoicePreview(button) {
   const epoch = sessionEpoch;
   setButtonContent(button, ICONS.play, "Loading…");
   button.disabled = true;
-  text("settings-status", "");
+  if (byId("settings-status").dataset.tone === "error") setSettingsStatus("");
   try {
     const response = await api("/api/voice-preview", { voice });
     if (epoch !== sessionEpoch || !byId("profile-settings").open) return;
@@ -1633,6 +1649,7 @@ function closeSlashMenu() {
   menu.hidden = true;
   menu.replaceChildren();
   input.removeAttribute("aria-activedescendant");
+  input.removeAttribute("aria-expanded");
 }
 
 function renderSlashMenu() {
@@ -1662,7 +1679,7 @@ function renderSlashMenu() {
     right.className = "slash-about";
     right.textContent = item.about;
     row.append(left, right);
-    row.addEventListener("mousedown", (event) => {
+    row.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       applySlashSelection(item, { execute: item.execute });
     });
@@ -1670,6 +1687,7 @@ function renderSlashMenu() {
   }));
   menu.hidden = false;
   const activeId = `slash-opt-${slashIndex}`;
+  input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-activedescendant", activeId);
   byId(activeId)?.scrollIntoView({ block: "nearest" });
 }
@@ -1981,12 +1999,14 @@ function renderMemories() {
   list.replaceChildren(...memory.items.map((item) => {
     const row = document.createElement("li");
     row.className = "memory-row";
+    row.dataset.id = item.id;
     row.dataset.selected = String(memory.selected.has(item.id));
+    const shortText = clipLabel(item.text);
     const pick = document.createElement("input");
     pick.type = "checkbox";
     pick.className = "memory-pick";
     pick.checked = memory.selected.has(item.id);
-    pick.setAttribute("aria-label", `Select “${item.text}”`);
+    pick.setAttribute("aria-label", `Select “${shortText}”`);
     pick.addEventListener("change", () => {
       if (pick.checked) memory.selected.set(item.id, item.stamp);
       else memory.selected.delete(item.id);
@@ -2025,7 +2045,7 @@ function renderMemories() {
     forget.type = "button";
     forget.className = "chat-delete memory-forget";
     forget.title = "Forget";
-    forget.setAttribute("aria-label", `Forget “${item.text}”`);
+    forget.setAttribute("aria-label", `Forget “${shortText}”`);
     forget.append(ICONS.trash());
     forget.addEventListener("click", () => askForget([item]));
     const hit = document.createElement("label");
@@ -2049,7 +2069,7 @@ function renderMemories() {
   show("memory-bar", !none);
   text(
     "memory-count",
-    memory.count ? `${memory.count.toLocaleString()} kept` : "",
+    memory.count ? `${numberFormat.format(memory.count)} kept` : "",
   );
   syncMemorySelection();
 }
@@ -2065,11 +2085,11 @@ function syncMemorySelection() {
   all.indeterminate = picked > 0 && picked < shown;
 }
 
-async function loadMemories({ reset = false } = {}) {
+async function loadMemories({ reset = false, keepError = false } = {}) {
   const load = ++memory.load;
   const epoch = sessionEpoch;
   const offset = reset ? 0 : memory.offset;
-  text("memory-error", "");
+  if (!keepError) text("memory-error", "");
   byId("memory-view").setAttribute("aria-busy", "true");
   try {
     const params = new URLSearchParams({ offset: String(offset) });
@@ -2109,6 +2129,8 @@ function askForget(items) {
   );
   text("forget-memory-status", "");
   byId("forget-memory-confirm").disabled = false;
+  const cancelBtn = byId("forget-memory").querySelector('button[value="cancel"]');
+  if (cancelBtn) cancelBtn.disabled = false;
   byId("forget-memory").showModal();
 }
 
@@ -2116,12 +2138,15 @@ async function forgetMemories() {
   if (!forgetting) return;
   const items = forgetting;
   const epoch = sessionEpoch;
+  const dialog = byId("forget-memory");
   const button = byId("forget-memory-confirm");
+  const cancelBtn = dialog.querySelector('button[value="cancel"]');
   button.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
   try {
     const data = await (await api("/api/memories/forget", { memories: items })).json();
     if (epoch !== sessionEpoch) return;
-    byId("forget-memory").close();
+    dialog.close();
     const gone = new Set(items.map((item) => item.id).filter((id) => !data.changed.includes(id)));
     memory.items = memory.items.filter((item) => !gone.has(item.id));
     for (const id of gone) memory.selected.delete(id);
@@ -2133,12 +2158,13 @@ async function forgetMemories() {
         "memory-error",
         `${data.changed.length === 1 ? "One memory" : `${data.changed.length} memories`} changed since this list loaded, so ${data.changed.length === 1 ? "it was" : "they were"} kept. Look again before forgetting.`,
       );
-      void loadMemories({ reset: true });
+      void loadMemories({ reset: true, keepError: true });
     }
   } catch (error) {
     if (error instanceof SessionEndedError || epoch !== sessionEpoch) return;
     text("forget-memory-status", error.message);
     button.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
   }
 }
 
@@ -2161,16 +2187,26 @@ byId("memory-search-form").addEventListener("submit", (event) => {
 byId("memory-refresh").addEventListener("click", () => { void loadMemories({ reset: true }); });
 byId("memory-more").addEventListener("click", () => { void loadMemories(); });
 byId("memory-all").addEventListener("change", (event) => {
+  const checked = event.target.checked;
   for (const item of memory.items) {
-    if (event.target.checked) memory.selected.set(item.id, item.stamp);
+    if (checked) memory.selected.set(item.id, item.stamp);
     else memory.selected.delete(item.id);
   }
-  renderMemories();
+  for (const row of byId("memory-list").querySelectorAll(".memory-row")) {
+    const on = memory.selected.has(row.dataset.id);
+    row.dataset.selected = String(on);
+    const pick = row.querySelector(".memory-pick");
+    if (pick) pick.checked = on;
+  }
+  syncMemorySelection();
 });
 byId("memory-forget-selected").addEventListener("click", () => {
   askForget(memory.items.filter((item) => memory.selected.has(item.id)));
 });
 byId("forget-memory-confirm").addEventListener("click", () => { void forgetMemories(); });
+byId("forget-memory").addEventListener("cancel", (event) => {
+  if (byId("forget-memory-confirm").disabled) event.preventDefault();
+});
 byId("forget-memory").addEventListener("close", () => { forgetting = null; });
 
 function renderBreadcrumbs(path) {
@@ -2190,11 +2226,13 @@ function renderBreadcrumbs(path) {
     const target = accum;
     const sep = document.createElement("span");
     sep.className = "files-sep";
+    sep.setAttribute("aria-hidden", "true");
     sep.textContent = "/";
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "files-crumb";
     btn.textContent = part;
+    btn.title = target;
     if (idx === parts.length - 1) btn.setAttribute("aria-current", "location");
     btn.addEventListener("click", () => { void loadWorkspaceDir(target); });
     nodes.push(sep, btn);
@@ -2238,6 +2276,8 @@ async function loadWorkspaceDir(path) {
       btn.type = "button";
       btn.className = "files-entry";
       btn.dataset.kind = "dir";
+      btn.setAttribute("aria-label", "Parent folder");
+      btn.title = "Parent folder";
       const name = document.createElement("span");
       name.className = "files-entry-name";
       name.textContent = "..";
@@ -2315,6 +2355,7 @@ async function openWorkspaceFile(path) {
     if (load !== filePreviewLoad || epoch !== sessionEpoch) return;
     selectedFile = data;
     text("file-name", data.path);
+    byId("file-name").title = data.path;
     text(
       "file-meta",
       data.truncated
@@ -2488,6 +2529,9 @@ input.addEventListener("keydown", (event) => {
 });
 byId("new").addEventListener("click", startNewChat);
 byId("delete-chat-confirm").addEventListener("click", () => { void deleteChat(); });
+byId("delete-chat").addEventListener("cancel", (event) => {
+  if (byId("delete-chat-confirm").disabled) event.preventDefault();
+});
 byId("delete-chat").addEventListener("close", () => { deleting = null; });
 byId("chats-select").addEventListener("click", () => setChatSelecting(!selectingChats));
 byId("chats-bulk-all").addEventListener("click", () => {
@@ -2497,7 +2541,9 @@ byId("chats-bulk-all").addEventListener("click", () => {
   setChatSelecting(true);
 });
 byId("chats-bulk-delete").addEventListener("click", () => {
-  askDeleteChat([...selectedChats], "");
+  const ids = [...selectedChats];
+  const title = ids.length === 1 ? (history.find((item) => item.id === ids[0])?.title || "") : "";
+  askDeleteChat(ids, title);
 });
 byId("mobile-new").addEventListener("click", startNewChat);
 
@@ -2599,7 +2645,9 @@ async function showSettings(status = "", tone = "") {
   const epoch = sessionEpoch;
   setDrawer(false);
   clearTimeout(saveFlashTimer);
-  byId("save-settings").textContent = "Save settings";
+  const saveBtn = byId("save-settings");
+  saveBtn.textContent = "Save settings";
+  saveBtn.disabled = true;
   const dialog = byId("profile-settings");
   if (!dialog.open) dialog.showModal();
   setSettingsStatus(status || "Loading settings…", status ? tone : "");
@@ -2615,6 +2663,7 @@ async function showSettings(status = "", tone = "") {
     describeVoice();
     savedProfileSnapshot = { name: data.name, personality: data.personality, voice: data.voice };
     syncPersonalityCount();
+    saveBtn.disabled = false;
     show("voice-preview", Boolean(profile?.speech));
     show("spotify-settings", data.spotify);
     show("spotify-connect", !data.spotify_linked);
@@ -2641,6 +2690,7 @@ byId("profile-settings").addEventListener("close", () => {
   if (playing?.button === byId("voice-preview")) stopPlaying();
   clearTimeout(saveFlashTimer);
   byId("save-settings").textContent = "Save settings";
+  if (mobileQuery.matches && document.activeElement === document.body) byId("menu-toggle").focus();
 });
 byId("profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2670,11 +2720,17 @@ byId("profile-form").addEventListener("submit", async (event) => {
   }
 });
 byId("spotify-disconnect").addEventListener("click", async () => {
+  const epoch = sessionEpoch;
+  const btn = byId("spotify-disconnect");
+  btn.disabled = true;
   try {
     await api("/spotify/disconnect", {});
+    if (epoch !== sessionEpoch) return;
     await showSettings("Spotify disconnected.", "ok");
   } catch (error) {
-    setSettingsStatus(error.message, "error");
+    if (epoch === sessionEpoch && !(error instanceof SessionEndedError)) setSettingsStatus(error.message, "error");
+  } finally {
+    if (epoch === sessionEpoch) btn.disabled = false;
   }
 });
 
@@ -2981,7 +3037,7 @@ function fact(list, label, value, { tone = "", numeric = false, meter = null, su
     bar.className = "disk-meter";
     bar.max = meter.max;
     bar.value = meter.value;
-    bar.setAttribute("aria-label", label);
+    bar.setAttribute("aria-hidden", "true");
     if (tone) bar.classList.add(tone);
     detail.append(bar);
   }
@@ -3019,7 +3075,8 @@ async function loadDiagnostics() {
       { tone: modelBad ? "bad" : modelGood ? "good" : "", numeric: model.reachable },
     );
     if (model.context) {
-      const ctxUsed = contextState?.window ? `${numberFormat.format(contextState.used)} / ` : "";
+      const ctxPrefix = contextState?.estimated && contextState.used > 0 ? "~" : "";
+      const ctxUsed = contextState?.window ? `${ctxPrefix}${numberFormat.format(contextState.used)} / ` : "";
       fact(list, "Context window", `${ctxUsed}${numberFormat.format(model.context)} tokens`, { numeric: true });
     }
     fact(list, "Vision", model.vision ? "Available" : "Unavailable", {
@@ -3158,12 +3215,18 @@ function recordedList(items) {
 
 byId("diagnostics").addEventListener("click", () => {
   setDrawer(false);
+  if (!byId("diagnostics-list").childElementCount) text("diagnostics-status", "Loading diagnostics…");
   byId("diagnostics-panel").showModal();
   void loadDiagnostics();
   clearInterval(diagnosticsTimer);
-  diagnosticsTimer = setInterval(loadDiagnostics, 5000);
+  diagnosticsTimer = setInterval(() => {
+    if (!document.hidden && byId("diagnostics-panel").open) void loadDiagnostics();
+  }, 5000);
 });
-byId("diagnostics-panel").addEventListener("close", () => clearInterval(diagnosticsTimer));
+byId("diagnostics-panel").addEventListener("close", () => {
+  clearInterval(diagnosticsTimer);
+  if (mobileQuery.matches && document.activeElement === document.body) byId("menu-toggle").focus();
+});
 
 window.addEventListener("popstate", () => { void openChat(currentId(), false); });
 void connect();
