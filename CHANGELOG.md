@@ -1751,6 +1751,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat's file guide names only its workspace as readable, instead of also listing the desktop
+  settings folders it cannot open.
 - Browser chat can read recent search results on follow-up turns without searching again.
   Result links and numbers stay in the chat that found them, and destination checks still run.
 - Workspace previews and file reads show Markdown and other text saved as UTF-16 with a
