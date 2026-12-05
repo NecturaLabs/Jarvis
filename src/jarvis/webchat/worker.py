@@ -101,6 +101,22 @@ def _pictures(raw: object) -> list[Picture]:
     return loaded
 
 
+def web_files(owner: config.FilesConfig) -> config.FilesConfig:
+    """Return the file settings of a web chat: its workspace only, with no hidden folder opened.
+
+    The owner's `hidden_allow` (the desktop settings under home) lies outside the workspace, so
+    the file guide must not name it as readable.
+    """
+    return owner.model_copy(
+        update={
+            "workspace": "/workspace",
+            "read_roots": ["/workspace"],
+            "write_roots": ["/workspace"],
+            "hidden_allow": [],
+        }
+    )
+
+
 def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
@@ -167,13 +183,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
                 if vision
                 else {}
             ),
-            "files": saved.files.model_copy(
-                update={
-                    "workspace": "/workspace",
-                    "read_roots": ["/workspace"],
-                    "write_roots": ["/workspace"],
-                }
-            ),
+            "files": web_files(saved.files),
         }
     )
     agent = build(

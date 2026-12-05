@@ -1768,6 +1768,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Browser chat's Delete and Forget confirmations show the danger colour again (the primary style
   overrode it). Diagnostics no longer repeats the processor's name or marks a full graphics memory as
   a fault: the model stays loaded there by design.
+- Browser chat's file guide names only its workspace as readable, instead of also listing the desktop
+  settings folders it cannot open.
 - Browser chat can read recent search results on follow-up turns without searching again.
   Result links and numbers stay in the chat that found them, and destination checks still run.
 - Workspace previews and file reads show Markdown and other text saved as UTF-16 with a

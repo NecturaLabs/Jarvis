@@ -175,3 +175,16 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
     assert paths == [profile.spotify_path(first)]
     with pytest.raises(AuthError):
         link.finish(first, callback, "session-one", browser=state, state=state, code="code")
+
+
+def test_web_file_guide_names_only_the_workspace() -> None:
+    from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis.skills import values_for  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
+
+    owner = cfg_mod.Config()
+    web = owner.model_copy(update={"files": web_files(owner.files)})
+    filled = values_for(web, part_chars=4000)
+    assert filled["read_folders"] == filled["write_folders"] == "`/workspace`"
+    assert filled["settings_rule"] == "Hidden files and folders are shut."
+    assert "~/" not in filled["settings_rule"]
