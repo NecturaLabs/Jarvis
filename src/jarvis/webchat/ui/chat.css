@@ -937,6 +937,7 @@ p, li { text-wrap: pretty; }
 }
 .file-head-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
 }
@@ -1758,7 +1759,8 @@ dialog[open]::backdrop { background-color: var(--scrim); }
 }
 
 #profile-form { display: grid; gap: 0.45rem; }
-#profile-form label {
+#profile-form label,
+#rename-file-form label {
   color: var(--muted);
   font-size: 0.83rem;
   font-weight: 600;
@@ -1778,6 +1780,7 @@ dialog[open]::backdrop { background-color: var(--scrim); }
   font-variant-numeric: tabular-nums;
 }
 .field-counter[data-warn="true"] { color: var(--warn); font-weight: 600; }
+#rename-file-name,
 #profile-form input,
 #profile-form textarea,
 #profile-form select {

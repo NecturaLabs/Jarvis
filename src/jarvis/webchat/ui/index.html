@@ -236,6 +236,7 @@
                   <small id="file-meta"></small>
                 </div>
                 <div class="file-head-actions">
+                  <button id="file-rename" class="plain" type="button" hidden>Rename</button>
                   <button id="file-copy" class="plain" type="button">Copy</button>
                   <button id="file-download" class="plain" type="button">Download</button>
                   <button id="file-ask" class="secondary-btn file-ask-btn" type="button">Ask Jarvis</button>
@@ -258,6 +259,19 @@
       <div class="confirm-actions">
         <button class="secondary-btn" type="submit" value="cancel" autofocus>Cancel</button>
         <button id="delete-chat-confirm" class="primary danger-btn" type="button">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rename-file" aria-labelledby="rename-file-title">
+    <form id="rename-file-form" class="confirm-form">
+      <h2 id="rename-file-title" class="confirm-title">Rename file</h2>
+      <label for="rename-file-name">New filename</label>
+      <input id="rename-file-name" type="text" dir="auto" maxlength="255" autocomplete="off" spellcheck="false" required autofocus>
+      <p id="rename-file-status" class="confirm-status" role="status"></p>
+      <div class="confirm-actions">
+        <button id="rename-file-cancel" class="secondary-btn" type="button">Cancel</button>
+        <button id="rename-file-submit" class="primary" type="submit">Rename</button>
       </div>
     </form>
   </dialog>

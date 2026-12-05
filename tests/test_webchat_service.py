@@ -18,6 +18,7 @@ import pytest
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.transcript import SESSION_ID
+from jarvis.webchat import workspaces
 from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError, transcript_folder
 from jarvis.webchat.images import (
     UPLOAD_WINDOW_S,
@@ -1602,3 +1603,174 @@ def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
         "grade": "A",
     }
     assert found["kokoro:bm_george"]["group"] == "British male"
+
+
+def test_workspace_rename_requires_consent_same_origin_and_an_idle_profile(tmp_path: Path) -> None:
+    server, origin = _workspace_fixture(tmp_path)
+    root = tmp_path / "ws"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    body = {"path": "sub/app.py", "name": "cafe\u0301.py", "revision": "0" * 64}
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            rename = "/api/files/rename"
+            headers = {"Origin": origin}
+            assert "file_rename" not in client.get("/api/me").json()
+            assert client.post(rename, json=body, headers=headers).status_code == 403
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers=headers
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    rename, json=body, headers={"Origin": "https://example.test"}
+                ).status_code
+                == 403
+            )
+            assert client.get("/api/me").json()["file_rename"] is True
+            body["revision"] = client.get("/api/file", params={"path": body["path"]}).json()[
+                "revision"
+            ]
+            with server.site.chat.claim("local", "request", threading.Event()):
+                assert client.post(rename, json=body, headers=headers).status_code == 409
+                assert (root / "sub" / "app.py").is_file()
+            source = root / "sub" / "app.py"
+            source.write_text("print('updated')\n", encoding="utf-8")
+            assert client.post(rename, json=body, headers=headers).status_code == 409
+            assert not (root / "sub" / "café.py").exists()
+            body["revision"] = client.get("/api/file", params={"path": body["path"]}).json()[
+                "revision"
+            ]
+            response = client.post(rename, json=body, headers=headers)
+            assert response.status_code == 200
+            assert response.json() == {"path": "sub/café.py"}
+            assert (
+                client.get("/api/file", params=response.json()).json()["content"]
+                == "print('updated')\n"
+            )
+            assert not (root / "sub" / "app.py").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> None:
+    server, origin = _workspace_fixture(tmp_path)
+    root = tmp_path / "ws"
+    (root / "alias").hardlink_to(root / "notes.txt")
+    (root / "unshared.md").write_text("owned\n", encoding="utf-8")
+    (root / "cafe\u0301.md").write_text("keep\n", encoding="utf-8")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers = {"Origin": origin}
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers=headers
+                ).status_code
+                == 200
+            )
+            rev = client.get("/api/file", params={"path": "unshared.md"}).json()["revision"]
+            for path, name, code in (
+                ("unshared.md", "bin.dat", 409),
+                ("unshared.md", "café.md", 409),
+                ("unshared.md", "escape", 409),
+                ("unshared.md", "sub", 409),
+                ("notes.txt", "another.md", 404),
+                ("sub", "folder", 404),
+                ("escape", "aliased.md", 404),
+                ("root/secret.txt", "disclosed.md", 404),
+                ("../secret.txt", "moved.md", 400),
+                ("unshared.md", "", 400),
+                ("unshared.md", "../a", 400),
+                ("unshared.md", "a\uff0fb", 400),
+                ("unshared.md", "a\u2215b", 400),
+                ("unshared.md", "a\\b", 400),
+                ("unshared.md", "a\uff3cb", 400),
+                ("unshared.md", "\uff0e\uff0e", 400),
+                ("unshared.md", " leading", 400),
+                ("unshared.md", "a\u202eb.md", 400),
+                ("unshared.md", "a\x00b", 400),
+                ("unshared.md", "a\nb.md", 400),
+                ("unshared.md", "é" * 128, 400),
+            ):
+                response = client.post(
+                    "/api/files/rename",
+                    json={"path": path, "name": name, "revision": rev},
+                    headers=headers,
+                )
+                assert response.status_code == code, (path, name, response.text)
+            assert (root / "unshared.md").read_text(encoding="utf-8") == "owned\n"
+            assert (root / "bin.dat").read_bytes() == b"\x00\x01\x02\x03"
+            assert (tmp_path / "secret.txt").read_text(encoding="utf-8") == "top-secret"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_workspace_rename_keeps_original_if_removing_old_entry_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = tmp_path / "original.md"
+    old.write_bytes(b"keep these bytes")
+
+    def fail(*_args: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(workspaces, "_unlink_renamed", fail)
+    revision = str(workspaces.read_preview(tmp_path, old.name)["revision"])
+    with pytest.raises(PermissionError):
+        workspaces.rename_file(tmp_path, old.name, "new.md", revision)
+    assert old.read_bytes() == b"keep these bytes"
+    assert not (tmp_path / "new.md").exists()
+
+
+def test_workspace_rename_is_bound_to_the_authenticated_profile(
+    discord_site: tuple[Server, str, dict[str, str]], tmp_path: Path
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    roots = {ids["alice_profile"]: tmp_path / "alice", ids["bob_profile"]: tmp_path / "bob"}
+    for root in roots.values():
+        root.mkdir()
+        (root / "notes.md").write_text(root.name, encoding="utf-8")
+
+    class FakeWorkspaces:
+        @staticmethod
+        def mount(profile: str) -> Path:
+            return roots[profile]
+
+    class FakeSandbox:
+        workspaces = FakeWorkspaces()
+
+    server.site.chat.sandbox = cast("Sandbox", FakeSandbox())
+    signed_in = {
+        name: {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids[f'{name}_tok']}"}
+        for name in ("alice", "bob")
+    }
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        endpoint = "/api/files/rename"
+        file = {"path": "notes.md"}
+        body = {**file, "name": "renamed.md", "profile": ids["bob_profile"]}
+        assert client.post(endpoint, json=body, headers={"Origin": origin}).status_code == 401
+        for headers in signed_in.values():
+            consent = client.post("/api/consent", json={"version": TERMS_VERSION}, headers=headers)
+            assert consent.status_code == 200
+        revisions = {
+            name: client.get("/api/file", params=file, headers=headers).json()["revision"]
+            for name, headers in signed_in.items()
+        }
+        wrong = client.post(
+            endpoint, json={**body, "revision": revisions["bob"]}, headers=signed_in["alice"]
+        )
+        assert wrong.status_code == 409
+        renamed = client.post(
+            endpoint, json={**body, "revision": revisions["alice"]}, headers=signed_in["alice"]
+        )
+        assert renamed.status_code == 200
+    assert (roots[ids["bob_profile"]] / "notes.md").read_text(encoding="utf-8") == "bob"
+    assert (roots[ids["alice_profile"]] / "renamed.md").read_text(encoding="utf-8") == "alice"

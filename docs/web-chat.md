@@ -125,6 +125,13 @@ don't bind it, so a chat carries on under the current settings.
 speech is available, the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
+## Rename a workspace file
+
+In **Files**, open a file and choose **Rename**. Its new name stays in the same folder and
+cannot replace another entry. The server normalizes Unicode and refuses hidden names,
+path separators and control characters. Wait for the profile's current reply to finish
+before renaming.
+
 ## What is recorded
 
 Each profile keeps its records below profiles/<profile>/state/jarvis/ in the state directory,

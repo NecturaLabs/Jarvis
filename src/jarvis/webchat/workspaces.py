@@ -1,5 +1,7 @@
 """Persistent, independently sized filesystem images for browser profiles."""
 
+import contextlib
+import hashlib
 import io
 import os
 import re
@@ -7,6 +9,7 @@ import stat
 import subprocess
 import threading
 import time
+import unicodedata
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -22,7 +25,14 @@ MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 MAX_ZIP_FILES = 1000
 MAX_REL_PATH = 512
 MAX_PATH_DEPTH = 16
+MAX_NAME_BYTES = 255
+MAX_RENAME_SIBLINGS = 10_000
+_PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
+
+
+class WorkspaceStaleError(Exception):
+    """The selected file changed since its preview was opened."""
 
 
 class WorkspaceTooLargeError(Exception):
@@ -141,6 +151,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
     content = preview_text(data, truncated=truncated)
     binary = content is None
     return {
+        "revision": _file_revision(info),
         "path": "/".join(parts),
         "name": leaf,
         "size": info.st_size,
@@ -148,6 +159,108 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         "truncated": truncated and not binary,
         "content": content or "",
     }
+
+
+def _file_revision(info: os.stat_result) -> str:
+    fields = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(":".join(map(str, fields)).encode()).hexdigest()
+
+
+def _rename_name(raw: str) -> str:
+    """Normalize a visible filename, rejecting disguised path characters and controls.
+
+    Raises:
+        ValueError: the name is empty, hidden, too long or otherwise unsafe.
+    """
+    name = unicodedata.normalize("NFC", raw)
+    checked = unicodedata.normalize("NFKC", name)
+    pathlike = not checked or checked.startswith(".") or any(c in _PATH_MARKS for c in checked)
+    hidden_text = any(unicodedata.category(c) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for c in name)
+    if pathlike or hidden_text or checked != checked.strip() or len(name.encode()) > MAX_NAME_BYTES:
+        msg = "Use a visible filename with no slashes, control characters or edge spaces."
+        raise ValueError(msg)
+    return name
+
+
+def _same_entry(parent_fd: int, name: str, expected: os.stat_result) -> bool:
+    return os.path.samestat(expected, os.stat(name, dir_fd=parent_fd, follow_symlinks=False))
+
+
+def _unlink_renamed(parent_fd: int, source: str, name: str, expected: os.stat_result) -> None:
+    if not _same_entry(parent_fd, source, expected) or not _same_entry(parent_fd, name, expected):
+        raise OSError
+    os.unlink(source, dir_fd=parent_fd)
+
+
+def _check_rename_siblings(parent_fd: int, source: str, name: str) -> None:
+    """Refuse collisions with older, non-normalized names without an unbounded scan.
+
+    Raises:
+        FileExistsError: an equivalent name is already present.
+        OSError: there are too many sibling entries to check.
+    """
+    with os.scandir(parent_fd) as entries:
+        for index, entry in enumerate(entries):
+            if index >= MAX_RENAME_SIBLINGS:
+                raise OSError
+            if entry.name != source and unicodedata.normalize("NFC", entry.name) == name:
+                raise FileExistsError
+
+
+def _rename_link(parent_fd: int, source: str, name: str, revision: str) -> None:
+    """Change a single file entry without following links or replacing a destination.
+
+    fuse2fs does not always implement renameat2 flags. The destination link is created
+    exclusively, then the old entry is removed. If that fails, remove our new entry only
+    when the source and destination still refer to the same file.
+
+    Raises:
+        OSError: the source is not a single regular file or could not be renamed.
+        WorkspaceStaleError: the selected file changed after previewing it.
+    """
+    before = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise OSError
+    if _file_revision(before) != revision:
+        raise WorkspaceStaleError
+    if name == source:
+        return
+    _check_rename_siblings(parent_fd, source, name)
+    current = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+    if _file_revision(current) != revision:
+        raise WorkspaceStaleError
+    os.link(source, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+    try:
+        _unlink_renamed(parent_fd, source, name, before)
+    except OSError:
+        with contextlib.suppress(OSError):
+            if _same_entry(parent_fd, source, before) and _same_entry(parent_fd, name, before):
+                os.unlink(name, dir_fd=parent_fd)
+        raise
+
+
+def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
+    """Rename one regular file in its own workspace directory and return its new path.
+
+    Raises:
+        ValueError: the path or name is invalid.
+    """
+    parts = _clean_parts(rel)
+    name = _rename_name(raw_name)
+    target = "/".join([*parts[:-1], name])
+    if (
+        not parts
+        or parts[0] == "lost+found"
+        or len(target) > MAX_REL_PATH
+        or not re.fullmatch(r"[0-9a-f]{64}", revision)
+    ):
+        raise ValueError
+    parent_fd = _open_dir(root, parts[:-1])
+    try:
+        _rename_link(parent_fd, parts[-1], name, revision)
+    finally:
+        os.close(parent_fd)
+    return target
 
 
 def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:

@@ -44,11 +44,13 @@ from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.workspaces import (
     WORKSPACE_BYTES,
     WorkspaceError,
+    WorkspaceStaleError,
     WorkspaceTooLargeError,
     download_file,
     download_zip,
     list_dir,
     read_preview,
+    rename_file,
 )
 
 if TYPE_CHECKING:
@@ -509,6 +511,7 @@ class Handler(BaseHTTPRequestHandler):
         }
         if user is not None and consented:
             payload["context_window"] = self._site.chat.model_status().context
+            payload["file_rename"] = self._site.chat.sandbox is not None
         try:
             params = parse_qs(query, max_num_fields=4) if query else {}
         except ValueError:
@@ -601,6 +604,37 @@ class Handler(BaseHTTPRequestHandler):
                 data["used"] = sandbox.workspaces.used(profile)
                 data["size"] = WORKSPACE_BYTES
             self._json(data)
+
+    def _workspace_rename(self, profile: str, body: dict[str, object]) -> None:
+        chat = self._site.chat
+        sandbox = chat.sandbox
+        rel, name, revision = body.get("path"), body.get("name"), body.get("revision")
+        if sandbox is None:
+            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
+            return
+        if not isinstance(rel, str) or not isinstance(name, str) or not isinstance(revision, str):
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a file and enter its new name.")
+            return
+        try:
+            with chat.workspace_change(profile):
+                mount = sandbox.workspaces.mount(profile)
+                path = rename_file(mount, rel, name, revision)
+        except ChatBusyError:
+            self._error(HTTPStatus.CONFLICT, "Wait for the current chat or file change to finish.")
+        except WorkspaceError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
+        except WorkspaceStaleError:
+            self._error(
+                HTTPStatus.CONFLICT, "This file changed. Refresh its preview before renaming."
+            )
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Use a valid visible filename in the same folder.")
+        except FileExistsError:
+            self._error(HTTPStatus.CONFLICT, "An entry with that name already exists.")
+        except OSError:
+            self._error(HTTPStatus.NOT_FOUND, "This file could not be renamed.")
+        else:
+            self._json({"path": path})
 
     def _workspace_download(self, profile: str, query: str) -> None:
         sandbox = self._site.chat.sandbox
@@ -826,6 +860,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/speak": lambda: self._speak(profile, body),
             "/api/voice-preview": lambda: self._voice_preview(body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
+            "/api/files/rename": lambda: self._workspace_rename(profile, body),
         }
         if handler := simple.get(self.path):
             handler()

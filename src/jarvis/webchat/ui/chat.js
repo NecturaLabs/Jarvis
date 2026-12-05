@@ -38,6 +38,8 @@ let activeView = "chat";
 let currentFilesPath = "";
 let selectedFile = null;
 let filesLoad = 0;
+let filePreviewLoad = 0;
+let renamingFile = null;
 let assistantName = "Jarvis";
 
 class SessionEndedError extends Error {}
@@ -321,6 +323,8 @@ function clearSessionState({ resetUrl = false } = {}) {
   text("voice-about", "");
   savedProfileSnapshot = null;
   filesLoad++;
+  filePreviewLoad++;
+  renamingFile = null;
   currentFilesPath = "";
   selectedFile = null;
   setActiveView("chat");
@@ -348,7 +352,7 @@ function clearSessionState({ resetUrl = false } = {}) {
   syncComposer();
   updateChatTitle("");
   setEmpty(true);
-  for (const id of ["profile-settings", "diagnostics-panel"]) {
+  for (const id of ["profile-settings", "diagnostics-panel", "rename-file"]) {
     const dialog = byId(id);
     if (dialog?.open) dialog.close();
   }
@@ -1880,6 +1884,15 @@ function renderBreadcrumbs(path) {
 async function loadWorkspaceDir(path) {
   const load = ++filesLoad;
   const epoch = sessionEpoch;
+  if (path !== currentFilesPath) {
+    filePreviewLoad++;
+    selectedFile = null;
+    show("file-head", false);
+    show("file-code", false);
+    text("file-content", "");
+    text("file-placeholder", "Select a file from your workspace to preview its contents.");
+    show("file-placeholder", true);
+  }
   text("files-error", "");
   renderBreadcrumbs(path);
   try {
@@ -1964,6 +1977,8 @@ async function loadWorkspaceDir(path) {
 }
 
 async function openWorkspaceFile(path) {
+  const load = ++filePreviewLoad;
+  selectedFile = null;
   const epoch = sessionEpoch;
   text("files-error", "");
   for (const btn of byId("files-list").querySelectorAll(".files-entry")) {
@@ -1976,7 +1991,7 @@ async function openWorkspaceFile(path) {
   show("file-placeholder", true);
   try {
     const data = await (await api(`/api/file?path=${encodeURIComponent(path)}`)).json();
-    if (epoch !== sessionEpoch) return;
+    if (load !== filePreviewLoad || epoch !== sessionEpoch) return;
     selectedFile = data;
     text("file-name", data.path);
     text(
@@ -1986,6 +2001,7 @@ async function openWorkspaceFile(path) {
         : formatBytes(data.size),
     );
     show("file-copy", !data.binary);
+    show("file-rename", Boolean(profile?.file_rename));
     show("file-head", true);
     if (data.binary) {
       show("file-code", false);
@@ -1998,12 +2014,60 @@ async function openWorkspaceFile(path) {
     }
   } catch (error) {
     if (error instanceof SessionEndedError) return;
-    if (epoch === sessionEpoch) {
+    if (load === filePreviewLoad && epoch === sessionEpoch) {
       text("file-placeholder", error.message);
       show("file-placeholder", true);
     }
   }
 }
+
+function showRenameFile() {
+  if (!profile?.file_rename || !selectedFile?.path) return;
+  renamingFile = selectedFile;
+  const field = byId("rename-file-name");
+  field.value = selectedFile.name;
+  text("rename-file-status", "");
+  byId("rename-file-submit").disabled = false;
+  byId("rename-file-cancel").disabled = false;
+  byId("rename-file").showModal();
+  field.select();
+}
+
+async function renameWorkspaceFile() {
+  const file = renamingFile;
+  if (!file || byId("rename-file-submit").disabled) return;
+  const epoch = sessionEpoch;
+  const dialog = byId("rename-file");
+  const submit = byId("rename-file-submit");
+  const cancel = byId("rename-file-cancel");
+  const name = byId("rename-file-name").value;
+  const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+  text("rename-file-status", "");
+  submit.disabled = cancel.disabled = true;
+  try {
+    const data = await (await api("/api/files/rename", { path: file.path, name, revision: file.revision })).json();
+    if (epoch !== sessionEpoch || renamingFile !== file) return;
+    dialog.close();
+    if (currentFilesPath === dir) await loadWorkspaceDir(dir);
+    if (epoch === sessionEpoch && selectedFile === file) await openWorkspaceFile(data.path);
+  } catch (error) {
+    if (error instanceof SessionEndedError || epoch !== sessionEpoch || renamingFile !== file) return;
+    text("rename-file-status", error.message);
+  } finally {
+    if (renamingFile === file) submit.disabled = cancel.disabled = false;
+  }
+}
+
+byId("file-rename").addEventListener("click", showRenameFile);
+byId("rename-file-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void renameWorkspaceFile();
+});
+byId("rename-file-cancel").addEventListener("click", () => byId("rename-file").close());
+byId("rename-file").addEventListener("cancel", (event) => {
+  if (byId("rename-file-submit").disabled) event.preventDefault();
+});
+byId("rename-file").addEventListener("close", () => { renamingFile = null; });
 
 async function downloadWorkspaceItem(path, format, filename, button = null) {
   const epoch = sessionEpoch;
