@@ -41,7 +41,7 @@ def test_jarvis_sends_its_identity_and_the_actual_strata_model(tmp_path: Path) -
     )
     prompt = messages[0]
     assert prompt["role"] == "system"
-    assert "Your name is Jarvis" in prompt["content"]
+    assert prompt["content"].startswith("You are Jarvis. ")
     assert "local-model-actual" in prompt["content"]
     assert "previous replies" in prompt["content"]
 

@@ -35,7 +35,7 @@ MODULE_LINES = 1500
 MODULE_LINES_ABOVE: dict[str, int] = {
     "pc/files.py": 1932,
     "spotify/ops.py": 1880,
-    "app.py": 1646,
+    "app.py": 1626,
     "config.py": 1652,
     "pluginsync.py": 1548,
 }

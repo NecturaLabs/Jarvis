@@ -6,7 +6,6 @@ const call = (path, options = {}) => fetch(API + path, { ...options, credentials
 const input = byId("message");
 const mobileQuery = window.matchMedia("(max-width: 48rem)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 const numberFormat = new Intl.NumberFormat();
 
 let profile;
@@ -39,15 +38,29 @@ let activeView = "chat";
 let currentFilesPath = "";
 let selectedFile = null;
 let filesLoad = 0;
+let assistantName = "Jarvis";
 
 class SessionEndedError extends Error {}
 
 const MAX_RECORDING_S = 60;
-const MAX_MESSAGE_LEN = 4000;
+const MAX_MESSAGE_LEN = 10000;
+const MAX_PERSONALITY_LEN = 2000;
 const MAX_CACHE_CHATS = 20;
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]);
 const RATE = 16000;
 const NBSP = "\u00a0";
 const chatCache = new Map();
+const pendingImages = [];
+const bubbleUrls = [];
+
+// The turn being answered: its chat (known once the server starts it), the view that shows it and
+// its list items. Another chat may be shown meanwhile; the items go back when its chat returns.
+let liveTurn = null;
+let viewToken = 0;
+const showingLive = () => liveTurn !== null && liveTurn.view === viewToken;
+let deleting = null; // { id, title } of the chat the delete dialog asks about
 
 byId("login").href = API + "/auth/start";
 byId("spotify-connect").href = API + "/spotify/start";
@@ -79,6 +92,9 @@ const ICONS = {
     ["path", { d: "M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" }],
   ]),
   check: () => svgIcon([["path", { d: "M3 8.5 6.5 12 13 4.5" }]]),
+  trash: () => svgIcon([
+    ["path", { d: "M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4.25 4.25l.6 8.6a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.6" }],
+  ]),
   sun: () => svgIcon([
     ["circle", { cx: "8", cy: "8", r: "3" }],
     ["path", { d: "M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" }],
@@ -204,12 +220,15 @@ function syncComposer() {
     input.style.height = `${input.scrollHeight}px`;
   }
   const len = input.value.length;
-  byId("send").dataset.empty = String(!input.value.trim());
+  const uploading = pendingImages.some((item) => item.uploading);
+  const readyImages = pendingImages.some((item) => item.id);
+  byId("send").dataset.empty = String((!input.value.trim() && !readyImages) || uploading);
+  byId("send").disabled = uploading;
   const counter = byId("char-count");
-  if (len >= 3200) {
+  if (len >= 8000) {
     counter.hidden = false;
     counter.textContent = `${numberFormat.format(len)} / ${numberFormat.format(MAX_MESSAGE_LEN)}`;
-    counter.dataset.warn = String(len >= 3800);
+    counter.dataset.warn = String(len >= 9500);
   } else {
     counter.hidden = true;
   }
@@ -264,13 +283,23 @@ function loadCodingPreference() {
   byId("coding").setAttribute("aria-pressed", String(coding));
 }
 
+// The name the profile gave its assistant, shown on replies and in status lines (text only).
+function setAssistantName(name) {
+  assistantName = typeof name === "string" && name.trim() ? name.trim() : "Jarvis";
+  byId("message").placeholder = `Message ${assistantName}… (type / for commands)`;
+  for (const el of document.querySelectorAll(".msg-author[data-assistant]")) el.textContent = assistantName;
+}
+
 function clearSessionState({ resetUrl = false } = {}) {
   sessionEpoch++;
+  setAssistantName("");
   opening++;
   active = undefined;
   history = [];
   chatCache.clear();
   clip = null;
+  clearPendingImages();
+  revokeBubbleUrls();
   coding = false;
   byId("coding").setAttribute("aria-pressed", "false");
   stopPlaying();
@@ -288,6 +317,9 @@ function clearSessionState({ resetUrl = false } = {}) {
   byId("assistant-name").value = "";
   byId("personality").value = "";
   byId("voice").replaceChildren();
+  voiceDetails.clear();
+  text("voice-about", "");
+  savedProfileSnapshot = null;
   filesLoad++;
   currentFilesPath = "";
   selectedFile = null;
@@ -306,10 +338,11 @@ function clearSessionState({ resetUrl = false } = {}) {
   updateContextMeter(null);
   closeSlashMenu();
   text("diagnostics-status", "");
-  text("settings-status", "");
+  setSettingsStatus("");
   text("error", "");
   text("status", "");
   text("profile", "");
+  text("profile-role", "");
   renderAvatar("J", "");
   input.value = "";
   syncComposer();
@@ -361,10 +394,17 @@ function updateChatTitle(title) {
   document.title = title ? `${title} · Jarvis Chat` : "Jarvis Chat";
 }
 
+// While a reply runs the list stays open to browse; only deleting waits for the reply.
 function setHistoryDisabled(disabled) {
-  for (const link of byId("chats").querySelectorAll("a")) {
-    if (disabled) link.setAttribute("aria-disabled", "true");
-    else link.removeAttribute("aria-disabled");
+  for (const button of byId("chats").querySelectorAll(".chat-delete")) button.disabled = disabled;
+}
+
+function markLiveChat() {
+  for (const row of byId("chats").querySelectorAll(".chat-row")) {
+    const live = Boolean(liveTurn?.chat) && row.dataset.chat === liveTurn.chat;
+    row.dataset.live = String(live);
+    const label = row.querySelector(".chat-live");
+    if (label) label.hidden = !live;
   }
 }
 
@@ -385,24 +425,67 @@ function cacheChat(chat) {
 function renderChatList(recent) {
   history = Array.isArray(recent) ? recent : [];
   byId("chats").replaceChildren(...history.map(({ id, title }) => {
+    const row = document.createElement("div");
+    row.className = "chat-row";
+    row.dataset.chat = id;
     const link = document.createElement("a");
     link.href = "/?chat=" + encodeURIComponent(id);
-    link.textContent = title;
     link.title = title;
+    const live = document.createElement("span");
+    live.className = "visually-hidden chat-live";
+    live.textContent = " (replying)";
+    live.hidden = true;
+    link.append(title, live);
     if (id === active) link.setAttribute("aria-current", "page");
-    if (request) link.setAttribute("aria-disabled", "true");
     link.addEventListener("click", (event) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      if (!request) {
-        setDrawer(false);
-        setActiveView("chat");
-        void openChat(id, true);
-      }
+      setDrawer(false);
+      setActiveView("chat");
+      void openChat(id, true);
     });
-    return link;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "chat-delete";
+    remove.title = "Delete chat";
+    remove.setAttribute("aria-label", `Delete chat “${title}”`);
+    remove.append(ICONS.trash());
+    remove.disabled = Boolean(request);
+    remove.addEventListener("click", () => askDeleteChat(id, title));
+    row.append(link, remove);
+    return row;
   }));
+  markLiveChat();
   show("empty-history", history.length === 0);
+}
+
+function askDeleteChat(id, title) {
+  if (request) return;
+  deleting = { id, title };
+  text("delete-chat-title", `Delete “${title}”?`);
+  text("delete-chat-status", "");
+  byId("delete-chat-confirm").disabled = false;
+  byId("delete-chat").showModal();
+}
+
+async function deleteChat() {
+  if (!deleting || request) return;
+  const { id } = deleting;
+  const epoch = sessionEpoch;
+  const button = byId("delete-chat-confirm");
+  button.disabled = true;
+  try {
+    await api("/api/chats/delete", { chat: id });
+    if (epoch !== sessionEpoch) return;
+    chatCache.delete(id);
+    renderChatList(history.filter((item) => item.id !== id));
+    byId("delete-chat").close();
+    if (active === id) void openChat(null, true);
+  } catch (error) {
+    if (error instanceof SessionEndedError || epoch !== sessionEpoch) return;
+    text("delete-chat-status", error.message);
+    button.disabled = false;
+  }
 }
 
 function bumpChatHistory(id, title) {
@@ -584,7 +667,134 @@ async function copyText(value, button) {
   }
 }
 
-function addMessage(role, content, turn) {
+function clearPendingImages() {
+  for (const item of pendingImages) URL.revokeObjectURL(item.url);
+  pendingImages.length = 0;
+  renderAttachments();
+}
+
+function revokeBubbleUrls() {
+  for (const url of bubbleUrls) URL.revokeObjectURL(url);
+  bubbleUrls.length = 0;
+}
+
+// Uploads go one at a time: the server takes one per profile and refuses a second meanwhile.
+let uploadChain = Promise.resolve();
+function queueImageFiles(files) {
+  uploadChain = uploadChain.then(() => attachImageFiles(files));
+}
+
+function renderAttachments() {
+  const tray = byId("attachments");
+  if (!pendingImages.length) {
+    tray.replaceChildren();
+    tray.hidden = true;
+    syncComposer();
+    return;
+  }
+  tray.replaceChildren(...pendingImages.map((item) => {
+    const chip = document.createElement("div");
+    chip.className = "attach-chip";
+    chip.dataset.uploading = String(Boolean(item.uploading));
+    const img = document.createElement("img");
+    img.className = "attach-thumb";
+    img.src = item.url;
+    img.alt = "";
+    const meta = document.createElement("div");
+    meta.className = "attach-meta";
+    const name = document.createElement("span");
+    name.className = "attach-name";
+    name.textContent = item.name;
+    const info = document.createElement("span");
+    info.className = "attach-info";
+    info.textContent = item.uploading
+      ? "Uploading…"
+      : `${item.width}×${item.height}`;
+    meta.append(name, info);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "attach-remove";
+    remove.setAttribute("aria-label", `Remove ${item.name}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      const idx = pendingImages.indexOf(item);
+      if (idx !== -1) {
+        URL.revokeObjectURL(item.url);
+        pendingImages.splice(idx, 1);
+        renderAttachments();
+      }
+    });
+    chip.append(img, meta, remove);
+    return chip;
+  }));
+  tray.hidden = false;
+  syncComposer();
+}
+
+async function attachImageFiles(files) {
+  if (!profile?.vision || request) return;
+  text("error", "");
+  const list = Array.from(files || []).filter((file) => file && file.size > 0);
+  if (!list.length) return;
+  const epoch = sessionEpoch;
+  for (const file of list) {
+    if (epoch !== sessionEpoch) return;
+    if (pendingImages.length >= MAX_IMAGES) {
+      text("error", `You can attach up to ${MAX_IMAGES} images per message.`);
+      break;
+    }
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      text("error", "Attach a PNG, JPEG, WebP, GIF or BMP image.");
+      continue;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      text("error", "Images must be 10 MB or smaller.");
+      continue;
+    }
+    const item = {
+      id: "",
+      name: file.name || "image",
+      url: URL.createObjectURL(file),
+      width: 0,
+      height: 0,
+      uploading: true,
+    };
+    pendingImages.push(item);
+    renderAttachments();
+    try {
+      const response = await call("/api/image", {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (epoch !== sessionEpoch) return;
+      const result = await response.json().catch(() => ({}));
+      if (epoch !== sessionEpoch) return;
+      if (response.status === 401 || (response.status === 403 && result.terms)) {
+        await connect();
+        return;
+      }
+      if (!response.ok) throw new Error(result.error || "Jarvis couldn’t read that image.");
+      item.id = result.image;
+      item.width = result.width;
+      item.height = result.height;
+      item.uploading = false;
+      renderAttachments();
+    } catch (error) {
+      const idx = pendingImages.indexOf(item);
+      if (idx !== -1) {
+        URL.revokeObjectURL(item.url);
+        pendingImages.splice(idx, 1);
+        renderAttachments();
+      }
+      if (epoch === sessionEpoch && !(error instanceof SessionEndedError)) {
+        text("error", error.message);
+      }
+    }
+  }
+}
+
+function addMessage(role, content, turn, thumbs = []) {
   setEmpty(false);
   const item = document.createElement("li");
   item.className = role;
@@ -603,7 +813,8 @@ function addMessage(role, content, turn) {
     const who = document.createElement("strong");
     who.className = "msg-author";
     who.setAttribute("translate", "no");
-    who.textContent = "Jarvis";
+    who.textContent = assistantName;
+    who.dataset.assistant = "";
     head.append(badge, who);
     formatReply(body, content);
     item.append(head, body);
@@ -612,9 +823,23 @@ function addMessage(role, content, turn) {
     const sr = document.createElement("span");
     sr.className = "visually-hidden";
     sr.textContent = "You: ";
-    const p = document.createElement("p");
-    p.textContent = content;
-    body.append(sr, p);
+    body.append(sr);
+    if (thumbs.length) {
+      const strip = document.createElement("div");
+      strip.className = "msg-thumbs";
+      for (const src of thumbs) {
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = "Attached image";
+        strip.append(img);
+      }
+      body.append(strip);
+    }
+    if (content) {
+      const p = document.createElement("p");
+      p.textContent = content;
+      body.append(p);
+    }
     item.append(body);
   }
 
@@ -757,7 +982,7 @@ async function toggleVoicePreview(button) {
   } catch (error) {
     stopPlaying();
     if (error.name !== "NotAllowedError" && !(error instanceof SessionEndedError)) {
-      text("settings-status", error.message);
+      setSettingsStatus(error.message, "error");
     }
   } finally {
     button.disabled = false;
@@ -772,6 +997,8 @@ function scrollDown() {
 }
 
 function renderChat(chat) {
+  revokeBubbleUrls();
+  viewToken++;
   active = chat?.id;
   updateChatTitle(chat?.title || "");
   byId("messages").replaceChildren();
@@ -779,6 +1006,11 @@ function renderChat(chat) {
   let turn = 0;
   for (const message of chat?.messages || []) {
     addMessage(message.role, message.content, message.role === "assistant" ? turn++ : undefined);
+  }
+  if (liveTurn && chat?.id && liveTurn.chat === chat.id) {
+    byId("messages").append(liveTurn.userItem, liveTurn.assistantItem);
+    liveTurn.view = viewToken;
+    setEmpty(false);
   }
   for (const link of byId("chats").querySelectorAll("a")) {
     if (new URL(link.href).searchParams.get("chat") === active) link.setAttribute("aria-current", "page");
@@ -800,9 +1032,10 @@ async function openChat(id, navigate) {
   }
   const cached = chatCache.get(id);
   if (cached) renderChat(cached);
+  else if (liveTurn?.chat === id) renderChat({ id, title: liveTurn.title, messages: [] });
   try {
     const chat = await (await api("/api/chat?chat=" + encodeURIComponent(id))).json();
-    if (load !== opening || epoch !== sessionEpoch || request) return;
+    if (load !== opening || epoch !== sessionEpoch) return;
     cacheChat(chat);
     const same = cached &&
       cached.title === chat.title &&
@@ -811,7 +1044,8 @@ async function openChat(id, navigate) {
     if (!same) renderChat(chat);
   } catch (error) {
     if (error instanceof SessionEndedError) return;
-    if (load === opening && epoch === sessionEpoch && !request) {
+    if (liveTurn?.chat === id) return; // a new chat is saved when its first reply is done
+    if (load === opening && epoch === sessionEpoch) {
       chatCache.delete(id);
       renderChat(null);
       text("error", error.message);
@@ -880,6 +1114,7 @@ async function connect() {
     const nextSubject = nextProfile.subject ?? null;
     const switchedUser = activeSubject !== null && nextSubject !== activeSubject;
     profile = nextProfile;
+    if ("assistant" in profile) setAssistantName(profile.assistant);
     const signedIn = Boolean(profile.name);
     show("reload", false);
     show("terms", false);
@@ -916,21 +1151,25 @@ async function connect() {
     loadCodingPreference();
     setShellMode("app");
     text("profile", profile.name);
-    text("profile-role", profile.owner ? "Owner" : "Profile");
+    text("profile-role", profile.owner ? "Owner" : profile.local ? "Local preview" : "Tester");
     renderAvatar(profile.name, profile.avatar);
     show("logout", !profile.local);
     show("settings", profile.sandbox);
     show("view-tabs", profile.sandbox);
     show("coding", profile.sandbox);
     show("diagnostics", true);
+    show("attach-image", Boolean(profile.vision));
     show("mic", profile.speech && Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode));
     show("speak-replies", profile.speech);
     show("switches", profile.sandbox || profile.speech);
     const spotifyResult = new URLSearchParams(location.search).get("spotify");
     if (spotifyResult && profile.sandbox) {
       historyWithoutSpotify();
-      await showSettings(spotifyResult === "connected" ? "Spotify connected."
-        : "Spotify couldn’t connect. Check that the account is approved for this pilot.");
+      await showSettings(
+        spotifyResult === "connected" ? "Spotify connected."
+          : "Spotify couldn’t connect. Check that the account is approved for this pilot.",
+        spotifyResult === "connected" ? "ok" : "error",
+      );
     }
     if (Array.isArray(profile.chats)) {
       renderChatList(profile.chats);
@@ -987,9 +1226,8 @@ function busy(value) {
   show("send", !value);
   show("stop", value);
   byId("stop").disabled = false;
-  byId("new").disabled = value;
-  byId("mobile-new").disabled = value;
   byId("coding").disabled = value;
+  byId("attach-image").disabled = value;
   byId("mic").disabled = value;
   setHistoryDisabled(value);
 }
@@ -1016,31 +1254,42 @@ async function readReply(response, onEvent) {
 byId("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = input.value.trim();
-  if (!message || request) return;
+  if (request) return;
+  if (pendingImages.some((item) => item.uploading)) return;
+  const attached = pendingImages.filter((item) => item.id);
+  if (!message && !attached.length) return;
   closeSlashMenu();
-  if (isSlashInput(message)) {
+  if (message && !attached.length && isSlashInput(message)) {
     input.value = "";
     syncComposer();
     await runSlashCommand(message);
     return;
   }
   const epoch = sessionEpoch;
+  const imageIds = attached.map((item) => item.id);
+  const displayText = message || (attached.length === 1 ? "[Image]" : `[${attached.length} images]`);
+  const sentUrls = attached.map((item) => item.url); // the turn's own until it is done
+  pendingImages.length = 0;
+  renderAttachments();
   request = crypto.randomUUID().replaceAll("-", "");
   stopRequested = false;
   text("error", "");
-  text("status", "Waiting for Jarvis…");
+  text("status", `Waiting for ${assistantName}…`);
   busy(true);
   const priorActive = active;
   const priorTitle = byId("chat-title").textContent;
   const priorEmpty = byId("chat").hasAttribute("data-empty");
   input.value = "";
   syncComposer();
-  const userItem = addMessage("user", message).parentElement;
+  const userItem = addMessage("user", message, undefined, sentUrls).parentElement;
   const draft = addMessage("assistant", "");
   const assistantItem = draft.parentElement;
+  liveTurn = { chat: active, title: priorTitle, view: viewToken, userItem, assistantItem };
+  markLiveChat();
   scrollDown();
   let outcome = "";
   let errorText = "";
+  let imagesTaken = false; // the server took the pictures for this turn: they can't be sent again
   let startedChat;
   let startedTitle = "";
   let replying = false;
@@ -1053,7 +1302,7 @@ byId("form").addEventListener("submit", async (event) => {
     rafId = 0;
     if (!pendingDelta || epoch !== sessionEpoch) return;
     const scroll = byId("scroll");
-    const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+    const follow = showingLive() && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
     if (!streamPara) {
       streamPara = document.createElement("p");
       streamPara.append(document.createTextNode(pendingDelta));
@@ -1068,7 +1317,14 @@ byId("form").addEventListener("submit", async (event) => {
   try {
     const sentClip = clip;
     clip = null;
-    const response = await api("/api/send", { chat: active ?? null, message, request, coding, clip: sentClip });
+    const response = await api("/api/send", {
+      chat: active ?? null,
+      message,
+      request,
+      coding,
+      clip: sentClip,
+      ...(imageIds.length ? { images: imageIds } : {}),
+    });
     await readReply(response, (event) => {
       if (epoch !== sessionEpoch) return;
       if (event.type === "queued") {
@@ -1077,15 +1333,23 @@ byId("form").addEventListener("submit", async (event) => {
       } else if (event.type === "waiting") {
         text("status", "Waiting for the model to start…");
       } else if (event.type === "started") {
+        imagesTaken = true;
         startedChat = event.id;
         startedTitle = event.title;
-        updateChatTitle(event.title);
+        liveTurn.chat = event.id;
+        liveTurn.title = event.title;
+        if (!priorActive) bumpChatHistory(event.id, event.title); // reachable from the list now
+        if (showingLive()) {
+          active = event.id;
+          updateChatTitle(event.title);
+        }
+        markLiveChat();
       } else if (event.type === "draft") {
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
         pendingDelta = "";
-        if (!replying) { replying = true; text("status", "Jarvis is replying…"); }
+        if (!replying) { replying = true; text("status", `${assistantName} is replying…`); }
         const scroll = byId("scroll");
-        const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+        const follow = showingLive() && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
         if (!streamPara) {
           streamPara = document.createElement("p");
           streamPara.append(document.createTextNode(event.text));
@@ -1095,32 +1359,35 @@ byId("form").addEventListener("submit", async (event) => {
         }
         if (follow) scrollDown();
       } else if (event.type === "text") {
-        if (!replying) { replying = true; text("status", "Jarvis is replying…"); }
+        if (!replying) { replying = true; text("status", `${assistantName} is replying…`); }
         pendingDelta += event.text;
         if (!rafId) rafId = requestAnimationFrame(flushStream);
       } else if (event.type === "done") {
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
         pendingDelta = "";
-        active = startedChat;
-        window.history.replaceState(null, "", "/?chat=" + encodeURIComponent(active));
+        const shown = showingLive();
+        if (shown) {
+          active = startedChat;
+          window.history.replaceState(null, "", "/?chat=" + encodeURIComponent(active));
+        }
         const scroll = byId("scroll");
-        const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+        const follow = shown && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
         formatReply(draft, event.text);
         const turn = typeof event.turn === "number"
           ? event.turn
           : Math.max(0, byId("messages").querySelectorAll("li.assistant").length - 1);
         assistantItem.querySelector(".reply-tools")?.remove();
         assistantItem.append(replyTools(turn, event.text, event.timings));
-        const prev = chatCache.get(active);
+        const prev = chatCache.get(startedChat);
         const nextMsgs = prev ? prev.messages.slice() : [];
-        nextMsgs.push({ role: "user", content: message }, { role: "assistant", content: event.text });
-        const chatTitle = startedTitle || byId("chat-title").textContent;
-        cacheChat({ id: active, title: chatTitle, messages: nextMsgs.slice(-200) });
-        bumpChatHistory(active, chatTitle);
-        if (event.context?.window) {
-          updateContextMeter({ ...event.context, estimated: false });
-        } else {
-          updateContextMeter(estimateContext(nextMsgs));
+        nextMsgs.push({ role: "user", content: displayText }, { role: "assistant", content: event.text });
+        const chatTitle = startedTitle || liveTurn.title || "New chat";
+        cacheChat({ id: startedChat, title: chatTitle, messages: nextMsgs.slice(-200) });
+        bumpChatHistory(startedChat, chatTitle);
+        if (shown) {
+          updateContextMeter(
+            event.context?.window ? { ...event.context, estimated: false } : estimateContext(nextMsgs),
+          );
         }
         if (follow) scrollDown();
         outcome = "Reply ready.";
@@ -1129,6 +1396,7 @@ byId("form").addEventListener("submit", async (event) => {
       } else if (event.type === "stopped") {
         outcome = "Reply stopped.";
       } else if (event.type === "error") {
+        if (event.reattach) imagesTaken = true;
         throw new Error(event.error);
       }
     });
@@ -1137,27 +1405,51 @@ byId("form").addEventListener("submit", async (event) => {
     if (!(error instanceof SessionEndedError)) errorText = error.message;
   } finally {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    const shown = showingLive();
+    liveTurn = null;
     request = undefined;
     busy(false);
+    markLiveChat();
     if (epoch !== sessionEpoch) return;
     text("status", outcome && timings ? `${outcome} ${describeTimings(timings)}` : outcome);
     if (outcome === "Reply ready.") {
-      if (byId("messages").querySelectorAll("li.assistant").length > 100) {
+      bubbleUrls.push(...sentUrls);
+      if (shown && byId("messages").querySelectorAll("li.assistant").length > 100) {
         await openChat(active, false);
       }
       if (epoch !== sessionEpoch) return;
-      if (speakReplies) {
+      if (shown && speakReplies) {
         const playBtn = assistantItem.querySelector(".reply-tools .play-btn");
         if (playBtn) void togglePlay(playBtn);
       }
     } else {
       userItem.remove();
       assistantItem.remove();
-      updateChatTitle(priorActive ? priorTitle : "");
-      setEmpty(priorEmpty && byId("messages").childElementCount === 0);
+      if (!priorActive && startedChat) {
+        // a new chat is saved only with its first reply: it leaves the list again
+        chatCache.delete(startedChat);
+        renderChatList(history.filter((item) => item.id !== startedChat));
+      }
+      if (shown) {
+        active = priorActive;
+        updateChatTitle(priorActive ? priorTitle : "");
+        setEmpty(priorEmpty && byId("messages").childElementCount === 0);
+        if (!priorActive) window.history.replaceState(null, "", "/");
+      }
       if (!input.value) {
         input.value = message;
         syncComposer();
+      }
+      if (attached.length) {
+        if (!imagesTaken) {
+          pendingImages.unshift(...attached); // still waiting on the server: send them again
+          renderAttachments();
+        } else {
+          for (const url of sentUrls) URL.revokeObjectURL(url);
+          const again = attached.length === 1 ? "Attach the image again." : "Attach the images again.";
+          if (errorText && !/attach/i.test(errorText)) errorText = `${errorText} ${again}`;
+          else if (!errorText) text("status", `${outcome || ""} ${again}`.trim());
+        }
       }
     }
     if (errorText) text("error", errorText);
@@ -1200,6 +1492,9 @@ function availableCommands() {
   }
   if (profile?.speech) {
     list.splice(4, 0, { name: "/speak", about: "Toggle or set spoken replies", hint: "[on|off]", choices: ["on", "off"] });
+  }
+  if (profile?.vision) {
+    list.splice(4, 0, { name: "/image", about: "Attach an image for Jarvis to read" });
   }
   if (profile && !profile.local) {
     list.push({ name: "/logout", about: "Sign out of Jarvis Chat" });
@@ -1397,7 +1692,7 @@ function exportChat() {
   const title = cached.title || "Jarvis Chat";
   const md = [`# ${title}\n`];
   for (const m of msgs) {
-    md.push(`## ${m.role === "user" ? "You" : "Jarvis"}\n\n${m.content}\n`);
+    md.push(`## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`);
   }
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
   const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
@@ -1475,6 +1770,10 @@ async function runSlashCommand(raw) {
     text("status", `Spoken replies ${next ? "on" : "off"}.`);
     return;
   }
+  if (cmd.name === "/image") {
+    byId("image-input").click();
+    return;
+  }
   if (cmd.name === "/copy") {
     const cached = active ? chatCache.get(active) : null;
     const replies = (cached?.messages || []).filter((m) => m.role === "assistant");
@@ -1520,7 +1819,6 @@ byId("context-meter").addEventListener("click", () => {
 });
 
 function startNewChat() {
-  if (request) return;
   setDrawer(false);
   setActiveView("chat");
   closeSlashMenu();
@@ -1803,6 +2101,8 @@ input.addEventListener("keydown", (event) => {
   }
 });
 byId("new").addEventListener("click", startNewChat);
+byId("delete-chat-confirm").addEventListener("click", () => { void deleteChat(); });
+byId("delete-chat").addEventListener("close", () => { deleting = null; });
 byId("mobile-new").addEventListener("click", startNewChat);
 
 byId("stop").addEventListener("click", async () => {
@@ -1839,29 +2139,95 @@ function historyWithoutSpotify() {
   window.history.replaceState(null, "", url.pathname + url.search);
 }
 
-async function showSettings(status = "") {
+let savedProfileSnapshot = null;
+const voiceDetails = new Map();
+
+// Voices grouped by accent and voice ("American female"), each described under the menu.
+function renderVoiceChoices(select, list) {
+  voiceDetails.clear();
+  const groups = new Map();
+  for (const voice of list) {
+    voiceDetails.set(voice.id, voice);
+    const label = voice.group || "Voices";
+    if (!groups.has(label)) {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      groups.set(label, group);
+    }
+    groups.get(label).append(new Option(voice.name, voice.id));
+  }
+  select.replaceChildren(...groups.values());
+}
+
+function describeVoice() {
+  const voice = voiceDetails.get(byId("voice").value);
+  const parts = voice ? [voice.group, voice.about, voice.grade && voice.grade !== "RVC" ? `Quality ${voice.grade}` : ""] : [];
+  text("voice-about", parts.filter(Boolean).join(" · "));
+}
+let saveFlashTimer = 0;
+
+function setSettingsStatus(message, tone = "") {
+  const el = byId("settings-status");
+  el.textContent = message;
+  el.dataset.tone = tone;
+}
+
+function currentProfileDraft() {
+  return {
+    name: byId("assistant-name").value,
+    personality: byId("personality").value,
+    voice: byId("voice").value,
+  };
+}
+
+function syncPersonalityCount() {
+  const len = byId("personality").value.length;
+  const counter = byId("personality-count");
+  counter.textContent = `${numberFormat.format(len)} / ${numberFormat.format(MAX_PERSONALITY_LEN)}`;
+  counter.dataset.warn = String(len >= 1800);
+}
+
+function syncProfileDirty() {
+  syncPersonalityCount();
+  if (!savedProfileSnapshot) return;
+  const draft = currentProfileDraft();
+  const dirty =
+    draft.name !== savedProfileSnapshot.name ||
+    draft.personality !== savedProfileSnapshot.personality ||
+    draft.voice !== savedProfileSnapshot.voice;
+  if (dirty) setSettingsStatus("Unsaved changes", "warn");
+  else if (byId("settings-status").dataset.tone === "warn") setSettingsStatus("");
+}
+
+async function showSettings(status = "", tone = "") {
   const epoch = sessionEpoch;
   setDrawer(false);
+  clearTimeout(saveFlashTimer);
+  byId("save-settings").textContent = "Save settings";
   const dialog = byId("profile-settings");
   if (!dialog.open) dialog.showModal();
-  text("settings-status", status || "Loading settings…");
+  setSettingsStatus(status || "Loading settings…", status ? tone : "");
   try {
     const data = await (await api("/api/profile")).json();
     if (epoch !== sessionEpoch) return;
     byId("assistant-name").value = data.name;
     byId("personality").value = data.personality;
+    setAssistantName(data.name);
     const select = byId("voice");
-    select.replaceChildren(...data.voices.map(({ id, name }) => new Option(name, id)));
+    renderVoiceChoices(select, data.voices);
     select.value = data.voice;
+    describeVoice();
+    savedProfileSnapshot = { name: data.name, personality: data.personality, voice: data.voice };
+    syncPersonalityCount();
     show("voice-preview", Boolean(profile?.speech));
     show("spotify-settings", data.spotify);
     show("spotify-connect", !data.spotify_linked);
     show("spotify-disconnect", data.spotify_linked);
     text("spotify-status", data.spotify_linked ? "Connected to this profile." : "Use your own Spotify account.");
-    text("settings-status", status);
+    setSettingsStatus(status, tone);
   } catch (error) {
     if (error instanceof SessionEndedError) return;
-    text("settings-status", error.message);
+    setSettingsStatus(error.message, "error");
   }
 }
 
@@ -1869,35 +2235,50 @@ byId("settings").addEventListener("click", () => { void showSettings(); });
 byId("voice-preview").addEventListener("click", () => { void toggleVoicePreview(byId("voice-preview")); });
 byId("voice").addEventListener("change", () => {
   if (playing?.button === byId("voice-preview")) stopPlaying();
+  describeVoice();
+  syncProfileDirty();
 });
+for (const fieldId of ["assistant-name", "personality"]) {
+  byId(fieldId).addEventListener("input", syncProfileDirty);
+}
 byId("profile-settings").addEventListener("close", () => {
   if (playing?.button === byId("voice-preview")) stopPlaying();
+  clearTimeout(saveFlashTimer);
+  byId("save-settings").textContent = "Save settings";
 });
 byId("profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const epoch = sessionEpoch;
   const saveBtn = byId("save-settings");
+  const payload = currentProfileDraft();
+  clearTimeout(saveFlashTimer);
   saveBtn.disabled = true;
   saveBtn.textContent = "Saving…";
+  setSettingsStatus("Saving settings…");
   try {
-    await api("/api/profile", {
-      name: byId("assistant-name").value,
-      personality: byId("personality").value,
-      voice: byId("voice").value,
-    });
-    text("settings-status", "Settings saved for your next reply.");
+    await api("/api/profile", payload);
+    if (epoch !== sessionEpoch) return;
+    savedProfileSnapshot = payload;
+    setAssistantName(payload.name);
+    setSettingsStatus("Saved for your next reply", "ok");
+    setButtonContent(saveBtn, ICONS.check, "Saved");
+    saveFlashTimer = setTimeout(() => {
+      if (saveBtn) saveBtn.textContent = "Save settings";
+    }, 2000);
   } catch (error) {
-    text("settings-status", error.message);
+    if (epoch !== sessionEpoch || error instanceof SessionEndedError) return;
+    saveBtn.textContent = "Save settings";
+    setSettingsStatus(error.message, "error");
   } finally {
     saveBtn.disabled = false;
-    saveBtn.textContent = "Save settings";
   }
 });
 byId("spotify-disconnect").addEventListener("click", async () => {
   try {
     await api("/spotify/disconnect", {});
-    await showSettings("Spotify disconnected.");
+    await showSettings("Spotify disconnected.", "ok");
   } catch (error) {
-    text("settings-status", error.message);
+    setSettingsStatus(error.message, "error");
   }
 });
 
@@ -2017,6 +2398,48 @@ async function finishRecording() {
     if (epoch === sessionEpoch) byId("mic").disabled = Boolean(request);
   }
 }
+
+byId("attach-image").addEventListener("click", () => {
+  if (!request && profile?.vision) byId("image-input").click();
+});
+byId("image-input").addEventListener("change", () => {
+  const picker = byId("image-input");
+  const files = picker.files ? Array.from(picker.files) : [];
+  picker.value = "";
+  if (files.length) queueImageFiles(files);
+});
+input.addEventListener("paste", (event) => {
+  if (!profile?.vision || request) return;
+  const items = Array.from(event.clipboardData?.items || []);
+  const imgs = items
+    .filter((item) => item.kind === "file" && ALLOWED_IMAGE_TYPES.has(item.type))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (imgs.length) {
+    event.preventDefault();
+    queueImageFiles(imgs);
+  }
+});
+const composerField = byId("composer-field");
+composerField.addEventListener("dragover", (event) => {
+  if (!profile?.vision || request) return;
+  if (Array.from(event.dataTransfer?.types || []).includes("Files")) {
+    event.preventDefault();
+    composerField.dataset.drop = "true";
+  }
+});
+composerField.addEventListener("dragleave", (event) => {
+  if (!composerField.contains(event.relatedTarget)) delete composerField.dataset.drop;
+});
+composerField.addEventListener("drop", (event) => {
+  delete composerField.dataset.drop;
+  if (!profile?.vision || request) return;
+  const files = Array.from(event.dataTransfer?.files || []);
+  if (files.length) {
+    event.preventDefault();
+    queueImageFiles(files);
+  }
+});
 
 byId("mic").addEventListener("click", async () => {
   if (recording) { await finishRecording(); return; }
@@ -2202,6 +2625,9 @@ async function loadDiagnostics() {
       const ctxUsed = contextState?.window ? `${numberFormat.format(contextState.used)} / ` : "";
       fact(list, "Context window", `${ctxUsed}${numberFormat.format(model.context)} tokens`, { numeric: true });
     }
+    fact(list, "Vision", model.vision ? "Available" : "Unavailable", {
+      tone: model.vision ? "good" : "",
+    });
     const line = d.line;
     fact(list, "Requests", `${line.running} of ${line.slots} running, ${line.waiting} waiting`, { numeric: true });
     fact(
@@ -2224,7 +2650,10 @@ async function loadDiagnostics() {
       if (hw.cpu) {
         const pct = typeof hw.cpu.percent === "number" ? hw.cpu.percent : null;
         const temp = typeof hw.cpu.temp_c === "number" ? ` · ${Math.round(hw.cpu.temp_c)}${NBSP}°C` : "";
-        const threads = hw.cpu.threads ? ` (${hw.cpu.threads} threads)` : "";
+        const counts = [
+          hw.cpu.cores ? `${hw.cpu.cores}${NBSP}cores` : "",
+          hw.cpu.threads ? `${hw.cpu.threads}${NBSP}threads` : "",
+        ].filter(Boolean).join(", ");
         fact(
           list,
           "CPU",
@@ -2232,7 +2661,7 @@ async function loadDiagnostics() {
           {
             numeric: pct !== null,
             tone: pct !== null && pct >= 90 ? "bad" : "",
-            sub: hw.cpu.name ? `${hw.cpu.name}${threads}` : "",
+            sub: [hw.cpu.name, counts].filter(Boolean).join(" · "),
             meter: pct !== null ? { value: pct, max: 100 } : null,
           },
         );
@@ -2301,20 +2730,32 @@ async function loadDiagnostics() {
     fact(
       list,
       "Recorded",
-      d.recorded.speech
-        ? "Messages, replies, steps, voice recordings and spoken replies"
-        : "Messages, replies and steps",
+      recordedList([
+        "messages",
+        d.recorded.images ? "attached images" : "",
+        "replies",
+        "steps",
+        d.recorded.speech ? "voice recordings" : "",
+        d.recorded.speech ? "spoken replies" : "",
+      ]),
     );
     fact(list, "Terms of use", `Accepted, version ${d.terms}`);
     fact(list, "Jarvis version", d.version);
     list.id = "diagnostics-list";
     list.className = "facts";
     byId("diagnostics-list").replaceWith(list);
-    text("diagnostics-status", `Updated ${timeFormat.format(new Date())} · refreshes every 5${NBSP}s.`);
+    text("diagnostics-status", "");
   } catch (error) {
     if (error instanceof SessionEndedError) return;
     text("diagnostics-status", error.message);
   }
+}
+
+// "messages, replies and steps" as one sentence-case phrase, leaving out empty items.
+function recordedList(items) {
+  const kept = items.filter(Boolean);
+  const phrase = kept.length > 1 ? `${kept.slice(0, -1).join(", ")} and ${kept.at(-1)}` : kept.join("");
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
 byId("diagnostics").addEventListener("click", () => {
@@ -2326,5 +2767,5 @@ byId("diagnostics").addEventListener("click", () => {
 });
 byId("diagnostics-panel").addEventListener("close", () => clearInterval(diagnosticsTimer));
 
-window.addEventListener("popstate", () => { if (!request) void openChat(currentId(), false); });
+window.addEventListener("popstate", () => { void openChat(currentId(), false); });
 void connect();

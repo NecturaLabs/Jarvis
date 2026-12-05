@@ -84,7 +84,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
-| `app.py` | `build`: the model client, operations, prompt, audit log and agent from the config. | Hold state beyond what it returns. |
+| `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action`: an answer without a tool. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
@@ -227,7 +227,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `paths.py` | XDG folders and the fixed file names; the profile's folders. |  |
 | `webchat/__main__.py`, `webchat/server.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/store.py` | Browser chat, sign-in, the line, chats. | [Web chat](web-chat.md) |
 | `webchat/sandbox.py`, `webchat/worker.py`, `webchat/workspaces.py`, `webchat/shell.py`, `webchat/profile.py` | Isolated profile workers. | [Web chat](web-chat.md) |
-| `webchat/speech.py`, `webchat/terms.py` | Speech; terms. | [Web chat](web-chat.md) |
+| `webchat/speech.py`, `webchat/images.py`, `webchat/terms.py` | Speech; image uploads; terms. | [Web chat](web-chat.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py` | `write_atomic`: temp file and rename. |  |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |

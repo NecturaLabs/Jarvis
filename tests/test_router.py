@@ -199,9 +199,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # prompt ends by naming the environment and the mode Jarvis runs in.
 # Changed on purpose again (2026-12-05): live and the sandbox are profiles now, not environments,
 # so the prompt names the profile and `switch_environment` became `switch_profile`.
+# Changed on purpose again (2026-12-05, the owner's report): the first line says to name the
+# version and model only when asked.
 _PROMPT_SHA256 = {
-    "voice": "dfc1bd9233d61a307389126f92795e058167eb7571f056ed04bc3a8c0515818e",
-    "chat": "85806b75762dbd407b50a84ca867d2da4710a78c18a04ee7c74cb181033426a2",
+    "voice": "ea62e5db248ba7da10295ddc006a4bfa0f97c47092ef7115384ea68083282256",
+    "chat": "0a214cde79a912a048ae40cb20165295951a3735baf39873d80511e745b16483",
 }
 
 

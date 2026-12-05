@@ -9,6 +9,7 @@ from jarvis import config, services
 from jarvis.app import strata_model
 from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth
 from jarvis.webchat.chat import ChatService
+from jarvis.webchat.images import sweep
 from jarvis.webchat.profile import SpotifyLink
 from jarvis.webchat.sandbox import Sandbox
 from jarvis.webchat.server import Server, Site
@@ -98,10 +99,17 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
+    sweep(args.state_dir)  # pictures left waiting while the service was down
     site = Site(
         origin,
         args.state_dir,
-        ChatService(strata_model(cfg, key), args.slots, sandbox, Speech(cfg)),
+        ChatService(
+            strata_model(cfg, key),
+            args.slots,
+            sandbox,
+            Speech(cfg),
+            vision=services.reads_pictures(cfg),
+        ),
         auth,
         loopback,
         SpotifyLink(spotify, store) if spotify else None,

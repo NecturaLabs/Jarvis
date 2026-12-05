@@ -1,5 +1,6 @@
 """Run one browser turn with only its profile and workspace mounted."""
 
+import base64
 import json
 import math
 import os
@@ -16,9 +17,10 @@ from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from jarvis.model import StrataModel
+    from jarvis.pictures import Picture
     from jarvis.webchat.store import Message
     from jarvis.webchat.workspaces import Workspaces
 
@@ -46,9 +48,15 @@ class Sandbox:
         draft: Callable[[str], None],
         coding: bool = False,
         session: str = "",
+        vision: bool = False,
+        pictures: Sequence[Picture] = (),
         stats: dict[str, object] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
+
+        `pictures` were checked and re-encoded by the server; their bytes go to the agent with
+        the request, so no copy of them is written where the sandbox can reach before the
+        agent's transcript keeps one.
 
         Raises:
             WorkspaceError: the workspace or worker pipes are unavailable.
@@ -65,6 +73,16 @@ class Sandbox:
                 "search_url": self.search_url,
                 "coding": coding,
                 "session": session,
+                "vision": vision,
+                "pictures": [
+                    {
+                        "mime": pic.mime,
+                        "data": base64.b64encode(pic.data).decode("ascii"),
+                        "width": pic.width,
+                        "height": pic.height,
+                    }
+                    for pic in pictures
+                ],
             }
         ).encode()
         with subprocess.Popen(

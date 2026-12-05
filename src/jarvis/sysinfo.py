@@ -7,6 +7,7 @@ can sample them every few seconds. Every figure is optional: a file that is miss
 
 import contextlib
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -20,6 +21,38 @@ _CPU_SENSORS = ("k10temp", "coretemp", "zenpower")
 _CPU_LABELS = ("Tctl", "Tdie", "Package id 0")
 _GPU_LABELS = ("junction", "edge")
 _PCI_IDS = (Path("/usr/share/hwdata/pci.ids"), Path("/usr/share/misc/pci.ids"))
+_AMDGPU_IDS = Path("/usr/share/libdrm/amdgpu.ids")  # libdrm's product names by device and revision
+_AMD = "0x1002"
+_CPU_NOISE = re.compile(
+    r"\((?:R|TM)\)|[®™]|\bCPU @ .*$|\b\d+-Core Processor\b|\bProcessor\b|\bwith Radeon Graphics\b",
+    re.IGNORECASE,
+)
+
+
+def short_cpu_name(model: str) -> str:
+    """Return a processor's model name without the vendor's boilerplate (core count, marks, clock).
+
+    "AMD Ryzen 7 9800X3D 8-Core Processor" becomes "AMD Ryzen 7 9800X3D".
+    """
+    return " ".join(_CPU_NOISE.sub(" ", model).split())
+
+
+def amdgpu_product(device: str, revision: str, table: Path = _AMDGPU_IDS) -> str:
+    """Return an AMD card's product name ("AMD Radeon RX 7900 XT") from libdrm's table, if listed.
+
+    The PCI database names only the chip, which several cards share; the table tells them apart
+    by revision.
+    """
+    dev = device.strip().lower().removeprefix("0x")
+    rev = revision.strip().lower().removeprefix("0x")
+    for line in (_read(table) or "").splitlines():
+        if line.startswith("#"):
+            continue
+        dev_id, _, rest = line.partition(",")
+        rev_id, _, name = rest.partition(",")
+        if dev_id.strip().lower() == dev and rev_id.strip().lower() == rev and name.strip():
+            return name.strip()
+    return ""
 
 
 def _pci_device_name(vendor: str, device: str) -> str:
@@ -79,6 +112,7 @@ class Specs:
     cpu_threads: int
     ram_total: int | None
     gpu_vram_total: int | None
+    cpu_cores: int = 0  # physical cores, 0 when /proc/cpuinfo does not say
 
 
 def _read(path: Path) -> str | None:
@@ -125,15 +159,22 @@ class Sampler:
 
     def specs(self) -> Specs:
         """Return what the PC is made of, as far as the files say."""
-        model = ""
+        found: dict[str, str] = {}
         info = _read(self._proc / "cpuinfo") or ""
         for line in info.splitlines():
             key, _, value = line.partition(":")
-            if key.strip() == "model name":
-                model = value.strip()
+            found.setdefault(key.strip(), value.strip())
+            if "model name" in found and "cpu cores" in found:
                 break
+        cores = found.get("cpu cores", "")
         gpu = self.gpu()
-        return Specs(model, os.cpu_count() or 0, self._memory()[1], gpu.vram_total if gpu else None)
+        return Specs(
+            found.get("model name", ""),
+            os.cpu_count() or 0,
+            self._memory()[1],
+            gpu.vram_total if gpu else None,
+            int(cores) if cores.isdigit() else 0,
+        )
 
     def _cpu(self) -> float | None:
         first = (_read(self._proc / "stat") or "").splitlines()[:1]
@@ -208,4 +249,8 @@ class Sampler:
             return product
         vendor = _read(card / "vendor") or ""
         device = _read(card / "device") or ""
+        if vendor.strip().lower() == _AMD and (
+            product := amdgpu_product(device, _read(card / "revision") or "")
+        ):
+            return product
         return _pci_device_name(vendor, device)

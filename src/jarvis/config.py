@@ -685,7 +685,7 @@ PERSONA_TRAITS = (
     "loyal to the owner's interests and boundaries",
 )
 MAX_PERSONA_NAME = 40
-MAX_PERSONALITY = 300
+MAX_PERSONALITY = 2000
 MAX_TRAITS = 8
 MAX_TRAIT = 100
 MAX_ADDRESS = 30

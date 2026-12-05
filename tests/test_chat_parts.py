@@ -25,7 +25,7 @@ from jarvis.chat.widgets import (
     toolbar,
     worked_line,
 )
-from jarvis.sysinfo import Gpu, Sampler, Stats
+from jarvis.sysinfo import Gpu, Sampler, Stats, amdgpu_product, short_cpu_name
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -170,6 +170,34 @@ def test_the_sampler_reads_load_memory_and_the_biggest_card(tmp_path: Path) -> N
     assert (stats.ram_used, stats.ram_total) == (750 * 1024, 1000 * 1024)
     assert stats.gpu == Gpu(41, 10 * GIB, 20 * GIB, 67.0)
     assert sampler.specs().cpu_model == "Test CPU 9000"
+
+
+def test_the_processor_is_named_without_boilerplate_and_counts_its_cores(tmp_path: Path) -> None:
+    proc, sys = _tree(tmp_path)
+    (proc / "cpuinfo").write_text(
+        "model name\t: AMD Ryzen 7 9800X3D 8-Core Processor\ncpu cores\t: 8\n", encoding="utf-8"
+    )
+
+    specs = Sampler(proc, sys).specs()
+
+    assert short_cpu_name(specs.cpu_model) == "AMD Ryzen 7 9800X3D"
+    assert specs.cpu_cores == 8
+    assert short_cpu_name("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz") == "Intel Core i7-8700K"
+    assert short_cpu_name("AMD Ryzen 5 5600G with Radeon Graphics") == "AMD Ryzen 5 5600G"
+
+
+def test_an_amd_card_is_named_by_its_revision_not_its_chip(tmp_path: Path) -> None:
+    table = tmp_path / "amdgpu.ids"
+    table.write_text(
+        "# List of AMDGPU IDs\n"
+        "744C,\tC8,\tAMD Radeon RX 7900 XTX\n"
+        "744C,\tCC,\tAMD Radeon RX 7900 XT\n",
+        encoding="utf-8",
+    )
+
+    assert amdgpu_product("0x744c", "0xcc", table) == "AMD Radeon RX 7900 XT"
+    assert amdgpu_product("0x744c", "0xc8", table) == "AMD Radeon RX 7900 XTX"
+    assert not amdgpu_product("0x744c", "0xff", table)
 
 
 def test_missing_files_leave_their_figures_out(tmp_path: Path) -> None:

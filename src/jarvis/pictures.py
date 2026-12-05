@@ -92,23 +92,28 @@ def _encode(image: Image.Image, fmt: str) -> bytes:
     return buffer.getvalue()
 
 
-def prepare(
+def prepare(  # ruff: ignore[too-many-arguments] - the limits are keyword-only options
     data: bytes,
     name: str,
     *,
     max_side: int = MAX_SIDE,
     max_pixels: int = MAX_PIXELS,
     max_png_bytes: int = MAX_PNG_BYTES,
+    drop_metadata: bool = False,
 ) -> Picture:
     """Return `data` as a picture for the model: upright, shrunk to `max_side`, re-encoded.
 
-    Bytes that are not a picture Jarvis reads, too large a picture or a broken one raise
+    `drop_metadata` leaves out everything but the pixels, among them the colour profile and
+    any comment, which can name the device, software or person that made the picture. Bytes
+    that are not a picture Jarvis reads, too large a picture or a broken one raise
     `PictureError`.
     """
     image = _decoded(data, name, max_pixels)
     transparent = image.mode in {"RGBA", "LA", "PA"} or "transparency" in image.info
     image = image.convert("RGBA" if transparent else "RGB")
     image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    if drop_metadata:
+        image.info.clear()  # Pillow writes what `info` holds (a profile, a comment) when it saves
     encoded, mime = _encode(image, "PNG"), "image/png"
     if len(encoded) > max_png_bytes and not transparent:
         encoded, mime = _encode(image, "JPEG"), "image/jpeg"

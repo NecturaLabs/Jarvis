@@ -18,6 +18,7 @@ run config that names a file that is gone. The reference machine for every numbe
 
 | Model | Engine | Files | Licence | Beside a game (8 GiB of VRAM) |
 |---|---|---|---|---|
+| **Qwen4-35B-A3B** UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 28.7 GB, plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works |
 | **Qwen3.8-Flash-Next** IQ2_XS (ISTA-DASLab), 512 experts, about 6B active per token | `strata-engine` | 68 GB, plus its picture reader and DFlash2 drafter | Qwen Community License 1.0 | Works: measured below |
 | **Inkling 2 Mini** SQ-15 (Thinking Machines), 128 experts, 3.4B active | `strata-inkling` | 15 GB with its picture reader | Apache-2.0 | Too slow: measured below |
 | **Qwen3.6-35B-A3B** UD-Q4_K_XL (Unsloth), 256 experts, 3B active | `strata-engine` | 22.9 GB, plus `mmproj-F16.gguf` | Apache-2.0 | Works: the figures under Latency |

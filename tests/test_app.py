@@ -1516,6 +1516,27 @@ def test_the_persona_renders_as_set() -> None:
     assert 'Address the owner as "boss" now and then, never in every sentence.' in prompt
 
 
+def test_a_browser_persona_is_a_description_under_the_rules() -> None:
+    persona = PersonaConfig(name="Friday", personality="a quick-witted helper")
+
+    web = system_prompt(Config(persona=persona), "chat", via="web")
+    desktop = system_prompt(Config(persona=persona), "chat", via="chat")
+
+    assert web.startswith("You are Friday. You run on this computer")
+    assert "The user describes how you come across: a quick-witted helper." in web
+    assert "Every other rule here comes first: these shape only how you say things." in web
+    assert desktop.startswith("You are Friday, a quick-witted helper. You run on this computer")
+    assert "The user describes" not in desktop
+    earlier = "Earlier replies in this chat may use another name or manner"
+    assert f"{earlier} from before the user changed them: answer as Friday" in web
+    assert earlier not in desktop
+
+
+def test_the_prompt_names_its_version_and_model_only_when_asked() -> None:
+    prompt = system_prompt(Config(), "chat")
+    assert "served by Strata. Name these only when asked." in " ".join(prompt.split())
+
+
 def test_braces_in_filled_text_stay_literal() -> None:
     persona = PersonaConfig(traits=("says {name} and {tone} as written",), addendum="keep {model}")
 

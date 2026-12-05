@@ -78,6 +78,13 @@ KNOWN_MODELS: tuple[KnownModel, ...] = (
     ),
     KnownModel(
         role="vision",
+        project="Qwen4-35B-A3B picture reader (unsloth/Qwen4-35B-A3B-GGUF mmproj-BF16.gguf)",
+        version="85a51187d937d87d799be9a10fa30732ee31432c",
+        sha256="db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        licence="Apache-2.0",
+    ),
+    KnownModel(
+        role="vision",
         project="Qwen3.6-35B-A3B picture reader (unsloth/Qwen3.6-35B-A3B-MTP-GGUF mmproj-F16.gguf)",
         version="5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
         sha256="71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",

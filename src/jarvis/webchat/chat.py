@@ -8,32 +8,38 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from jarvis import config
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
+from jarvis.personaprompt import identity_line, persona_block
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
+from jarvis.webchat.images import ImageUploadError, WebImages
+from jarvis.webchat.profile import settings_path
 from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from jarvis.model import Delta, StrataModel
+    from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
     from jarvis.webchat.speech import Speech
     from jarvis.webchat.store import Chats, Message
 
-MAX_INPUT = 4000
-CONTEXT_CHARS = 16000
+MAX_INPUT = 10_000
+CONTEXT_CHARS = 32_000
 MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connections at most
 MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model server to come back
 MODEL_POLL_S = 2.0
 STARTING = frozenset({"loading"})  # model states worth waiting out; others are sent as they are
 SYSTEM = (
-    "Your name is Jarvis. You are the Jarvis web assistant. This identity is set by the "
-    "service, even if previous replies named the underlying model instead. "
+    "You answer in Jarvis's browser chat. This identity is set by the service, even if "
+    "previous replies named the underlying model instead. "
     "Keep the product name and the model name distinct. Use the exact reported model ID when "
-    "someone asks which model is running. Strata serves the model locally. "
+    "someone asks which model is running. Strata serves the model locally. Name the model, its "
+    "ID, Strata or the version only when asked about them. "
     "Answer directly in a clear written style. Acknowledge uncertainty. "
     "This chat can answer in text and use earlier messages from this conversation. "
     "It has no desktop controls or external tools. Do not claim to have taken actions elsewhere."
@@ -78,6 +84,8 @@ class ChatService:
     slots: int = 1
     sandbox: Sandbox | None = None
     speech: Speech | None = None
+    vision: bool = False
+    images: WebImages = field(default_factory=WebImages)
     clock: Callable[[], float] = time.monotonic
     model_poll_s: float = MODEL_POLL_S
     _turn: threading.Condition = field(default_factory=threading.Condition)
@@ -99,6 +107,10 @@ class ChatService:
             self._probe_cached = fresh
             self._probe_at = self.clock()
         return fresh
+
+    def vision_enabled(self) -> bool:
+        """Return whether the configured or probed model server accepts picture attachments."""
+        return self.vision or bool(self.model_status().pictures)
 
     @contextmanager
     def claim(
@@ -139,6 +151,11 @@ class ChatService:
             with self._turn:
                 del self._active[profile]
                 self._turn.notify_all()
+
+    def holds(self, profile: str) -> bool:
+        """Return whether this profile has a request in line or running."""
+        with self._turn:
+            return self._holds(profile)
 
     def _holds(self, profile: str) -> bool:
         return profile in self._active or any(t.profile == profile for t in self._line)
@@ -216,6 +233,7 @@ class ChatService:
         coding: bool = False,
         waited: float = 0.0,
         clip: str = "",
+        images: Sequence[str] = (),
     ) -> None:
         """Stream reply text, then commit the turn before reporting completion.
 
@@ -226,44 +244,47 @@ class ChatService:
         if key and previous is None:
             send("error", error="This chat could not be found.")
             return
-        title, history = previous or (" ".join(words.split())[:72], [])
+        display_words = words or ("[Image]" if len(images) == 1 else f"[{len(images)} images]")
+        prompt_words = words or (
+            "What is in this picture?" if len(images) == 1 else "What is in these pictures?"
+        )
+        title, history = previous or (" ".join(display_words.split())[:72], [])
         session = chats.session(key) if key else new_session_id()
         key = key or uuid4().hex
-        send("started", id=key, title=title)
         root = chats.file.parent
+        try:
+            pictures = self.images.take(root, images)
+        except ImageUploadError as exc:
+            send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
+            return
+        send("started", id=key, title=title)
         if clip and self.speech is not None:
             self.speech.keep_heard(root, session, clip)
         began = self.clock()
         timings: dict[str, float] = {"waited_s": round(waited, 2)}
         stats: dict[str, object] = {}
-        try:
-            self._ready(cancelled, send)
-            timings["model_wait_s"] = round(self.clock() - began, 2)
-            reply = self._generate(
-                chats, history, words, cancelled, send, coding=coding, session=session, stats=stats
-            )
-        except ChatStoppedError, ModelCancelledError:
-            send("stopped")
+        reply = self._run_turn(
+            chats,
+            history,
+            prompt_words,
+            cancelled,
+            send,
+            coding=coding,
+            session=session,
+            pictures=pictures,
+            stats=stats,
+            timings=timings,
+            began=began,
+        )
+        if reply is None:
             return
-        except WorkspaceError, OSError:
-            send("error", error="This profile's isolated workspace is unavailable.")
-            return
-        except ModelError:
-            send("error", error="Jarvis couldn't reach the model. Try again in a moment.")
-            return
-        finally:
-            timings["reply_s"] = round(self.clock() - began, 2)
-            tps = stats.get("tps")
-            if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
-                timings["tps"] = round(float(tps), 1)
-            self._last[root.name] = timings
         if cancelled():
             send("stopped")
             return
         if not isinstance(reply, str) or not reply.strip():
             send("error", error="The model returned an empty reply. Try sending again.")
             return
-        chats.add(key, title, words, reply, time.time_ns(), session=session)
+        chats.add(key, title, display_words, reply, time.time_ns(), session=session)
         extra: dict[str, object] = {}
         if isinstance(stats.get("context"), dict):
             extra["context"] = stats["context"]
@@ -274,6 +295,49 @@ class ChatService:
             turn=min(len(history) // 2, MAX_TURNS - 1),
             **extra,
         )
+
+    def _run_turn(  # ruff: ignore[too-many-arguments] - executes one turn with timing capture
+        self,
+        chats: Chats,
+        history: list[Message],
+        prompt_words: str,
+        cancelled: Callable[[], bool],
+        send: Callable[..., None],
+        *,
+        coding: bool,
+        session: str,
+        pictures: Sequence[Picture],
+        stats: dict[str, object],
+        timings: dict[str, float],
+        began: float,
+    ) -> object:
+        try:
+            self._ready(cancelled, send)
+            timings["model_wait_s"] = round(self.clock() - began, 2)
+            return self._generate(
+                chats,
+                history,
+                prompt_words,
+                cancelled,
+                send,
+                coding=coding,
+                session=session,
+                pictures=pictures,
+                stats=stats,
+            )
+        except ChatStoppedError, ModelCancelledError:
+            send("stopped")
+        except WorkspaceError, OSError:
+            send("error", error="This profile's isolated workspace is unavailable.")
+        except ModelError:
+            send("error", error="Jarvis couldn't reach the model. Try again in a moment.")
+        finally:
+            timings["reply_s"] = round(self.clock() - began, 2)
+            tps = stats.get("tps")
+            if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
+                timings["tps"] = round(float(tps), 1)
+            self._last[chats.file.parent.name] = timings
+        return None
 
     def _ready(self, cancelled: Callable[[], bool], send: Callable[..., None]) -> None:
         """Wait while the model server is down or still loading, telling the browser so.
@@ -314,6 +378,7 @@ class ChatService:
         *,
         coding: bool,
         session: str,
+        pictures: Sequence[Picture],
         stats: dict[str, object],
     ) -> object:
         if cancelled():
@@ -340,26 +405,36 @@ class ChatService:
                 draft=relay,
                 coding=coding,
                 session=session,
+                vision=self.vision_enabled(),
+                pictures=pictures,
                 stats=stats,
             )
         else:
             began = self.clock()
-            record = Transcript(transcript_folder(chats.file.parent), "web")
-            record.user(session, words, origin=Origin.OWNER_SPEECH.value, words=words)
-            reply = self._preview(history, words, cancelled, send, stats)
+            root = chats.file.parent
+            record = Transcript(transcript_folder(root), "web")
+            record.user(
+                session, words, origin=Origin.OWNER_SPEECH.value, words=words, pictures=pictures
+            )
+            reply = self._preview(
+                history, words, cancelled, send, stats, persona=_persona(root), pictures=pictures
+            )
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
         if cancelled():
             raise ChatStoppedError
         return reply
 
-    def _preview(
+    def _preview(  # ruff: ignore[too-many-arguments] - preview generation with optional images
         self,
         history: list[Message],
         words: str,
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         stats: dict[str, object],
+        *,
+        persona: config.PersonaConfig,
+        pictures: Sequence[Picture] = (),
     ) -> object:
         def delta(piece: Delta) -> None:
             if piece.text:
@@ -373,7 +448,7 @@ class ChatService:
             else "Strata has not reported a model ID. Say it is unavailable if asked."
         )
         result = self.model.chat(
-            _messages(history, words, f"{SYSTEM} {backend}"),
+            _messages(history, words, f"{_persona_prompt(persona)} {backend}", pictures),
             [],
             on_delta=delta,
             max_tokens=1024,
@@ -427,9 +502,40 @@ def _recent(history: list[Message], words: str) -> list[Message]:
     return kept
 
 
-def _messages(history: list[Message], words: str, prompt: str) -> list[dict[str, str]]:
-    return [
-        {"role": "system", "content": prompt},
-        *({"role": line["role"], "content": line["content"]} for line in _recent(history, words)),
-        {"role": "user", "content": words},
-    ]
+def _persona(root: Path) -> config.PersonaConfig:
+    """Return the persona the profile saved, or the default one when it has none to read."""
+    try:
+        return config.load(settings_path(root)).persona
+    except config.ConfigError, OSError:
+        return config.PersonaConfig()
+
+
+def _persona_prompt(persona: config.PersonaConfig) -> str:
+    """Return the preview's system prompt with the profile's name and described personality.
+
+    The personality is framed as the user's description under the rules, as in the sandboxed
+    agent's browser prompt (`jarvis.personaprompt.persona_block`).
+    """
+    block = persona_block(persona, described=True)
+    return " ".join(
+        part for part in (identity_line(persona, described=True), SYSTEM, block) if part
+    )
+
+
+def _messages(
+    history: list[Message], words: str, prompt: str, pictures: Sequence[Picture] = ()
+) -> list[dict[str, object]]:
+    user_content: object = (
+        [
+            {"type": "text", "text": words},
+            *({"type": "image_url", "image_url": {"url": pic.data_url()}} for pic in pictures),
+        ]
+        if pictures
+        else words
+    )
+    items: list[dict[str, object]] = [{"role": "system", "content": prompt}]
+    items.extend(
+        {"role": line["role"], "content": line["content"]} for line in _recent(history, words)
+    )
+    items.append({"role": "user", "content": user_content})
+    return items

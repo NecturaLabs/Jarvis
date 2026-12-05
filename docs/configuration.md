@@ -1133,7 +1133,7 @@ be spoken over.
 | Key | Default | What it does |
 |---|---|---|
 | `name` | `Jarvis` | What the assistant calls itself, up to 40 characters. `jarvis setup --name` and the chat's `/config` set it. It is also dropped from the start or end of a request ("Jarvis, pause") and leads the speech-to-text hint. The wake phrase is fixed by the wake word model and does not follow the name. |
-| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 300 characters: the prompt opens "You are {name}, {personality}." `--personality` and `/config`. |
+| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 2,000 characters: the prompt opens "You are {name}, {personality}." `--personality` and `/config`. |
 | `traits` | composed and unflappable; polite and a little formal; a dry, understated wit, used sparingly; precise; candid; loyal to the owner's interests and boundaries | How it comes across: up to 8 traits of up to 100 characters each. They shape only how it says things: the prompt's rules on what it does and how long it answers come first. `--traits` and `/config` take them in one line, separated by semicolons (the defaults hold commas). |
 | `address` | empty | How it addresses you now and then, such as `sir`, up to 30 characters; never in every sentence. Empty uses no form of address. `--address` and `/config`. |
 | `tone` | empty | The setting before `traits`: still read as one more trait, and `jarvis doctor` says to move it into `traits`. |
