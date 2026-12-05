@@ -39,7 +39,14 @@ SYSTEM = (
     "usr/lib",
     "/lib64",
 )
-ISOLATED = ("--unshare-all", "--die-with-parent", "--new-session", "--clearenv")
+ISOLATED = (
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--clearenv",
+    "--cap-drop",
+    "ALL",
+)
 # A command starts no sandbox or container of its own: each user namespace is kernel attack surface.
 NO_NAMESPACES = ("--unshare-user", "--disable-userns", "--assert-userns-disabled")
 _MAX_UNIX_PATH = 90

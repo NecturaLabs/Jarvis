@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat flips the composer layout in RTL languages (such as Hebrew) so action buttons sit
+  on the left opposite the cursor, isolates inline links with logical spacing and mirrored external
+  link icons, and falls back to SearXNG image thumbnails when a primary image host times out or
+  refuses a fetch.
+- Browser chat hardens OAuth flow pools (separating sign-in from bound flows), per-profile speech
+  concurrency (`429`) and pending clip caps, capability dropping (`--cap-drop ALL`) in workspace
+  commands, daemon handler threads, SQLite schema cache device keys, and static-site HSTS headers.
 - Browser chat serves `HTTP/1.1` with RFC 9112 `Transfer-Encoding: chunked` on streaming replies
   and a 60-second response write timeout, preventing truncated responses behind reverse proxies.
 - Browser chat isolates inline code (`dir="ltr"`, `unicode-bidi: isolate`) and uses logical list
@@ -33,6 +40,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Live browser tab title, status favicons (`/mark-busy.svg`, `/mark-ready.svg`), and opt-in
+  browser notifications in Accessibility settings while Jarvis works on a prompt.
 - Serve browser chat over HTTPS with HTTP/3 and TCP fallback when enabled.
 - Let browser chat Coding commands use a public-only HTTP proxy and give the written agent a fresh
   headless browser for each request when agent-browser and Chromium are available.

@@ -13,6 +13,7 @@ export interface AccessibilityPrefs {
   reduceMotion: boolean;
   relaxedSpacing: boolean;
   underlineLinks: boolean;
+  notifications: boolean;
 }
 
 export interface ServiceStatus {

@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import socket
 import ssl
 import stat
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
+import h2.events
 import httpx
 import pytest
 from aioquic.asyncio.client import connect as quic_connect
@@ -17,12 +19,20 @@ from aioquic.quic.configuration import QuicConfiguration
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis.webchat.chat import ChatService
-from jarvis.webchat.server import Site
+from jarvis.webchat.images import MAX_IMAGE_BYTES
+from jarvis.webchat.server import Server, Site
 from jarvis.webchat.terms import TERMS_VERSION
 from jarvis.webchat.transport import (
+    MAX_PENDING_H2_BYTES,
+    MAX_RESPONSE_HEAD,
+    H2Session,
+    ResponseReader,
+    StreamBridge,
     TlsHttp3Server,
     encode_http1_request,
     ensure_self_signed_cert,
+    parse_http1_response_head,
+    san_entries,
 )
 
 if TYPE_CHECKING:
@@ -251,3 +261,267 @@ def test_http2_and_http1_tls_serve_and_advertise_alt_svc(
         assert resp1.http_version == "HTTP/1.1"
         assert resp1.headers["alt-svc"] == f'h3=":{srv.port}"; ma=86400'
         assert resp1.json()["online"] is True
+        assert srv.server_address == ("127.0.0.1", srv.port)
+
+
+def test_san_entries_and_header_validation_cover_edge_cases() -> None:
+    entries = san_entries(
+        ["", "  ", "localhost", "127.0.0.1", "10.0.0.2", "bad\r\nhost", "a.test", "a.test"]
+    )
+    rendered = [str(e.value) for e in entries]
+    assert "10.0.0.2" in rendered
+    assert "a.test" in rendered
+    assert not any("\r" in value for value in rendered)
+
+    encoded = encode_http1_request(
+        [
+            (b":method", b"GET"),
+            (b":path", b"/api/status"),
+            (b":authority", b"chat.example.test"),
+            (b"connection", b"keep-alive"),
+            (b"keep-alive", b"timeout=5"),
+            (b"x-ok", b"1"),
+        ]
+    )
+    assert b"keep-alive" not in encoded
+    assert b"x-ok: 1" in encoded
+
+    for bad in (
+        [(b":method", b"GET"), (b":path", b"/")],
+        [
+            (b":method", b"GET"),
+            (b":path", b"/"),
+            (b":authority", b"a.test"),
+            (b"host", b"b.test"),
+        ],
+        [
+            (b":method", b"POST"),
+            (b":path", b"/"),
+            (b":authority", b"a.test"),
+            (b"content-length", b"abc"),
+        ],
+        [
+            (b":method", b"POST"),
+            (b":path", b"/"),
+            (b":authority", b"a.test"),
+            (b"content-length", b"1"),
+            (b"content-length", b"2"),
+        ],
+        [
+            (b":method", b"POST"),
+            (b":path", b"/"),
+            (b":authority", b"a.test"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+        [
+            (b":method", b"POST"),
+            (b":path", b"/"),
+            (b":authority", b"a.test"),
+            (b"expect", b"100-continue"),
+        ],
+    ):
+        with pytest.raises(ValueError, match="invalid"):
+            encode_http1_request(bad)
+
+    parsed, chunked = parse_http1_response_head(
+        b"HTTP/1.1 badstatus Err\r\nMalformedLine\r\n"
+        b"Transfer-Encoding: chunked\r\nX-Test: ok\r\nConnection: close"
+    )
+    assert chunked is True
+    assert parsed == [(b":status", b"502"), (b"x-test", b"ok")]
+
+
+def test_response_reader_rejects_oversize_and_eof() -> None:
+    async def exercise() -> None:
+        loop = asyncio.get_running_loop()
+
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.sendall(b"A" * (MAX_RESPONSE_HEAD + 16))
+        b.close()
+        try:
+            with pytest.raises(ValueError, match="too large"):
+                await ResponseReader(a, loop).read_head()
+        finally:
+            a.close()
+
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.close()
+        try:
+            with pytest.raises(EOFError, match="empty"):
+                await ResponseReader(a, loop).read_head()
+        finally:
+            a.close()
+
+    asyncio.run(exercise())
+
+
+def test_response_reader_streams_chunked_and_raw() -> None:
+    async def exercise() -> None:
+        loop = asyncio.get_running_loop()
+
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.sendall(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\nZZ\r\n"
+        )
+        b.close()
+        chunks: list[bytes] = []
+        try:
+            reader = ResponseReader(a, loop)
+            await reader.read_head()
+            await reader.stream_chunked(chunks.append)
+        finally:
+            a.close()
+        assert chunks == [b"hello"]
+
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        b.close()
+        chunks2: list[bytes] = []
+        try:
+            reader = ResponseReader(a, loop)
+            await reader.read_head()
+            await reader.stream_chunked(chunks2.append)
+        finally:
+            a.close()
+        assert chunks2 == []
+
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.sendall(b"HTTP/1.1 200 OK\r\n\r\npart1")
+        reader = ResponseReader(a, loop)
+        await reader.read_head()
+        raw_out: list[bytes] = []
+
+        async def send_more() -> None:
+            await asyncio.sleep(0.01)
+            b.sendall(b"part2")
+            b.close()
+
+        try:
+            await asyncio.gather(reader.stream_raw(raw_out.append), send_more())
+        finally:
+            a.close()
+        assert b"".join(raw_out) == b"part1part2"
+
+    asyncio.run(exercise())
+
+
+def test_stream_bridge_oversize_413_and_backend_disconnect_502(tmp_path: Path) -> None:
+    class _SilentBackend(Server):
+        @override
+        def process_request(
+            self,
+            request: socket.socket | tuple[bytes, socket.socket],
+            client_address: tuple[str, int],
+        ) -> None:
+            del client_address
+            assert isinstance(request, socket.socket)
+            request.close()
+
+    async def exercise() -> None:
+        loop = asyncio.get_running_loop()
+        site = Site("", tmp_path, ChatService(_model()))
+        backend = _SilentBackend(0, site, bind=False)
+        try:
+            got_headers: list[tuple[list[tuple[bytes, bytes]], bool]] = []
+            got_data: list[tuple[bytes, bool]] = []
+            bridge = StreamBridge(
+                backend,
+                loop,
+                ("127.0.0.1", 0),
+                on_headers=lambda h, *, end: got_headers.append((h, end)),
+                on_data=lambda d, *, end: got_data.append((d, end)),
+            )
+            bridge.start(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n", end_stream=True)
+            await asyncio.sleep(0.05)
+            assert got_headers
+            assert got_headers[0][0][0] == (b":status", b"502")
+            bridge.abort()
+
+            def _ignore_data(_d: bytes, *, end: bool) -> None:
+                del end
+
+            oversize_headers: list[tuple[list[tuple[bytes, bytes]], bool]] = []
+            bridge2 = StreamBridge(
+                backend,
+                loop,
+                ("127.0.0.1", 0),
+                on_headers=lambda h, *, end: oversize_headers.append((h, end)),
+                on_data=_ignore_data,
+            )
+            bridge2.feed(b"x" * (MAX_IMAGE_BYTES + 1), end_stream=False)
+            assert oversize_headers == [([(b":status", b"413"), (b"content-length", b"0")], True)]
+            bridge2.feed(b"ignored", end_stream=True)
+        finally:
+            backend.server_close()
+
+    asyncio.run(exercise())
+
+
+class _FakeTransport:
+    def __init__(self, buf_size: int = 0) -> None:
+        self.buf_size = buf_size
+
+    def get_write_buffer_size(self) -> int:
+        return self.buf_size
+
+
+class _FakeWriter:
+    def __init__(self) -> None:
+        self.written = bytearray()
+        self.transport = _FakeTransport()
+
+    def write(self, data: bytes) -> None:
+        self.written.extend(data)
+
+
+def test_h3_and_h2_error_paths_and_server_close(
+    h3_server: tuple[TlsHttp3Server, Path, str],
+    tmp_path: Path,
+) -> None:
+    srv, cert, _origin = h3_server
+
+    bad_headers, _ = asyncio.run(_h3_call(srv.port, cert, "GET", "relative-no-slash"))
+    assert bad_headers[":status"] == "400"
+
+    def exercise_h2(backend: Server) -> None:
+        writer = _FakeWriter()
+        sess = H2Session(cast("asyncio.StreamWriter", writer), backend)
+        sess.conn.initiate_connection()
+        sess.conn.data_to_send()
+
+        bad_req = h2.events.RequestReceived(
+            stream_id=1,
+            headers=[(b":method", b"GET"), (b":path", b"bad")],
+        )
+        sess.event(bad_req)
+        sess.event(h2.events.StreamReset(stream_id=1))
+
+        sess.pending[3] = bytearray(b"a" * (MAX_PENDING_H2_BYTES + 1))
+        sess.data(3, b"b", end=True)
+        assert 3 not in sess.pending
+
+        sess.pending[5] = bytearray()
+        sess.event(h2.events.WindowUpdated(stream_id=0))
+
+    async def run_h2() -> None:
+        await asyncio.sleep(0)
+        site = Site("", tmp_path, ChatService(_model()))
+        backend = Server(0, site, bind=False)
+        try:
+            exercise_h2(backend)
+        finally:
+            backend.server_close()
+
+    asyncio.run(run_h2())
+
+    srv.server_close()
+    srv.server_close()
+
+    bad_site = Site("", tmp_path, ChatService(_model()))
+    with pytest.raises(FileNotFoundError):
+        TlsHttp3Server(0, bad_site, tmp_path / "missing.pem", tmp_path / "missing.key")

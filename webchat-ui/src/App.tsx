@@ -330,7 +330,65 @@ export function App() {
     applyPrefs(prefs);
   }, [prefs]);
 
-  // Dynamic page title across EVERY view and gate state!
+  // Dynamic page title, favicon & background-tab notifications
+  const [unreadReply, setUnreadReply] = React.useState(false);
+  const activeNotifRef = React.useRef<Notification | null>(null);
+  const prefsRef = React.useRef(prefs);
+  prefsRef.current = prefs;
+
+  const dismissNotification = React.useCallback(() => {
+    setUnreadReply(false);
+    if (activeNotifRef.current) {
+      activeNotifRef.current.close();
+      activeNotifRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden) dismissNotification();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", dismissNotification);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", dismissNotification);
+      if (activeNotifRef.current) {
+        activeNotifRef.current.close();
+        activeNotifRef.current = null;
+      }
+    };
+  }, [dismissNotification]);
+
+  const notifyBackground = React.useCallback((title: string, body: string) => {
+    if (!document.hidden) return;
+    setUnreadReply(true);
+    if (
+      !prefsRef.current.notifications ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+    try {
+      activeNotifRef.current?.close();
+      const snippet = body.replace(/\s+/g, " ").trim().slice(0, 140);
+      const n = new Notification(title, {
+        body: snippet || "Reply ready.",
+        icon: "/mark.svg",
+        tag: "jarvis-reply",
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+        setUnreadReply(false);
+      };
+      activeNotifRef.current = n;
+    } catch {
+      // Notifications unavailable in this context
+    }
+  }, []);
+
   const headerHeading =
     activeView === "files"
       ? "Workspace files"
@@ -339,22 +397,56 @@ export function App() {
         : activeChatTitle || "New chat";
 
   React.useEffect(() => {
+    const setFavicon = (href: string) => {
+      let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "icon";
+        link.type = "image/svg+xml";
+        document.head.appendChild(link);
+      }
+      if (link.getAttribute("href") !== href) {
+        link.setAttribute("href", href);
+      }
+    };
+
     if (gateState) {
+      setFavicon("/mark.svg");
       if (gateState.mode === "signin") document.title = "Sign in · Jarvis Chat";
       else if (gateState.mode === "terms") document.title = "Terms of use · Jarvis Chat";
       else document.title = "Jarvis Chat";
       return;
     }
+
+    let baseTitle: string;
     if (activeView === "files") {
-      document.title = selectedFile?.name
+      baseTitle = selectedFile?.name
         ? `${selectedFile.name} · Files · Jarvis Chat`
         : "Workspace files · Jarvis Chat";
     } else if (activeView === "memory") {
-      document.title = "Memory · Jarvis Chat";
+      baseTitle = "Memory · Jarvis Chat";
     } else {
-      document.title = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
+      baseTitle = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
     }
-  }, [gateState, activeView, activeChatTitle, selectedFile?.name]);
+
+    if (busy) {
+      const stage = /in line/i.test(statusText)
+        ? "Queued…"
+        : /waiting for the model/i.test(statusText)
+          ? "Loading model…"
+          : /replying/i.test(statusText)
+            ? "Replying…"
+            : "Working…";
+      document.title = `${stage} · ${baseTitle}`;
+      setFavicon("/mark-busy.svg");
+    } else if (unreadReply) {
+      document.title = `● ${baseTitle}`;
+      setFavicon("/mark-ready.svg");
+    } else {
+      document.title = baseTitle;
+      setFavicon("/mark.svg");
+    }
+  }, [gateState, activeView, activeChatTitle, selectedFile?.name, busy, statusText, unreadReply]);
 
   const stopAudio = React.useCallback(() => {
     audioReqIdRef.current += 1;
@@ -1528,6 +1620,7 @@ export function App() {
     let caughtUp: (() => void) | undefined;
     let completion: Promise<void> | undefined;
     let doneTurn: number | undefined;
+    let doneText = "";
     let imagesTaken = false;
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
 
@@ -1644,6 +1737,7 @@ export function App() {
           scheduleReveal();
         } else if (event.type === "done" && typeof event.text === "string") {
           const finalText = event.text;
+          doneText = finalText;
           const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
           doneTurn = resolvedTurn;
           setLastTimings(event.timings || null);
@@ -1691,7 +1785,9 @@ export function App() {
     } catch (err) {
       stopPacer();
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(err instanceof Error ? err.message : "Could not send message.");
+        const errMsg = err instanceof Error ? err.message : "Could not send message.";
+        setErrorText(errMsg);
+        notifyBackground(`${assistantName} couldn’t finish`, errMsg);
       }
     } finally {
       stopPacer();
@@ -1705,6 +1801,9 @@ export function App() {
       const hasFollowUp = Boolean(nextSteer || (outcome === "Reply ready." && nextQueued));
 
       if (outcome === "Reply ready.") {
+        if (!hasFollowUp) {
+          notifyBackground(`${assistantName} replied`, doneText || streamBuf || "Reply ready.");
+        }
         if (isSameView() && speakReplies && doneTurn !== undefined && !hasFollowUp) {
           void togglePlayTurn(doneTurn);
         }

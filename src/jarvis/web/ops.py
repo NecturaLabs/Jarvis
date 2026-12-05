@@ -1093,16 +1093,28 @@ class WebOps:
                 "conversation, so it can't be shown. Search for it first."
             )
             raise OperationRefusedError(msg)
-        try:
-            data = self._pages.picture(found.image_url, refuse=self._refused)
-        except PageError as exc:
-            msg = f"the picture could not be fetched: {exc}"
-            raise OperationError(msg) from exc
-        try:
-            picture = prepare(data, found.title, max_side=SHOWN_SIDE)
-        except PictureError as exc:
-            msg = f"the picture could not be shown: {exc}"
-            raise OperationError(msg) from exc
+        candidates = [found.image_url]
+        if found.thumbnail_url and found.thumbnail_url != found.image_url:
+            candidates.append(found.thumbnail_url)
+        picture = None
+        last_error = ""
+        last_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                data = self._pages.picture(candidate, refuse=self._refused)
+            except PageError as exc:
+                last_error = f"the picture could not be fetched: {exc}"
+                last_exc = exc
+                continue
+            try:
+                picture = prepare(data, found.title, max_side=SHOWN_SIDE)
+                break
+            except PictureError as exc:
+                last_error = f"the picture could not be shown: {exc}"
+                last_exc = exc
+        if picture is None:
+            msg = f"{last_error}; try another image_id from the search results"
+            raise OperationError(msg) from last_exc
         try:
             path = self._shown.keep(picture)
         except OSError as exc:

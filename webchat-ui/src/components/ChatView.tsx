@@ -26,7 +26,7 @@ import {
   formatTokens,
   numberFormat,
 } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
   ChatMessage,
@@ -285,7 +285,7 @@ const MessageRow = React.memo(function MessageRow({
           ) : null}
 
           {msg.timings && typeof msg.timings.reply_s === "number" ? (
-            <span className="ml-1 text-xs tabular-nums text-muted-foreground">
+            <span className="ms-1 text-xs tabular-nums text-muted-foreground">
               {typeof msg.timings.tps === "number" && msg.timings.tps > 0
                 ? `${formatSeconds(msg.timings.reply_s)} · ${formatRate(msg.timings.tps)}`
                 : formatSeconds(msg.timings.reply_s)}
@@ -396,6 +396,7 @@ export function ChatView({
   const uploadingImages = pendingImages.some((i) => i.uploading);
   const hasReadyImages = pendingImages.some((i) => Boolean(i.id));
   const sendLooksEmpty = (!inputValue.trim() && !hasReadyImages) || uploadingImages;
+  const inputDir = React.useMemo(() => detectTextDir(inputValue), [inputValue]);
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
     if (busy || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
@@ -737,9 +738,10 @@ export function ChatView({
                 }
               }}
               data-dragging={dragOver || undefined}
+              dir={inputDir}
               className={cn(
-                "composer-field grid gap-1.5 rounded-2xl border pl-3.5 pr-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150",
-                isEmpty ? "py-2.5 md:pl-4 md:pr-2.5" : "py-2",
+                "composer-field grid gap-1.5 rounded-2xl border ps-3.5 pe-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150",
+                isEmpty ? "py-2.5 md:ps-4 md:pe-2.5" : "py-2",
               )}
             >
               {pendingImages.length > 0 ? (
@@ -857,6 +859,7 @@ export function ChatView({
                       {!sendLooksEmpty ? (
                         <button
                           type="submit"
+                          dir="ltr"
                           aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
                           className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3.5 md:min-h-10 md:min-w-10"
                         >
@@ -866,7 +869,7 @@ export function ChatView({
                           <ArrowUp className="size-4" aria-hidden="true" />
                         </button>
                       ) : null}
-                      <Button variant="destructive" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
+                      <Button variant="destructive" dir="ltr" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
                         <Square className="size-3.5 fill-current" aria-hidden="true" />
                         <span>Stop</span>
                       </Button>
@@ -874,6 +877,7 @@ export function ChatView({
                   ) : (
                     <button
                       type="submit"
+                      dir="ltr"
                       disabled={sendLooksEmpty}
                       aria-label="Send message"
                       className={cn(

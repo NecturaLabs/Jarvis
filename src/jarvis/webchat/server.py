@@ -43,7 +43,7 @@ from jarvis.webchat.images import (
 )
 from jarvis.webchat.memories import forget, held_items, listing, memory_store
 from jarvis.webchat.profile import SpotifyLink, change, preferences
-from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
+from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.workspaces import (
@@ -74,6 +74,8 @@ ASSETS = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/mark-busy.svg": ("mark-busy.svg", "image/svg+xml"),
+    "/mark-ready.svg": ("mark-ready.svg", "image/svg+xml"),
     "/google-signin.png": ("google-signin.png", "image/png"),
     "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
     "/inter-display-semibold.woff2": ("inter-display-semibold.woff2", "font/woff2"),
@@ -217,6 +219,8 @@ def _assistant_name(root: Path) -> str:
 
 class Server(ThreadingHTTPServer):
     """Keep the application behind a loopback-only listener."""
+
+    daemon_threads = True
 
     def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
@@ -1265,18 +1269,20 @@ class Handler(BaseHTTPRequestHandler):
             words, clip = speech.hear(self._history(self._profile(user)).file.parent, data)
         except TimeoutError:
             self._error(HTTPStatus.REQUEST_TIMEOUT, "The recording took too long to arrive.")
-            return
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and a minute.")
-            return
         except OSError as exc:  # the disk, or the connection: the error names no path
             LOG.warning("A web recording could not be received or kept (%s).", type(exc).__name__)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
-            return
+        except SpeechBusyError:
+            self._error(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                "Wait for your previous recording to finish transcribing.",
+            )
         except SpeechError:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
-            return
-        self._json({"text": words, "clip": clip})
+        else:
+            self._json({"text": words, "clip": clip})
 
     def _delete_chat(self, profile: str, body: dict[str, object]) -> None:
         """Remove one of the profile's chats from its list while none of its requests runs."""
@@ -1421,6 +1427,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             audio = speech.say(history.file.parent, history.session(key), replies[turn])
+        except SpeechBusyError:
+            self._error(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                "Wait for your previous reply audio to finish loading.",
+            )
+            return
         except SpeechError:
             self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
             return

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { call } from "@/lib/api";
 import type { ReplyImageRef } from "@/types";
 
@@ -14,14 +15,18 @@ function ReplyImage({
 }) {
   const [src, setSrc] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
     const abort = new AbortController();
     let url: string | undefined;
+    setFailed(false);
+    setSrc(null);
     async function load() {
       try {
         const response = await call(`/api/reply-image?id=${image.id}`, { signal: abort.signal });
-        if (!response.ok || !RASTER_TYPES.has(response.headers.get("Content-Type") || "")) {
+        const mime = (response.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase();
+        if (!response.ok || !RASTER_TYPES.has(mime)) {
           throw new Error("Image unavailable");
         }
         const blob = await response.blob();
@@ -38,7 +43,7 @@ function ReplyImage({
       abort.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [image.id]);
+  }, [image.id, attempt]);
 
   return (
     <figure className="m-0 max-w-full">
@@ -56,9 +61,20 @@ function ReplyImage({
             className="block max-h-48 max-w-full object-contain"
           />
         </button>
+      ) : !failed ? (
+        <Skeleton className="h-36 w-52 rounded-xl" aria-label="Loading image" />
       ) : null}
-      <figcaption className="mt-1.5 break-words text-xs text-muted-foreground">
-        {failed ? `Image unavailable: ${image.caption}` : image.caption}
+      <figcaption dir="auto" className="mt-1.5 flex flex-wrap items-center gap-2 break-words text-start text-xs text-muted-foreground">
+        <span>{failed ? `Image unavailable: ${image.caption}` : image.caption}</span>
+        {failed ? (
+          <button
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+            className="rounded-md border border-border bg-subtle px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover"
+          >
+            Retry
+          </button>
+        ) : null}
       </figcaption>
     </figure>
   );

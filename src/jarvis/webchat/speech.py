@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import logging
+import operator
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ from jarvis.webchat.chat import state_folder, transcript_folder
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -50,12 +51,17 @@ MIN_HEARD_S = 0.3
 MAX_SPOKEN_CHARS = 4000
 PENDING = "pending"
 PENDING_AGE_S = 86_400
+MAX_PENDING_CLIPS = 16
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
 _CLIP = re.compile(r"[0-9a-f]{32}")
 
 
 class SpeechError(Exception):
     """A recording could not be read or turned into words, or a reply could not be spoken."""
+
+
+class SpeechBusyError(Exception):
+    """This profile already has a transcription or speech request in flight."""
 
 
 def speech_folder(root: Path) -> Path:
@@ -113,12 +119,28 @@ class Speech:
     speaker: Callable[[str, str], bytes] | None = None  # (voice setting, text) to WAV; tests
     _hearing: threading.Lock = field(default_factory=threading.Lock)
     _speaking: threading.Lock = field(default_factory=threading.Lock)
+    _guard: threading.Lock = field(default_factory=threading.Lock)
+    _hearing_profiles: set[str] = field(default_factory=set[str])
+    _speaking_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
+
+    @contextlib.contextmanager
+    def _claim(self, active: set[str], profile: str) -> Generator[None]:
+        with self._guard:
+            if profile in active:
+                raise SpeechBusyError
+            active.add(profile)
+        try:
+            yield
+        finally:
+            with self._guard:
+                active.discard(profile)
 
     def hear(self, root: Path, data: bytes) -> tuple[str, str]:
         """Transcribe a recording and keep it until its request is sent; return words and clip.
 
         A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError.
+        A concurrent recording for the same profile raises `SpeechBusyError`.
 
         Raises:
             SpeechError: Voxtype could not transcribe it.
@@ -126,23 +148,25 @@ class Speech:
         samples = read_wav(data)
         from jarvis.audio import AudioError  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
 
-        with self._hearing:
-            if self.transcribe is None:
-                self.transcribe = _voxtype(self.cfg)
+        with self._claim(self._hearing_profiles, root.name):
+            with self._hearing:
+                if self.transcribe is None:
+                    self.transcribe = _voxtype(self.cfg)
+                try:
+                    words = self.transcribe(samples).strip()
+                except AudioError as exc:
+                    log.warning("a web recording could not be transcribed: %s", exc)
+                    raise SpeechError from exc
+            clip = uuid4().hex
+            pending = _speech_dir(root, PENDING)
             try:
-                words = self.transcribe(samples).strip()
-            except AudioError as exc:
-                log.warning("a web recording could not be transcribed: %s", exc)
-                raise SpeechError from exc
-        clip = uuid4().hex
-        pending = _speech_dir(root, PENDING)
-        try:
-            _expire(pending)
-            _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
-            _write_new(pending, f"{clip}.txt", words.encode())
-        finally:
-            os.close(pending)
-        return words, clip
+                _expire(pending)
+                _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
+                _write_new(pending, f"{clip}.txt", words.encode())
+                _trim_pending(pending)
+            finally:
+                os.close(pending)
+            return words, clip
 
     @staticmethod
     def keep_heard(root: Path, session: str, clip: str) -> None:
@@ -172,20 +196,24 @@ class Speech:
         if keep:
             with contextlib.suppress(OSError):
                 return _read_kept(root, session, name)
-        with self._speaking:
-            try:
-                data = self._synthesize(setting, text)
-            except (OSError, ValueError, RuntimeError) as exc:
-                log.warning("a web reply could not be spoken: %s", exc)
-                raise SpeechError from exc
-        if keep:
-            try:
-                _write_kept(root, session, name, data)
-            except OSError:
-                log.warning("a spoken web reply could not be kept")
-            else:
-                _record(root, session, speech_folder(root) / session / name, "reply")
-        return data
+        with self._claim(self._speaking_profiles, root.name):
+            if keep:
+                with contextlib.suppress(OSError):
+                    return _read_kept(root, session, name)
+            with self._speaking:
+                try:
+                    data = self._synthesize(setting, text)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    log.warning("a web reply could not be spoken: %s", exc)
+                    raise SpeechError from exc
+            if keep:
+                try:
+                    _write_kept(root, session, name, data)
+                except OSError:
+                    log.warning("a spoken web reply could not be kept")
+                else:
+                    _record(root, session, speech_folder(root) / session / name, "reply")
+            return data
 
     def _synthesize(self, setting: str, text: str) -> bytes:
         if self.speaker is not None:
@@ -360,6 +388,7 @@ def _expire(pending: int) -> None:
     `pending` is the open folder; links and other entries that are not files stay untouched.
     """
     cutoff = time.time() - PENDING_AGE_S
+    os.lseek(pending, 0, os.SEEK_SET)
     with os.scandir(pending) as entries:
         for entry in entries:
             if not entry.name.endswith((".wav", ".txt")):
@@ -369,6 +398,28 @@ def _expire(pending: int) -> None:
                     entry.stat(follow_symlinks=False).st_mtime < cutoff
                 ):
                     os.unlink(entry.name, dir_fd=pending)
+
+
+def _trim_pending(pending: int) -> None:
+    """Keep at most `MAX_PENDING_CLIPS` unsent recordings per profile, dropping oldest first."""
+    clips: list[tuple[float, str]] = []
+    os.lseek(pending, 0, os.SEEK_SET)
+    with os.scandir(pending) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".wav"):
+                continue
+            with contextlib.suppress(OSError):
+                if entry.is_file(follow_symlinks=False):
+                    clips.append((entry.stat(follow_symlinks=False).st_mtime, entry.name))
+    if len(clips) <= MAX_PENDING_CLIPS:
+        return
+    clips.sort(key=operator.itemgetter(0))
+    for _, wav in clips[: len(clips) - MAX_PENDING_CLIPS]:
+        stem = wav[:-4]
+        with contextlib.suppress(OSError):
+            os.unlink(wav, dir_fd=pending)
+        with contextlib.suppress(OSError):
+            os.unlink(f"{stem}.txt", dir_fd=pending)
 
 
 def clip_id(value: object) -> str:

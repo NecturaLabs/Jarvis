@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 # day. A new version asks every profile to accept them again.
 TERMS_VERSION = "2026-12-05.4"
 _READY_LOCK = threading.Lock()
-_READY: set[tuple[Path, int]] = set()
+_READY: set[tuple[Path, int, int]] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +30,7 @@ class Consent:
         resolved = self.file.resolve()
         try:
             info = resolved.stat()
-            key = (resolved, info.st_ino) if info.st_size > 0 else None
+            key = (resolved, info.st_dev, info.st_ino) if info.st_size > 0 else None
         except FileNotFoundError:
             key = None
         with _READY_LOCK:
@@ -49,7 +49,7 @@ class Consent:
                     )
                 info = resolved.stat()
                 with _READY_LOCK:
-                    _READY.add((resolved, info.st_ino))
+                    _READY.add((resolved, info.st_dev, info.st_ino))
             with db:
                 yield db
         finally:

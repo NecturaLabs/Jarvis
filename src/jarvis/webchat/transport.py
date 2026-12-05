@@ -67,7 +67,7 @@ _HOP_HEADERS = frozenset(
 )
 
 
-def _san_entries(hostnames: Sequence[str]) -> list[x509.GeneralName]:
+def san_entries(hostnames: Sequence[str]) -> list[x509.GeneralName]:
     """Build Subject Alternative Names for loopback plus any extra valid hostnames."""
     entries: list[x509.GeneralName] = [
         x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
@@ -126,7 +126,7 @@ def ensure_self_signed_cert(directory: Path, hostnames: Sequence[str] = ()) -> t
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     cert_path = directory / "cert.pem"
     key_path = directory / "key.pem"
-    names = _san_entries(hostnames)
+    names = san_entries(hostnames)
     if _cert_still_valid(cert_path, key_path, names):
         return cert_path, key_path
     key = ec.generate_private_key(ec.SECP256R1())
@@ -216,7 +216,7 @@ def encode_http1_request(headers: Sequence[tuple[bytes, bytes]]) -> bytes:
     return b"\r\n".join(lines) + b"\r\n\r\n"
 
 
-def _parse_http1_response_head(
+def parse_http1_response_head(
     head: bytes,
 ) -> tuple[list[tuple[bytes, bytes]], bool]:
     """Parse an HTTP/1.1 response head into H2/H3 header tuples and a chunked flag."""
@@ -240,7 +240,7 @@ def _parse_http1_response_head(
     return headers, chunked
 
 
-class _ResponseReader:
+class ResponseReader:
     """Read an HTTP/1.1 response incrementally from one end of a `socketpair`."""
 
     def __init__(
@@ -248,11 +248,18 @@ class _ResponseReader:
         sock: socket.socket,
         loop: asyncio.AbstractEventLoop,
     ) -> None:
+        """Read from `sock` asynchronously on `loop`."""
         self._sock = sock
         self._loop = loop
         self._buf = bytearray()
 
     async def read_head(self) -> bytes:
+        """Read until the HTTP/1.1 header terminator.
+
+        Raises:
+            ValueError: the response head exceeded `MAX_RESPONSE_HEAD`.
+            EOFError: the handler closed before sending headers.
+        """
         sep = b"\r\n\r\n"
         while True:
             idx = self._buf.find(sep)
@@ -292,6 +299,7 @@ class _ResponseReader:
         return out
 
     async def stream_chunked(self, emit: Callable[[bytes], None]) -> None:
+        """Decode RFC 9112 chunked transfer encoding and pass each payload chunk to `emit`."""
         while True:
             line = await self._read_line()
             if not line:
@@ -309,6 +317,7 @@ class _ResponseReader:
             await self._read_exact(2)  # trailing CRLF
 
     async def stream_raw(self, emit: Callable[[bytes], None]) -> None:
+        """Forward remaining unchunked response bytes to `emit` until EOF."""
         if self._buf:
             emit(bytes(self._buf))
             self._buf.clear()
@@ -323,7 +332,7 @@ class _StreamOutput[T](Protocol):
     def __call__(self, value: T, /, *, end: bool) -> None: ...
 
 
-class _StreamBridge:
+class StreamBridge:
     """One active H3 or H2 stream bridged over a `socketpair` into `Server`."""
 
     def __init__(
@@ -335,6 +344,7 @@ class _StreamBridge:
         on_headers: _StreamOutput[list[tuple[bytes, bytes]]],
         on_data: _StreamOutput[bytes],
     ) -> None:
+        """Create a socketpair bridge into `backend` for one H2/H3 stream."""
         self._loop = loop
         self._on_headers = on_headers
         self._on_data = on_data
@@ -352,7 +362,11 @@ class _StreamBridge:
         self._writer_task: asyncio.Task[None] | None = None
         self._reader_task: asyncio.Task[None] | None = None
 
+        self._started = False
+
     def start(self, head_bytes: bytes, *, end_stream: bool) -> None:
+        """Hand the backend socket to `Server` and begin pumping request and response."""
+        self._started = True
         self._backend.process_request(self._handler_sock, self._client_addr)
         self._write_queue.put_nowait(head_bytes)
         self.feed(b"", end_stream=end_stream)
@@ -360,6 +374,7 @@ class _StreamBridge:
         self._reader_task = self._loop.create_task(self._pump_response())
 
     def feed(self, data: bytes, *, end_stream: bool) -> None:
+        """Queue request body bytes up to `MAX_IMAGE_BYTES`, returning 413 if exceeded."""
         if self._closed or self._body_ended:
             return
         self._body_bytes += len(data)
@@ -374,6 +389,7 @@ class _StreamBridge:
             self._write_queue.put_nowait(None)
 
     def abort(self) -> None:
+        """Cancel bridge tasks and close the underlying sockets."""
         if self._closed:
             return
         self._closed = True
@@ -384,6 +400,9 @@ class _StreamBridge:
             self._sock.shutdown(socket.SHUT_RDWR)
         with contextlib.suppress(OSError):
             self._sock.close()
+        if not self._started:
+            with contextlib.suppress(OSError):
+                self._handler_sock.close()
 
     async def _pump_request(self) -> None:
         try:  # ruff: ignore[too-many-statements-in-try-clause] - socket shutdown is best effort
@@ -398,11 +417,11 @@ class _StreamBridge:
             pass
 
     async def _pump_response(self) -> None:
-        reader = _ResponseReader(self._sock, self._loop)
+        reader = ResponseReader(self._sock, self._loop)
         headers_sent = False
         try:  # ruff: ignore[too-many-statements-in-try-clause] - one response and its error path
             raw_head = await reader.read_head()
-            headers, chunked = _parse_http1_response_head(raw_head)
+            headers, chunked = parse_http1_response_head(raw_head)
             if self._closed:
                 return
             self._on_headers(headers, end=False)
@@ -445,7 +464,7 @@ class _H3Protocol(QuicConnectionProtocol):
         super().__init__(quic, stream_handler)
         self._backend = backend
         self._http = H3Connection(self._quic)
-        self._streams: dict[int, _StreamBridge] = {}
+        self._streams: dict[int, StreamBridge] = {}
         self._loop = asyncio.get_running_loop()
 
     @override
@@ -489,7 +508,7 @@ class _H3Protocol(QuicConnectionProtocol):
             if end:
                 self._streams.pop(stream_id, None)
 
-        bridge = _StreamBridge(
+        bridge = StreamBridge(
             self._backend,
             self._loop,
             (LOOPBACK, 0),
@@ -522,31 +541,35 @@ class _H3Protocol(QuicConnectionProtocol):
         super().connection_lost(exc)
 
 
-class _H2Session:
+class H2Session:
     """Translate one TCP client's HTTP/2 streams into requests to the handler."""
 
     def __init__(self, writer: asyncio.StreamWriter, backend: Server) -> None:
+        """Initialize an HTTP/2 server state machine bound to `writer` and `backend`."""
         self.writer = writer
         self.backend = backend
         self.loop = asyncio.get_running_loop()
         self.conn = h2.connection.H2Connection(
             config=h2.config.H2Configuration(client_side=False, header_encoding=None)
         )
-        self.streams: dict[int, _StreamBridge] = {}
+        self.streams: dict[int, StreamBridge] = {}
         self.pending: dict[int, bytearray] = {}
         self.ended: set[int] = set()
 
     def flush(self) -> None:
+        """Write any queued HTTP/2 frames to the TLS stream."""
         if data := self.conn.data_to_send():
             self.writer.write(data)
 
     def reset(self, stream: int) -> None:
+        """Drop pending buffers and abort the bridge for `stream`."""
         self.pending.pop(stream, None)
         self.ended.discard(stream)
         if bridge := self.streams.pop(stream, None):
             bridge.abort()
 
     def drain(self, stream: int) -> None:
+        """Send buffered body chunks for `stream` within the flow-control window."""
         buf = self.pending.get(stream)
         while buf:
             size = min(
@@ -564,6 +587,7 @@ class _H2Session:
             self.reset(stream)
 
     def headers(self, stream: int, headers: list[tuple[bytes, bytes]], *, end: bool) -> None:
+        """Send response headers for `stream`, resetting on protocol error."""
         try:
             self.conn.send_headers(stream, headers, end_stream=end)
             self.flush()
@@ -573,6 +597,7 @@ class _H2Session:
             self.reset(stream)
 
     def data(self, stream: int, data: bytes, *, end: bool) -> None:
+        """Buffer and send response body data for `stream`, resetting if backpressure overflows."""
         try:  # ruff: ignore[too-many-statements-in-try-clause] - one stream update
             if data:
                 self.pending.setdefault(stream, bytearray()).extend(data)
@@ -591,13 +616,14 @@ class _H2Session:
             self.reset(stream)
 
     def request(self, event: h2.events.RequestReceived) -> None:
+        """Start a bridged request for an incoming HTTP/2 `RequestReceived` event."""
         stream = event.stream_id
         try:
             head = encode_http1_request([(bytes(k), bytes(v)) for k, v in event.headers])
         except ValueError:
             self.headers(stream, [(b":status", b"400"), (b"content-length", b"0")], end=True)
             return
-        bridge = _StreamBridge(
+        bridge = StreamBridge(
             self.backend,
             self.loop,
             (LOOPBACK, 0),
@@ -608,6 +634,7 @@ class _H2Session:
         bridge.start(head, end_stream=event.stream_ended is not None)
 
     def event(self, event: h2.events.Event) -> None:
+        """Dispatch one decoded HTTP/2 event."""
         if isinstance(event, h2.events.RequestReceived):
             self.request(event)
         elif isinstance(event, h2.events.DataReceived):
@@ -625,6 +652,7 @@ class _H2Session:
             self.reset(event.stream_id)
 
     async def run(self, reader: asyncio.StreamReader) -> None:
+        """Run the HTTP/2 read/write loop until EOF, idle timeout, or connection termination."""
         self.conn.initiate_connection()
         self.conn.update_settings(
             {
@@ -769,7 +797,7 @@ class TlsHttp3Server:
                 alpn = ssl_obj.selected_alpn_protocol() if ssl_obj is not None else None
                 try:
                     if alpn == "h2":
-                        await _H2Session(writer, self._backend).run(reader)
+                        await H2Session(writer, self._backend).run(reader)
                     else:
                         await _handle_h1_tls(reader, writer, self._backend)
                 except OSError:

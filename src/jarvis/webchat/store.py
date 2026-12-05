@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 MAX_CHATS = 100
 MAX_TURNS = 100
 _READY_LOCK = threading.Lock()
-_READY: set[tuple[Path, int]] = set()
+_READY: set[tuple[Path, int, int]] = set()
 
 
 class Message(TypedDict):
@@ -56,7 +56,7 @@ class Chats:
         resolved = self.file.resolve()
         try:
             info = resolved.stat()
-            key = (resolved, info.st_ino) if info.st_size > 0 else None
+            key = (resolved, info.st_dev, info.st_ino) if info.st_size > 0 else None
         except FileNotFoundError:
             key = None
         with _READY_LOCK:
@@ -95,7 +95,7 @@ class Chats:
                         """)
                 info = resolved.stat()
                 with _READY_LOCK:
-                    _READY.add((resolved, info.st_ino))
+                    _READY.add((resolved, info.st_dev, info.st_ino))
             with db:
                 yield db
         finally:

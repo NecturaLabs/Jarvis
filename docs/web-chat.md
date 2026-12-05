@@ -194,10 +194,11 @@ list, or code block to finish. Both modes handle a response delivered in one net
 ### Image result links and diagrams
 
 When Jarvis shows a search image, it appears under the reply. Click to enlarge it, and use
-Escape or click outside to close it. The worker uses the normal web checks, and the server
-re-encodes the picture before serving it to that signed-in profile. The chat keeps up to four
-images per reply, 512 KiB each, and the latest 24 per profile. Deleting a chat removes its
-shown images from the chat, not the tool record in its transcript.
+Escape or click outside to close it. If the primary image host times out or refuses the request,
+`show_image` falls back to the search result's thumbnail URL before failing. The worker uses the
+normal web checks, and the server re-encodes the picture before serving it to that signed-in
+profile. The chat keeps up to four images per reply, 512 KiB each, and the latest 24 per profile.
+Deleting a chat removes its shown images from the chat, not the tool record in its transcript.
 
 A listed image result links to its specific source page when the search returned one. If it
 only returned a homepage or no source page, Jarvis links to the picture itself. The browser
@@ -218,7 +219,10 @@ settings.
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
 delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), sending
 while replying (**Steer** to interrupt immediately by default, or **Queue** to send next), higher
-contrast, reduced motion, relaxed reading spacing, and always-underlined content links.
+contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
+**Browser notifications** for replies that finish in a background tab. While a prompt runs, the
+browser tab title and favicon update to show progress and mark unread replies. When typing an RTL
+language such as Hebrew, the composer flips so its action buttons sit on the left.
 
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
@@ -265,7 +269,8 @@ in the desktop Jarvis layout:
 - speech/<session>/: the chat's spoken requests (<time>-request.wav, with what Voxtype heard
   in the transcript) and spoken replies (reply-<hash>.wav, kept the first time a reply is
   played);
-- speech/pending/: recordings turned into text but not sent yet, deleted after a day.
+- speech/pending/: recordings turned into text but not sent yet, capped at 16 per profile and
+  deleted after a day.
 
 Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
 terms of use say so.

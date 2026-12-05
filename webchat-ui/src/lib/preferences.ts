@@ -9,6 +9,7 @@ export const DEFAULT_PREFS: AccessibilityPrefs = {
   reduceMotion: false,
   relaxedSpacing: false,
   underlineLinks: false,
+  notifications: false,
 };
 
 export function readPrefs(): AccessibilityPrefs {
@@ -26,6 +27,7 @@ export function readPrefs(): AccessibilityPrefs {
       reduceMotion: localStorage.getItem("jarvis-motion") === "reduce",
       relaxedSpacing: localStorage.getItem("jarvis-spacing") === "relaxed",
       underlineLinks: localStorage.getItem("jarvis-underline-links") === "always",
+      notifications: localStorage.getItem("jarvis-notifications") === "on",
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -71,6 +73,7 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
   syncFlag("motion", "jarvis-motion", prefs.reduceMotion ? "reduce" : null);
   syncFlag("spacing", "jarvis-spacing", prefs.relaxedSpacing ? "relaxed" : null);
   syncFlag("underlineLinks", "jarvis-underline-links", prefs.underlineLinks ? "always" : null);
+  syncFlag("notifications", "jarvis-notifications", prefs.notifications ? "on" : null);
 }
 
 export function nextTheme(current: ThemeMode): ThemeMode {

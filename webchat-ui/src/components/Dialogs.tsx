@@ -872,6 +872,43 @@ export function AccessibilityDialog({
     { value: "steer", label: "Steer (interrupt)" },
     { value: "queue", label: "Queue (send next)" },
   ];
+  const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">(() =>
+    typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+  );
+
+  React.useEffect(() => {
+    if (open && typeof Notification !== "undefined") {
+      setNotifPerm(Notification.permission);
+    }
+  }, [open]);
+
+  const handleToggleNotifications = async (enabled: boolean) => {
+    if (!enabled) {
+      onChange({ ...prefs, notifications: false });
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setNotifPerm("unsupported");
+      return;
+    }
+    if (Notification.permission === "granted") {
+      setNotifPerm("granted");
+      onChange({ ...prefs, notifications: true });
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setNotifPerm("denied");
+      onChange({ ...prefs, notifications: false });
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPerm(result);
+      onChange({ ...prefs, notifications: result === "granted" });
+    } catch {
+      onChange({ ...prefs, notifications: false });
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -949,6 +986,7 @@ export function AccessibilityDialog({
                 title: "Higher contrast",
                 desc: "Sharper borders, stronger focus outlines, and AAA-level text contrast",
                 checked: prefs.highContrast,
+                disabled: false,
                 onToggle: (v: boolean) => onChange({ ...prefs, highContrast: v }),
               },
               {
@@ -956,6 +994,7 @@ export function AccessibilityDialog({
                 title: "Reduce motion",
                 desc: "Turn off animations, pulses, and smooth scrolling",
                 checked: prefs.reduceMotion,
+                disabled: false,
                 onToggle: (v: boolean) => onChange({ ...prefs, reduceMotion: v }),
               },
               {
@@ -963,6 +1002,7 @@ export function AccessibilityDialog({
                 title: "Relaxed reading spacing",
                 desc: "Wider line height and letter spacing in replies",
                 checked: prefs.relaxedSpacing,
+                disabled: false,
                 onToggle: (v: boolean) => onChange({ ...prefs, relaxedSpacing: v }),
               },
               {
@@ -970,19 +1010,45 @@ export function AccessibilityDialog({
                 title: "Always underline links",
                 desc: "Keep underlines visible on content links without hovering",
                 checked: prefs.underlineLinks,
+                disabled: false,
                 onToggle: (v: boolean) => onChange({ ...prefs, underlineLinks: v }),
+              },
+              {
+                id: "sw-notifications",
+                title: "Browser notifications",
+                desc:
+                  notifPerm === "unsupported"
+                    ? "Not supported in this browser"
+                    : notifPerm === "denied"
+                      ? "Blocked in browser settings — allow notifications for this site to enable"
+                      : "Notify when Jarvis finishes a reply while this tab is in the background",
+                checked: prefs.notifications && notifPerm === "granted",
+                disabled: notifPerm === "unsupported" || notifPerm === "denied",
+                onToggle: (v: boolean) => {
+                  void handleToggleNotifications(v);
+                },
               },
             ].map((row) => (
               <label
                 key={row.id}
                 htmlFor={row.id}
-                className="flex min-h-13 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-hover"
+                className={cn(
+                  "flex min-h-13 items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5 transition-colors",
+                  row.disabled
+                    ? "cursor-not-allowed opacity-60"
+                    : "cursor-pointer hover:border-border-strong hover:bg-hover",
+                )}
               >
                 <span className="grid gap-0.5">
                   <strong className="text-sm font-semibold text-foreground">{row.title}</strong>
                   <small className="text-xs leading-snug text-muted-foreground">{row.desc}</small>
                 </span>
-                <Switch id={row.id} checked={row.checked} onCheckedChange={row.onToggle} />
+                <Switch
+                  id={row.id}
+                  checked={row.checked}
+                  disabled={row.disabled}
+                  onCheckedChange={row.onToggle}
+                />
               </label>
             ))}
           </div>

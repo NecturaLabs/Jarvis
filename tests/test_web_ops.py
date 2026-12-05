@@ -1780,6 +1780,31 @@ def test_a_picture_that_is_not_one_is_not_shown(tmp_path: Path) -> None:
     assert not (tmp_path / "pictures").exists() or not any((tmp_path / "pictures").iterdir())
 
 
+def test_show_image_falls_back_to_thumbnail_when_primary_image_fails(tmp_path: Path) -> None:
+    net = Net()
+    net.image_results = {
+        "results": [
+            {
+                "title": "Cat meme",
+                "img_src": "https://slow.example/slow.png",
+                "thumbnail_src": "https://img.example/fast.png",
+                "url": "https://memes.example/cat",
+                "resolution": "800x600",
+            }
+        ]
+    }
+    net.statuses["slow.example"] = 429
+    ops = _ops(net, shown=_shown(tmp_path))
+    _run(ops, "image_search", query="cat meme")
+
+    result = _run(ops, "show_image", image_id="i1")
+
+    assert Path(result.picture).is_file()
+    assert result.caption == "Cat meme · memes.example"
+    assert "slow.example" in net.hosts()
+    assert net.hosts()[-1] == "img.example"
+
+
 def test_a_read_page_offers_its_own_picture(tmp_path: Path) -> None:
     net = Net()
     ops = _ops(net, shown=_shown(tmp_path))

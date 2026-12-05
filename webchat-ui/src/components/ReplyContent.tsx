@@ -187,11 +187,11 @@ function InlineNodes({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={node.href}
-                className="inline font-medium text-foreground underline decoration-border-strong underline-offset-[3px] transition-colors hover:decoration-foreground"
+                className="inline font-medium text-foreground underline decoration-border-strong underline-offset-[3px] transition-colors [unicode-bidi:isolate] hover:decoration-foreground"
               >
                 <InlineNodes nodes={node.children} />
                 <ExternalLink
-                  className="ml-1 inline-block size-3 -translate-y-0.5 opacity-80"
+                  className="ms-1.5 inline-block size-3 shrink-0 -translate-y-0.5 align-baseline opacity-80 rtl:-scale-x-100"
                   aria-hidden="true"
                 />
               </a>
@@ -954,10 +954,10 @@ export const ReplyContent = React.memo(function ReplyContent({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={src.href}
-                className="inline-flex min-h-7 items-center gap-1 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover"
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover"
               >
                 <span>{src.host}</span>
-                <ExternalLink className="size-3 text-accent-text" aria-hidden="true" />
+                <ExternalLink className="size-3 shrink-0 text-accent-text rtl:-scale-x-100" aria-hidden="true" />
               </a>
             ))}
           </div>

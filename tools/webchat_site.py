@@ -29,15 +29,27 @@ LEAF_ASSETS = (
     "theme.js",
     "recorder.js",
     "mark.svg",
+    "mark-busy.svg",
+    "mark-ready.svg",
     "google-signin.png",
 )
 PAGES = ("index.html", "terms.html")
 AVATARS = "https://cdn.discordapp.com https://lh3.googleusercontent.com"
 
 
-def _origin(value: str) -> str:
+def origin(value: str) -> str:
+    """Validate that `value` is a canonical HTTPS origin without userinfo.
+
+    Raises:
+        argparse.ArgumentTypeError: `value` is not a canonical HTTPS origin.
+    """
     parts = urlsplit(value)
-    if parts.scheme != "https" or not parts.hostname or value != f"https://{parts.netloc}":
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or "@" in parts.netloc
+        or value != f"https://{parts.netloc.lower()}"
+    ):
         msg = "Use the backend's canonical HTTPS origin, such as https://chat-api.example.com."
         raise argparse.ArgumentTypeError(msg)
     return value
@@ -141,6 +153,7 @@ def build(api: str, out: Path) -> None:
         f"  Content-Security-Policy: {csp}\n"
         "  X-Content-Type-Options: nosniff\n"
         "  Referrer-Policy: no-referrer\n"
+        "  Strict-Transport-Security: max-age=86400\n"
         "  Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=(), usb=()\n"
         "  Cache-Control: no-cache\n"
         f"{immutable_rules}"
@@ -154,7 +167,7 @@ def build(api: str, out: Path) -> None:
 def main() -> None:
     """Parse the backend's origin and the output folder, then build the site."""
     parser = argparse.ArgumentParser(description="Build the browser chat page as a static site.")
-    parser.add_argument("--api", type=_origin, required=True, help="the backend's HTTPS origin")
+    parser.add_argument("--api", type=origin, required=True, help="the backend's HTTPS origin")
     parser.add_argument("--out", type=Path, required=True, help="the folder to write")
     args = parser.parse_args()
     build(args.api, args.out)

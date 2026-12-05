@@ -35,7 +35,7 @@ LAST_SEEN_INTERVAL = 60
 DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 _READY_LOCK = threading.Lock()
-_READY: set[tuple[Path, int]] = set()
+_READY: set[tuple[Path, int, int]] = set()
 
 
 class AuthError(Exception):
@@ -116,7 +116,7 @@ class AuthStore:
         resolved = self.file.resolve()
         try:
             info = resolved.stat()
-            key = (resolved, info.st_ino) if info.st_size > 0 else None
+            key = (resolved, info.st_dev, info.st_ino) if info.st_size > 0 else None
         except FileNotFoundError:
             key = None
         with _READY_LOCK:
@@ -174,7 +174,7 @@ class AuthStore:
                     self._ensure_columns(db)
                 info = resolved.stat()
                 with _READY_LOCK:
-                    _READY.add((resolved, info.st_ino))
+                    _READY.add((resolved, info.st_dev, info.st_ino))
             with db:
                 yield db
         finally:
@@ -258,17 +258,26 @@ class AuthStore:
         )
 
     def begin(self, state: str, verifier: str) -> None:
-        """Remember a short-lived PKCE exchange."""
+        """Remember a short-lived PKCE exchange, keeping sign-in and bound pools separate."""
         now = _now()
+        bound = ":" in verifier
         with self._open() as db:
             db.execute("DELETE FROM flow WHERE expires <= ?", (now,))
             db.execute(
                 "INSERT INTO flow VALUES (?, ?, ?)", (_digest(state), verifier, now + FLOW_AGE)
             )
-            db.execute(
-                "DELETE FROM flow WHERE rowid IN ("
-                "SELECT rowid FROM flow ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
-            )
+            if bound:
+                db.execute(
+                    "DELETE FROM flow WHERE rowid IN ("
+                    "SELECT rowid FROM flow WHERE verifier LIKE '%:%' "
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                )
+            else:
+                db.execute(
+                    "DELETE FROM flow WHERE rowid IN ("
+                    "SELECT rowid FROM flow WHERE verifier NOT LIKE '%:%' "
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                )
 
     def take(self, state: str) -> str | None:
         """Consume an OAuth exchange once, even when the provider fails."""

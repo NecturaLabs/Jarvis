@@ -55,6 +55,7 @@ class ImageHit:
     page_url: str
     width: int
     height: int
+    thumbnail_url: str = ""
 
 
 # "1920x1080", "2464 x 1643", and with a multiplication sign.
@@ -188,7 +189,9 @@ class Searxng:
             title = _clean(result.get("title"), MAX_TITLE)
             width, height = _size(result.get("resolution"))
             host = urlsplit(page or image).hostname or ""
-            found.append(ImageHit(title or host, image, page, width, height))
+            thumb = str(result.get("thumbnail_src") or "")
+            thumbnail = thumb if thumb != image and _fetchable(thumb) else ""
+            found.append(ImageHit(title or host, image, page, width, height, thumbnail))
             if len(found) >= limit:
                 break
         return found
