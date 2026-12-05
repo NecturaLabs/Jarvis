@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: NecturaLabs and the Jarvis contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Run pytest across parallel worker processes with balanced sharding and optional coverage.
+
+Without extra dependencies, this splits test files into size-balanced buckets across CPU cores,
+runs each shard in its own process with audio cut, and combines per-shard coverage files into
+the repository's `.coverage` database so `coverage report` and `tools/check_coverage.py` work
+unchanged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import operator
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+TESTS_DIR = Path("tests")
+DEFAULT_MAX_WORKERS = 8
+PYTEST_EMPTY_EXIT = 5
+OK_EXITS = frozenset({0, PYTEST_EMPTY_EXIT})
+MAX_SAFE_TMP_LEN = 32
+# Heavy suites whose runtime per byte exceeds average; weighting keeps shards balanced.
+HEAVY_WEIGHTS = {
+    "tests/test_chat.py": 8,
+    "tests/test_cli.py": 3,
+    "tests/test_webchat_service.py": 3,
+    "tests/test_voice_first_audio_tool.py": 3,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _RunConfig:
+    root: Path
+    base_tmp: Path
+    coverage: bool
+    durations: int
+    extra: tuple[str, ...]
+
+
+def _discover_files(root: Path, requested: Sequence[str]) -> list[Path]:
+    if requested:
+        files = [Path(p) for p in requested]
+    else:
+        files = sorted(p.relative_to(root) for p in (root / TESTS_DIR).glob("test_*.py"))
+    return [p for p in files if (root / p).is_file()]
+
+
+def _shard_files(root: Path, files: Sequence[Path], workers: int) -> list[list[Path]]:
+    """Distribute files across `workers` buckets by weighted descending size (LPT scheduling)."""
+    count = max(1, min(workers, len(files)))
+    buckets: list[list[Path]] = [[] for _ in range(count)]
+    loads = [0] * count
+    sized = sorted(
+        ((p, (root / p).stat().st_size * HEAVY_WEIGHTS.get(p.as_posix(), 1)) for p in files),
+        key=lambda item: (-item[1], item[0].as_posix()),
+    )
+    for path, weight in sized:
+        idx = min(range(count), key=lambda i: loads[i])
+        buckets[idx].append(path)
+        loads[idx] += weight
+    return [b for b in buckets if b]
+
+
+def _short_temp_parent() -> str | None:
+    """Prefer a short temp root so Unix domain sockets in tests stay under the 107-byte limit."""
+    current = tempfile.gettempdir()
+    if len(current) <= MAX_SAFE_TMP_LEN:
+        return None
+    fallback = Path(os.sep, "tmp")
+    return str(fallback) if fallback.is_dir() else None
+
+
+def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, int, float, str]:
+    env = os.environ.copy()
+    env["PIPEWIRE_REMOTE"] = "/nonexistent"
+    env["PULSE_SERVER"] = "unix:/nonexistent"
+    shard_tmp = cfg.base_tmp / f"s{idx}"
+    shard_tmp.mkdir(parents=True, exist_ok=True)
+    env["TMPDIR"] = str(shard_tmp)
+    cmd = [sys.executable, "-m"]
+    if cfg.coverage:
+        env["COVERAGE_FILE"] = str(cfg.base_tmp / f".coverage.{idx}")
+        cmd.extend(["coverage", "run", "-m", "pytest"])
+    else:
+        cmd.append("pytest")
+    cmd.extend(["-q", "-m", "not local", f"--basetemp={shard_tmp / 'p'}"])
+    if cfg.durations > 0:
+        cmd.append(f"--durations={cfg.durations}")
+    cmd.extend(cfg.extra)
+    cmd.extend(p.as_posix() for p in shard)
+
+    started = time.monotonic()
+    proc = subprocess.run(
+        cmd,
+        cwd=cfg.root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    return idx, proc.returncode, time.monotonic() - started, proc.stdout
+
+
+def _execute_shards(
+    shards: Sequence[Sequence[Path]], cfg: _RunConfig
+) -> list[tuple[int, int, float, str]]:
+    results: list[tuple[int, int, float, str]] = []
+    with ThreadPoolExecutor(max_workers=len(shards)) as pool:
+        futures = [
+            pool.submit(_run_shard, idx, shard, cfg) for idx, shard in enumerate(shards, start=1)
+        ]
+        for fut in as_completed(futures):
+            res = fut.result()
+            results.append(res)
+            idx, code, secs, _out = res
+            status = "PASS" if code in OK_EXITS else f"FAIL({code})"
+            count = len(shards[idx - 1])
+            print(
+                f"[shard {idx}/{len(shards)}] {status} ({count} files, {secs:.1f}s)",
+                file=sys.stderr,
+                flush=True,
+            )
+    results.sort(key=operator.itemgetter(0))
+    return results
+
+
+def _combine_coverage(root: Path, base_tmp: Path) -> int:
+    cov_files = sorted(str(p) for p in base_tmp.glob(".coverage.*"))
+    if not cov_files:
+        return 0
+    combine = subprocess.run(
+        [sys.executable, "-m", "coverage", "combine", "--keep", *cov_files],
+        cwd=root,
+        check=False,
+    )
+    if combine.returncode != 0:
+        print("run_tests: coverage combine failed.", file=sys.stderr)
+    return combine.returncode
+
+
+def _default_workers() -> int:
+    cpus = os.cpu_count() or 1
+    if os.environ.get("CI"):
+        return cpus
+    return min(cpus, DEFAULT_MAX_WORKERS)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Shard and run pytest, combining coverage when `--coverage` is passed."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--coverage", action="store_true", help="measure coverage and combine into .coverage"
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=_default_workers(),
+        help="number of parallel pytest worker processes",
+    )
+    parser.add_argument(
+        "--durations",
+        type=int,
+        default=0,
+        help="pass --durations=N to each shard (0 disables)",
+    )
+    parser.add_argument("files", nargs="*", help="test files to run (default: all tests/test_*.py)")
+    args, extra = parser.parse_known_args(argv)
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+
+    root = Path.cwd()
+    files = _discover_files(root, args.files)
+    if not files:
+        print("run_tests: no test files matched.", file=sys.stderr)
+        return PYTEST_EMPTY_EXIT
+
+    shards = _shard_files(root, files, args.workers)
+    if args.coverage and (root / ".coverage").exists():
+        (root / ".coverage").unlink()
+
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="jrt-", dir=_short_temp_parent()) as tmp:
+        base_tmp = Path(tmp)
+        cfg = _RunConfig(
+            root=root,
+            base_tmp=base_tmp,
+            coverage=args.coverage,
+            durations=args.durations,
+            extra=tuple(extra),
+        )
+        results = _execute_shards(shards, cfg)
+        for idx, code, _secs, out in results:
+            if code not in OK_EXITS or args.durations > 0:
+                print(f"\n--- shard {idx} (exit {code}) ---")
+                sys.stdout.write(out)
+        if args.coverage and (cov_exit := _combine_coverage(root, base_tmp)) != 0:
+            return cov_exit
+
+    wall = time.monotonic() - started
+    print(
+        f"run_tests: {len(files)} files across {len(shards)} shards in {wall:.1f}s",
+        file=sys.stderr,
+    )
+    failed = [r for r in results if r[1] not in OK_EXITS]
+    if failed:
+        return failed[0][1]
+    return PYTEST_EMPTY_EXIT if all(r[1] == PYTEST_EMPTY_EXIT for r in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

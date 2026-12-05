@@ -30,6 +30,8 @@ PACKAGE = Path("src/jarvis")
 CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
 WORKFLOWS = Path(".github/workflows")
 WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
+WEBCHAT_UI = Path("webchat-ui")
+WEBCHAT_TESTS = TESTS / "test_webchat_service.py"
 # Tests that run with every selection, in seconds: the product rules, the docs check and the tree
 # guards read the whole tree rather than import it, and the hermetic guards, policy and operations
 # hold what no change may break. A change that reaches no test through imports still runs these.
@@ -198,6 +200,11 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
         and (root / WORKFLOW_CHECKS).is_file()
     ):
         selected.add(WORKFLOW_CHECKS)
+    if (
+        any(path.is_relative_to(WEBCHAT_UI) for path in changed)
+        and (root / WEBCHAT_TESTS).is_file()
+    ):
+        selected.add(WEBCHAT_TESTS)
     return sorted(selected | contract, key=Path.as_posix)
 
 

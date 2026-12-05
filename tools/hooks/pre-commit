@@ -22,8 +22,13 @@ trap 'rm -f -- "${staged}"' EXIT
 # -z: names are NUL-separated, so spaces, newlines and quotes in a name cannot split or hide one.
 git diff --cached --name-only -z --diff-filter=ACMRD >"${staged}"
 relevant=false
+webchat_ui=false
 while IFS= read -r -d '' path; do
   case "${path}" in
+    webchat-ui/*)
+      relevant=true
+      webchat_ui=true
+      ;;
     *.py | *.pyi | *.sh | *.toml | *.md | *.yml | uv.lock | */uv.lock | .github/* | docs/* | src/jarvis/* | tools/*)
       relevant=true
       ;;
@@ -59,17 +64,30 @@ if ! uv run .lint/check.sh; then
   exit 1
 fi
 
+if "${webchat_ui}" && [[ -f webchat-ui/package.json ]] && command -v bun >/dev/null; then
+  echo "pre-commit: bun run --cwd webchat-ui check" >&2
+  if ! bun run --cwd webchat-ui check; then
+    echo "pre-commit: webchat-ui typecheck failed; fix it and commit again." >&2
+    exit 1
+  fi
+fi
+
 if [[ ! -s ${staged} ]]; then
   echo "pre-commit: skipped pytest, ${skip_reason}." >&2
   exit 0
 fi
 
 mapfile -d '' -t tests <"${staged}"
-printf 'pre-commit: uv run pytest -q -m "not local"' >&2
-printf ' %q' "${tests[@]}" >&2
-printf '\n' >&2
 pytest_status=0
-PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent uv run pytest -q -m "not local" "${tests[@]}" || pytest_status=$?
+if ((${#tests[@]} >= 4)) && [[ -f tools/run_tests.py ]]; then
+  printf 'pre-commit: uv run python tools/run_tests.py (%d files)\n' "${#tests[@]}" >&2
+  PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent uv run python tools/run_tests.py "${tests[@]}" || pytest_status=$?
+else
+  printf 'pre-commit: uv run pytest -q -m "not local"' >&2
+  printf ' %q' "${tests[@]}" >&2
+  printf '\n' >&2
+  PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent uv run pytest -q -m "not local" "${tests[@]}" || pytest_status=$?
+fi
 case "${pytest_status}" in
   0) ;;
   5) echo "pre-commit: no non-local tests collected from the affected files." >&2 ;;

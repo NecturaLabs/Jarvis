@@ -39,6 +39,12 @@ workflows() {
   actionlint -shellcheck="${shellcheck}"
 }
 
+webchat_ui() {
+  bun run --cwd webchat-ui check \
+    && bun run --cwd webchat-ui build \
+    && git diff --exit-code src/jarvis/webchat/ui
+}
+
 not_run=0
 step "locked environment" uv sync --locked
 step "lint and types" uv run .lint/check.sh
@@ -48,9 +54,14 @@ else
   printf '\nNOT RUN  workflows (actionlint is not installed; CI pins it in .github/workflows/ci.yml)\n'
   not_run=1
 fi
-step "tests, under coverage" uv run coverage run -m pytest -q -m "not local" --durations=25
-step "coverage table" uv run coverage report
-step "coverage floor of the security-sensitive files" uv run python tools/check_coverage.py
+if [[ -f webchat-ui/package.json ]]; then
+  if command -v bun >/dev/null; then
+    step "webchat UI (bun $(bun --version))" webchat_ui
+  else
+    printf '\nNOT RUN  webchat UI (bun is not installed; CI pins it in .github/workflows/ci.yml)\n'
+    not_run=1
+  fi
+fi
 step "licence information (REUSE)" uv run reuse lint
 step "dependency licences and sources" uv run python tools/check_licences.py
 step "docs" uv run python tools/check_docs.py
@@ -62,6 +73,10 @@ else
   printf '\nNOT RUN  known vulnerabilities (pypi.org is unreachable)\n'
   not_run=1
 fi
+
+step "tests, under coverage" uv run python tools/run_tests.py --coverage --durations=10
+step "coverage table" uv run coverage report
+step "coverage floor of the security-sensitive files" uv run python tools/check_coverage.py
 
 if ((${#failed[@]})); then
   printf '\n%d failed: %s\n' "${#failed[@]}" "${failed[*]}"
