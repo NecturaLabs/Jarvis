@@ -1071,6 +1071,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Browser chat's commands, and Jarvis in a browser chat, see only the workspace and the programs
+  Coding offers, with the libraries and headers those use; the rest of what the PC has installed
+  is out of sight, and commands cannot read the PC's hardware details under /proc.
 - At most 30 side-effecting actions run in any minute (`boundaries.actions_window_s` is now 60 seconds,
   was 600).
 - A persona's personality can be up to 2,000 characters, on the desktop and in browser chat profiles. In
@@ -1759,6 +1762,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Node and npm start in browser chat's commands: a cap on address space stopped them, and the
+  worker's own memory limit already bounds what a command uses.
 - A browser chat command (`run_command`) can no longer create user namespaces, so it cannot start a
   sandbox or container of its own (`bwrap --disable-userns`). A tester had nested bubblewrap a hundred
   deep.

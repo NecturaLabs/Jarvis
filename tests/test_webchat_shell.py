@@ -79,3 +79,23 @@ def test_a_command_has_no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     bwrap = argv[argv.index(shell.BWRAP) : argv.index("/usr/bin/bash")]
     assert "--unshare-all" in bwrap
     assert "--share-net" not in bwrap
+
+
+def test_a_command_cannot_read_the_pcs_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A tester read /proc/cpuinfo and /proc/meminfo to learn what the PC is made of.
+    argv = _argv(monkeypatch)
+
+    bwrap = argv[argv.index(shell.BWRAP) : argv.index("/usr/bin/bash")]
+    after_proc = bwrap[bwrap.index("--proc") :]
+    for name in ("cpuinfo", "meminfo", "version", "partitions"):
+        assert after_proc[after_proc.index(f"/proc/{name}") - 1] == "/dev/null"
+
+
+def test_a_command_may_reserve_the_address_space_node_needs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Node reserves more address space than it uses and failed to start under a cap of it; the
+    # worker's own cgroup already bounds the memory a command really uses.
+    argv = _argv(monkeypatch)
+
+    assert not [part for part in argv if part.startswith("--as=")]

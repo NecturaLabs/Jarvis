@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
+from jarvis.webchat.usrview import no_hardware
 
 if TYPE_CHECKING:
     from typing import Any
@@ -71,7 +72,6 @@ def _run(args: dict[str, Any]) -> Result:
     command = str(args["command"])
     line = [
         "/usr/bin/prlimit",
-        "--as=805306368",
         "--cpu=12",
         "--nofile=64",
         "--",
@@ -81,6 +81,7 @@ def _run(args: dict[str, Any]) -> Result:
         *SYSTEM,
         "--proc",
         "/proc",
+        *no_hardware(),
         "--dev",
         "/dev",
         "--size",

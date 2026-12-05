@@ -1,0 +1,124 @@
+"""What a browser chat's sandboxes show of the PC's programs: only the allowed ones."""
+
+from typing import TYPE_CHECKING
+
+from jarvis.webchat import sandbox, usrview
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+
+def _usr(tmp_path: Path) -> tuple[Path, Path]:
+    """Make a small /usr with allowed tools beside a game, a desktop app and their files."""
+    usr = tmp_path / "usr"
+    for folder in (
+        "bin",
+        "lib/python3.14/site-packages/someapp",
+        "lib/node_modules/npm",
+        "lib/node_modules/pyright",
+        "lib/steam",
+        "share/zoneinfo",
+        "share/applications",
+        "include/sys",
+        "include/hyprland",
+        "local/bin",
+    ):
+        (usr / folder).mkdir(parents=True)
+    for name in ("bash", "python3.14", "steam"):
+        (usr / "bin" / name).write_text("program")
+    (usr / "bin" / "python3").symlink_to("python3.14")
+    (usr / "sbin").symlink_to("bin")
+    for name in ("stdio.h", "png.h"):
+        (usr / "include" / name).write_text("header")
+    records = tmp_path / "records"
+    (records / "glibc-2.44-1").mkdir(parents=True)
+    (records / "glibc-2.44-1" / "files").write_text(
+        "%FILES%\nusr/\nusr/include/\nusr/include/stdio.h\nusr/include/sys/types.h\n"
+    )
+    return usr, records
+
+
+def _shown(view: tuple[str, ...]) -> set[str]:
+    """Return every path the view puts back into the emptied /usr."""
+    shown: set[str] = set()
+    for at, part in enumerate(view):
+        if part in {"--ro-bind-try", "--symlink"}:
+            shown.add(view[at + 2])
+    return shown
+
+
+def test_only_the_allowed_programs_and_their_folders_are_shown(tmp_path: Path) -> None:
+    # A tester listed /usr/bin, /usr/lib, /usr/share and /usr/include to learn what the owner
+    # installed: games, desktop apps and the libraries behind them.
+    usr, records = _usr(tmp_path)
+
+    view = usrview.build(usr, records)
+    shown = _shown(view)
+
+    assert view[:2] == ("--tmpfs", str(usr))
+    assert {str(usr / path) for path in ("bin/bash", "bin/python3", "lib/python3.14")} <= shown
+    assert {str(usr / path) for path in ("share/zoneinfo", "include/stdio.h", "include/sys")} <= (
+        shown
+    )
+    hidden = ("bin/steam", "lib/steam", "share/applications", "include/hyprland", "include/png.h")
+    assert not {str(usr / path) for path in hidden} & shown
+    assert not [path for path in shown if path.startswith(str(usr / "local"))]
+
+
+def test_packages_the_owner_added_stay_hidden_but_npm_stays(tmp_path: Path) -> None:
+    usr, records = _usr(tmp_path)
+
+    view = usrview.build(usr, records)
+    shown = _shown(view)
+
+    emptied = {view[at + 1] for at, part in enumerate(view) if part == "--tmpfs"}
+    assert {str(usr / "lib/python3.14/site-packages"), str(usr / "lib/node_modules")} <= emptied
+    assert str(usr / "lib/node_modules/npm") in shown
+    assert str(usr / "lib/node_modules/pyright") not in shown
+
+
+def test_a_link_stays_a_link_to_the_same_program(tmp_path: Path) -> None:
+    # npm's launcher finds its own files through the link it is started by.
+    usr, records = _usr(tmp_path)
+
+    view = usrview.build(usr, records)
+
+    link = view.index(str(usr / "bin" / "python3"))
+    assert view[link - 2 : link] == ("--symlink", "python3.14")
+    assert view[link + 1 : link + 3] == ("--ro-bind-try", str(usr / "bin" / "python3.14"))
+    assert view[view.index(str(usr / "sbin")) - 2] == "--symlink"
+
+
+def test_jarvis_in_a_browser_chat_sees_the_same_programs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    view = ("--tmpfs", "/usr", "--ro-bind-try", "/usr/bin/bash", "/usr/bin/bash")
+    monkeypatch.setattr(sandbox, "view", lambda: view)
+
+    command = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
+
+    at = command.index("--tmpfs")
+    assert tuple(command[at : at + len(view)]) == view
+    assert command.index("/usr") < at < command.index("/jarvis/src")
+
+
+def test_an_update_that_renames_a_library_gets_a_new_view(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A cached bind of a library an update replaced would stop every worker from starting.
+    built: list[str] = []
+
+    def build(*_args: object) -> tuple[str, ...]:
+        built.append(f"view {len(built)}")
+        return (built[-1],)
+
+    monkeypatch.setattr(usrview, "build", build)
+    monkeypatch.setattr(usrview, "PACKAGE_RECORDS", tmp_path)
+
+    first = usrview.view()
+    assert usrview.view() == first
+    (tmp_path / "zlib-1.5-1").mkdir()
+
+    assert usrview.view() != first

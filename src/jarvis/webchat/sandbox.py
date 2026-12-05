@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
+from jarvis.webchat.usrview import view
 from jarvis.webchat.web_state import clean_web_state
 from jarvis.webchat.workspaces import WorkspaceError
 
@@ -90,7 +91,7 @@ class Sandbox:
             }
         ).encode()
         with subprocess.Popen(
-            _command(profile, workspace),
+            worker_command(profile, workspace),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -115,7 +116,8 @@ class Sandbox:
                         process.wait()
 
 
-def _command(profile: Path, workspace: Path) -> list[str]:
+def worker_command(profile: Path, workspace: Path) -> list[str]:
+    """Return the command that starts one turn's worker in its own scope and sandbox."""
     resolver = Path("/etc/resolv.conf").resolve()
     return [
         "/usr/bin/systemd-run",
@@ -137,6 +139,7 @@ def _command(profile: Path, workspace: Path) -> list[str]:
         *ISOLATED,
         "--share-net",
         *SYSTEM,
+        *view(),
         "--hostname",
         "jarvis-profile",
         "--ro-bind",

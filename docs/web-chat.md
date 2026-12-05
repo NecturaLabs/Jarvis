@@ -39,7 +39,12 @@ before every fetch.
 
 Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
 tool budget. It uses the same loaded model. Commands have no network access and limits for
-time, output and memory. Each workspace is an independent 10 GB ext4 image on the chosen drive.
+time, output and memory. Commands, and Jarvis in a browser chat, see only the workspace and the
+programs Coding offers: the shell and common command-line tools, Python, Node and npm, Perl,
+Ruby, the C and C++ compilers, make, CMake, Git, jq, SQLite and curl, with the libraries and
+headers those use. The rest of what the PC has installed stays out of sight, and commands cannot
+read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
+the chosen drive.
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
