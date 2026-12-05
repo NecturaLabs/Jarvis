@@ -1379,7 +1379,7 @@ and one you switched off (`deny`) is never offered. What refuses is code, never 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together. One past it is refused, audited as `action_limit`, and Jarvis says why. Only actions that run count. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
-| `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
+| `actions_window_s` | `60.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
 **Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused where Jarvis
 cannot be sure the request is yours: heard in PC audio, made at the microphone while PC audio had just played

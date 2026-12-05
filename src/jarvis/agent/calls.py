@@ -18,7 +18,9 @@ from jarvis.agent.constants import (
     NO_SOUND,
     NOT_RUN_STEERED,
     PART_SECONDS,
+    PATH_ARG,
     PRINTS_PATHS,
+    READ_FILE,
     SEEN_NEXT,
     SWITCH_MODEL,
     THINK_HARDER,
@@ -30,7 +32,7 @@ from jarvis.agent.gate import AgentGate
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
-from jarvis.grounding import printed_paths
+from jarvis.grounding import printed_paths, read_path
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import OperationError, OperationStoppedError, Result
@@ -178,6 +180,18 @@ class AgentCalls(AgentGate):
             turn.looks.append(result.look)
         return f"{result.text} {SEEN_NEXT if self._pictures else CANT_SEE}"
 
+    def _printed(self, name: str, call: dict[str, Any], body: str) -> set[str] | None:
+        """Return the paths Jarvis itself printed with a result: a listing's, a read file's own."""
+        if name in PRINTS_PATHS:
+            return printed_paths(name, body)
+        if name != READ_FILE:
+            return None
+        try:
+            args = self._arguments(obj(call.get("function")))
+        except ValueError, TypeError, RecursionError:
+            return None
+        return read_path(obj(args).get(PATH_ARG))
+
     def _record(
         self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
     ) -> Result:
@@ -237,11 +251,7 @@ class AgentCalls(AgentGate):
             if turn.request is not None:
                 # What the model read (`body` below is cut to the same room), listings included: a
                 # file's line, a window title or a process name is for anyone to write.
-                turn.request.saw(
-                    result.origin.value,
-                    body,
-                    printed=printed_paths(name, body) if name in PRINTS_PATHS else None,
-                )
+                turn.request.saw(result.origin.value, body, printed=self._printed(name, call, body))
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
             body = wrapped_data(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper

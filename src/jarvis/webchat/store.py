@@ -10,7 +10,7 @@ from uuid import UUID
 from jarvis.transcript import new_session_id
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
     from pathlib import Path
 
 MAX_CHATS = 100
@@ -127,6 +127,18 @@ class Chats:
         """
         with self._open() as db:
             return db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
+
+    def delete_many(self, keys: Sequence[str]) -> list[str]:
+        """Remove these conversations in one transaction; return the ones that were there.
+
+        Like `delete`, their transcripts and recordings stay where they are kept.
+        """
+        with self._open() as db:
+            return [
+                key
+                for key in dict.fromkeys(keys)
+                if db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
+            ]
 
     def session(self, key: str) -> str:
         """Return the transcript session a saved chat is kept in, giving an older chat one.

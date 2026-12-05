@@ -253,6 +253,19 @@ def printed_paths(tool: str, text: str) -> set[str]:
     return found
 
 
+def read_path(path: object) -> set[str]:
+    """Return, in plain form, the path a file read was given and its last part.
+
+    The reader's heading names that file ("File notes.md ..."): Jarvis's own word about the read,
+    like a listing's lines, so writing back to the file just read is not refused by its heading.
+    A path the file's text names is still compared with it.
+    """
+    if not isinstance(path, str):
+        return set()
+    parts = (path, *_SEPARATORS.split(path)[-1:])
+    return {name for part in parts if len(name := plain(part).strip()) >= MIN_VALUE}
+
+
 def listed(value: str, printed: Iterable[str]) -> bool:
     """Whether a path (or the last part of one) is one a listing printed (`printed_paths`)."""
     return any(plain(part).strip() in printed for part in (value, _SEPARATORS.split(value)[-1]))

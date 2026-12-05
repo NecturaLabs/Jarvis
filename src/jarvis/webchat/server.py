@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__
 from jarvis.config import ConfigError
+from jarvis.longterm.store import StoreError
 from jarvis.spotify.auth import SpotifyAuthError
 from jarvis.sysinfo import Sampler, short_cpu_name
 from jarvis.webchat.auth import (
@@ -37,9 +38,10 @@ from jarvis.webchat.images import (
     ImageUploadError,
     image_id,
 )
+from jarvis.webchat.memories import forget, held_items, listing, memory_store
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
-from jarvis.webchat.store import Chats, chat_id
+from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.workspaces import (
     WORKSPACE_BYTES,
@@ -80,6 +82,7 @@ PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
+MAX_MEMORY_OFFSET = 100_000  # the store keeps at most this many (`longterm.store.MAX_ITEMS`)
 
 
 def _ui_build() -> str:
@@ -472,6 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/files",
             "/api/file",
             "/api/download",
+            "/api/memories",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -540,8 +544,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
         history = self._history(self._profile(user))
-        if path == "/api/diagnostics":
-            self._json(self._diagnostics(self._profile(user)))
+        simple: dict[str, Callable[[], None]] = {
+            "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
+            "/api/chats": lambda: self._json(history.recent()),
+            "/api/download": lambda: self._workspace_download(self._profile(user), query),
+            "/api/memories": lambda: self._memories(history.file.parent, query),
+        }
+        if handler := simple.get(path):
+            handler()
             return
         if path == "/api/profile":
             try:
@@ -558,14 +568,8 @@ class Handler(BaseHTTPRequestHandler):
                 }
             )
             return
-        if path == "/api/chats":
-            self._json(history.recent())
-            return
         if path in {"/api/files", "/api/file"}:
             self._workspace_read(self._profile(user), path, query)
-            return
-        if path == "/api/download":
-            self._workspace_download(self._profile(user), query)
             return
         key = ""
         try:
@@ -860,6 +864,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/speak": lambda: self._speak(profile, body),
             "/api/voice-preview": lambda: self._voice_preview(body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
+            "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
+            "/api/memories/forget": lambda: self._forget_memories(profile, body),
             "/api/files/rename": lambda: self._workspace_rename(profile, body),
         }
         if handler := simple.get(self.path):
@@ -1056,6 +1062,60 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
             return
         self._json({})
+
+    def _delete_chats(self, profile: str, body: dict[str, object]) -> None:
+        """Remove several of the profile's chats at once while none of its requests runs."""
+        raw = body.get("chats")
+        try:
+            keys = [chat_id(item) for item in raw] if isinstance(raw, list) else []
+        except ValueError, TypeError:
+            keys = []
+        if not 0 < len(keys) <= MAX_CHATS:
+            self._error(HTTPStatus.BAD_REQUEST, "Choose the chats to delete.")
+            return
+        if self._site.chat.holds(profile):
+            self._error(HTTPStatus.CONFLICT, "Wait for the reply to finish first.")
+            return
+        try:
+            deleted = self._history(profile).delete_many(keys)
+        except sqlite3.Error:
+            LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete those chats.")
+            return
+        self._json({"deleted": deleted})
+
+    def _memories(self, root: Path, query: str) -> None:
+        """List the profile's long-term memories, newest first or matching a search."""
+        try:
+            params = parse_qs(query, max_num_fields=4) if query else {}
+            (words,) = params.get("q", [""])
+            (start,) = params.get("offset", ["0"])
+            offset = int(start) if start.isascii() and start.isdigit() else -1
+        except ValueError:
+            offset = -1
+            words = ""
+        if offset < 0 or offset > MAX_MEMORY_OFFSET:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid memory listing.")
+            return
+        try:
+            self._json(listing(memory_store(root), words, offset))
+        except StoreError:
+            LOG.error("Could not read a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't read its memories.")
+
+    def _forget_memories(self, profile: str, body: dict[str, object]) -> None:
+        """Forget the memories the page listed, each only if it is still as listed."""
+        try:
+            items = held_items(body.get("memories"))
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Choose the memories to forget.")
+            return
+        root = self._history(profile).file.parent
+        try:
+            self._json(forget(memory_store(root), root, items))
+        except StoreError:
+            LOG.error("Could not change a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't forget those memories.")
 
     def _upload_image(self) -> None:
         """Validate, re-encode, and hold one uploaded image until its message is sent."""

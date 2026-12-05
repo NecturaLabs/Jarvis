@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Browser chat has a Memory tab: the long-term memories Jarvis keeps for the profile, newest first or
+  found by a search, with what each is found by and when it was saved and recalled. Forget one or
+  several at once; a memory changed since the list loaded is kept and reported. The forgotten numbers
+  go to the profile's audit log, never their words.
+- Select several chats in browser chat's list and delete them together (their transcripts stay, as
+  the terms say).
 - Rename a regular workspace file in browser chat's Files tab without overwriting another entry.
 
 - Browser chat with Discord sign-in, an operator-managed tester allowlist and private conversation history.
@@ -1065,6 +1071,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- At most 30 side-effecting actions run in any minute (`boundaries.actions_window_s` is now 60 seconds,
+  was 600).
 - A persona's personality can be up to 2,000 characters, on the desktop and in browser chat profiles. In
   the browser chat the model gets it as the tester's description of how the assistant comes across, under
   its other rules; the desktop prompt still opens with it.
@@ -1751,6 +1759,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A browser chat command (`run_command`) can no longer create user namespaces, so it cannot start a
+  sandbox or container of its own (`bwrap --disable-userns`). A tester had nested bubblewrap a hundred
+  deep.
+- Writing back to the file a request just read is no longer refused as steered by that file: the
+  reader's heading naming the file is Jarvis's own word, like a folder listing's. A different path the
+  file's text names is still refused.
+- Browser chat's Delete and Forget confirmations show the danger colour again (the primary style
+  overrode it). Diagnostics no longer repeats the processor's name or marks a full graphics memory as
+  a fault: the model stays loaded there by design.
 - Browser chat can read recent search results on follow-up turns without searching again.
   Result links and numbers stay in the chat that found them, and destination checks still run.
 - Workspace previews and file reads show Markdown and other text saved as UTF-16 with a

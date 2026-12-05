@@ -4375,7 +4375,7 @@ def _pause_op(counter: Counter) -> Operation:
     return counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
 
 
-def test_the_31st_side_effect_in_ten_minutes_is_refused() -> None:
+def test_the_31st_side_effect_in_a_minute_is_refused() -> None:
     counter = Counter()
     agent, audit = _agent(ScriptedModel([]), [_pause_op(counter)])
 
@@ -4383,9 +4383,9 @@ def test_the_31st_side_effect_in_ten_minutes_is_refused() -> None:
 
     assert len(counter.runs) == 30
     assert replies[:30] == ["Paused."] * 30
-    assert "30 actions in 10 minutes" in replies[30]
+    assert "30 actions in 1 minute" in replies[30]
     (limited,) = [e for e in audit.events if e["event"] == "action_limit"]
-    assert (limited["op"], limited["limit"], limited["window_s"]) == ("pause", 30, 600.0)
+    assert (limited["op"], limited["limit"], limited["window_s"]) == ("pause", 30, 60.0)
 
 
 def test_actions_may_run_again_once_the_window_has_passed() -> None:

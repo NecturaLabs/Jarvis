@@ -19,7 +19,13 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat import workspaces
-from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError, transcript_folder
+from jarvis.webchat.chat import (
+    ChatBusyError,
+    ChatService,
+    ChatStoppedError,
+    state_folder,
+    transcript_folder,
+)
 from jarvis.webchat.images import (
     UPLOAD_WINDOW_S,
     UPLOADS_PER_WINDOW,
@@ -28,6 +34,7 @@ from jarvis.webchat.images import (
     WebImages,
     uploads_folder,
 )
+from jarvis.webchat.memories import memory_store
 from jarvis.webchat.server import Handler, Server, Site
 from jarvis.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
 from jarvis.webchat.store import Chats
@@ -1585,6 +1592,91 @@ def test_a_chat_of_another_profile_cannot_be_deleted(tmp_path: Path) -> None:
             )
         assert answer.status_code == 404
         assert Chats(root / "chat.sqlite3").get("e" * 32) is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_several_chats_are_deleted_at_once_and_only_the_profiles_own(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "local"
+    mine = Chats(root / "chat.sqlite3")
+    for key, title in (("a" * 32, "One"), ("b" * 32, "Two"), ("c" * 32, "Keep")):
+        mine.add(key, title, "hi", "hello", 1)
+    theirs = Chats(tmp_path / "profiles" / "other" / "chat.sqlite3")
+    theirs.add("d" * 32, "Theirs", "hi", "hello", 1)
+    service = ChatService(_model())
+    server, origin = _consented_site(tmp_path, service)
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers = {"Origin": origin}
+            path = "/api/chats/delete-many"
+            for bad in ({"chats": []}, {"chats": "a" * 32}, {"chats": ["nope"]}, {}):
+                assert client.post(path, json=bad, headers=headers).status_code == 400
+            too_many = [f"{n:032x}" for n in range(101)]
+            assert client.post(path, json={"chats": too_many}, headers=headers).status_code == 400
+            with service.claim("local", "e" * 32, threading.Event()):  # a reply is running
+                busy = client.post(path, json={"chats": ["a" * 32]}, headers=headers)
+            assert busy.status_code == 409
+
+            gone = client.post(
+                path, json={"chats": ["a" * 32, "b" * 32, "a" * 32, "d" * 32]}, headers=headers
+            )
+
+            assert gone.status_code == 200
+            assert gone.json() == {"deleted": ["a" * 32, "b" * 32]}
+            assert [chat["title"] for chat in client.get("/api/chats").json()] == ["Keep"]
+        assert theirs.get("d" * 32) is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_profiles_memories_are_listed_searched_and_forgotten(tmp_path: Path) -> None:
+    root = tmp_path / "profiles" / "local"
+    store = memory_store(root)
+    store.save("The owner's sister is called Dana", topics=["family"])
+    store.save("The owner prefers tea over coffee")
+    elsewhere = memory_store(tmp_path / "profiles" / "other")
+    elsewhere.save("Another tester's memory")
+    server, origin = _consented_site(tmp_path, ChatService(_model()))
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers = {"Origin": origin}
+            listed = client.get("/api/memories").json()
+            assert listed["count"] == 2
+            assert [m["text"] for m in listed["memories"]] == [
+                "The owner prefers tea over coffee",
+                "The owner's sister is called Dana",
+            ]
+            found = client.get("/api/memories", params={"q": "sister"}).json()
+            assert [m["text"] for m in found["memories"]] == ["The owner's sister is called Dana"]
+            assert found["memories"][0]["topics"] == ["family"]
+            assert client.get("/api/memories", params={"offset": "-1"}).status_code == 400
+
+            tea, sister = listed["memories"]
+            stale = {"id": sister["id"], "stamp": "0" * 64}
+            for bad in ({"memories": []}, {"memories": [{"id": "1"}]}, {}):
+                answer = client.post("/api/memories/forget", json=bad, headers=headers)
+                assert answer.status_code == 400
+            answer = client.post(
+                "/api/memories/forget",
+                json={"memories": [{"id": tea["id"], "stamp": tea["stamp"]}, stale]},
+                headers=headers,
+            )
+
+            assert answer.status_code == 200
+            assert answer.json() == {
+                "forgotten": [tea["id"]],
+                "changed": [sister["id"]],
+                "count": 1,
+            }
+            assert [m["text"] for m in client.get("/api/memories").json()["memories"]] == [
+                "The owner's sister is called Dana"
+            ]
+        assert elsewhere.count() == 1
+        audit = (state_folder(root) / "audit.jsonl").read_text(encoding="utf-8")
+        assert '"memory_forgotten"' in audit
+        assert "tea" not in audit  # the numbers only, never the words
     finally:
         server.shutdown()
         server.server_close()

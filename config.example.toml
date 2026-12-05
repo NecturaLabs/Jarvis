@@ -328,7 +328,7 @@ audit_text = "full"
 [boundaries]
 # The most side-effecting actions in any actions_window_s seconds, voice and chat together, in both modes.
 max_actions = 30
-actions_window_s = 600.0
+actions_window_s = 60.0
 
 # Per-operation classes: "safe" (on, as every tool ships) or "deny" (off). For example:
 # reddit_search = "deny"

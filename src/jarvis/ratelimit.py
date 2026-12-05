@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_ACTIONS = 30
-WINDOW_S = 600.0
+WINDOW_S = 60.0
 LOCK_WAIT_S = 2.0
 _LOCK_POLL_S = 0.01
 _PRIVATE = 0o600

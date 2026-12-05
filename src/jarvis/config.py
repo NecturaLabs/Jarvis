@@ -1224,7 +1224,7 @@ class BoundariesConfig(_Section):
 
     classes: dict[str, OpClassName] = Field(default_factory=dict[str, OpClassName])
     max_actions: int = Field(default=30, ge=1, le=10000)
-    actions_window_s: float = Field(default=600.0, ge=1, le=86400)
+    actions_window_s: float = Field(default=60.0, ge=1, le=86400)
 
 
 class PrivacyConfig(_Section):

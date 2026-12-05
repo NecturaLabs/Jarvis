@@ -62,7 +62,12 @@ const bubbleUrls = [];
 let liveTurn = null;
 let viewToken = 0;
 const showingLive = () => liveTurn !== null && liveTurn.view === viewToken;
-let deleting = null; // { id, title } of the chat the delete dialog asks about
+let deleting = null; // { ids, title } of the chats the delete dialog asks about
+let selectingChats = false; // the chat list shows a checkbox on each row
+const selectedChats = new Set();
+// The memory view: the search shown, the memories listed so far and the ones ticked.
+const memory = { query: "", offset: 0, more: false, items: [], selected: new Map(), load: 0, count: 0 };
+let forgetting = null; // the memories the forget dialog asks about: [{ id, stamp }]
 
 byId("login").href = API + "/auth/start";
 byId("spotify-connect").href = API + "/spotify/start";
@@ -315,6 +320,8 @@ function clearSessionState({ resetUrl = false } = {}) {
   }
   byId("messages").replaceChildren();
   byId("chats").replaceChildren();
+  setChatSelecting(false);
+  resetMemoryView();
   byId("diagnostics-list").replaceChildren();
   byId("assistant-name").value = "";
   byId("personality").value = "";
@@ -401,6 +408,7 @@ function updateChatTitle(title) {
 // While a reply runs the list stays open to browse; only deleting waits for the reply.
 function setHistoryDisabled(disabled) {
   for (const button of byId("chats").querySelectorAll(".chat-delete")) button.disabled = disabled;
+  syncChatSelection();
 }
 
 function markLiveChat() {
@@ -441,9 +449,25 @@ function renderChatList(recent) {
     live.hidden = true;
     link.append(title, live);
     if (id === active) link.setAttribute("aria-current", "page");
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "chat-pick";
+    pick.checked = selectedChats.has(id);
+    pick.hidden = !selectingChats;
+    pick.setAttribute("aria-label", `Select “${title}”`);
+    pick.addEventListener("change", () => {
+      if (pick.checked) selectedChats.add(id);
+      else selectedChats.delete(id);
+      syncChatSelection();
+    });
     link.addEventListener("click", (event) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      if (selectingChats) {
+        pick.checked = !pick.checked;
+        pick.dispatchEvent(new Event("change"));
+        return;
+      }
       setDrawer(false);
       setActiveView("chat");
       void openChat(id, true);
@@ -455,18 +479,57 @@ function renderChatList(recent) {
     remove.setAttribute("aria-label", `Delete chat “${title}”`);
     remove.append(ICONS.trash());
     remove.disabled = Boolean(request);
-    remove.addEventListener("click", () => askDeleteChat(id, title));
-    row.append(link, remove);
+    remove.hidden = selectingChats;
+    remove.addEventListener("click", () => askDeleteChat([id], title));
+    row.append(pick, link, remove);
     return row;
   }));
+  for (const id of [...selectedChats]) if (!history.some((item) => item.id === id)) selectedChats.delete(id);
   markLiveChat();
   show("empty-history", history.length === 0);
+  if (!history.length) setChatSelecting(false);
+  show("chats-select", history.length > 0);
+  syncChatSelection();
 }
 
-function askDeleteChat(id, title) {
-  if (request) return;
-  deleting = { id, title };
-  text("delete-chat-title", `Delete “${title}”?`);
+function setChatSelecting(on) {
+  selectingChats = on;
+  if (!on) selectedChats.clear();
+  byId("sidebar").toggleAttribute("data-selecting", on);
+  const toggle = byId("chats-select");
+  toggle.textContent = on ? "Done" : "Select";
+  toggle.setAttribute("aria-pressed", String(on));
+  for (const row of byId("chats").querySelectorAll(".chat-row")) {
+    const pick = row.querySelector(".chat-pick");
+    pick.hidden = !on;
+    pick.checked = selectedChats.has(row.dataset.chat);
+    row.querySelector(".chat-delete").hidden = on;
+  }
+  show("chats-bulk", on);
+  syncChatSelection();
+}
+
+function syncChatSelection() {
+  const count = selectedChats.size;
+  text("chats-bulk-count", count ? `${count} selected` : "None selected");
+  byId("chats-bulk-delete").disabled = !count || Boolean(request);
+  const all = history.length > 0 && count === history.length;
+  byId("chats-bulk-all").textContent = all ? "Clear" : "Select all";
+}
+
+function askDeleteChat(ids, title) {
+  if (request || !ids.length) return;
+  deleting = { ids, title };
+  text(
+    "delete-chat-title",
+    ids.length === 1 ? `Delete “${title}”?` : `Delete ${ids.length} chats?`,
+  );
+  text(
+    "delete-chat-body",
+    ids.length === 1
+      ? "It leaves your list and can't be opened again. Its transcript is still kept, as the terms of use say."
+      : "They leave your list and can't be opened again. Their transcripts are still kept, as the terms of use say.",
+  );
   text("delete-chat-status", "");
   byId("delete-chat-confirm").disabled = false;
   byId("delete-chat").showModal();
@@ -474,17 +537,23 @@ function askDeleteChat(id, title) {
 
 async function deleteChat() {
   if (!deleting || request) return;
-  const { id } = deleting;
+  const { ids } = deleting;
   const epoch = sessionEpoch;
   const button = byId("delete-chat-confirm");
   button.disabled = true;
   try {
-    await api("/api/chats/delete", { chat: id });
+    if (ids.length === 1) await api("/api/chats/delete", { chat: ids[0] });
+    else await api("/api/chats/delete-many", { chats: ids });
     if (epoch !== sessionEpoch) return;
-    chatCache.delete(id);
-    renderChatList(history.filter((item) => item.id !== id));
+    const removed = new Set(ids); // a chat already gone elsewhere leaves the list too
+    for (const id of removed) {
+      chatCache.delete(id);
+      selectedChats.delete(id);
+    }
+    renderChatList(history.filter((item) => !removed.has(item.id)));
     byId("delete-chat").close();
-    if (active === id) void openChat(null, true);
+    if (ids.length > 1) setChatSelecting(false);
+    if (removed.has(active)) void openChat(null, true);
   } catch (error) {
     if (error instanceof SessionEndedError || epoch !== sessionEpoch) return;
     text("delete-chat-status", error.message);
@@ -1159,7 +1228,8 @@ async function connect() {
     renderAvatar(profile.name, profile.avatar);
     show("logout", !profile.local);
     show("settings", profile.sandbox);
-    show("view-tabs", profile.sandbox);
+    show("view-tabs", true);
+    show("tab-files", profile.sandbox);
     show("coding", profile.sandbox);
     show("diagnostics", true);
     show("attach-image", Boolean(profile.vision));
@@ -1840,17 +1910,268 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)}${NBSP}MB`;
 }
 
-function setActiveView(view) {
-  const next = view === "files" && profile?.sandbox ? "files" : "chat";
-  activeView = next;
-  const isFiles = next === "files";
-  byId("chat").dataset.view = next;
-  byId("tab-chat").setAttribute("aria-selected", String(!isFiles));
-  byId("tab-files").setAttribute("aria-selected", String(isFiles));
-  show("chat-view", !isFiles);
-  show("files-view", isFiles);
-  if (isFiles) void loadWorkspaceDir(currentFilesPath);
+const VIEWS = ["chat", "files", "memory"];
+
+function viewAvailable(view) {
+  if (view === "files") return Boolean(profile?.sandbox);
+  if (view === "memory") return Boolean(profile?.consented);
+  return true;
 }
+
+function setActiveView(view) {
+  const next = VIEWS.includes(view) && viewAvailable(view) ? view : "chat";
+  const was = activeView;
+  activeView = next;
+  byId("chat").dataset.view = next;
+  for (const name of VIEWS) {
+    const tab = byId(`tab-${name}`);
+    tab.setAttribute("aria-selected", String(name === next));
+    tab.tabIndex = name === next ? 0 : -1;
+    show(`${name}-view`, name === next);
+  }
+  if (next === "files") void loadWorkspaceDir(currentFilesPath);
+  if (next === "memory" && was !== "memory") void loadMemories({ reset: true });
+}
+
+// Arrow keys move between the tabs (one tab stop), as the tabs pattern expects.
+byId("view-tabs").addEventListener("keydown", (event) => {
+  const shown = VIEWS.filter((name) => !byId(`tab-${name}`).hidden);
+  const at = shown.indexOf(activeView);
+  let to = null;
+  if (event.key === "ArrowRight") to = shown[(at + 1) % shown.length];
+  else if (event.key === "ArrowLeft") to = shown[(at - 1 + shown.length) % shown.length];
+  else if (event.key === "Home") to = shown[0];
+  else if (event.key === "End") to = shown[shown.length - 1];
+  if (to === null) return;
+  event.preventDefault();
+  setActiveView(to);
+  byId(`tab-${to}`).focus();
+});
+
+/* --- Memory view ---------------------------------------------------------------------- */
+
+const MEMORY_DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+function resetMemoryView() {
+  memory.load++;
+  memory.query = "";
+  memory.offset = 0;
+  memory.more = false;
+  memory.items = [];
+  memory.selected.clear();
+  memory.count = 0;
+  byId("memory-search").value = "";
+  byId("memory-list").replaceChildren();
+  text("memory-error", "");
+  text("memory-count", "");
+  show("memory-empty", false);
+  show("memory-more", false);
+  show("memory-bar", false);
+}
+
+function memoryMeta(item) {
+  const parts = [`Saved ${MEMORY_DAY.format(new Date(item.saved))}`];
+  if (item.changed !== item.saved) parts.push(`changed ${MEMORY_DAY.format(new Date(item.changed))}`);
+  parts.push(item.recalled ? `recalled on ${item.recalled} day${item.recalled === 1 ? "" : "s"}` : "not recalled yet");
+  return parts.join(" · ");
+}
+
+function renderMemories() {
+  const list = byId("memory-list");
+  list.replaceChildren(...memory.items.map((item) => {
+    const row = document.createElement("li");
+    row.className = "memory-row";
+    row.dataset.selected = String(memory.selected.has(item.id));
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "memory-pick";
+    pick.checked = memory.selected.has(item.id);
+    pick.setAttribute("aria-label", `Select “${item.text}”`);
+    pick.addEventListener("change", () => {
+      if (pick.checked) memory.selected.set(item.id, item.stamp);
+      else memory.selected.delete(item.id);
+      row.dataset.selected = String(pick.checked);
+      syncMemorySelection();
+    });
+    const main = document.createElement("div");
+    main.className = "memory-main";
+    const words = document.createElement("p");
+    words.className = "memory-text";
+    words.dir = "auto";
+    words.textContent = item.text;
+    const meta = document.createElement("p");
+    meta.className = "memory-meta";
+    meta.textContent = memoryMeta(item);
+    main.append(words, meta);
+    if (item.topics.length || item.outside) {
+      const tags = document.createElement("ul");
+      tags.className = "memory-tags";
+      tags.setAttribute("aria-label", "Found by");
+      for (const topic of item.topics) {
+        const tag = document.createElement("li");
+        tag.textContent = topic;
+        tags.append(tag);
+      }
+      if (item.outside) {
+        const flag = document.createElement("li");
+        flag.className = "memory-outside";
+        flag.textContent = "Saved while reading outside text";
+        flag.title = "A web page, a file or a command's output was in the request that saved it.";
+        tags.append(flag);
+      }
+      main.append(tags);
+    }
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "chat-delete memory-forget";
+    forget.title = "Forget";
+    forget.setAttribute("aria-label", `Forget “${item.text}”`);
+    forget.append(ICONS.trash());
+    forget.addEventListener("click", () => askForget([item]));
+    const hit = document.createElement("label");
+    hit.className = "memory-pick-hit";
+    hit.append(pick);
+    row.append(hit, main, forget);
+    return row;
+  }));
+  const searching = Boolean(memory.query);
+  const none = memory.items.length === 0;
+  show("memory-empty", none);
+  if (none) {
+    text(
+      "memory-empty",
+      searching
+        ? `No memory shares a word with “${memory.query}”.`
+        : "Nothing kept yet. Ask Jarvis to remember something and it shows here.",
+    );
+  }
+  show("memory-more", memory.more);
+  show("memory-bar", !none);
+  text(
+    "memory-count",
+    memory.count ? `${memory.count.toLocaleString()} kept` : "",
+  );
+  syncMemorySelection();
+}
+
+function syncMemorySelection() {
+  const count = memory.selected.size;
+  text("memory-selected", count ? `${count} selected` : "");
+  byId("memory-forget-selected").disabled = count === 0;
+  const all = byId("memory-all");
+  const shown = memory.items.length;
+  const picked = memory.items.filter((item) => memory.selected.has(item.id)).length;
+  all.checked = shown > 0 && picked === shown;
+  all.indeterminate = picked > 0 && picked < shown;
+}
+
+async function loadMemories({ reset = false } = {}) {
+  const load = ++memory.load;
+  const epoch = sessionEpoch;
+  const offset = reset ? 0 : memory.offset;
+  text("memory-error", "");
+  byId("memory-view").setAttribute("aria-busy", "true");
+  try {
+    const params = new URLSearchParams({ offset: String(offset) });
+    if (memory.query) params.set("q", memory.query);
+    const data = await (await api(`/api/memories?${params}`)).json();
+    if (load !== memory.load || epoch !== sessionEpoch) return;
+    if (reset) {
+      memory.items = [];
+      memory.selected.clear();
+    }
+    const known = new Set(memory.items.map((item) => item.id));
+    memory.items.push(...data.memories.filter((item) => !known.has(item.id)));
+    memory.offset = offset + data.memories.length;
+    memory.more = data.more;
+    memory.count = data.count;
+    renderMemories();
+  } catch (error) {
+    if (error instanceof SessionEndedError || load !== memory.load || epoch !== sessionEpoch) return;
+    text("memory-error", error.message);
+  } finally {
+    if (load === memory.load) byId("memory-view").removeAttribute("aria-busy");
+  }
+}
+
+function askForget(items) {
+  if (!items.length) return;
+  forgetting = items.map((item) => ({ id: item.id, stamp: item.stamp }));
+  text(
+    "forget-memory-title",
+    items.length === 1 ? "Forget this memory?" : `Forget ${items.length} memories?`,
+  );
+  text(
+    "forget-memory-body",
+    items.length === 1
+      ? `Jarvis won't bring up “${items[0].text}” again, and its words are wiped from your profile. This can't be undone.`
+      : "Jarvis won't bring them up again, and their words are wiped from your profile. This can't be undone.",
+  );
+  text("forget-memory-status", "");
+  byId("forget-memory-confirm").disabled = false;
+  byId("forget-memory").showModal();
+}
+
+async function forgetMemories() {
+  if (!forgetting) return;
+  const items = forgetting;
+  const epoch = sessionEpoch;
+  const button = byId("forget-memory-confirm");
+  button.disabled = true;
+  try {
+    const data = await (await api("/api/memories/forget", { memories: items })).json();
+    if (epoch !== sessionEpoch) return;
+    byId("forget-memory").close();
+    const gone = new Set(items.map((item) => item.id).filter((id) => !data.changed.includes(id)));
+    memory.items = memory.items.filter((item) => !gone.has(item.id));
+    for (const id of gone) memory.selected.delete(id);
+    memory.offset = Math.max(0, memory.offset - gone.size);
+    memory.count = data.count;
+    renderMemories();
+    if (data.changed.length) {
+      text(
+        "memory-error",
+        `${data.changed.length === 1 ? "One memory" : `${data.changed.length} memories`} changed since this list loaded, so ${data.changed.length === 1 ? "it was" : "they were"} kept. Look again before forgetting.`,
+      );
+      void loadMemories({ reset: true });
+    }
+  } catch (error) {
+    if (error instanceof SessionEndedError || epoch !== sessionEpoch) return;
+    text("forget-memory-status", error.message);
+    button.disabled = false;
+  }
+}
+
+let memorySearchTimer = 0;
+byId("memory-search").addEventListener("input", () => {
+  clearTimeout(memorySearchTimer);
+  memorySearchTimer = setTimeout(() => {
+    const query = byId("memory-search").value.trim();
+    if (query === memory.query) return;
+    memory.query = query;
+    void loadMemories({ reset: true });
+  }, 250);
+});
+byId("memory-search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  clearTimeout(memorySearchTimer);
+  memory.query = byId("memory-search").value.trim();
+  void loadMemories({ reset: true });
+});
+byId("memory-refresh").addEventListener("click", () => { void loadMemories({ reset: true }); });
+byId("memory-more").addEventListener("click", () => { void loadMemories(); });
+byId("memory-all").addEventListener("change", (event) => {
+  for (const item of memory.items) {
+    if (event.target.checked) memory.selected.set(item.id, item.stamp);
+    else memory.selected.delete(item.id);
+  }
+  renderMemories();
+});
+byId("memory-forget-selected").addEventListener("click", () => {
+  askForget(memory.items.filter((item) => memory.selected.has(item.id)));
+});
+byId("forget-memory-confirm").addEventListener("click", () => { void forgetMemories(); });
+byId("forget-memory").addEventListener("close", () => { forgetting = null; });
 
 function renderBreadcrumbs(path) {
   const crumbs = byId("files-crumbs");
@@ -2096,6 +2417,7 @@ async function downloadWorkspaceItem(path, format, filename, button = null) {
 
 byId("tab-chat").addEventListener("click", () => setActiveView("chat"));
 byId("tab-files").addEventListener("click", () => setActiveView("files"));
+byId("tab-memory").addEventListener("click", () => setActiveView("memory"));
 byId("files-refresh").addEventListener("click", () => {
   void loadWorkspaceDir(currentFilesPath);
   if (selectedFile?.path) void openWorkspaceFile(selectedFile.path);
@@ -2167,6 +2489,16 @@ input.addEventListener("keydown", (event) => {
 byId("new").addEventListener("click", startNewChat);
 byId("delete-chat-confirm").addEventListener("click", () => { void deleteChat(); });
 byId("delete-chat").addEventListener("close", () => { deleting = null; });
+byId("chats-select").addEventListener("click", () => setChatSelecting(!selectingChats));
+byId("chats-bulk-all").addEventListener("click", () => {
+  const all = selectedChats.size === history.length;
+  selectedChats.clear();
+  if (!all) for (const item of history) selectedChats.add(item.id);
+  setChatSelecting(true);
+});
+byId("chats-bulk-delete").addEventListener("click", () => {
+  askDeleteChat([...selectedChats], "");
+});
 byId("mobile-new").addEventListener("click", startNewChat);
 
 byId("stop").addEventListener("click", async () => {
@@ -2650,6 +2982,7 @@ function fact(list, label, value, { tone = "", numeric = false, meter = null, su
     bar.max = meter.max;
     bar.value = meter.value;
     bar.setAttribute("aria-label", label);
+    if (tone) bar.classList.add(tone);
     detail.append(bar);
   }
   list.append(term, detail);
@@ -2725,7 +3058,8 @@ async function loadDiagnostics() {
           {
             numeric: pct !== null,
             tone: pct !== null && pct >= 90 ? "bad" : "",
-            sub: [hw.cpu.name, counts].filter(Boolean).join(" · "),
+            // The name is the value itself when no load reading came.
+            sub: [pct !== null ? hw.cpu.name : "", counts].filter(Boolean).join(" · "),
             meter: pct !== null ? { value: pct, max: 100 } : null,
           },
         );
@@ -2756,7 +3090,7 @@ async function loadDiagnostics() {
           {
             numeric: gpct !== null,
             tone: gpct !== null && gpct >= 90 ? "bad" : "",
-            sub: hw.gpu.name || "",
+            sub: gpct !== null ? hw.gpu.name || "" : "",
             meter: gpct !== null ? { value: gpct, max: 100 } : null,
           },
         );
@@ -2771,7 +3105,7 @@ async function loadDiagnostics() {
               : gib(hw.gpu.vram_total),
             {
               numeric: true,
-              tone: vpct !== null && vpct >= 90 ? "bad" : "",
+              // The model stays loaded in graphics memory by design, so a full card is normal.
               meter: hasVram ? { value: hw.gpu.vram_used, max: hw.gpu.vram_total } : null,
             },
           );

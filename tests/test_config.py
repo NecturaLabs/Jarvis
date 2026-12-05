@@ -413,9 +413,9 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert raw["weather"]["coordinates"] == []
 
 
-def test_at_most_30_actions_run_in_10_minutes_unless_the_owner_says_otherwise() -> None:
+def test_at_most_30_actions_run_in_a_minute_unless_the_owner_says_otherwise() -> None:
     boundaries = config.Config().boundaries
-    assert (boundaries.max_actions, boundaries.actions_window_s) == (30, 600.0)
+    assert (boundaries.max_actions, boundaries.actions_window_s) == (30, 60.0)
     with pytest.raises(ValueError, match="max_actions"):
         config.BoundariesConfig(max_actions=0)
 

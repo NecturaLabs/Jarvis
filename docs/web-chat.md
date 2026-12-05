@@ -132,6 +132,22 @@ cannot replace another entry. The server normalizes Unicode and refuses hidden n
 path separators and control characters. Wait for the profile's current reply to finish
 before renaming.
 
+## Memory
+
+**Memory** lists the long-term memories Jarvis keeps for the profile (ADR 0040), newest first,
+fifty at a time, or those that share a word with a search. Each shows what it is found by and
+when it was saved and recalled; one saved while outside text (a page, a file, a command's
+output) was in the request says so. Forget one with its bin, or tick several and choose
+**Forget selected**. A memory is forgotten only as it was listed: one corrected since is kept
+and the page says so. Forgetting wipes the words from the profile's memory file; the audit
+log records only the numbers forgotten.
+
+## Delete several chats
+
+Choose **Select** beside **Recent chats**, tick the chats, then **Delete**. As with one chat,
+they leave the list and their transcripts stay, as the terms say. Wait for the profile's
+current reply to finish first.
+
 ## What is recorded
 
 Each profile keeps its records below profiles/<profile>/state/jarvis/ in the state directory,

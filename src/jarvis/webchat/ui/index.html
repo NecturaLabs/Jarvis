@@ -47,9 +47,17 @@
         <span>New chat</span>
       </button>
       <div class="rail-history">
-        <h2 class="rail-label" id="history-label">Recent chats</h2>
+        <div class="rail-label-row">
+          <h2 class="rail-label" id="history-label">Recent chats</h2>
+          <button id="chats-select" class="rail-link" type="button" aria-pressed="false" hidden>Select</button>
+        </div>
         <nav id="chats" aria-labelledby="history-label"></nav>
         <p id="empty-history" class="empty-history">Your conversations will appear here.</p>
+        <div id="chats-bulk" class="chats-bulk" hidden>
+          <span id="chats-bulk-count" class="chats-bulk-count" role="status">None selected</span>
+          <button id="chats-bulk-all" class="rail-link" type="button">Select all</button>
+          <button id="chats-bulk-delete" class="primary danger-btn chats-bulk-delete" type="button" disabled>Delete</button>
+        </div>
       </div>
       <div class="profile-controls">
         <div class="rail-actions">
@@ -121,7 +129,8 @@
             <h1 id="chat-title" title="New chat">New chat</h1>
             <div id="view-tabs" class="view-tabs" role="tablist" aria-label="Workspace view" hidden>
               <button id="tab-chat" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="chat-view">Chat</button>
-              <button id="tab-files" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="files-view">Files</button>
+              <button id="tab-files" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="files-view" tabindex="-1">Files</button>
+              <button id="tab-memory" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="memory-view" tabindex="-1">Memory</button>
             </div>
           </div>
           <div class="thread-right">
@@ -247,6 +256,31 @@
             </div>
           </div>
         </section>
+        <section id="memory-view" class="memory-view" role="tabpanel" aria-labelledby="tab-memory" hidden>
+          <div class="files-toolbar">
+            <form id="memory-search-form" class="memory-search" role="search">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+              <label for="memory-search" class="visually-hidden">Search memories</label>
+              <input id="memory-search" name="q" type="search" placeholder="Search memories…" autocomplete="off" spellcheck="false" maxlength="200">
+            </form>
+            <div class="files-toolbar-right">
+              <span id="memory-count" class="files-usage"></span>
+              <button id="memory-refresh" class="plain files-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <p id="memory-error" class="files-error" role="alert"></p>
+          <div class="memory-body">
+            <p class="memory-intro">What Jarvis keeps about you between chats. It brings a memory back when your words touch on it. Forgetting one wipes its words.</p>
+            <div id="memory-bar" class="memory-bar" hidden>
+              <label class="check memory-all"><input id="memory-all" type="checkbox"><span>Select all shown</span></label>
+              <span id="memory-selected" class="memory-selected" role="status"></span>
+              <button id="memory-forget-selected" class="secondary-btn danger-outline" type="button" disabled>Forget selected</button>
+            </div>
+            <ul id="memory-list" class="memory-list" aria-label="Memories"></ul>
+            <p id="memory-empty" class="memory-empty" hidden></p>
+            <button id="memory-more" class="plain memory-more" type="button" hidden>Show more</button>
+          </div>
+        </section>
       </section>
     </main>
   </div>
@@ -259,6 +293,18 @@
       <div class="confirm-actions">
         <button class="secondary-btn" type="submit" value="cancel" autofocus>Cancel</button>
         <button id="delete-chat-confirm" class="primary danger-btn" type="button">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="forget-memory" closedby="any" aria-labelledby="forget-memory-title" aria-describedby="forget-memory-body">
+    <form method="dialog" class="confirm-form">
+      <h2 id="forget-memory-title" class="confirm-title">Forget this memory?</h2>
+      <p id="forget-memory-body" class="confirm-body">Jarvis won't bring it up again, and its words are wiped from your profile. This can't be undone.</p>
+      <p id="forget-memory-status" class="confirm-status" role="status"></p>
+      <div class="confirm-actions">
+        <button class="secondary-btn" type="submit" value="cancel" autofocus>Cancel</button>
+        <button id="forget-memory-confirm" class="primary danger-btn" type="button">Forget</button>
       </div>
     </form>
   </dialog>
@@ -305,7 +351,7 @@
         <label for="personality">Personality</label>
         <span id="personality-count" class="field-counter"></span>
       </div>
-      <textarea id="personality" name="personality" maxlength="2000" rows="5"></textarea>
+      <textarea id="personality" name="personality" maxlength="2000" rows="5" autocomplete="off"></textarea>
       <label for="voice">Voice preference</label>
       <div class="voice-row">
         <select id="voice" name="voice" aria-describedby="voice-about"></select>

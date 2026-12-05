@@ -32,6 +32,8 @@ SYSTEM = (
     "/lib64",
 )
 ISOLATED = ("--unshare-all", "--die-with-parent", "--new-session", "--clearenv")
+# A command starts no sandbox or container of its own: each user namespace is kernel attack surface.
+NO_NAMESPACES = ("--unshare-user", "--disable-userns", "--assert-userns-disabled")
 
 
 def operation() -> Operation:
@@ -75,6 +77,7 @@ def _run(args: dict[str, Any]) -> Result:
         "--",
         BWRAP,
         *ISOLATED,
+        *NO_NAMESPACES,
         *SYSTEM,
         "--proc",
         "/proc",

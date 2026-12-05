@@ -553,6 +553,7 @@ NO_PRIVACY = {
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),
+    ("memories.py", "forget"): ("webchat/memories.py",),  # the forgotten numbers, never the words
 }
 
 

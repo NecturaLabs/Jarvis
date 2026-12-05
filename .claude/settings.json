@@ -14,5 +14,10 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "impeccable@impeccable": true,
+    "modern-web-guidance@necturalabs": true,
+    "web-design-guidelines@necturalabs": true
   }
 }

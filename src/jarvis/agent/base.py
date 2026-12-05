@@ -108,7 +108,7 @@ class AgentBase:
         Nothing is asked before an action (ADR 0041): a call runs unless its tool is switched off
         (`deny`) or who asked may not make it.
         `actions` caps the side-effecting actions in a window (`boundaries.max_actions`); without
-        it this agent counts its own, 30 in 10 minutes. With `modes`, the agent follows the mode
+        it this agent counts its own, 30 in a minute. With `modes`, the agent follows the mode
         Jarvis is in (the prompt, operations and limits given here are the normal mode's), and
         the model may ask to switch it. With
         `shared` (`[channels] shared`), the other channel's turns join this conversation before
