@@ -16,6 +16,7 @@ from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.profile import settings_path
 from jarvis.webchat.store import MAX_TURNS
+from jarvis.webchat.web_state import WebTurn
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -250,6 +251,7 @@ class ChatService:
         )
         title, history = previous or (" ".join(display_words.split())[:72], [])
         session = chats.session(key) if key else new_session_id()
+        web_turn = WebTurn(chats.web_state(key) if key and self.sandbox is not None else "")
         key = key or uuid4().hex
         root = chats.file.parent
         try:
@@ -273,6 +275,7 @@ class ChatService:
             session=session,
             pictures=pictures,
             stats=stats,
+            web_turn=web_turn,
             timings=timings,
             began=began,
         )
@@ -284,7 +287,15 @@ class ChatService:
         if not isinstance(reply, str) or not reply.strip():
             send("error", error="The model returned an empty reply. Try sending again.")
             return
-        chats.add(key, title, display_words, reply, time.time_ns(), session=session)
+        chats.add(
+            key,
+            title,
+            display_words,
+            reply,
+            time.time_ns(),
+            session=session,
+            web_state=web_turn.current,
+        )
         extra: dict[str, object] = {}
         if isinstance(stats.get("context"), dict):
             extra["context"] = stats["context"]
@@ -308,6 +319,7 @@ class ChatService:
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],
+        web_turn: WebTurn,
         timings: dict[str, float],
         began: float,
     ) -> object:
@@ -324,6 +336,7 @@ class ChatService:
                 session=session,
                 pictures=pictures,
                 stats=stats,
+                web_turn=web_turn,
             )
         except ChatStoppedError, ModelCancelledError:
             send("stopped")
@@ -380,6 +393,7 @@ class ChatService:
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],
+        web_turn: WebTurn,
     ) -> object:
         if cancelled():
             raise ChatStoppedError
@@ -408,6 +422,7 @@ class ChatService:
                 vision=self.vision_enabled(),
                 pictures=pictures,
                 stats=stats,
+                web_turn=web_turn,
             )
         else:
             began = self.clock()

@@ -10,6 +10,8 @@ import time
 import zipfile
 from typing import TYPE_CHECKING
 
+from jarvis.textfiles import preview_text
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -136,14 +138,15 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         os.close(parent_fd)
     truncated = len(raw) > MAX_PREVIEW_BYTES
     data = raw[:MAX_PREVIEW_BYTES]
-    binary = b"\x00" in data[:8192]
+    content = preview_text(data, truncated=truncated)
+    binary = content is None
     return {
         "path": "/".join(parts),
         "name": leaf,
         "size": info.st_size,
         "binary": binary,
         "truncated": truncated and not binary,
-        "content": "" if binary else data.decode("utf-8", errors="replace"),
+        "content": content or "",
     }
 
 

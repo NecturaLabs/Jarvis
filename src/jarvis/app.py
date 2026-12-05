@@ -1443,6 +1443,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     mode: mode_state.Mode | None = None,
     model_client: StrataModel | None = None,
     additional: Sequence[Operation] = (),
+    web_found: Found | None = None,
 ) -> Jarvis:
     """Assemble the agent from the config.
 
@@ -1502,7 +1503,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
         else None
     )
 
-    found = Found()  # what this agent's searches found, reached from both modes
+    found = web_found if web_found is not None else Found()  # shared by both modes
 
     reported_model = model.probe().name or "a local model" if model_client is not None else None
 

@@ -1749,6 +1749,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat can read recent search results on follow-up turns without searching again.
+  Result links and numbers stay in the chat that found them, and destination checks still run.
+- Workspace previews and file reads show Markdown and other text saved as UTF-16 with a
+  byte-order mark. Appending preserves the file's encoding instead of mixing UTF-8 and UTF-16.
+
 - The browser chat follows the profile's settings everywhere: the local preview answers under the
   profile's assistant name and personality, the page shows that name on replies and status lines, a
   reply played again after a voice change is spoken in the new voice, and a chat begun under an earlier

@@ -15,11 +15,13 @@ from jarvis.pictures import Picture
 from jarvis.spotify.auth import TokenStore
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat.shell import operation
+from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent import Agent
+    from jarvis.web.ops import Found
     from jarvis.webchat.store import Message
 
 # Desktop integrations require the owner's display, audio server, accounts or service controller.
@@ -114,6 +116,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     pictures: list[Picture] | None = None,
     sent_pictures: int = 0,
     stats: dict[str, object] | None = None,
+    found: Found | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -178,6 +181,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         via="web",
         session="web",
         model_client=model,
+        web_found=found,
         mode="coding" if coding else None,
         additional=(operation(),) if coding and workspace_shell else (),
     ).agent
@@ -197,6 +201,7 @@ def main() -> None:
     request = json.loads(sys.stdin.read())
     model = StrataModel(config.ModelConfig.model_validate(request["model"]), request["key"])
     stats: dict[str, object] = {}
+    found = restore_web_state(request.get("web_state", ""))
     reply = answer(
         model,
         request["history"],
@@ -211,7 +216,9 @@ def main() -> None:
         pictures=_pictures(request.get("pictures")),
         sent_pictures=len(request.get("pictures") or ()),
         stats=stats,
+        found=found,
     )
+    print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
     payload: dict[str, object] = {"done": reply}
     if stats:
         payload["stats"] = stats

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
+from jarvis.webchat.web_state import clean_web_state
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis.webchat.store import Message
+    from jarvis.webchat.web_state import WebTurn
     from jarvis.webchat.workspaces import Workspaces
 
 MAX_EVENT = 131072
@@ -51,6 +53,7 @@ class Sandbox:
         vision: bool = False,
         pictures: Sequence[Picture] = (),
         stats: dict[str, object] | None = None,
+        web_turn: WebTurn | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -71,6 +74,7 @@ class Sandbox:
                 "shell": True,
                 "spotify": self.spotify_client_id,
                 "search_url": self.search_url,
+                "web_state": web_turn.previous if web_turn is not None else "",
                 "coding": coding,
                 "session": session,
                 "vision": vision,
@@ -99,9 +103,8 @@ class Sandbox:
                 return _reply(
                     process.stdout.fileno(),
                     cancelled,
-                    draft,
+                    _WorkerEvents(draft, stats, web_turn),
                     timeout=180 if coding else 100,
-                    stats=stats,
                 )
             finally:
                 if process.poll() is None:
@@ -230,14 +233,34 @@ def clean_stats(raw: object) -> dict[str, object]:
     return clean
 
 
-def _reply(
-    fd: int,
-    cancelled: Callable[[], bool],
-    draft: Callable[[str], None],
-    *,
-    timeout: int,
-    stats: dict[str, object] | None = None,
-) -> str:
+@dataclass(slots=True)
+class _WorkerEvents:
+    draft: Callable[[str], None]
+    stats: dict[str, object] | None
+    web_turn: WebTurn | None
+    web_state: str | None = None
+
+    def accept(self, line: bytes) -> str | None:
+        try:
+            event = json.loads(line)
+        except ValueError as exc:
+            raise WorkspaceError from exc
+        if not isinstance(event, dict):
+            raise WorkspaceError
+        if "web_state" in event:
+            self.web_state = clean_web_state(event["web_state"])
+        if "done" in event:
+            if self.web_turn is not None:
+                self.web_turn.current = self.web_state
+            if self.stats is not None:
+                self.stats.update(clean_stats(event.get("stats")))
+            return str(event["done"])
+        if "draft" in event:
+            self.draft(str(event["draft"]))
+        return None
+
+
+def _reply(fd: int, cancelled: Callable[[], bool], events: _WorkerEvents, *, timeout: int) -> str:
     end = time.monotonic() + timeout
     pending = b""
     while time.monotonic() < end:
@@ -251,15 +274,9 @@ def _reply(
         lines = (pending + chunk).split(b"\n")
         pending = lines.pop()
         for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError as exc:
-                raise WorkspaceError from exc
-            if "done" in event:
-                if stats is not None:
-                    stats.update(clean_stats(event.get("stats")))
-                return str(event["done"])
-            if "draft" in event:
-                draft(str(event["draft"]))
+            if len(line) > MAX_EVENT:
+                raise WorkspaceError
+            if (reply := events.accept(line)) is not None:
+                return reply
     msg = "The profile's agent stopped before finishing its reply."
     raise ModelError(msg)

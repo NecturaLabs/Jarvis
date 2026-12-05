@@ -75,6 +75,10 @@ class Chats:
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
                         CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
+                        CREATE TABLE IF NOT EXISTS chat_web_state (
+                            chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
                         CREATE TABLE IF NOT EXISTS chat_session (
                             chat TEXT PRIMARY KEY, session TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
@@ -139,8 +143,24 @@ class Chats:
             row = db.execute("SELECT session FROM chat_session WHERE chat = ?", (key,)).fetchone()
         return str(row[0])
 
+    def web_state(self, key: str) -> str:
+        """Return admitted link state for this profile and chat, or an empty start."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT snapshot FROM chat_web_state WHERE chat = ?", (key,)
+            ).fetchone()
+        return str(row[0]) if row is not None else ""
+
     def add(  # ruff: ignore[too-many-arguments] - one turn and where its transcript is
-        self, key: str, title: str, message: str, reply: str, stamp: int, *, session: str = ""
+        self,
+        key: str,
+        title: str,
+        message: str,
+        reply: str,
+        stamp: int,
+        *,
+        session: str = "",
+        web_state: str | None = None,
     ) -> None:
         """Save a completed turn as one transaction and bound how much each profile keeps."""
         with self._open() as db:
@@ -153,6 +173,12 @@ class Chats:
                 db.execute(
                     "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
                     (key, session),
+                )
+            if web_state is not None:
+                db.execute(
+                    "INSERT INTO chat_web_state VALUES (?, ?) "
+                    "ON CONFLICT(chat) DO UPDATE SET snapshot = excluded.snapshot",
+                    (key, web_state),
                 )
             db.execute(
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)

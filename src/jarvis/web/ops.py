@@ -12,6 +12,7 @@ for a picture the chat shows (`show_image`): it must come from an image search o
 When the conversation is forgotten (`reset`), so is what its searches returned.
 """
 
+import hashlib
 import re
 import string
 import threading
@@ -125,6 +126,10 @@ SEARCH_NOTE = (
 )
 REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
 _RESULT = {"type": "integer", "minimum": 1}
+
+
+def _url_digest(url: str) -> str:
+    return hashlib.sha256(url.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -460,6 +465,7 @@ class Found:
         default_factory=OrderedDict[str, tuple[float, Page]]
     )
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    owner_url_hashes: deque[str] | None = None  # browser turns may keep proofs without raw URLs
     posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     # What a search listed for each post: "r/<subreddit>: <title>", for a read the archive's
     # post look-up refuses while its comments still come.
@@ -538,6 +544,8 @@ class WebOps:
         """Forget every address, post and picture earlier searches returned."""
         with self._found.lock:
             self._found.urls.clear()
+            if self._found.owner_url_hashes is not None:
+                self._found.owner_url_hashes.clear()
             self._found.posts.clear()
             self._found.listed.clear()
             self._found.listed_posts.clear()
@@ -824,14 +832,18 @@ class WebOps:
         Raises:
             OperationRefusedError: the address came from no search and not from the owner.
         """
+        hashes = self._found.owner_url_hashes
+        digest = _url_digest(url) if hashes is not None else ""
         with self._found.lock:
-            exact = url in self._found.urls
+            exact = url in self._found.urls or (hashes is not None and digest in hashes)
         if exact:
             return url
         if url in written_addresses(current_request()):
             # Known from now on, like a search result, so a follow-up may read it again. As
             # written: another spelling of a search result may be another page to its site.
             self._remember(self._found.urls, url)
+            if hashes is not None:
+                self._remember(hashes, digest)
             return url
         known = self._remembered(url)
         if known is None:

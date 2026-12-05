@@ -1963,3 +1963,32 @@ def test_a_plain_file_failure_stays_failed(home: Path) -> None:
 
     assert _agent_line(caught.value).startswith("Failed: ")
     assert caught.value.origin is Origin.FILE
+
+
+@pytest.mark.parametrize(
+    ("encoding", "bom"), [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")]
+)
+def test_read_and_append_bom_marked_markdown(home: Path, encoding: str, bom: bytes) -> None:
+    path = home / "Documents" / "wide.md"
+    old, extra = "# Notes\nToday: café\n", "- Next: 📝\n"
+    path.write_bytes(bom + old.encode(encoding))
+    ops = _ops(home)
+
+    assert old.rstrip() in _read(ops, "~/Documents/wide.md")
+    _write(ops, "~/Documents/wide.md", extra, mode="append")
+    assert path.read_bytes() == bom + (old + extra).encode(encoding)
+    assert extra.rstrip() in _read(ops, "~/Documents/wide.md")
+
+
+@pytest.mark.parametrize(
+    "original", [b"binary\x00\xff", b"\xff\xfeA", b"\xff\xfe\x00\x00A\x00\x00\x00"]
+)
+def test_append_leaves_unsupported_or_malformed_files_unchanged(
+    home: Path, original: bytes
+) -> None:
+    path = home / "Documents" / "invalid.md"
+    path.write_bytes(original)
+
+    with pytest.raises(FileRefusalError):
+        _write(_ops(home), "~/Documents/invalid.md", "more", mode="append")
+    assert path.read_bytes() == original

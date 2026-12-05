@@ -31,8 +31,11 @@ private Tailscale TCP Serve listener on the PC. Publish only the authenticated p
 
 Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up
 to 100 conversations and 100 turns per conversation. Browser chat uses the written-agent
-instructions and skills. Web search uses the host's configured search endpoint and Jarvis's
-public-address checks.
+instructions and skills. Web search uses the host's configured search endpoint. A follow-up
+can read a recent result from the same chat. Jarvis keeps those result links and numbers
+with that chat, not with the whole profile. Links in earlier messages do not get permission
+to open just because they appear in the conversation. Jarvis still checks the destination
+before every fetch.
 
 Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
 tool budget. It uses the same loaded model. Commands have no network access and limits for
@@ -43,6 +46,13 @@ To offer Spotify, configure the Spotify app's client ID on the host, register th
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
 **Profile settings** and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
+
+## Workspace files
+
+The Files tab lists and previews files in the profile's workspace. Markdown is shown as
+plain text, not rendered HTML. The preview accepts UTF-8 and UTF-16 files with a byte-order
+mark. Use Download for other formats. To change a text file, ask in chat; the Files tab
+does not edit files. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 ## Page hosted apart
 

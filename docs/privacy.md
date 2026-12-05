@@ -124,6 +124,10 @@ they accepted the terms of use. Testers must accept terms that
 say all this before they can use it. Their speech is transcribed and spoken on this PC. Only their
 web searches, the pages Jarvis reads and their own Spotify account reach outside services.
 
+The chat database keeps a bounded list of recent search result links and hashes of links
+admitted from the tester's own request so follow-up turns can read them. These records stay
+on this PC, in that chat. Removing the chat deletes these records but keeps the transcript.
+
 The sandbox profile ([ADR 0043](adr/0043-sandbox-environment.md)) keeps its own copy of all of this in
 `~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/` (mode 0700): its memory, conversation,
 transcripts, reminders, notes, persona and audit log. It reads nothing from yours, apart from the

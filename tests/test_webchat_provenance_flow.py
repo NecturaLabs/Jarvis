@@ -1,0 +1,173 @@
+"""Run follow-up web requests through fresh browser workers."""
+
+import io
+import json
+import sys
+from typing import TYPE_CHECKING, cast
+
+import httpx
+import pytest
+
+from jarvis.config import ModelConfig
+from jarvis.model import ModelError, StrataModel
+from jarvis.web.ops import Found
+from jarvis.web.page import Page, PageReader
+from jarvis.web.searxng import Hit, Searxng
+from jarvis.webchat import sandbox, worker
+from jarvis.webchat.chat import ChatService
+from jarvis.webchat.store import Chats
+from jarvis.webchat.web_state import WebTurn, snapshot_web_state
+from jarvis.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+_PAGE = "https://example.com/source"
+_PASTED = "https://example.com/typed?proof=do-not-store-this"
+
+
+def _strata(operation: str = "", args: dict[str, object] | None = None) -> StrataModel:
+    calls = [operation] if operation else []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        if calls:
+            call = {
+                "index": 0,
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": calls.pop(), "arguments": json.dumps(args or {})},
+            }
+            delta: dict[str, object] = {"tool_calls": [call]}
+            reason = "tool_calls"
+        else:
+            delta = {"content": "Done."}
+            reason = "stop"
+        if not json.loads(request.content).get("stream"):
+            return httpx.Response(
+                200, json={"choices": [{"message": delta, "finish_reason": reason}]}
+            )
+        chunk = {"choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
+        return httpx.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    return StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+
+
+def _run_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    web_turn: WebTurn,
+    operation: str,
+    args: dict[str, object],
+    *,
+    request: str = "Read the earlier source.",
+) -> None:
+    model = _strata(operation, args)
+    stdin = {
+        "model": model.config.model_dump(mode="json"),
+        "key": "fixture",
+        "words": request,
+        "history": [
+            {"role": "user", "content": "Earlier request."},
+            {
+                "role": "assistant",
+                "content": f"An unrelated page mentioned {_PAGE}?invented=1.",
+            },
+        ],
+        "shell": False,
+        "web_state": web_turn.previous,
+    }
+    monkeypatch.setattr(worker, "StrataModel", lambda *_a: model)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
+    worker.main()
+    events = sandbox._WorkerEvents(lambda _text: None, None, web_turn)
+    assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]
+
+
+def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reads: list[str] = []
+
+    def read(_reader: PageReader, url: str, **_kwargs: object) -> Page:
+        reads.append(url)
+        return Page(url, "Fixture", "A real source for this test.")
+
+    monkeypatch.setattr(Searxng, "search", lambda *_a, **_k: [Hit("Fixture", _PAGE, "Summary")])
+    monkeypatch.setattr(PageReader, "read", read)
+    first = WebTurn()
+    _run_worker(monkeypatch, capsys, first, "web_search", {"query": "Find the original."})
+    assert first.current is not None
+    _run_worker(monkeypatch, capsys, WebTurn(first.current), "web_read", {"result": 1})
+    _run_worker(monkeypatch, capsys, WebTurn(), "web_read", {"url": _PAGE})
+    _run_worker(
+        monkeypatch, capsys, WebTurn(first.current), "web_read", {"url": f"{_PAGE}?invented=1"}
+    )
+    assert reads == [_PAGE]
+
+
+def test_an_exact_link_typed_and_read_by_the_user_is_remembered_without_storing_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reads: list[str] = []
+
+    def read(_reader: PageReader, url: str, **_kwargs: object) -> Page:
+        reads.append(url)
+        return Page(url, "Fixture", "A page.")
+
+    monkeypatch.setattr(PageReader, "read", read)
+    first = WebTurn()
+    _run_worker(monkeypatch, capsys, first, "web_read", {"url": _PASTED}, request=f"Read {_PASTED}")
+    assert first.current is not None
+    assert _PASTED not in first.current
+    assert "do-not-store-this" not in first.current
+    _run_worker(monkeypatch, capsys, WebTurn(first.current), "web_read", {"url": _PASTED})
+    assert reads == [_PASTED, _PASTED]
+
+
+@pytest.mark.parametrize("failure", ["cancel", "model", "workspace", "empty"])
+def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
+    tmp_path: Path, failure: str
+) -> None:
+    old = Found()
+    old.listed.add([_PAGE])
+    prior = snapshot_web_state(old)
+    chats = Chats(tmp_path / "tester" / "chat.sqlite3")
+    chats.add("fixture", "First request", "Search", "Found it.", 1, web_state=prior)
+    stopped = False
+
+    class FakeSandbox:
+        @staticmethod
+        def reply(
+            *_args: object, web_turn: WebTurn, cancelled: Callable[[], bool], **_kwargs: object
+        ) -> str:
+            nonlocal stopped
+            assert web_turn.previous == prior
+            assert not cancelled()
+            web_turn.current = snapshot_web_state(Found())
+            if failure == "model":
+                raise ModelError
+            if failure == "workspace":
+                raise WorkspaceError
+            if failure == "cancel":
+                stopped = True
+            return "Stopped later." if stopped else ""
+
+    site = ChatService(_strata(), sandbox=cast("sandbox.Sandbox", FakeSandbox()))
+    events: list[str] = []
+    site.reply(
+        chats, "fixture", "Follow up", lambda: stopped, lambda kind, **_v: events.append(kind)
+    )
+    assert events[-1] == ("stopped" if failure == "cancel" else "error")
+    assert chats.web_state("fixture") == prior
+    history = chats.get("fixture")
+    assert history is not None
+    assert len(history[1]) == 2
