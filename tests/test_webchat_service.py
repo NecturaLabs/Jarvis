@@ -4,7 +4,7 @@ import json
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import numpy as np
@@ -20,7 +20,9 @@ from jarvis.webchat.store import Chats
 from jarvis.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+
+    from jarvis.webchat.sandbox import Sandbox
 
 
 def _model(states: list[str] | None = None) -> StrataModel:
@@ -397,6 +399,7 @@ def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
 
 def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     import importlib.util  # ruff: ignore[import-outside-top-level] - the tool is a script
+    import re  # ruff: ignore[import-outside-top-level] - local regex check
 
     spec = importlib.util.spec_from_file_location(
         "webchat_site", Path(__file__).parents[1] / "tools" / "webchat_site.py"
@@ -406,15 +409,37 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     tool.build("https://chat-api.example.com", tmp_path)
-    assert (
-        '<meta name="jarvis-api" content="https://chat-api.example.com">'
-        in (tmp_path / "index.html").read_text()
-    )
+    html = (tmp_path / "index.html").read_text()
+    assert '<meta name="jarvis-api" content="https://chat-api.example.com">' in html
+    assert '<link rel="preconnect" href="https://chat-api.example.com" crossorigin>' in html
     headers = (tmp_path / "_headers").read_text()
     assert "connect-src 'self' https://chat-api.example.com;" in headers
     assert "microphone=(self)" in headers
+    assert "Cache-Control: no-cache" in headers
+    assert "Cache-Control: public, max-age=31536000, immutable" in headers
     assert (tmp_path / "terms.html").is_file()
-    assert (tmp_path / "theme.js").is_file()
+    terms_html = (tmp_path / "terms.html").read_text()
+    for prefix, ext in (
+        ("chat", "css"),
+        ("chat", "js"),
+        ("theme", "js"),
+        ("recorder", "js"),
+        ("mark", "svg"),
+    ):
+        matches = list(tmp_path.glob(f"{prefix}.*.{ext}"))
+        assert len(matches) == 1
+        hashed_name = matches[0].name
+        assert re.fullmatch(rf"{prefix}\.[0-9a-f]{{8}}\.{ext}", hashed_name)
+        assert f"/{hashed_name}\n  Cache-Control: public, max-age=31536000, immutable" in headers
+        if prefix != "recorder":
+            assert f'"/{hashed_name}"' in html
+        if (prefix in {"chat", "theme", "mark"} and ext != "js") or prefix == "theme":
+            assert f'"/{hashed_name}"' in terms_html
+    chat_js = next(tmp_path.glob("chat.*.js")).read_text()
+    recorder_name = next(tmp_path.glob("recorder.*.js")).name
+    mark_name = next(tmp_path.glob("mark.*.svg")).name
+    assert f'"/{recorder_name}"' in chat_js
+    assert f'"/{mark_name}"' in chat_js
 
 
 def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
@@ -544,3 +569,113 @@ def test_logout_cancels_only_its_own_session_request(
         stop_b.set()
     t_a.join(5)
     t_b.join(5)
+
+
+def test_me_init_bundles_status_chats_and_active_only_when_admitted(
+    discord_site: tuple[Server, str, dict[str, str]],
+) -> None:
+    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+
+    server, origin, ids = discord_site
+    alice_cookie = {"Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
+    bob_cookie = {"Cookie": f"{SESSION_COOKIE}={ids['bob_tok']}"}
+    alice_chats = Chats(server.site.root / "profiles" / ids["alice_profile"] / "chat.sqlite3")
+    bob_chats = Chats(server.site.root / "profiles" / ids["bob_profile"] / "chat.sqlite3")
+    alice_id = "1" * 32
+    bob_id = "2" * 32
+    alice_chats.add(alice_id, "Alice chat", "hi", "hello alice", 1)
+    bob_chats.add(bob_id, "Bob chat", "yo", "hello bob", 2)
+
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        anon = client.get(f"/api/me?init=1&chat={alice_id}").json()
+        assert anon["status"]["online"] is True
+        assert "chats" not in anon
+        assert "active" not in anon
+
+        unconsented = client.get(f"/api/me?init=1&chat={alice_id}", headers=alice_cookie).json()
+        assert unconsented["status"]["online"] is True
+        assert unconsented["consented"] is False
+        assert "chats" not in unconsented
+        assert "active" not in unconsented
+
+        consent = client.post(
+            "/api/consent",
+            json={"version": TERMS_VERSION},
+            headers={"Origin": origin, **alice_cookie},
+        )
+        assert consent.status_code == 200
+
+        admitted = client.get(f"/api/me?init=1&chat={alice_id}", headers=alice_cookie).json()
+        assert admitted["status"]["online"] is True
+        assert admitted["chats"] == [{"id": alice_id, "title": "Alice chat"}]
+        assert admitted["active"]["id"] == alice_id
+        assert len(admitted["active"]["messages"]) == 2
+
+        cross = client.get(f"/api/me?init=1&chat={bob_id}", headers=alice_cookie).json()
+        assert cross["active"] is None
+        assert all(item["id"] != bob_id for item in cross["chats"])
+
+        bob_init = client.get(f"/api/me?init=1&chat={alice_id}", headers=bob_cookie).json()
+        assert bob_init.get("chats") is None
+
+
+def test_sandbox_draft_relay_sends_incremental_deltas_and_turn_index(tmp_path: Path) -> None:
+    class FakeSandbox:
+        @staticmethod
+        def reply(*_args: object, draft: Callable[[str], None], **_kwargs: object) -> str:
+            draft("Hi")
+            draft("Hi there")
+            draft("Hi there!")
+            draft("Hello!")
+            return "Hello!"
+
+    service = ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()))
+    chats = Chats(tmp_path / "local" / "chat.sqlite3")
+    events: list[tuple[str, dict[str, object]]] = []
+    service.reply(chats, None, "First", lambda: False, lambda kind, **v: events.append((kind, v)))
+    stream_events = [(k, v["text"]) for k, v in events if k in {"draft", "text"}]
+    assert stream_events == [
+        ("draft", "Hi"),
+        ("text", " there"),
+        ("text", "!"),
+        ("draft", "Hello!"),
+    ]
+    assert events[-1][0] == "done"
+    assert events[-1][1]["turn"] == 0
+    chat_key = str(next(v["id"] for k, v in events if k == "started"))
+
+    events2: list[tuple[str, dict[str, object]]] = []
+    service.reply(
+        chats, chat_key, "Second", lambda: False, lambda kind, **v: events2.append((kind, v))
+    )
+    assert events2[-1][0] == "done"
+    assert events2[-1][1]["turn"] == 1
+
+
+def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
+    site: tuple[Server, str],
+) -> None:
+    server, origin = site
+    page = "https://chat.example.com"
+    server.site = replace(server.site, page=page)
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        preflight = client.options(
+            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
+        )
+        assert preflight.status_code == 204
+        assert preflight.headers["Access-Control-Max-Age"] == "7200"
+        consent = client.post(
+            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
+        )
+        assert consent.status_code == 200
+        sent = client.post(
+            "/api/send",
+            json={"chat": None, "message": "Hello", "request": "a" * 32},
+            headers={"Origin": page},
+        )
+        assert sent.status_code == 200
+        assert sent.headers["X-Accel-Buffering"] == "no"
+        assert "no-transform" in sent.headers["Cache-Control"]
+        lines = [json.loads(line) for line in sent.text.splitlines() if line]
+        assert lines[-1]["type"] == "done"
+        assert lines[-1]["turn"] == 0

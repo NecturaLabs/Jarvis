@@ -29,8 +29,10 @@ class SessionEndedError extends Error {}
 
 const MAX_RECORDING_S = 60;
 const MAX_MESSAGE_LEN = 4000;
+const MAX_CACHE_CHATS = 20;
 const RATE = 16000;
 const NBSP = "\u00a0";
+const chatCache = new Map();
 
 byId("login").href = API + "/auth/start";
 byId("spotify-connect").href = API + "/spotify/start";
@@ -223,6 +225,7 @@ function clearSessionState({ resetUrl = false } = {}) {
   opening++;
   active = undefined;
   history = [];
+  chatCache.clear();
   clip = null;
   coding = false;
   byId("coding").setAttribute("aria-pressed", "false");
@@ -301,11 +304,22 @@ function setHistoryDisabled(disabled) {
   }
 }
 
-async function listChats() {
-  const epoch = sessionEpoch;
-  const recent = await (await api("/api/chats")).json();
-  if (epoch !== sessionEpoch) return;
-  history = recent;
+function cacheChat(chat) {
+  if (!chat?.id) return;
+  chatCache.delete(chat.id);
+  chatCache.set(chat.id, {
+    id: chat.id,
+    title: chat.title || "",
+    messages: Array.isArray(chat.messages) ? chat.messages.slice() : [],
+  });
+  if (chatCache.size > MAX_CACHE_CHATS) {
+    const oldest = chatCache.keys().next().value;
+    if (oldest) chatCache.delete(oldest);
+  }
+}
+
+function renderChatList(recent) {
+  history = Array.isArray(recent) ? recent : [];
   byId("chats").replaceChildren(...history.map(({ id, title }) => {
     const link = document.createElement("a");
     link.href = "/?chat=" + encodeURIComponent(id);
@@ -324,6 +338,18 @@ async function listChats() {
     return link;
   }));
   show("empty-history", history.length === 0);
+}
+
+function bumpChatHistory(id, title) {
+  const next = [{ id, title }, ...history.filter((item) => item.id !== id)].slice(0, 100);
+  renderChatList(next);
+}
+
+async function listChats() {
+  const epoch = sessionEpoch;
+  const recent = await (await api("/api/chats")).json();
+  if (epoch !== sessionEpoch) return;
+  renderChatList(recent);
 }
 
 function setEmpty(empty) {
@@ -591,32 +617,48 @@ function scrollDown() {
   updateJumpButton();
 }
 
+function renderChat(chat) {
+  active = chat?.id;
+  updateChatTitle(chat?.title || "");
+  byId("messages").replaceChildren();
+  setEmpty(!chat?.messages.length);
+  let turn = 0;
+  for (const message of chat?.messages || []) {
+    addMessage(message.role, message.content, message.role === "assistant" ? turn++ : undefined);
+  }
+  for (const link of byId("chats").querySelectorAll("a")) {
+    if (new URL(link.href).searchParams.get("chat") === active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  scrollDown();
+}
+
 async function openChat(id, navigate) {
   const load = ++opening;
   const epoch = sessionEpoch;
   if (navigate) window.history.pushState(null, "", id ? "/?chat=" + encodeURIComponent(id) : "/");
   text("error", "");
   stopPlaying();
+  if (!id) {
+    renderChat(null);
+    return;
+  }
+  const cached = chatCache.get(id);
+  if (cached) renderChat(cached);
   try {
-    const chat = id ? await (await api("/api/chat?chat=" + encodeURIComponent(id))).json() : null;
-    if (load !== opening || epoch !== sessionEpoch) return;
-    active = chat?.id;
-    updateChatTitle(chat?.title || "");
-    byId("messages").replaceChildren();
-    setEmpty(!chat?.messages.length);
-    let turn = 0;
-    for (const message of chat?.messages || []) {
-      addMessage(message.role, message.content, message.role === "assistant" ? turn++ : undefined);
-    }
-    for (const link of byId("chats").querySelectorAll("a")) {
-      if (new URL(link.href).searchParams.get("chat") === active) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-    }
-    scrollDown();
+    const chat = await (await api("/api/chat?chat=" + encodeURIComponent(id))).json();
+    if (load !== opening || epoch !== sessionEpoch || request) return;
+    cacheChat(chat);
+    const same = cached &&
+      cached.title === chat.title &&
+      cached.messages.length === chat.messages.length &&
+      cached.messages.every((m, idx) => m.role === chat.messages[idx]?.role && m.content === chat.messages[idx]?.content);
+    if (!same) renderChat(chat);
   } catch (error) {
     if (error instanceof SessionEndedError) return;
-    if (load === opening && epoch === sessionEpoch) {
-      await openChat(null, false);
+    if (load === opening && epoch === sessionEpoch && !request) {
+      chatCache.delete(id);
+      renderChat(null);
       text("error", error.message);
     }
   }
@@ -669,9 +711,14 @@ function syncModeBadges(isLocal) {
 
 async function connect() {
   try {
-    const response = await call("/api/me");
+    const requestedChat = currentId();
+    const initPath = requestedChat
+      ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
+      : "/api/me?init=1";
+    const response = await call(initPath);
     if (!response.ok) throw new Error("Couldn’t reach Jarvis.");
     const nextProfile = await response.json();
+    if (nextProfile.status) applyStatus(nextProfile.status);
     const nextSubject = nextProfile.subject ?? null;
     const switchedUser = activeSubject !== null && nextSubject !== activeSubject;
     profile = nextProfile;
@@ -725,11 +772,30 @@ async function connect() {
       await showSettings(spotifyResult === "connected" ? "Spotify connected."
         : "Spotify couldn’t connect. Check that the account is approved for this pilot.");
     }
-    await listChats();
-    await openChat(switchedUser ? null : currentId(), false);
+    if (Array.isArray(profile.chats)) {
+      renderChatList(profile.chats);
+    } else {
+      await listChats();
+    }
+    if (switchedUser) {
+      renderChat(null);
+    } else if (requestedChat) {
+      if (profile.active) {
+        cacheChat(profile.active);
+        renderChat(profile.active);
+      } else if ("active" in profile) {
+        renderChat(null);
+        text("error", "This chat could not be found.");
+      } else {
+        await openChat(requestedChat, false);
+      }
+    } else {
+      renderChat(null);
+    }
     syncComposer();
     revealShell();
   } catch (error) {
+    applyStatus(null);
     clearSessionState();
     setShellMode("gate");
     show("login", false);
@@ -796,20 +862,45 @@ byId("form").addEventListener("submit", async (event) => {
   text("error", "");
   text("status", "Waiting for Jarvis…");
   busy(true);
+  const priorActive = active;
+  const priorTitle = byId("chat-title").textContent;
+  const priorEmpty = byId("chat").hasAttribute("data-empty");
+  input.value = "";
+  syncComposer();
+  const userItem = addMessage("user", message).parentElement;
+  const draft = addMessage("assistant", "");
+  const assistantItem = draft.parentElement;
+  scrollDown();
   let outcome = "";
   let errorText = "";
   let startedChat;
-  let draft;
-  let draftText = "";
+  let startedTitle = "";
+  let replying = false;
+  let streamPara = null;
+  let pendingDelta = "";
+  let rafId = 0;
   let timings;
+
+  const flushStream = () => {
+    rafId = 0;
+    if (!pendingDelta || epoch !== sessionEpoch) return;
+    const scroll = byId("scroll");
+    const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+    if (!streamPara) {
+      streamPara = document.createElement("p");
+      streamPara.append(document.createTextNode(pendingDelta));
+      draft.replaceChildren(streamPara);
+    } else {
+      streamPara.firstChild.appendData(pendingDelta);
+    }
+    pendingDelta = "";
+    if (follow) scrollDown();
+  };
+
   try {
     const sentClip = clip;
     clip = null;
     const response = await api("/api/send", { chat: active ?? null, message, request, coding, clip: sentClip });
-    if (input.value.trim() === message) {
-      input.value = "";
-      syncComposer();
-    }
     await readReply(response, (event) => {
       if (event.type === "queued") {
         const ahead = event.place - 1;
@@ -818,35 +909,46 @@ byId("form").addEventListener("submit", async (event) => {
         text("status", "Waiting for the model to start…");
       } else if (event.type === "started") {
         startedChat = event.id;
+        startedTitle = event.title;
         updateChatTitle(event.title);
-        addMessage("user", message);
-        draft = addMessage("assistant", "");
-        draftText = "";
-        scrollDown();
       } else if (event.type === "draft") {
-        text("status", "Jarvis is replying…");
-        draftText = event.text;
-        const p = document.createElement("p");
-        p.textContent = draftText;
-        draft.replaceChildren(p);
-        scrollDown();
-      } else if (event.type === "text") {
-        text("status", "Jarvis is replying…");
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        pendingDelta = "";
+        if (!replying) { replying = true; text("status", "Jarvis is replying…"); }
         const scroll = byId("scroll");
         const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
-        if (!draftText) {
-          const p = document.createElement("p");
-          p.textContent = event.text;
-          draft.replaceChildren(p);
+        if (!streamPara) {
+          streamPara = document.createElement("p");
+          streamPara.append(document.createTextNode(event.text));
+          draft.replaceChildren(streamPara);
         } else {
-          draft.firstChild.append(document.createTextNode(event.text));
+          streamPara.firstChild.data = event.text;
         }
-        draftText += event.text;
         if (follow) scrollDown();
+      } else if (event.type === "text") {
+        if (!replying) { replying = true; text("status", "Jarvis is replying…"); }
+        pendingDelta += event.text;
+        if (!rafId) rafId = requestAnimationFrame(flushStream);
       } else if (event.type === "done") {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        pendingDelta = "";
         active = startedChat;
         window.history.replaceState(null, "", "/?chat=" + encodeURIComponent(active));
+        const scroll = byId("scroll");
+        const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
         formatReply(draft, event.text);
+        const turn = typeof event.turn === "number"
+          ? event.turn
+          : Math.max(0, byId("messages").querySelectorAll("li.assistant").length - 1);
+        assistantItem.querySelector(".reply-tools")?.remove();
+        assistantItem.append(replyTools(turn, event.text));
+        const prev = chatCache.get(active);
+        const nextMsgs = prev ? prev.messages.slice() : [];
+        nextMsgs.push({ role: "user", content: message }, { role: "assistant", content: event.text });
+        const chatTitle = startedTitle || byId("chat-title").textContent;
+        cacheChat({ id: active, title: chatTitle, messages: nextMsgs.slice(-200) });
+        bumpChatHistory(active, chatTitle);
+        if (follow) scrollDown();
         outcome = "Reply ready.";
         timings = event.timings;
       } else if (event.type === "stopped") {
@@ -859,24 +961,29 @@ byId("form").addEventListener("submit", async (event) => {
   } catch (error) {
     if (!(error instanceof SessionEndedError)) errorText = error.message;
   } finally {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     request = undefined;
     busy(false);
     if (epoch !== sessionEpoch) return;
     text("status", outcome && timings ? `${outcome} ${describeTimings(timings)}` : outcome);
-    if (profile?.name && profile?.consented) {
-      await openChat(active, false);
-      await listChats().catch((error) => {
-        if (!(error instanceof SessionEndedError)) text("error", error.message);
-      });
-    }
-    if (epoch !== sessionEpoch) return;
-    if (outcome === "Reply ready." && speakReplies) {
-      const buttons = byId("messages").querySelectorAll(".reply-tools .play-btn");
-      if (buttons.length) void togglePlay(buttons[buttons.length - 1]);
-    }
-    if (outcome !== "Reply ready." && !input.value) {
-      input.value = message;
-      syncComposer();
+    if (outcome === "Reply ready.") {
+      if (byId("messages").querySelectorAll("li.assistant").length > 100) {
+        await openChat(active, false);
+      }
+      if (epoch !== sessionEpoch) return;
+      if (speakReplies) {
+        const playBtn = assistantItem.querySelector(".reply-tools .play-btn");
+        if (playBtn) void togglePlay(playBtn);
+      }
+    } else {
+      userItem.remove();
+      assistantItem.remove();
+      updateChatTitle(priorActive ? priorTitle : "");
+      setEmpty(priorEmpty && byId("messages").childElementCount === 0);
+      if (!input.value) {
+        input.value = message;
+        syncComposer();
+      }
     }
     if (errorText) text("error", errorText);
     if (stopRequested || errorText) input.focus();
@@ -1134,14 +1241,11 @@ byId("speak-replies").addEventListener("click", () => {
 
 /* --- Live service status ------------------------------------------------------------- */
 
-async function showStatus() {
+function applyStatus(s) {
   let label = "Offline";
   let detail = "Jarvis isn’t answering: the PC or its connection is down.";
   let state = "down";
-  try {
-    const response = await call("/api/status");
-    if (!response.ok) throw new Error();
-    const s = await response.json();
+  if (s?.model && s?.line) {
     const busyCount = s.line.waiting + s.line.running;
     state = "partial";
     if (!s.model.reachable) [label, detail] = ["Model offline", "Jarvis is up, but its model server isn’t answering."];
@@ -1153,8 +1257,6 @@ async function showStatus() {
         ? [`Online · ${busyCount}${NBSP}busy`, `Jarvis is online, with ${busyCount} ${busyCount === 1 ? "request" : "requests"} in progress.`]
         : ["Online", "Jarvis is online and ready."];
     }
-  } catch {
-    // The backend did not answer: the PC or its tunnel is down.
   }
   for (const id of ["status-pill", "gate-pill", "gate-status"]) {
     const node = byId(id);
@@ -1166,9 +1268,18 @@ async function showStatus() {
   }
 }
 
+async function showStatus() {
+  try {
+    const response = await call("/api/status");
+    if (!response.ok) throw new Error();
+    applyStatus(await response.json());
+  } catch {
+    applyStatus(null);
+  }
+}
+
 function startStatusPolling() {
   clearInterval(statusTimer);
-  void showStatus();
   statusTimer = setInterval(() => {
     if (!document.hidden) void showStatus();
   }, 15000);

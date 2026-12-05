@@ -141,9 +141,12 @@ class Handler(BaseHTTPRequestHandler):
         cookies: tuple[str, ...] = (),
         location: str = "",
     ) -> None:
+        streaming = length is None
         self.send_response_only(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-transform" if streaming else "no-store")
+        if streaming:
+            self.send_header("X-Accel-Buffering", "no")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Referrer-Policy", "no-referrer")
@@ -205,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Credentials", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Access-Control-Max-Age", "7200")
         self.send_header("Vary", "Origin")
         self.send_header("Content-Length", "0")
         self.send_header("Connection", "close")
@@ -285,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
     def _status(self) -> dict[str, object]:
         """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles."""
         chat = self._site.chat
-        status = chat.model.probe()
+        status = chat.model_status()
         line = chat.line("")
         return {
             "online": True,
@@ -357,19 +360,42 @@ class Handler(BaseHTTPRequestHandler):
                 self._read_for(user, path, query)
             return
         user = self._identity()
-        self._json(
-            {
-                "subject": self._subject(user),
-                "name": user.name if user else None,
-                "avatar": user.avatar if user else "",
-                "owner": bool(user and user.owner),
-                "local": self._site.auth is None,
-                "sandbox": self._site.chat.sandbox is not None,
-                "speech": self._site.chat.speech is not None,
-                "terms": TERMS_VERSION,
-                "consented": bool(user and self._consented(user)),
-            }
-        )
+        consented = bool(user and self._consented(user))
+        payload: dict[str, object] = {
+            "subject": self._subject(user),
+            "name": user.name if user else None,
+            "avatar": user.avatar if user else "",
+            "owner": bool(user and user.owner),
+            "local": self._site.auth is None,
+            "sandbox": self._site.chat.sandbox is not None,
+            "speech": self._site.chat.speech is not None,
+            "terms": TERMS_VERSION,
+            "consented": consented,
+        }
+        try:
+            params = parse_qs(query, max_num_fields=4) if query else {}
+        except ValueError:
+            params = {}
+        if params.get("init") == ["1"]:
+            payload["status"] = self._status()
+            if user is not None and consented:
+                history = self._history(self._profile(user))
+                payload["chats"] = history.recent()
+                if key_list := params.get("chat"):
+                    payload["active"] = self._load_chat(history, key_list[0])
+        self._json(payload)
+
+    @staticmethod
+    def _load_chat(history: Chats, raw_key: str) -> dict[str, object] | None:
+        try:
+            key = chat_id(raw_key)
+            found = history.get(key)
+        except ValueError, TypeError:
+            return None
+        if found is None:
+            return None
+        title, messages = found
+        return {"id": key, "title": title, "messages": messages}
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
         history = self._history(self._profile(user))

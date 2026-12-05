@@ -1,6 +1,7 @@
 """Conversations kept in a separate database for each authenticated profile."""
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypedDict
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
 
 MAX_CHATS = 100
 MAX_TURNS = 100
+_READY_LOCK = threading.Lock()
+_READY: set[tuple[Path, int]] = set()
 
 
 class Message(TypedDict):
@@ -46,25 +49,41 @@ class Chats:
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        db = sqlite3.connect(self.file)
+        resolved = self.file.resolve()
         try:
+            info = resolved.stat()
+            key = (resolved, info.st_ino) if info.st_size > 0 else None
+        except FileNotFoundError:
+            key = None
+        with _READY_LOCK:
+            ready = key is not None and key in _READY
+        db = sqlite3.connect(self.file, timeout=5.0)
+        try:
+            db.execute("PRAGMA busy_timeout = 5000")
+            db.execute("PRAGMA synchronous = NORMAL")
+            db.execute("PRAGMA foreign_keys = ON")
+            if not ready:
+                with db:
+                    db.execute("PRAGMA journal_mode = WAL")
+                    db.executescript("""
+                        CREATE TABLE IF NOT EXISTS chat (
+                            id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS turn (
+                            seq INTEGER PRIMARY KEY, chat TEXT NOT NULL,
+                            message TEXT NOT NULL, reply TEXT NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
+                        CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
+                        CREATE TABLE IF NOT EXISTS chat_session (
+                            chat TEXT PRIMARY KEY, session TEXT NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
+                        """)
+                info = resolved.stat()
+                with _READY_LOCK:
+                    _READY.add((resolved, info.st_ino))
             with db:
-                db.executescript("""
-                    CREATE TABLE IF NOT EXISTS chat (
-                        id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS turn (
-                        seq INTEGER PRIMARY KEY, chat TEXT NOT NULL,
-                        message TEXT NOT NULL, reply TEXT NOT NULL,
-                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                    );
-                    CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
-                    CREATE TABLE IF NOT EXISTS chat_session (
-                        chat TEXT PRIMARY KEY, session TEXT NOT NULL,
-                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                    );
-                    """)
-                db.execute("PRAGMA foreign_keys = ON")
                 yield db
         finally:
             db.close()

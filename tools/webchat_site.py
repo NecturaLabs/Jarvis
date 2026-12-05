@@ -11,12 +11,13 @@ origin), so it can be served apart from the PC. The output folder holds the page
 """
 
 import argparse
-import shutil
+import hashlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
-FILES = ("index.html", "chat.css", "chat.js", "theme.js", "recorder.js", "mark.svg", "terms.html")
+LEAF_ASSETS = ("chat.css", "theme.js", "recorder.js", "mark.svg")
+PAGES = ("index.html", "terms.html")
 AVATARS = "https://cdn.discordapp.com"
 
 
@@ -28,26 +29,59 @@ def _origin(value: str) -> str:
     return value
 
 
+def _hashed_name(name: str, data: bytes) -> str:
+    stem, dot, suffix = name.partition(".")
+    digest = hashlib.sha256(data).hexdigest()[:8]
+    return f"{stem}.{digest}{dot}{suffix}"
+
+
+def _rewrite(text: str, mapping: dict[str, str]) -> str:
+    for original, hashed in mapping.items():
+        text = text.replace(f'"/{original}"', f'"/{hashed}"')
+    return text
+
+
 def build(api: str, out: Path) -> None:
-    """Write the page, pointed at `api`, and its host settings into `out`.
+    """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        shutil.copyfile(UI / name, out / name)
-    page = out / "index.html"
+    hashed: dict[str, str] = {}
+    for name in LEAF_ASSETS:
+        data = (UI / name).read_bytes()
+        target = _hashed_name(name, data)
+        (out / target).write_bytes(data)
+        hashed[name] = target
+
+    # Rewrite asset references inside chat.js before hashing it so cache keys track every change.
+    chat_js = _rewrite((UI / "chat.js").read_text(encoding="utf-8"), hashed).encode("utf-8")
+    hashed["chat.js"] = _hashed_name("chat.js", chat_js)
+    (out / hashed["chat.js"]).write_bytes(chat_js)
+
     marker = '<meta name="jarvis-api" content="">'
-    html = page.read_text(encoding="utf-8")
-    if marker not in html:
-        msg = "index.html has no jarvis-api meta tag to fill"
-        raise SystemExit(msg)
-    page.write_text(html.replace(marker, f'<meta name="jarvis-api" content="{api}">'), "utf-8")
+    for name in PAGES:
+        html = _rewrite((UI / name).read_text(encoding="utf-8"), hashed)
+        if name == "index.html":
+            if marker not in html:
+                msg = "index.html has no jarvis-api meta tag to fill"
+                raise SystemExit(msg)
+            html = html.replace(
+                marker,
+                f'<meta name="jarvis-api" content="{api}">\n'
+                f'  <link rel="preconnect" href="{api}" crossorigin>',
+            )
+        (out / name).write_text(html, encoding="utf-8")
+
     csp = (
         f"default-src 'self'; connect-src 'self' {api}; img-src 'self' {AVATARS}; "
         "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "form-action 'self'"
+    )
+    immutable_rules = "".join(
+        f"\n/{target}\n  Cache-Control: public, max-age=31536000, immutable\n"
+        for target in hashed.values()
     )
     (out / "_headers").write_text(
         "/*\n"
@@ -55,7 +89,8 @@ def build(api: str, out: Path) -> None:
         "  X-Content-Type-Options: nosniff\n"
         "  Referrer-Policy: no-referrer\n"
         "  Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=(), usb=()\n"
-        "  Cache-Control: no-cache\n",
+        "  Cache-Control: no-cache\n"
+        f"{immutable_rules}",
         "utf-8",
     )
     (out / "_redirects").write_text("/terms /terms.html 200\n", "utf-8")

@@ -7,9 +7,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from jarvis.model import ModelCancelledError, ModelError
+from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
+from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -82,6 +83,21 @@ class ChatService:
     _line: list[_Ticket] = field(default_factory=list[_Ticket])
     _active: dict[str, _Ticket] = field(default_factory=dict[str, _Ticket])
     _last: dict[str, dict[str, float]] = field(default_factory=dict[str, dict[str, float]])
+    _probe_lock: threading.Lock = field(default_factory=threading.Lock)
+    _probe_at: float = -10.0
+    _probe_cached: ModelStatus | None = None
+
+    def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
+        """Return a recent model probe to avoid hammering Strata across concurrent status polls."""
+        now = self.clock()
+        with self._probe_lock:
+            if self._probe_cached is not None and now - self._probe_at < max_age_s:
+                return self._probe_cached
+        fresh = self.model.probe()
+        with self._probe_lock:
+            self._probe_cached = fresh
+            self._probe_at = self.clock()
+        return fresh
 
     @contextmanager
     def claim(
@@ -243,7 +259,7 @@ class ChatService:
             send("error", error="The model returned an empty reply. Try sending again.")
             return
         chats.add(key, title, words, reply, time.time_ns(), session=session)
-        send("done", text=reply, timings=timings)
+        send("done", text=reply, timings=timings, turn=min(len(history) // 2, MAX_TURNS - 1))
 
     def _ready(self, cancelled: Callable[[], bool], send: Callable[..., None]) -> None:
         """Wait while the model server is down or still loading, telling the browser so.
@@ -258,6 +274,9 @@ class ChatService:
         told = False
         while self.clock() < end:
             status = self.model.probe()
+            with self._probe_lock:
+                self._probe_cached = status
+                self._probe_at = self.clock()
             if status.reachable and status.state not in STARTING:
                 return
             if not told:
@@ -285,13 +304,25 @@ class ChatService:
         if cancelled():
             raise ChatStoppedError
         if self.sandbox is not None:
+            sent = ""
+
+            def relay(text: str) -> None:
+                nonlocal sent
+                if text == sent:
+                    return
+                if sent and text.startswith(sent):
+                    send("text", text=text[len(sent) :])
+                else:
+                    send("draft", text=text)
+                sent = text
+
             reply = self.sandbox.reply(
                 chats.file.parent,
                 self.model,
                 _recent(history, words),
                 words,
                 cancelled=cancelled,
-                draft=lambda text: send("draft", text=text),
+                draft=relay,
                 coding=coding,
                 session=session,
             )
@@ -317,7 +348,7 @@ class ChatService:
             if piece.text:
                 send("text", text=piece.text)
 
-        reported = self.model.probe().name
+        reported = self.model_status().name
         backend = (
             f"The model ID reported by Strata is {reported}."
             if reported

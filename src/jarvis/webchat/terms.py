@@ -1,6 +1,7 @@
 """Which profiles accepted the current terms of use, kept apart from their chats."""
 
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ if TYPE_CHECKING:
 
 # The date of the terms in ui/terms.html. A new date asks every profile to accept them again.
 TERMS_VERSION = "2026-12-05"
+_READY_LOCK = threading.Lock()
+_READY: set[tuple[Path, int]] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,14 +26,30 @@ class Consent:
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        db = sqlite3.connect(self.file)
+        resolved = self.file.resolve()
         try:
+            info = resolved.stat()
+            key = (resolved, info.st_ino) if info.st_size > 0 else None
+        except FileNotFoundError:
+            key = None
+        with _READY_LOCK:
+            ready = key is not None and key in _READY
+        db = sqlite3.connect(self.file, timeout=5.0)
+        try:
+            db.execute("PRAGMA busy_timeout = 5000")
+            db.execute("PRAGMA synchronous = NORMAL")
+            if not ready:
+                with db:
+                    db.execute("PRAGMA journal_mode = WAL")
+                    db.execute(
+                        "CREATE TABLE IF NOT EXISTS consent ("
+                        "profile TEXT NOT NULL, version TEXT NOT NULL, accepted INTEGER NOT NULL, "
+                        "PRIMARY KEY (profile, version))"
+                    )
+                info = resolved.stat()
+                with _READY_LOCK:
+                    _READY.add((resolved, info.st_ino))
             with db:
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS consent ("
-                    "profile TEXT NOT NULL, version TEXT NOT NULL, accepted INTEGER NOT NULL, "
-                    "PRIMARY KEY (profile, version))"
-                )
                 yield db
         finally:
             db.close()
