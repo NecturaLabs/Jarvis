@@ -88,7 +88,7 @@ def _run_worker(
     monkeypatch.setattr(worker, "StrataModel", lambda *_a: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
     worker.main()
-    events = sandbox._WorkerEvents(lambda _text: None, None, web_turn)
+    events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)
     assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]
 
 

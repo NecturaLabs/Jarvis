@@ -1455,8 +1455,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     `units` (the model server's systemd unit) the agent follows the mode Jarvis is in and can switch
     it; without, it stays in the normal mode. With `mode` it stays in that mode whatever Jarvis is
     in (`jarvis acp --coding`): it holds the answering mark and notes use of the shared model, with
-    mode switches disabled. `listening` is how the voice service hears PC audio for
-    `pc_audio_listen`.
+    mode switches disabled. `listening` provides the PC audio for `pc_audio_listen`.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or

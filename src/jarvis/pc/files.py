@@ -25,7 +25,6 @@ in between is refused. Outside the workspace a write never touches a hidden file
 existing file) and never makes a file executable.
 """
 
-import codecs
 import contextlib
 import errno
 import fnmatch
@@ -56,7 +55,7 @@ from jarvis.pc.workspace import folder_problem, workspace_path, workspace_proble
 from jarvis.pictures import MAX_FILE_BYTES, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import Origin
-from jarvis.textfiles import BINARY_PROBE, preview_text, text_encoding
+from jarvis.textfiles import BINARY_PROBE, TextWriteError, preview_text, write_text_fd
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -1746,6 +1745,9 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
     `create` makes a new file only; `append` adds to the end; `replace` writes a fresh file
     beside it, with the old file's read and write permissions, and renames it over, so a reader
     sees the old content or the new.
+
+    Raises:
+        FileRefusalError: the open target is not safe for a text write.
     """
     folder, name = target.folder, target.name
     if mode == "replace":
@@ -1766,62 +1768,9 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
     flags |= os.O_WRONLY | os.O_EXCL if mode == "create" else os.O_RDWR | os.O_APPEND
     fd = os.open(name, flags, FILE_MODE, dir_fd=folder)
     try:
-        info = _write_target_info(fd, target)
-        if mode == "append":
-            data = _append_bytes(fd, info, data, target.shown)
-    except BaseException:
-        os.close(fd)
-        raise
-    _fill(fd, data)
-
-
-def _write_target_info(fd: int, target: _Target) -> os.stat_result:
-    """Check the writable descriptor still names a permitted regular file.
-
-    Raises:
-        FileRefusalError: the descriptor is not regular or has another name on disk.
-    """
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode):
-        msg = f"{target.shown} is not a regular file, so it was not written."
-        raise FileRefusalError(msg)
-    if target.single and info.st_nlink > 1:
-        msg = f"{target.shown} has another name on disk (a hard link), so it was not written."
-        raise FileRefusalError(msg)
-    return info
-
-
-def _append_bytes(fd: int, info: os.stat_result, data: bytes, shown: str) -> bytes:
-    """Validate existing text through the descriptor we will append to; keep its encoding.
-
-    Raises:
-        FileRefusalError: the file is binary, damaged or too large to validate as UTF-16.
-    """
-    probe = os.pread(fd, BINARY_PROBE, 0)
-    detected = text_encoding(probe)
-    if detected is None:
-        msg = f"{shown} is not supported text, so nothing was added."
-        raise FileRefusalError(msg)
-    encoding, bom = detected
-    if bom:
-        if info.st_size > MAX_READ_BYTES:
-            msg = f"{shown} is too large to check before adding UTF-16 text."
-            raise FileRefusalError(msg)
-        old = os.pread(fd, info.st_size, 0)
-        if (
-            len(old) != info.st_size
-            or preview_text(old) is None
-            or _state(os.fstat(fd)) != _state(info)
-        ):
-            msg = f"{shown} is not intact UTF-16 text, or changed before the write."
-            raise FileRefusalError(msg)
-        return data.decode("utf-8").encode(encoding)
-    try:
-        codecs.getincrementaldecoder(encoding)().decode(probe, final=len(probe) >= info.st_size)
-    except UnicodeDecodeError as exc:
-        msg = f"{shown} is not supported text, so nothing was added."
-        raise FileRefusalError(msg) from exc
-    return data
+        write_text_fd(fd, data, append=mode == "append", single=target.single, limit=MAX_READ_BYTES)
+    except TextWriteError as exc:
+        raise FileRefusalError(f"{target.shown} {exc}") from exc
 
 
 def _how_written(args: dict[str, Any]) -> tuple[str, str]:

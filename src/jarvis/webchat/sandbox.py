@@ -103,7 +103,7 @@ class Sandbox:
                 return _reply(
                     process.stdout.fileno(),
                     cancelled,
-                    _WorkerEvents(draft, stats, web_turn),
+                    WorkerEvents(draft, stats, web_turn),
                     timeout=180 if coding else 100,
                 )
             finally:
@@ -234,13 +234,20 @@ def clean_stats(raw: object) -> dict[str, object]:
 
 
 @dataclass(slots=True)
-class _WorkerEvents:
+class WorkerEvents:
+    """Collect bounded worker output until a reply completes."""
+
     draft: Callable[[str], None]
     stats: dict[str, object] | None
     web_turn: WebTurn | None
     web_state: str | None = None
 
     def accept(self, line: bytes) -> str | None:
+        """Accept one worker event and return text only on completion.
+
+        Raises:
+            WorkspaceError: the worker did not emit valid JSON.
+        """
         try:
             event = json.loads(line)
         except ValueError as exc:
@@ -260,7 +267,7 @@ class _WorkerEvents:
         return None
 
 
-def _reply(fd: int, cancelled: Callable[[], bool], events: _WorkerEvents, *, timeout: int) -> str:
+def _reply(fd: int, cancelled: Callable[[], bool], events: WorkerEvents, *, timeout: int) -> str:
     end = time.monotonic() + timeout
     pending = b""
     while time.monotonic() < end:
