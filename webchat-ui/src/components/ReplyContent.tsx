@@ -863,15 +863,27 @@ export const ReplyContent = React.memo(function ReplyContent({
   reduceMotion?: boolean;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
-  const [hadBlockStream, setHadBlockStream] = React.useState(false);
+  const [live] = React.useState(streaming);
+  const [revealed, setRevealed] = React.useState(0);
+  const isBlockModeStreaming = streaming && responseMode === "blocks";
+  const available = parsed.blocks.length - (
+    isBlockModeStreaming && !parsed.completeTail && parsed.blocks.length ? 1 : 0
+  );
+  const paceBlocks = live && responseMode === "blocks" && !reduceMotion;
+  const visibleCount = paceBlocks ? Math.min(available, revealed) : available;
 
   React.useEffect(() => {
-    if (!content) {
-      setHadBlockStream(false);
-    } else if (streaming && responseMode === "blocks") {
-      setHadBlockStream(true);
+    if (!paceBlocks || available === revealed) return;
+    if (available < revealed) {
+      setRevealed(available);
+      return;
     }
-  }, [content, streaming, responseMode]);
+    // Reveal completed blocks even when several arrive together, including with done.
+    const timer = window.setTimeout(() => {
+      setRevealed(revealed + Math.max(1, Math.ceil((available - revealed) / 8)));
+    }, revealed === 0 ? 0 : 95);
+    return () => window.clearTimeout(timer);
+  }, [available, paceBlocks, revealed]);
 
   if (!content) {
     return (
@@ -892,15 +904,8 @@ export const ReplyContent = React.memo(function ReplyContent({
     );
   }
 
-  // Block-by-block mode: while streaming, reveal each completed Markdown block cleanly
-  // and hold the in-progress trailing block behind a calm skeleton until the next block boundary.
-  // Keeping animateBlocks true once a block stream finishes ensures the final block animates in too.
-  const isBlockModeStreaming = streaming && responseMode === "blocks";
-  const visibleBlocks = isBlockModeStreaming
-    ? parsed.blocks.length > 1
-      ? parsed.blocks.slice(0, -1)
-      : []
-    : parsed.blocks;
+  const visibleBlocks = parsed.blocks.slice(0, visibleCount);
+  const waitingForBlocks = isBlockModeStreaming || (paceBlocks && visibleCount < available);
 
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" dir="auto">
@@ -909,11 +914,11 @@ export const ReplyContent = React.memo(function ReplyContent({
           blocks={visibleBlocks}
           streaming={streaming && !isBlockModeStreaming}
           animateWords={streaming && responseMode === "streamed" && !reduceMotion}
-          animateBlocks={(isBlockModeStreaming || hadBlockStream) && !reduceMotion}
+          animateBlocks={paceBlocks}
         />
       ) : null}
 
-      {isBlockModeStreaming ? (
+      {waitingForBlocks ? (
         <div
           role="status"
           aria-label="Drafting next section"
@@ -932,7 +937,7 @@ export const ReplyContent = React.memo(function ReplyContent({
         </div>
       ) : null}
 
-      {!streaming && parsed.sources.length >= 2 ? (
+      {!streaming && !waitingForBlocks && parsed.sources.length >= 2 ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
           <span className="text-xs font-semibold text-muted-foreground">Sources</span>
           <div className="flex flex-wrap gap-1.5">

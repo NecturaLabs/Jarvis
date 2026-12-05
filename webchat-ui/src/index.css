@@ -681,3 +681,27 @@
   text-decoration: none;
 }
 .document .primary:hover { background: var(--accent-hover); }
+
+
+/* Strong, local boundaries for the message field and its secondary controls. */
+.composer-field {
+  background-color: var(--elevated);
+  border-color: var(--strong-rule);
+}
+.composer-field:not(:focus-within, [data-dragging]) {
+  border-color: light-dark(#737373, #858585);
+}
+.composer-field:is(:focus-within, [data-dragging]) {
+  border-color: var(--focus);
+}
+.composer-control {
+  color: var(--ink);
+  background-color: var(--subtle);
+  border-color: light-dark(#737373, #828282);
+}
+.composer-control:not(:disabled):hover {
+  background-color: var(--hover);
+}
+:root[data-contrast="high"] :is(.composer-field, .composer-control) {
+  border-color: var(--strong-rule);
+}

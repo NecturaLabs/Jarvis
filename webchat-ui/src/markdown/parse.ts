@@ -42,6 +42,7 @@ export interface ExtractedSource {
 export interface ParsedReply {
   blocks: BlockNode[];
   sources: ExtractedSource[];
+  completeTail: boolean;
 }
 
 function safeHref(raw: string): string | null {
@@ -567,5 +568,7 @@ export function parseReply(content: string): ParsedReply {
     blocks.push({ type: "code", lang: inFence.lang, value: inFence.lines.join("\n") });
   }
 
-  return { blocks, sources: Array.from(sources.values()) };
+  const completeTail = !inFence &&
+    (/\n[ \t]*\n[ \t]*$/.test(normalized) || blocks.at(-1)?.type === "code");
+  return { blocks, sources: Array.from(sources.values()), completeTail };
 }

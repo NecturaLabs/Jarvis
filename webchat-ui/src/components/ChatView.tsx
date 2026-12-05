@@ -48,6 +48,7 @@ interface ChatViewProps {
   assistantName: string;
   messages: ChatMessage[];
   chatLoading: boolean;
+  chatViewKey: number;
   busy: boolean;
   inputValue: string;
   errorText: string;
@@ -277,6 +278,7 @@ export function ChatView({
   assistantName,
   messages,
   chatLoading,
+  chatViewKey,
   busy,
   inputValue,
   errorText,
@@ -304,6 +306,10 @@ export function ChatView({
   inputRef,
 }: ChatViewProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const messageListRef = React.useRef<HTMLOListElement | null>(null);
+  const followRef = React.useRef(true);
+  const lastViewRef = React.useRef(chatViewKey);
+  const lastStreamRef = React.useRef<string | undefined>(undefined);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const ctxWrapRef = React.useRef<HTMLDivElement | null>(null);
   const ctxTriggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -401,32 +407,50 @@ export function ChatView({
     setSlashDismissed(false);
   }, [inputValue]);
 
-  const updateJump = React.useCallback(() => {
+  const hasMessages = !chatLoading && messages.length > 0;
+  const latest = messages.at(-1);
+  const streamId = latest?.streaming ? latest.id : undefined;
+  const syncScroll = React.useCallback(() => {
     const el = scrollRef.current;
-    if (!el || messages.length === 0) {
+    if (!el || !hasMessages) {
       setShowJump(false);
       return;
     }
-    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 140);
-  }, [messages.length]);
+    if (followRef.current) el.scrollTop = el.scrollHeight;
+    setShowJump(!followRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 64);
+  }, [hasMessages]);
 
-  React.useEffect(() => {
+  const handleScroll = () => {
     const el = scrollRef.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-    if (nearBottom) {
-      el.scrollTop = el.scrollHeight;
+    if (!el || !hasMessages) return;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+    setShowJump(!followRef.current);
+  };
+
+  React.useLayoutEffect(() => {
+    // Read the user's last scroll decision, not the distance after new content expanded.
+    if (lastViewRef.current !== chatViewKey || (streamId && lastStreamRef.current !== streamId)) {
+      followRef.current = true;
     }
-    updateJump();
-  }, [messages, updateJump]);
+    lastViewRef.current = chatViewKey;
+    lastStreamRef.current = streamId;
+    syncScroll();
+  }, [chatViewKey, messages, streamId, syncScroll]);
+
+  React.useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    const list = messageListRef.current;
+    if (!viewport || !list) return;
+    // Images and composer/viewport resizing can change the distance without a message update.
+    const observer = new ResizeObserver(syncScroll);
+    observer.observe(viewport);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [syncScroll]);
 
   const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: reduceMotion ? "auto" : "smooth",
-    });
+    followRef.current = true;
+    syncScroll();
   };
 
   const applySlash = (item: SlashSuggestion, execute: boolean) => {
@@ -511,7 +535,7 @@ export function ChatView({
           ref={scrollRef}
           tabIndex={isEmpty ? undefined : 0}
           aria-label="Conversation"
-          onScroll={updateJump}
+          onScroll={handleScroll}
           className={cn(
             "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2",
             isEmpty && "pb-3",
@@ -537,6 +561,7 @@ export function ChatView({
             </div>
           ) : (
             <ol
+              ref={messageListRef}
               aria-label="Messages"
               className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-16"
             >
@@ -649,11 +674,12 @@ export function ChatView({
                   onAttachFiles(files);
                 }
               }}
+              data-dragging={dragOver || undefined}
               className={cn(
-                "grid gap-1.5 rounded-2xl border bg-field py-2 pl-3.5 pr-2 shadow-field transition-colors",
+                "composer-field grid gap-1.5 rounded-2xl border py-2 pl-3.5 pr-2 shadow-field transition-colors",
                 dragOver
                   ? "border-ring ring-1 ring-ring"
-                  : "border-border-strong focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+                  : "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
               )}
             >
               {pendingImages.length > 0 ? (
@@ -716,7 +742,7 @@ export function ChatView({
                   onKeyDown={handleKeyDown}
                   onPaste={handlePaste}
                   onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
-                  className="composer-textarea max-h-[26dvh] min-h-10 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[0.96rem] leading-normal text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  className="composer-textarea max-h-[26dvh] min-h-10 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[0.96rem] leading-normal text-foreground placeholder:text-foreground/75 focus:outline-none"
                 />
 
                 <input
@@ -741,7 +767,7 @@ export function ChatView({
                       title="Attach image"
                       aria-label="Attach image"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-grid size-11 shrink-0 place-items-center rounded-xl border border-border text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground disabled:opacity-50 md:size-10"
+                      className="inline-grid size-11 shrink-0 place-items-center rounded-xl border composer-control transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50 md:size-10"
                     >
                       <ImagePlus className="size-4.5" aria-hidden="true" />
                     </button>
@@ -758,7 +784,7 @@ export function ChatView({
                         "inline-grid size-11 shrink-0 place-items-center rounded-xl border transition-colors disabled:opacity-50 md:size-10",
                         recording
                           ? "border-destructive bg-destructive text-destructive-foreground"
-                          : "border-border text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                          : "composer-control hover:bg-hover hover:text-foreground",
                       )}
                     >
                       <Mic className="size-4.5" aria-hidden="true" />
@@ -773,12 +799,12 @@ export function ChatView({
                   ) : (
                     <button
                       type="submit"
-                      disabled={uploadingImages}
+                      disabled={sendLooksEmpty}
                       aria-label="Send message"
                       className={cn(
                         "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3.5 md:min-h-10 md:min-w-10",
                         sendLooksEmpty
-                          ? "border border-border bg-hover text-muted-foreground hover:border-border-strong hover:text-foreground"
+                          ? "border composer-control"
                           : "bg-primary text-primary-foreground hover:bg-primary-hover",
                       )}
                     >
@@ -812,9 +838,26 @@ export function ChatView({
             commands
           </span>
 
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
-            {contextState?.window ? (
-              <div ref={ctxWrapRef} className="relative hidden md:block">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
+            {inputValue.length >= 8000 ? (
+              <span
+                className={cn(
+                  "tabular-nums",
+                  inputValue.length >= 9500 && "font-semibold text-warn",
+                )}
+              >
+                {numberFormat.format(inputValue.length)} / {numberFormat.format(MAX_MESSAGE_LEN)}
+              </span>
+            ) : null}
+
+            {hasMessages && statusText ? (
+              <span role="status" className="min-w-0 text-right tabular-nums break-words">
+                {statusText}
+              </span>
+            ) : null}
+
+            {hasMessages && contextState?.window ? (
+              <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
                 <button
                   ref={ctxTriggerRef}
                   type="button"
@@ -956,22 +999,6 @@ export function ChatView({
               </div>
             ) : null}
 
-            {inputValue.length >= 8000 ? (
-              <span
-                className={cn(
-                  "tabular-nums",
-                  inputValue.length >= 9500 && "font-semibold text-warn",
-                )}
-              >
-                {numberFormat.format(inputValue.length)} / {numberFormat.format(MAX_MESSAGE_LEN)}
-              </span>
-            ) : null}
-
-            {statusText ? (
-              <span role="status" className="tabular-nums">
-                {statusText}
-              </span>
-            ) : null}
           </div>
         </div>
 

@@ -6,6 +6,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Fixed
+
+- Browser chat follows a new prompt and its streaming reply, without pulling readers back
+  down when they scroll up. The context meter sits at the right of the composer footer, and
+  tokens per second are shown on the reply rather than repeated in the footer. The empty chat
+  hides the meter, and the prompt field has clearer text and control outlines.
+- Browser replies honor word streaming and block display when the network batches updates
+  together, instead of jumping straight to the final text.
+
 ### Added
 
 - Browser chat UI rebuilt in React, TypeScript, Tailwind CSS, and shadcn/ui (`webchat-ui/`, built with

@@ -161,6 +161,14 @@ for every 128 KB to arrive. The whole service decodes two images at once. When a
 be sent, the page puts its images back on it; once the server has taken them for a reply that
 then fails or is stopped, the page asks for them again.
 
+## Following a reply
+
+Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
+Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
+composer shows the context meter at the right on desktop after a chat starts. Generation speed
+stays with the reply. Streaming shows words as they arrive; Blocks waits for each paragraph,
+list, or code block to finish. Both modes handle a response delivered in one network chunk.
+
 ## Persona and display
 
 Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and

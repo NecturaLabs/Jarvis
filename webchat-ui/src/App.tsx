@@ -1482,6 +1482,8 @@ export function App() {
     let streamBuf = "";
     let shownLen = 0;
     let rafId = 0;
+    let caughtUp: (() => void) | undefined;
+    let completion: Promise<void> | undefined;
     let doneTurn: number | undefined;
     let imagesTaken = false;
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
@@ -1523,9 +1525,32 @@ export function App() {
         );
         if (shownLen < streamBuf.length) {
           rafId = window.requestAnimationFrame(step);
+        } else {
+          caughtUp?.();
         }
       };
       rafId = window.requestAnimationFrame(step);
+    };
+
+    const catchUpToFinal = async (finalText: string) => {
+      // A proxy or a fast model can deliver previews and done in the same chunk.
+      // Don't cancel the word pacer before it has shown anything in that case.
+      if (!smoothWords || !isSameView() || document.hidden ||
+          shownLen >= finalText.length || !finalText.startsWith(streamBuf.slice(0, shownLen))) {
+        stopPacer();
+        return;
+      }
+      streamBuf = finalText;
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 360);
+        caughtUp = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        scheduleReveal();
+      });
+      caughtUp = undefined;
+      stopPacer();
     };
 
     try {
@@ -1575,7 +1600,6 @@ export function App() {
           streamBuf += event.text;
           scheduleReveal();
         } else if (event.type === "done" && typeof event.text === "string") {
-          stopPacer();
           const finalText = event.text;
           const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
           doneTurn = resolvedTurn;
@@ -1585,21 +1609,23 @@ export function App() {
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
             chatCacheRef.current.delete(startedChat);
           }
-          if (isSameView()) {
-            if (startedChat) {
-              window.history.replaceState(null, "", `/?chat=${encodeURIComponent(startedChat)}`);
+          completion = catchUpToFinal(finalText).then(() => {
+            if (isSameView()) {
+              if (startedChat) {
+                window.history.replaceState(null, "", `/?chat=${encodeURIComponent(startedChat)}`);
+              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === asstMsgId
+                    ? { ...m, content: finalText, streaming: false, turn: resolvedTurn, timings: event.timings }
+                    : m,
+                ),
+              );
+              if (event.context?.window) {
+                setContextState({ ...event.context, estimated: false });
+              }
             }
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === asstMsgId
-                  ? { ...m, content: finalText, streaming: false, turn: resolvedTurn, timings: event.timings }
-                  : m,
-              ),
-            );
-            if (event.context?.window) {
-              setContextState({ ...event.context, estimated: false });
-            }
-          }
+          });
           outcome = "Reply ready.";
         } else if (event.type === "stopped") {
           stopPacer();
@@ -1611,6 +1637,7 @@ export function App() {
         }
       });
 
+      await completion;
       if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
     } catch (err) {
       stopPacer();
@@ -1622,7 +1649,7 @@ export function App() {
       requestIdRef.current = null;
       setBusy(false);
       setLiveChatId(undefined);
-      setStatusText(outcome && timings ? `${outcome} ${describeTimings(timings)}` : outcome);
+      setStatusText(outcome && timings ? `${outcome} ${describeTimings(timings, { includeRate: false })}` : outcome);
 
       if (outcome === "Reply ready.") {
         if (isSameView() && speakReplies && doneTurn !== undefined) {
@@ -1814,6 +1841,7 @@ export function App() {
             assistantName={assistantName}
             messages={messages}
             chatLoading={chatLoading}
+            chatViewKey={chatViewTokenRef.current}
             busy={busy}
             inputValue={inputValue}
             errorText={errorText}
