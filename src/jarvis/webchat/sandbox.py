@@ -1,6 +1,7 @@
 """Run one browser turn with only its profile and workspace mounted."""
 
 import json
+import math
 import os
 import select
 import subprocess
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.workspaces import Workspaces
 
 MAX_EVENT = 131072
+MAX_TPS = 100_000
 SOURCE = Path(__file__).resolve().parents[2]
 
 
@@ -44,6 +46,7 @@ class Sandbox:
         draft: Callable[[str], None],
         coding: bool = False,
         session: str = "",
+        stats: dict[str, object] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -76,7 +79,11 @@ class Sandbox:
                 process.stdin.write(request)
                 process.stdin.close()
                 return _reply(
-                    process.stdout.fileno(), cancelled, draft, timeout=180 if coding else 100
+                    process.stdout.fileno(),
+                    cancelled,
+                    draft,
+                    timeout=180 if coding else 100,
+                    stats=stats,
                 )
             finally:
                 if process.poll() is None:
@@ -183,8 +190,35 @@ def _command(profile: Path, workspace: Path) -> list[str]:
     ]
 
 
+def clean_stats(raw: object) -> dict[str, object]:
+    """Keep only bounded numeric telemetry emitted by the sandboxed worker."""
+    if not isinstance(raw, dict):
+        return {}
+    clean: dict[str, object] = {}
+    tps = raw.get("tps")
+    if isinstance(tps, int | float) and not isinstance(tps, bool):
+        rate = float(tps)
+        if math.isfinite(rate) and 0 < rate < MAX_TPS:
+            clean["tps"] = round(rate, 1)
+    ctx = raw.get("context")
+    if isinstance(ctx, dict):
+        used, window = ctx.get("used"), ctx.get("window")
+        if type(used) is int and type(window) is int and used >= 0 and window > 0:
+            entry: dict[str, int] = {"used": used, "window": window}
+            turns = ctx.get("turns")
+            if type(turns) is int and turns >= 0:
+                entry["turns"] = turns
+            clean["context"] = entry
+    return clean
+
+
 def _reply(
-    fd: int, cancelled: Callable[[], bool], draft: Callable[[str], None], *, timeout: int
+    fd: int,
+    cancelled: Callable[[], bool],
+    draft: Callable[[str], None],
+    *,
+    timeout: int,
+    stats: dict[str, object] | None = None,
 ) -> str:
     end = time.monotonic() + timeout
     pending = b""
@@ -204,6 +238,8 @@ def _reply(
             except ValueError as exc:
                 raise WorkspaceError from exc
             if "done" in event:
+                if stats is not None:
+                    stats.update(clean_stats(event.get("stats")))
                 return str(event["done"])
             if "draft" in event:
                 draft(str(event["draft"]))

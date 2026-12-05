@@ -312,6 +312,7 @@ class Handler(BaseHTTPRequestHandler):
                 "reachable": status.reachable,
                 "state": status.state,
                 "name": status.name,
+                "context": status.context,
                 "latency_ms": status.latency_ms,
             },
             "line": chat.line(profile),
@@ -372,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
+        if user is not None and consented:
+            payload["context_window"] = self._site.chat.model_status().context
         try:
             params = parse_qs(query, max_num_fields=4) if query else {}
         except ValueError:
@@ -553,6 +556,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/speak":
             self._speak(profile, body)
             return
+        if self.path == "/api/voice-preview":
+            self._voice_preview(body)
+            return
         if self.path == "/api/profile":
             try:
                 change(self._history(profile).file.parent, body)
@@ -705,6 +711,26 @@ class Handler(BaseHTTPRequestHandler):
             audio = speech.say(history.file.parent, history.session(key), replies[turn])
         except SpeechError:
             self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
+            return
+        self._send(HTTPStatus.OK, "audio/wav", audio)
+
+    def _voice_preview(self, body: dict[str, object]) -> None:
+        """Speak one fixed sample sentence for a catalogued voice inside profile settings."""
+        speech = self._site.chat.speech
+        if speech is None:
+            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+            return
+        voice = body.get("voice")
+        if not isinstance(voice, str):
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a valid voice.")
+            return
+        try:
+            audio = speech.preview(voice)
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a valid voice.")
+            return
+        except SpeechError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't preview this voice.")
             return
         self._send(HTTPStatus.OK, "audio/wav", audio)
 

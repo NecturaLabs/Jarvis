@@ -11,6 +11,7 @@ const numberFormat = new Intl.NumberFormat();
 let profile;
 let activeSubject = null;
 let sessionEpoch = 0;
+let connecting = 0;
 let active;
 let request;
 let coding = false;
@@ -24,6 +25,11 @@ let recording = null;
 let drawerOpen = false;
 let statusTimer;
 let diagnosticsTimer;
+let lastStatus = null;
+let lastTimings = null;
+let contextState = null;
+let slashItems = [];
+let slashIndex = 0;
 
 class SessionEndedError extends Error {}
 
@@ -211,6 +217,10 @@ function speakKey() {
   return activeSubject ? `jarvis-speak-replies:${activeSubject}` : "jarvis-speak-replies";
 }
 
+function codingKey() {
+  return activeSubject ? `jarvis-coding:${activeSubject}` : "jarvis-coding";
+}
+
 function loadSpeakPreference() {
   try {
     speakReplies = localStorage.getItem(speakKey()) === "1";
@@ -218,6 +228,19 @@ function loadSpeakPreference() {
     speakReplies = false;
   }
   byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
+}
+
+function loadCodingPreference() {
+  if (!profile?.sandbox) {
+    coding = false;
+  } else {
+    try {
+      coding = localStorage.getItem(codingKey()) === "1";
+    } catch {
+      coding = false;
+    }
+  }
+  byId("coding").setAttribute("aria-pressed", String(coding));
 }
 
 function clearSessionState({ resetUrl = false } = {}) {
@@ -241,6 +264,12 @@ function clearSessionState({ resetUrl = false } = {}) {
   byId("messages").replaceChildren();
   byId("chats").replaceChildren();
   byId("diagnostics-list").replaceChildren();
+  byId("assistant-name").value = "";
+  byId("personality").value = "";
+  byId("voice").replaceChildren();
+  lastTimings = null;
+  updateContextMeter(null);
+  closeSlashMenu();
   text("diagnostics-status", "");
   text("settings-status", "");
   text("error", "");
@@ -557,7 +586,44 @@ function addMessage(role, content, turn) {
   return body;
 }
 
-function replyTools(turn, content) {
+function formatTokens(n) {
+  if (n < 1000) return String(n);
+  if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
+  return `${Math.round(n / 1000)}k`;
+}
+
+function formatRate(tps) {
+  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)}${NBSP}tok/s`;
+}
+
+function updateContextMeter(ctx) {
+  contextState = ctx;
+  const meter = byId("context-meter");
+  if (!ctx || !ctx.window) {
+    meter.hidden = true;
+    return;
+  }
+  const pct = Math.min(100, Math.round((ctx.used / ctx.window) * 100));
+  const prefix = ctx.estimated && ctx.used > 0 ? "~" : "";
+  const pctText = ctx.used > 0 ? ` (${pct}%)` : "";
+  byId("context-fill").style.inlineSize = `${pct}%`;
+  byId("context-label").textContent = `Ctx ${prefix}${formatTokens(ctx.used)} / ${formatTokens(ctx.window)}${pctText}`;
+  meter.dataset.level = pct >= 90 ? "high" : pct >= 75 ? "warn" : "";
+  meter.title = `Context window: ${prefix}${numberFormat.format(ctx.used)} / ${numberFormat.format(ctx.window)} tokens (${pct}%) — click or type /context for details`;
+  meter.hidden = false;
+}
+
+function estimateContext(messages) {
+  const win = profile?.context_window;
+  if (!win) return null;
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return { used: 0, window: win, turns: 0, estimated: false };
+  const chars = list.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+  const used = Math.min(win, Math.round(chars / 3.8) + 600);
+  return { used, window: win, turns: Math.floor(list.length / 2), estimated: true };
+}
+
+function replyTools(turn, content, meta = null) {
   const tools = document.createElement("div");
   tools.className = "reply-tools";
   const copy = document.createElement("button");
@@ -576,6 +642,14 @@ function replyTools(turn, content) {
     play.addEventListener("click", () => { void togglePlay(play); });
     tools.append(play);
   }
+  if (meta && typeof meta.reply_s === "number") {
+    const badge = document.createElement("span");
+    badge.className = "reply-meta";
+    badge.textContent = typeof meta.tps === "number" && meta.tps > 0
+      ? `${seconds(meta.reply_s)} · ${formatRate(meta.tps)}`
+      : seconds(meta.reply_s);
+    tools.append(badge);
+  }
   return tools;
 }
 
@@ -584,7 +658,7 @@ function stopPlaying() {
   playing.audio.pause();
   URL.revokeObjectURL(playing.audio.src);
   playing.button.dataset.playing = "false";
-  setButtonContent(playing.button, ICONS.play, "Play");
+  setButtonContent(playing.button, ICONS.play, playing.resetLabel || "Play");
   playing = null;
 }
 
@@ -592,12 +666,20 @@ async function togglePlay(button) {
   const mine = playing?.button === button;
   stopPlaying();
   if (mine || !active) return;
+  const epoch = sessionEpoch;
+  const targetChat = active;
   setButtonContent(button, ICONS.play, "Loading…");
   button.disabled = true;
   try {
-    const response = await api("/api/speak", { chat: active, turn: Number(button.dataset.turn) });
-    const audio = new Audio(URL.createObjectURL(await response.blob()));
-    playing = { audio, button };
+    const response = await api("/api/speak", { chat: targetChat, turn: Number(button.dataset.turn) });
+    if (epoch !== sessionEpoch || active !== targetChat) return;
+    const url = URL.createObjectURL(await response.blob());
+    if (epoch !== sessionEpoch || active !== targetChat) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const audio = new Audio(url);
+    playing = { audio, button, resetLabel: "Play" };
     button.dataset.playing = "true";
     setButtonContent(button, ICONS.stop, "Stop");
     audio.addEventListener("ended", stopPlaying);
@@ -605,9 +687,45 @@ async function togglePlay(button) {
   } catch (error) {
     stopPlaying();
     setButtonContent(button, ICONS.play, "Play");
-    if (error.name !== "NotAllowedError") text("error", error.message);
+    if (error.name !== "NotAllowedError" && !(error instanceof SessionEndedError)) text("error", error.message);
   } finally {
     button.disabled = false;
+    if (playing?.button !== button) setButtonContent(button, ICONS.play, "Play");
+  }
+}
+
+async function toggleVoicePreview(button) {
+  const mine = playing?.button === button;
+  stopPlaying();
+  if (mine) return;
+  const voice = byId("voice").value;
+  if (!voice) return;
+  const epoch = sessionEpoch;
+  setButtonContent(button, ICONS.play, "Loading…");
+  button.disabled = true;
+  text("settings-status", "");
+  try {
+    const response = await api("/api/voice-preview", { voice });
+    if (epoch !== sessionEpoch || !byId("profile-settings").open) return;
+    const url = URL.createObjectURL(await response.blob());
+    if (epoch !== sessionEpoch || !byId("profile-settings").open) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const audio = new Audio(url);
+    playing = { audio, button, resetLabel: "Preview" };
+    button.dataset.playing = "true";
+    setButtonContent(button, ICONS.stop, "Stop");
+    audio.addEventListener("ended", stopPlaying);
+    await audio.play();
+  } catch (error) {
+    stopPlaying();
+    if (error.name !== "NotAllowedError" && !(error instanceof SessionEndedError)) {
+      text("settings-status", error.message);
+    }
+  } finally {
+    button.disabled = false;
+    if (playing?.button !== button) setButtonContent(button, ICONS.play, "Preview");
   }
 }
 
@@ -630,6 +748,7 @@ function renderChat(chat) {
     if (new URL(link.href).searchParams.get("chat") === active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  updateContextMeter(estimateContext(chat?.messages));
   scrollDown();
 }
 
@@ -710,14 +829,17 @@ function syncModeBadges(isLocal) {
 }
 
 async function connect() {
+  const attempt = ++connecting;
   try {
     const requestedChat = currentId();
     const initPath = requestedChat
       ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
       : "/api/me?init=1";
     const response = await call(initPath);
+    if (attempt !== connecting) return;
     if (!response.ok) throw new Error("Couldn’t reach Jarvis.");
     const nextProfile = await response.json();
+    if (attempt !== connecting) return;
     if (nextProfile.status) applyStatus(nextProfile.status);
     const nextSubject = nextProfile.subject ?? null;
     const switchedUser = activeSubject !== null && nextSubject !== activeSubject;
@@ -755,6 +877,7 @@ async function connect() {
     if (switchedUser) clearSessionState({ resetUrl: true });
     activeSubject = nextSubject;
     loadSpeakPreference();
+    loadCodingPreference();
     setShellMode("app");
     text("profile", profile.name);
     text("profile-role", profile.owner ? "Owner" : "Profile");
@@ -795,6 +918,7 @@ async function connect() {
     syncComposer();
     revealShell();
   } catch (error) {
+    if (attempt !== connecting) return;
     applyStatus(null);
     clearSessionState();
     setShellMode("gate");
@@ -856,6 +980,13 @@ byId("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = input.value.trim();
   if (!message || request) return;
+  closeSlashMenu();
+  if (isSlashInput(message)) {
+    input.value = "";
+    syncComposer();
+    await runSlashCommand(message);
+    return;
+  }
   const epoch = sessionEpoch;
   request = crypto.randomUUID().replaceAll("-", "");
   stopRequested = false;
@@ -902,6 +1033,7 @@ byId("form").addEventListener("submit", async (event) => {
     clip = null;
     const response = await api("/api/send", { chat: active ?? null, message, request, coding, clip: sentClip });
     await readReply(response, (event) => {
+      if (epoch !== sessionEpoch) return;
       if (event.type === "queued") {
         const ahead = event.place - 1;
         text("status", ahead ? `In line behind ${ahead} ${ahead === 1 ? "request" : "requests"}…` : "You’re next in line…");
@@ -941,16 +1073,22 @@ byId("form").addEventListener("submit", async (event) => {
           ? event.turn
           : Math.max(0, byId("messages").querySelectorAll("li.assistant").length - 1);
         assistantItem.querySelector(".reply-tools")?.remove();
-        assistantItem.append(replyTools(turn, event.text));
+        assistantItem.append(replyTools(turn, event.text, event.timings));
         const prev = chatCache.get(active);
         const nextMsgs = prev ? prev.messages.slice() : [];
         nextMsgs.push({ role: "user", content: message }, { role: "assistant", content: event.text });
         const chatTitle = startedTitle || byId("chat-title").textContent;
         cacheChat({ id: active, title: chatTitle, messages: nextMsgs.slice(-200) });
         bumpChatHistory(active, chatTitle);
+        if (event.context?.window) {
+          updateContextMeter({ ...event.context, estimated: false });
+        } else {
+          updateContextMeter(estimateContext(nextMsgs));
+        }
         if (follow) scrollDown();
         outcome = "Reply ready.";
         timings = event.timings;
+        lastTimings = event.timings || null;
       } else if (event.type === "stopped") {
         outcome = "Reply stopped.";
       } else if (event.type === "error") {
@@ -999,12 +1137,350 @@ function describeTimings(t) {
   if (t.waited_s >= 0.5) parts.push(`waited ${seconds(t.waited_s)} in line`);
   if (t.model_wait_s >= 0.5) parts.push(`${seconds(t.model_wait_s)} for the model`);
   parts.push(`answered in ${seconds(t.reply_s)}`);
+  if (typeof t.tps === "number" && t.tps > 0) parts.push(`at ${formatRate(t.tps)}`);
   return parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ".";
 }
+
+/* --- Slash commands & autocomplete palette ------------------------------------------- */
+
+const SLASH_ALIASES = { "/?": "/help", "/clear": "/new", "/reset": "/new", "/config": "/settings" };
+
+function availableCommands() {
+  const list = [
+    { name: "/help", about: "List available slash commands and shortcuts" },
+    { name: "/new", about: "Start a new conversation" },
+    { name: "/context", about: "Show current context window usage" },
+    { name: "/status", about: "Refresh service status and last reply speed" },
+    { name: "/copy", about: "Copy the last assistant reply" },
+    { name: "/export", about: "Download this chat as a Markdown file" },
+    { name: "/theme", about: "Switch theme", hint: "[system|dark|light]", choices: ["system", "dark", "light"] },
+    { name: "/diagnostics", about: "Open service diagnostics" },
+  ];
+  if (profile?.sandbox) {
+    list.splice(4, 0, { name: "/coding", about: "Toggle or set coding mode", hint: "[on|off]", choices: ["on", "off"] });
+    list.splice(list.length - 1, 0, { name: "/settings", about: "Open profile and voice settings" });
+  }
+  if (profile?.speech) {
+    list.splice(4, 0, { name: "/speak", about: "Toggle or set spoken replies", hint: "[on|off]", choices: ["on", "off"] });
+  }
+  if (profile && !profile.local) {
+    list.push({ name: "/logout", about: "Sign out of Jarvis Chat" });
+  }
+  return list;
+}
+
+function isSlashInput(value) {
+  return /^\/[a-z?]+(?:\s.*)?$/i.test(value) && !value.includes("\n");
+}
+
+function inOrder(letters, target) {
+  let at = 0;
+  for (const ch of letters) {
+    at = target.indexOf(ch, at);
+    if (at === -1) return false;
+    at += 1;
+  }
+  return true;
+}
+
+function findSlashCommand(name) {
+  const lower = name.toLowerCase();
+  const canonical = SLASH_ALIASES[lower] || lower;
+  return availableCommands().find((cmd) => cmd.name === canonical) || null;
+}
+
+function slashSuggestions(value) {
+  if (!value.startsWith("/") || value.includes("\n")) return [];
+  const space = value.indexOf(" ");
+  if (space !== -1) {
+    const cmd = findSlashCommand(value.slice(0, space));
+    const rest = value.slice(space + 1).trimStart().toLowerCase();
+    if (!cmd?.choices || rest.includes(" ")) return [];
+    return cmd.choices
+      .filter((choice) => !rest || choice.startsWith(rest) || inOrder(rest, choice))
+      .map((choice) => ({
+        value: `${cmd.name} ${choice}`,
+        name: `${cmd.name} ${choice}`,
+        hint: "",
+        about: cmd.about,
+        execute: true,
+      }));
+  }
+  const typed = value.toLowerCase();
+  const cmds = availableCommands();
+  const prefix = cmds.filter((cmd) => cmd.name.startsWith(typed));
+  const fuzzy = cmds.filter((cmd) => !cmd.name.startsWith(typed) && inOrder(typed, cmd.name));
+  return [...prefix, ...fuzzy].map((cmd) => ({
+    value: cmd.choices ? `${cmd.name} ` : cmd.name,
+    name: cmd.name,
+    hint: cmd.hint || "",
+    about: cmd.about,
+    execute: !cmd.choices,
+  }));
+}
+
+function closeSlashMenu() {
+  slashItems = [];
+  slashIndex = 0;
+  const menu = byId("slash-menu");
+  menu.hidden = true;
+  menu.replaceChildren();
+  input.removeAttribute("aria-activedescendant");
+}
+
+function renderSlashMenu() {
+  const menu = byId("slash-menu");
+  if (!slashItems.length) {
+    closeSlashMenu();
+    return;
+  }
+  if (slashIndex >= slashItems.length) slashIndex = 0;
+  if (slashIndex < 0) slashIndex = slashItems.length - 1;
+  menu.replaceChildren(...slashItems.map((item, idx) => {
+    const row = document.createElement("div");
+    row.id = `slash-opt-${idx}`;
+    row.className = "slash-item";
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(idx === slashIndex));
+    const left = document.createElement("span");
+    left.className = "slash-name";
+    left.textContent = item.name;
+    if (item.hint) {
+      const hint = document.createElement("span");
+      hint.className = "slash-hint";
+      hint.textContent = item.hint;
+      left.append(hint);
+    }
+    const right = document.createElement("span");
+    right.className = "slash-about";
+    right.textContent = item.about;
+    row.append(left, right);
+    row.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      applySlashSelection(item, { execute: item.execute });
+    });
+    return row;
+  }));
+  menu.hidden = false;
+  const activeId = `slash-opt-${slashIndex}`;
+  input.setAttribute("aria-activedescendant", activeId);
+  byId(activeId)?.scrollIntoView({ block: "nearest" });
+}
+
+function syncSlashMenu() {
+  if (request) { closeSlashMenu(); return; }
+  const next = slashSuggestions(input.value);
+  slashItems = next;
+  slashIndex = 0;
+  renderSlashMenu();
+}
+
+function applySlashSelection(item, { execute }) {
+  if (execute) {
+    closeSlashMenu();
+    input.value = "";
+    syncComposer();
+    void runSlashCommand(item.value.trim());
+    return;
+  }
+  input.value = item.value;
+  syncComposer();
+  syncSlashMenu();
+  input.focus();
+}
+
+function addSystemNote(title, content) {
+  setEmpty(false);
+  const item = document.createElement("li");
+  item.className = "system-note";
+  item.setAttribute("role", "status");
+  const head = document.createElement("div");
+  head.className = "system-note-head";
+  const label = document.createElement("strong");
+  label.textContent = title;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "system-note-close";
+  close.setAttribute("aria-label", `Dismiss ${title}`);
+  close.textContent = "×";
+  close.addEventListener("click", () => {
+    item.remove();
+    if (!byId("messages").childElementCount) setEmpty(true);
+  });
+  head.append(label, close);
+  item.append(head);
+  if (Array.isArray(content)) {
+    const ul = document.createElement("ul");
+    ul.className = "system-note-list";
+    for (const [cmd, desc] of content) {
+      const row = document.createElement("li");
+      const code = document.createElement("span");
+      code.className = "system-note-cmd";
+      code.textContent = cmd;
+      const textSpan = document.createElement("span");
+      textSpan.className = "system-note-desc";
+      textSpan.textContent = desc;
+      row.append(code, textSpan);
+      ul.append(row);
+    }
+    item.append(ul);
+  } else {
+    const body = document.createElement("p");
+    body.className = "system-note-body";
+    body.textContent = content;
+    item.append(body);
+  }
+  byId("messages").append(item);
+  scrollDown();
+}
+
+function setCoding(enabled) {
+  coding = Boolean(profile?.sandbox && enabled);
+  byId("coding").setAttribute("aria-pressed", String(coding));
+  if (profile?.sandbox) {
+    try { localStorage.setItem(codingKey(), coding ? "1" : "0"); } catch { /* kept for this page only */ }
+  }
+}
+
+function setSpeakReplies(enabled) {
+  speakReplies = Boolean(enabled);
+  byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
+  if (!speakReplies) stopPlaying();
+  try { localStorage.setItem(speakKey(), speakReplies ? "1" : "0"); } catch { /* kept for this page only */ }
+}
+
+function exportChat() {
+  const cached = active ? chatCache.get(active) : null;
+  const msgs = cached?.messages || [];
+  if (!msgs.length) {
+    text("status", "Nothing to export in this chat yet.");
+    return;
+  }
+  const title = cached.title || "Jarvis Chat";
+  const md = [`# ${title}\n`];
+  for (const m of msgs) {
+    md.push(`## ${m.role === "user" ? "You" : "Jarvis"}\n\n${m.content}\n`);
+  }
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
+  const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `jarvis-${slug}.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  text("status", `Exported ${link.download}.`);
+}
+
+async function runSlashCommand(raw) {
+  text("error", "");
+  const parts = raw.trim().split(/\s+/);
+  const head = parts[0].toLowerCase();
+  const arg = (parts[1] || "").toLowerCase();
+  const cmd = findSlashCommand(head);
+  if (!cmd) {
+    text("error", `Unknown command ${parts[0]}. Type /help to see available commands.`);
+    return;
+  }
+  if (cmd.name === "/help") {
+    const rows = availableCommands().map((c) => [c.hint ? `${c.name} ${c.hint}` : c.name, c.about]);
+    addSystemNote("Slash commands", rows);
+    return;
+  }
+  if (cmd.name === "/new") {
+    startNewChat();
+    return;
+  }
+  if (cmd.name === "/context") {
+    const ctx = contextState || estimateContext(active ? chatCache.get(active)?.messages : []);
+    if (!ctx?.window) {
+      addSystemNote("Context window", "Context window size is not reported by the model server right now.");
+      return;
+    }
+    const pct = Math.min(100, Math.round((ctx.used / ctx.window) * 100));
+    const kind = ctx.estimated && ctx.used > 0 ? "estimated from chat length" : "reported by the model";
+    const lines = [
+      `Used: ${ctx.estimated && ctx.used > 0 ? "~" : ""}${numberFormat.format(ctx.used)} / ${numberFormat.format(ctx.window)} tokens (${pct}%, ${kind})`,
+      `Remaining: ${numberFormat.format(Math.max(0, ctx.window - ctx.used))} tokens`,
+      `Turns in this chat: ${numberFormat.format(ctx.turns || 0)}`,
+    ];
+    addSystemNote("Context window", lines.join("\n"));
+    return;
+  }
+  if (cmd.name === "/status") {
+    await showStatus();
+    const lines = [
+      `Service: ${byId("status-pill").textContent.trim()} (${byId("status-pill").title})`,
+    ];
+    if (lastStatus?.version) lines.push(`Jarvis version: ${lastStatus.version}`);
+    if (lastTimings) lines.push(`Last reply: ${describeTimings(lastTimings)}`);
+    if (contextState?.window) {
+      const pct = Math.min(100, Math.round((contextState.used / contextState.window) * 100));
+      lines.push(`Context: ${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%)`);
+    }
+    addSystemNote("Status", lines.join("\n"));
+    return;
+  }
+  if (cmd.name === "/coding") {
+    const next = arg === "on" ? true : arg === "off" ? false : !coding;
+    setCoding(next);
+    text("status", `Coding mode ${next ? "on" : "off"}.`);
+    return;
+  }
+  if (cmd.name === "/speak") {
+    const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
+    setSpeakReplies(next);
+    text("status", `Spoken replies ${next ? "on" : "off"}.`);
+    return;
+  }
+  if (cmd.name === "/copy") {
+    const cached = active ? chatCache.get(active) : null;
+    const replies = (cached?.messages || []).filter((m) => m.role === "assistant");
+    if (!replies.length) {
+      text("status", "No reply to copy yet.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(replies[replies.length - 1].content);
+      text("status", "Copied last reply.");
+    } catch {
+      text("error", "Couldn’t copy to the clipboard.");
+    }
+    return;
+  }
+  if (cmd.name === "/export") {
+    exportChat();
+    return;
+  }
+  if (cmd.name === "/theme") {
+    if (arg && THEME_ORDER.includes(arg)) applyTheme(arg);
+    else cycleTheme();
+    text("status", THEME_META[currentTheme()].label + ".");
+    return;
+  }
+  if (cmd.name === "/settings") {
+    void showSettings();
+    return;
+  }
+  if (cmd.name === "/diagnostics") {
+    byId("diagnostics").click();
+    return;
+  }
+  if (cmd.name === "/logout") {
+    byId("logout").click();
+  }
+}
+
+input.addEventListener("input", syncSlashMenu);
+input.addEventListener("blur", () => { setTimeout(closeSlashMenu, 120); });
+byId("context-meter").addEventListener("click", () => {
+  if (!request) void runSlashCommand("/context");
+});
 
 function startNewChat() {
   if (request) return;
   setDrawer(false);
+  closeSlashMenu();
   input.value = "";
   syncComposer();
   void openChat(null, true);
@@ -1012,6 +1488,41 @@ function startNewChat() {
 }
 
 input.addEventListener("keydown", (event) => {
+  if (slashItems.length && !event.isComposing) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      slashIndex = (slashIndex + 1) % slashItems.length;
+      renderSlashMenu();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      slashIndex = (slashIndex - 1 + slashItems.length) % slashItems.length;
+      renderSlashMenu();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSlashMenu();
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      applySlashSelection(slashItems[slashIndex], { execute: false });
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      const chosen = slashItems[slashIndex];
+      const exact = isSlashInput(input.value.trim()) && findSlashCommand(input.value.trim().split(/\s+/)[0]);
+      if (exact && input.value.trim().includes(" ")) {
+        byId("form").requestSubmit();
+      } else {
+        applySlashSelection(chosen, { execute: chosen.execute });
+      }
+      return;
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !request) {
     event.preventDefault();
     byId("form").requestSubmit();
@@ -1046,10 +1557,7 @@ byId("logout").addEventListener("click", async () => {
   }
 });
 byId("reload").addEventListener("click", connect);
-byId("coding").addEventListener("click", () => {
-  coding = !coding;
-  byId("coding").setAttribute("aria-pressed", String(coding));
-});
+byId("coding").addEventListener("click", () => setCoding(!coding));
 
 function historyWithoutSpotify() {
   const url = new URL(location.href);
@@ -1071,6 +1579,7 @@ async function showSettings(status = "") {
     const select = byId("voice");
     select.replaceChildren(...data.voices.map(({ id, name }) => new Option(name, id)));
     select.value = data.voice;
+    show("voice-preview", Boolean(profile?.speech));
     show("spotify-settings", data.spotify);
     show("spotify-connect", !data.spotify_linked);
     show("spotify-disconnect", data.spotify_linked);
@@ -1083,6 +1592,13 @@ async function showSettings(status = "") {
 }
 
 byId("settings").addEventListener("click", () => { void showSettings(); });
+byId("voice-preview").addEventListener("click", () => { void toggleVoicePreview(byId("voice-preview")); });
+byId("voice").addEventListener("change", () => {
+  if (playing?.button === byId("voice-preview")) stopPlaying();
+});
+byId("profile-settings").addEventListener("close", () => {
+  if (playing?.button === byId("voice-preview")) stopPlaying();
+});
 byId("profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const saveBtn = byId("save-settings");
@@ -1193,6 +1709,7 @@ async function startRecording() {
 async function finishRecording() {
   const current = recording;
   if (!current) return;
+  const epoch = sessionEpoch;
   recording = null;
   clearInterval(current.timer);
   setMic(false, "Speak your message");
@@ -1200,12 +1717,16 @@ async function finishRecording() {
   for (const track of current.stream.getTracks()) track.stop();
   const rate = current.context.sampleRate;
   await current.context.close();
+  if (epoch !== sessionEpoch) return;
   byId("mic").disabled = true;
   text("status", "Turning your speech into text…");
   try {
     const samples = await resample(current.chunks, rate);
+    if (epoch !== sessionEpoch) return;
     const response = await call("/api/transcribe", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: writeWav(samples) });
+    if (epoch !== sessionEpoch) return;
     const result = await response.json().catch(() => ({}));
+    if (epoch !== sessionEpoch) return;
     if (response.status === 401 || (response.status === 403 && result.terms)) { await connect(); return; }
     if (!response.ok) throw new Error(result.error || "Jarvis couldn’t make out that recording.");
     if (!result.text) throw new Error("Jarvis didn’t hear any words. Try again a little closer to the microphone.");
@@ -1215,10 +1736,11 @@ async function finishRecording() {
     text("status", "Check the text, then send it.");
     input.focus();
   } catch (error) {
+    if (epoch !== sessionEpoch) return;
     text("status", "");
     text("error", error.message);
   } finally {
-    byId("mic").disabled = Boolean(request);
+    if (epoch === sessionEpoch) byId("mic").disabled = Boolean(request);
   }
 }
 
@@ -1232,16 +1754,12 @@ byId("mic").addEventListener("click", async () => {
   }
 });
 
-byId("speak-replies").addEventListener("click", () => {
-  speakReplies = !speakReplies;
-  byId("speak-replies").setAttribute("aria-pressed", String(speakReplies));
-  if (!speakReplies) stopPlaying();
-  try { localStorage.setItem(speakKey(), speakReplies ? "1" : "0"); } catch { /* kept for this page only */ }
-});
+byId("speak-replies").addEventListener("click", () => setSpeakReplies(!speakReplies));
 
 /* --- Live service status ------------------------------------------------------------- */
 
 function applyStatus(s) {
+  lastStatus = s;
   let label = "Offline";
   let detail = "Jarvis isn’t answering: the PC or its connection is down.";
   let state = "down";
@@ -1292,6 +1810,8 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("storage", (event) => {
   if (event.key === "jarvis-auth-event") void connect();
+  else if (event.key === codingKey()) loadCodingPreference();
+  else if (event.key === speakKey()) loadSpeakPreference();
 });
 startStatusPolling();
 
@@ -1354,6 +1874,10 @@ async function loadDiagnostics() {
         : "The model server isn’t answering.",
       { tone: modelBad ? "bad" : modelGood ? "good" : "", numeric: model.reachable },
     );
+    if (model.context) {
+      const ctxUsed = contextState?.window ? `${numberFormat.format(contextState.used)} / ` : "";
+      fact(list, "Context window", `${ctxUsed}${numberFormat.format(model.context)} tokens`, { numeric: true });
+    }
     const line = d.line;
     fact(list, "Requests", `${line.running} of ${line.slots} running, ${line.waiting} waiting`, { numeric: true });
     fact(

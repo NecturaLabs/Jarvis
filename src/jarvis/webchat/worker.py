@@ -16,6 +16,7 @@ from jarvis.webchat.shell import operation
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from jarvis.agent import Agent
     from jarvis.webchat.store import Message
 
 # Desktop integrations require the owner's display, audio server, accounts or service controller.
@@ -51,6 +52,18 @@ UNAVAILABLE = frozenset(
 )
 
 
+def _stats(agent: Agent) -> dict[str, object]:
+    """Collect safe numeric generation rate and context usage from one completed turn."""
+    stats: dict[str, object] = {}
+    rate = agent.last_rate()
+    if rate is not None and rate > 0:
+        stats["tps"] = round(rate, 1)
+    ctx = agent.context_use()
+    if ctx.window > 0:
+        stats["context"] = {"used": ctx.used, "window": ctx.window, "turns": ctx.turns}
+    return stats
+
+
 def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
@@ -62,6 +75,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     search_url: str = "",
     coding: bool = False,
     session: str = "",
+    stats: dict[str, object] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -120,13 +134,17 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    return agent.handle(words, Hooks(preview=preview))
+    reply = agent.handle(words, Hooks(preview=preview))
+    if stats is not None:
+        stats.update(_stats(agent))
+    return reply
 
 
 def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply."""
     request = json.loads(sys.stdin.read())
     model = StrataModel(config.ModelConfig.model_validate(request["model"]), request["key"])
+    stats: dict[str, object] = {}
     reply = answer(
         model,
         request["history"],
@@ -137,8 +155,12 @@ def main() -> None:
         search_url=request.get("search_url", ""),
         coding=bool(request.get("coding")),
         session=str(request.get("session", "")),
+        stats=stats,
     )
-    print(json.dumps({"done": reply}), flush=True)
+    payload: dict[str, object] = {"done": reply}
+    if stats:
+        payload["stats"] = stats
+    print(json.dumps(payload), flush=True)
 
 
 if __name__ == "__main__":

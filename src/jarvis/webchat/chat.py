@@ -1,5 +1,6 @@
 """Bounded streaming chat with Strata and profile-local conversation context."""
 
+import math
 import threading
 import time
 from contextlib import contextmanager
@@ -233,12 +234,13 @@ class ChatService:
         if clip and self.speech is not None:
             self.speech.keep_heard(root, session, clip)
         began = self.clock()
-        timings = {"waited_s": round(waited, 2)}
+        timings: dict[str, float] = {"waited_s": round(waited, 2)}
+        stats: dict[str, object] = {}
         try:
             self._ready(cancelled, send)
             timings["model_wait_s"] = round(self.clock() - began, 2)
             reply = self._generate(
-                chats, history, words, cancelled, send, coding=coding, session=session
+                chats, history, words, cancelled, send, coding=coding, session=session, stats=stats
             )
         except ChatStoppedError, ModelCancelledError:
             send("stopped")
@@ -251,6 +253,9 @@ class ChatService:
             return
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
+            tps = stats.get("tps")
+            if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
+                timings["tps"] = round(float(tps), 1)
             self._last[root.name] = timings
         if cancelled():
             send("stopped")
@@ -259,7 +264,16 @@ class ChatService:
             send("error", error="The model returned an empty reply. Try sending again.")
             return
         chats.add(key, title, words, reply, time.time_ns(), session=session)
-        send("done", text=reply, timings=timings, turn=min(len(history) // 2, MAX_TURNS - 1))
+        extra: dict[str, object] = {}
+        if isinstance(stats.get("context"), dict):
+            extra["context"] = stats["context"]
+        send(
+            "done",
+            text=reply,
+            timings=timings,
+            turn=min(len(history) // 2, MAX_TURNS - 1),
+            **extra,
+        )
 
     def _ready(self, cancelled: Callable[[], bool], send: Callable[..., None]) -> None:
         """Wait while the model server is down or still loading, telling the browser so.
@@ -300,6 +314,7 @@ class ChatService:
         *,
         coding: bool,
         session: str,
+        stats: dict[str, object],
     ) -> object:
         if cancelled():
             raise ChatStoppedError
@@ -325,12 +340,13 @@ class ChatService:
                 draft=relay,
                 coding=coding,
                 session=session,
+                stats=stats,
             )
         else:
             began = self.clock()
             record = Transcript(transcript_folder(chats.file.parent), "web")
             record.user(session, words, origin=Origin.OWNER_SPEECH.value, words=words)
-            reply = self._preview(history, words, cancelled, send)
+            reply = self._preview(history, words, cancelled, send, stats)
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
         if cancelled():
@@ -343,12 +359,14 @@ class ChatService:
         words: str,
         cancelled: Callable[[], bool],
         send: Callable[..., None],
+        stats: dict[str, object],
     ) -> object:
         def delta(piece: Delta) -> None:
             if piece.text:
                 send("text", text=piece.text)
 
-        reported = self.model_status().name
+        status = self.model_status()
+        reported = status.name
         backend = (
             f"The model ID reported by Strata is {reported}."
             if reported
@@ -362,7 +380,38 @@ class ChatService:
             timeout_s=90,
             cancelled=cancelled,
         )
+        stats.update(_preview_stats(result, status.context, len(history) // 2 + 1))
         return result.get("content")
+
+
+def _positive_float(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number) and number > 0:
+            return number
+    return None
+
+
+def _preview_stats(result: dict[str, object], window: int | None, turns: int) -> dict[str, object]:
+    """Read generation speed and context window use from Strata's preview completion."""
+    stats: dict[str, object] = {}
+    timings = result.get("timings")
+    if isinstance(timings, dict):
+        made = timings.get("predicted_n")
+        spent = _positive_float(timings.get("predicted_ms"))
+        per_s = _positive_float(timings.get("predicted_per_second"))
+        if type(made) is int and made > 0 and spent is not None:
+            rate = made / (spent / 1000.0)
+            if math.isfinite(rate) and rate > 0:
+                stats["tps"] = round(rate, 1)
+        elif per_s is not None:
+            stats["tps"] = round(per_s, 1)
+    usage = result.get("usage")
+    if isinstance(usage, dict) and type(window) is int and window > 0:
+        prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if type(prompt) is int and type(completion) is int and prompt >= 0 and completion >= 0:
+            stats["context"] = {"used": prompt + completion, "window": window, "turns": turns}
+    return stats
 
 
 def _recent(history: list[Message], words: str) -> list[Message]:

@@ -679,3 +679,110 @@ def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
         lines = [json.loads(line) for line in sent.text.splitlines() if line]
         assert lines[-1]["type"] == "done"
         assert lines[-1]["turn"] == 0
+
+
+def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> None:
+    from jarvis.webchat.sandbox import clean_stats  # ruff: ignore[import-outside-top-level]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "fixture-model",
+                            "status": {"value": "loaded"},
+                            "context_length": 32768,
+                        }
+                    ]
+                },
+            )
+        piece = {
+            "choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 30},
+            "timings": {"predicted_n": 30, "predicted_ms": 500.0},
+        }
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    server = Server(0, Site("", tmp_path, ChatService(model, speech=_speech())))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            unconsented = client.get("/api/me?init=1").json()
+            assert "context_window" not in unconsented
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+                ).status_code
+                == 200
+            )
+            me = client.get("/api/me?init=1").json()
+            assert me["context_window"] == 32768
+            sent = client.post(
+                "/api/send",
+                json={"chat": None, "message": "Hello", "request": "b" * 32},
+                headers={"Origin": origin},
+            )
+            assert sent.status_code == 200
+            done = [json.loads(line) for line in sent.text.splitlines() if line][-1]
+            assert done["timings"]["tps"] == pytest.approx(60.0)
+            assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
+            diag = client.get("/api/diagnostics").json()
+            assert diag["model"]["context"] == 32768
+            assert diag["line"]["last"]["tps"] == pytest.approx(60.0)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert clean_stats(
+        {"tps": 42.34, "context": {"used": 500, "window": 8192, "turns": 2}, "extra": "drop"}
+    ) == {"tps": 42.3, "context": {"used": 500, "window": 8192, "turns": 2}}
+    assert clean_stats({"tps": float("nan"), "context": {"used": -1, "window": 0}}) == {}
+
+
+def test_voice_preview_speaks_fixed_sample_caches_and_rejects_unknown(
+    site: tuple[Server, str],
+) -> None:
+    from jarvis.webchat.speech import PREVIEW_LINE  # ruff: ignore[import-outside-top-level]
+
+    server, origin = site
+    calls: list[tuple[str, str]] = []
+
+    def fake_speaker(setting: str, text: str) -> bytes:
+        calls.append((setting, text))
+        return wav_bytes(np.zeros(2400, np.int16), 24_000)
+
+    assert server.site.chat.speech is not None
+    server.site.chat.speech.speaker = fake_speaker
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        assert (
+            client.post(
+                "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
+            ).status_code
+            == 200
+        )
+        first = client.post(
+            "/api/voice-preview", json={"voice": "kokoro:af_heart"}, headers={"Origin": origin}
+        )
+        second = client.post(
+            "/api/voice-preview", json={"voice": "kokoro:af_heart"}, headers={"Origin": origin}
+        )
+        assert first.status_code == 200
+        assert first.headers["Content-Type"] == "audio/wav"
+        assert second.status_code == 200
+        assert first.content == second.content
+        assert calls == [("kokoro:af_heart", PREVIEW_LINE)]
+
+        bad = client.post(
+            "/api/voice-preview", json={"voice": "kokoro:nonexistent"}, headers={"Origin": origin}
+        )
+        assert bad.status_code == 400
