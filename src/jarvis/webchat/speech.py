@@ -48,7 +48,6 @@ MAX_HEARD_S = 60
 MAX_AUDIO_BYTES = 44 + MAX_HEARD_S * RATE * 2
 MIN_HEARD_S = 0.3
 MAX_SPOKEN_CHARS = 4000
-PREVIEW_LINE = "Hi, I'm Jarvis. This is how this voice sounds."
 PENDING = "pending"
 PENDING_AGE_S = 86_400
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
@@ -115,7 +114,6 @@ class Speech:
     _hearing: threading.Lock = field(default_factory=threading.Lock)
     _speaking: threading.Lock = field(default_factory=threading.Lock)
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
-    _previews: dict[str, bytes] = field(default_factory=dict[str, bytes])
 
     def hear(self, root: Path, data: bytes) -> tuple[str, str]:
         """Transcribe a recording and keep it until its request is sent; return words and clip.
@@ -188,28 +186,6 @@ class Speech:
             else:
                 _record(root, session, speech_folder(root) / session / name, "reply")
         return data
-
-    def preview(self, setting: str) -> bytes:
-        """Speak one fixed sample line in a catalogued Kokoro voice, cached per voice.
-
-        Raises:
-            ValueError: `setting` is not a catalogued Kokoro voice.
-            SpeechError: the voice could not be loaded or synthesized.
-        """
-        chosen = voices.find(setting)
-        if chosen is None or chosen.prefix != voices.KOKORO:
-            msg = "not a catalogued Kokoro voice"
-            raise ValueError(msg)
-        with self._speaking:
-            if (cached := self._previews.get(chosen.setting)) is not None:
-                return cached
-            try:
-                data = self._synthesize(chosen.setting, PREVIEW_LINE)
-            except (OSError, ValueError, RuntimeError) as exc:
-                log.warning("a web voice preview could not be spoken: %s", exc)
-                raise SpeechError from exc
-            self._previews[chosen.setting] = data
-            return data
 
     def _synthesize(self, setting: str, text: str) -> bytes:
         if self.speaker is not None:

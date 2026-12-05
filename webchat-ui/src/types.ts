@@ -1,12 +1,14 @@
 export type ThemeMode = "system" | "dark" | "light";
 export type TextSizeMode = "default" | "lg" | "xl";
 export type ResponseMode = "streamed" | "blocks";
+export type BusySendMode = "steer" | "queue";
 export type ActiveView = "chat" | "files" | "memory";
 
 export interface AccessibilityPrefs {
   theme: ThemeMode;
   textSize: TextSizeMode;
   responseMode: ResponseMode;
+  busySendMode: BusySendMode;
   highContrast: boolean;
   reduceMotion: boolean;
   relaxedSpacing: boolean;
@@ -98,6 +100,7 @@ export interface Profile {
   vision?: boolean;
   spotify?: boolean;
   file_rename?: boolean;
+  file_edit?: boolean;
   terms?: string;
   consented?: boolean;
   assistant?: string;

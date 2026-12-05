@@ -6,7 +6,7 @@ try {
     root.dataset.theme = saved;
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute("content", saved);
-    const tcColor = saved === "dark" ? "#121212" : "#f3f3f3";
+    const tcColor = saved === "dark" ? "#0f1012" : "#f5f5f6";
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
       m.setAttribute("content", tcColor);
     });

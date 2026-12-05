@@ -19,7 +19,7 @@ function normalizeOutputPlugin(): Plugin {
         const raw = fs.readFileSync(full, "utf-8");
         let next = raw.replace(/\r\n/g, "\n");
         if (entry === "index.html") {
-          next = next.replace(/ crossorigin(?=[ >])/g, "");
+          next = next.replace(/<(script|link rel="stylesheet")([^>]*?) crossorigin(?=[ >])/g, "<$1$2");
         }
         if (!next.endsWith("\n")) next += "\n";
         if (next !== raw) fs.writeFileSync(full, next, "utf-8");

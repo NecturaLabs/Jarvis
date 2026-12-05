@@ -16,8 +16,23 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from jarvis import voices
+
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
-LEAF_ASSETS = ("chat.css", "theme.js", "recorder.js", "mark.svg", "google-signin.png")
+FONT_ASSETS = (
+    "inter-display-semibold.woff2",
+    "inter-regular.woff2",
+    "inter-medium.woff2",
+    "inter-semibold.woff2",
+    "jetbrains-mono-regular.woff2",
+)
+LEAF_ASSETS = (
+    *FONT_ASSETS,
+    "theme.js",
+    "recorder.js",
+    "mark.svg",
+    "google-signin.png",
+)
 PAGES = ("index.html", "terms.html")
 AVATARS = "https://cdn.discordapp.com https://lh3.googleusercontent.com"
 
@@ -39,7 +54,24 @@ def _hashed_name(name: str, data: bytes) -> str:
 def _rewrite(text: str, mapping: dict[str, str]) -> str:
     for original, hashed in mapping.items():
         text = text.replace(f'"/{original}"', f'"/{hashed}"')
+        text = text.replace(f"'/{original}'", f"'/{hashed}'")
+        text = text.replace(f"url(/{original})", f"url(/{hashed})")
     return text
+
+
+def _copy_voice_demos(out: Path) -> str:
+    """Copy pre-generated Kokoro voice demo MP3s into `out/voice-demos/` and return their digest."""
+    demos_out = out / "voice-demos"
+    demos_out.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    for voice in voices.VOICES:
+        if voice.prefix != voices.KOKORO:
+            continue
+        clip_name = f"{voice.id}.mp3"
+        clip_data = (UI / "voice-demos" / clip_name).read_bytes()
+        (demos_out / clip_name).write_bytes(clip_data)
+        digest.update(clip_data)
+    return digest.hexdigest()[:8]
 
 
 def build(api: str, out: Path) -> None:
@@ -56,10 +88,16 @@ def build(api: str, out: Path) -> None:
         (out / target).write_bytes(data)
         hashed[name] = target
 
-    # Rewrite asset references inside chat.js before hashing it so cache keys track every change.
+    # Rewrite font and asset references inside chat.css and chat.js before hashing them.
+    chat_css = _rewrite((UI / "chat.css").read_text(encoding="utf-8"), hashed).encode("utf-8")
+    hashed["chat.css"] = _hashed_name("chat.css", chat_css)
+    (out / hashed["chat.css"]).write_bytes(chat_css)
+
     chat_js = _rewrite((UI / "chat.js").read_text(encoding="utf-8"), hashed).encode("utf-8")
     hashed["chat.js"] = _hashed_name("chat.js", chat_js)
     (out / hashed["chat.js"]).write_bytes(chat_js)
+
+    demos_digest = _copy_voice_demos(out)
 
     marker = '<meta name="jarvis-api" content="">'
     build_marker = '<meta name="jarvis-build" content="">'
@@ -76,7 +114,7 @@ def build(api: str, out: Path) -> None:
                 f'  <link rel="preconnect" href="{api}" crossorigin>',
             )
             build_id = hashlib.sha256(
-                ("".join(sorted(hashed.values())) + html).encode("utf-8")
+                ("".join(sorted(hashed.values())) + demos_digest + html).encode("utf-8")
             ).hexdigest()[:8]
             if build_marker in html:
                 html = html.replace(
@@ -101,7 +139,9 @@ def build(api: str, out: Path) -> None:
         "  Referrer-Policy: no-referrer\n"
         "  Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=(), usb=()\n"
         "  Cache-Control: no-cache\n"
-        f"{immutable_rules}",
+        f"{immutable_rules}"
+        "\n/voice-demos/*\n"
+        "  Cache-Control: public, max-age=86400\n",
         "utf-8",
     )
     (out / "_redirects").write_text("/terms /terms.html 200\n", "utf-8")

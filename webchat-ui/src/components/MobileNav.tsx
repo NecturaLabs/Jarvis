@@ -29,7 +29,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
             className={cn(
-              "mobile-nav-btn flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[0.72rem] font-semibold transition-colors max-[480px]:min-h-11",
+              "mobile-nav-btn flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-xs font-semibold transition-colors max-[480px]:min-h-11",
               active
                 ? "bg-accent-tint text-accent-text"
                 : "text-muted-foreground hover:text-foreground",

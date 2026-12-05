@@ -162,7 +162,7 @@ export function ConnectionsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loading && !hasAny ? (
+        {loading ? (
           <ConnectionsSkeleton />
         ) : hasAny ? (
           <div className="grid gap-3.5">
@@ -172,7 +172,7 @@ export function ConnectionsDialog({
                 className="overflow-hidden rounded-xl border border-border bg-subtle"
               >
                 <div className="border-b border-border bg-surface/60 px-4 py-3">
-                  <h3 id="signins-title" className="text-xs font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+                  <h3 id="signins-title" className="text-xs font-semibold text-muted-foreground">
                     Sign-in methods
                   </h3>
                   {availableProviders.length === 2 && linked.length === 1 ? (
@@ -265,7 +265,7 @@ export function ConnectionsDialog({
 
                 {/* Capabilities */}
                 <div className="grid gap-2.5 px-4 py-3.5">
-                  <p className="text-xs font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+                  <p className="text-xs font-semibold text-muted-foreground">
                     {spotifyLinked ? "Active capabilities" : "What connecting enables"}
                   </p>
                   <ul className="m-0 grid list-none gap-2.5 p-0 text-xs text-foreground">
@@ -383,6 +383,79 @@ function formatCalendarEpoch(epochSec: number | null, fallback: string): { text:
   return { text: shortDateFmt.format(date), title: exactDateFmt.format(date) };
 }
 
+function SlidingSegmentGroup<T extends string>({
+  value,
+  options,
+  onSelect,
+  ariaLabel,
+  ariaLabelledBy,
+  compact = false,
+}: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onSelect: (next: T) => void;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  compact?: boolean;
+}) {
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((opt) => opt.value === value),
+  );
+  const count = options.length;
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+      className={cn(
+        "relative grid border border-border",
+        compact ? "rounded-lg bg-surface p-0.5" : "rounded-xl bg-subtle p-1",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: `calc((100% - ${compact ? "4px" : "8px"}) / ${count})`,
+          transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+        }}
+        className={cn(
+          "pointer-events-none absolute left-0 z-0 bg-elevated ring-1 ring-inset ring-border shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          compact ? "inset-y-0.5 ml-0.5 rounded-md" : "inset-y-1 ml-1 rounded-lg",
+        )}
+      />
+      {options.map((opt, idx) => (
+        <button
+          key={opt.value}
+          type="button"
+          role="radio"
+          tabIndex={value === opt.value ? 0 : -1}
+          aria-checked={value === opt.value}
+          onClick={() => onSelect(opt.value)}
+          onKeyDown={(e) =>
+            handleRadioKeyDown(
+              e,
+              options.map((o) => o.value),
+              idx,
+              onSelect,
+            )
+          }
+          className={cn(
+            "relative z-10 px-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            compact ? "min-h-9 rounded-md md:min-h-8" : "min-h-10 rounded-lg md:min-h-9",
+            value === opt.value
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function WhitelistDialog({
   open,
   onOpenChange,
@@ -485,7 +558,7 @@ export function WhitelistDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pb-1 pr-1">
-          {loading && !data ? (
+          {loading ? (
             <WhitelistSkeleton />
           ) : data ? (
             <>
@@ -495,49 +568,21 @@ export function WhitelistDialog({
                 className="grid gap-3 rounded-xl border border-border bg-subtle p-3.5"
               >
                 {bothProviders ? (
-                  <div
-                    role="radiogroup"
-                    aria-label="Account provider"
-                    className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface p-0.5"
-                  >
-                    {(
+                  <SlidingSegmentGroup
+                    compact
+                    ariaLabel="Account provider"
+                    value={provider}
+                    options={
                       [
-                        { id: "google", label: "Google email" },
-                        { id: "discord", label: "Discord ID" },
+                        { value: "google", label: "Google email" },
+                        { value: "discord", label: "Discord ID" },
                       ] as const
-                    ).map((opt, idx, arr) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        tabIndex={provider === opt.id ? 0 : -1}
-                        aria-checked={provider === opt.id}
-                        onClick={() => {
-                          setProvider(opt.id);
-                          setAccount("");
-                        }}
-                        onKeyDown={(e) =>
-                          handleRadioKeyDown(
-                            e,
-                            arr.map((o) => o.id),
-                            idx,
-                            (next) => {
-                              setProvider(next);
-                              setAccount("");
-                            },
-                          )
-                        }
-                        className={cn(
-                          "min-h-9 rounded-md px-2.5 text-xs font-semibold transition-colors md:min-h-8",
-                          provider === opt.id
-                            ? "bg-elevated text-foreground ring-1 ring-inset ring-border shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                    }
+                    onSelect={(next) => {
+                      setProvider(next);
+                      setAccount("");
+                    }}
+                  />
                 ) : null}
 
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -581,11 +626,11 @@ export function WhitelistDialog({
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-surface/60 px-4 py-2.5">
                   <h3
                     id="whitelist-count-label"
-                    className="text-xs font-semibold uppercase tracking-[0.04em] text-muted-foreground"
+                    className="text-xs font-semibold text-muted-foreground"
                   >
                     Approved accounts · <span className="tabular-nums text-foreground">{entries.length}</span>
                   </h3>
-                  <span className="text-[0.72rem] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Google emails are stored hashed on disk
                   </span>
                 </div>
@@ -625,7 +670,7 @@ export function WhitelistDialog({
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span
                                 aria-hidden="true"
-                                className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-bold text-foreground"
+                                className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
                               >
                                 {entry.avatar ? (
                                   <img
@@ -644,20 +689,20 @@ export function WhitelistDialog({
                                   <strong className="truncate text-sm font-semibold text-foreground">
                                     {displayName}
                                   </strong>
-                                  <Badge variant="default" className="py-0 text-[0.68rem]">
+                                  <Badge variant="default" className="py-0 text-xs">
                                     {entry.provider === "google" ? "Google" : "Discord"}
                                   </Badge>
                                   {entry.owner ? (
-                                    <Badge variant="ok" className="py-0 text-[0.68rem]">
+                                    <Badge variant="ok" className="py-0 text-xs">
                                       Owner
                                     </Badge>
                                   ) : !entry.active ? (
-                                    <Badge variant="warn" className="py-0 text-[0.68rem]">
+                                    <Badge variant="warn" className="py-0 text-xs">
                                       Pending
                                     </Badge>
                                   ) : null}
                                 </div>
-                                <span className="block truncate font-mono text-[0.72rem] tabular-nums text-muted-foreground">
+                                <span className="block truncate font-mono text-xs tabular-nums text-muted-foreground">
                                   {shortId}
                                 </span>
                               </div>
@@ -702,7 +747,7 @@ export function WhitelistDialog({
                           {/* 4-metric activity grid */}
                           <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-border/80 bg-surface/65 px-3 py-2 text-xs tabular-nums sm:grid-cols-[1.45fr_0.85fr_0.9fr_0.9fr]">
                             <div className="min-w-0">
-                              <dt className="text-[0.68rem] font-medium text-muted-foreground">
+                              <dt className="text-xs font-medium text-muted-foreground">
                                 Last activity
                               </dt>
                               <dd
@@ -713,7 +758,7 @@ export function WhitelistDialog({
                               </dd>
                             </div>
                             <div className="min-w-0">
-                              <dt className="flex items-center gap-1 text-[0.68rem] font-medium text-muted-foreground">
+                              <dt className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
                                 <Clock className="size-3 shrink-0" aria-hidden="true" />
                                 <span>Last seen</span>
                               </dt>
@@ -725,7 +770,7 @@ export function WhitelistDialog({
                               </dd>
                             </div>
                             <div className="min-w-0">
-                              <dt className="text-[0.68rem] font-medium text-muted-foreground">
+                              <dt className="text-xs font-medium text-muted-foreground">
                                 Joined
                               </dt>
                               <dd
@@ -736,7 +781,7 @@ export function WhitelistDialog({
                               </dd>
                             </div>
                             <div className="min-w-0">
-                              <dt className="text-[0.68rem] font-medium text-muted-foreground">
+                              <dt className="text-xs font-medium text-muted-foreground">
                                 Invited
                               </dt>
                               <dd
@@ -823,6 +868,10 @@ export function AccessibilityDialog({
     { value: "streamed", label: "Streamed (word by word)" },
     { value: "blocks", label: "Blocks (section by section)" },
   ];
+  const busySendChoices: { value: AccessibilityPrefs["busySendMode"]; label: string }[] = [
+    { value: "steer", label: "Steer (interrupt)" },
+    { value: "queue", label: "Queue (send next)" },
+  ];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -839,118 +888,57 @@ export function AccessibilityDialog({
             <span id="a11y-theme-label" className="text-xs font-semibold text-muted-foreground">
               Theme
             </span>
-            <div
-              role="radiogroup"
-              aria-labelledby="a11y-theme-label"
-              className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-subtle p-1"
-            >
-              {themeChoices.map((c, idx) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="radio"
-                  tabIndex={prefs.theme === c.value ? 0 : -1}
-                  aria-checked={prefs.theme === c.value}
-                  onClick={() => onChange({ ...prefs, theme: c.value })}
-                  onKeyDown={(e) =>
-                    handleRadioKeyDown(
-                      e,
-                      themeChoices.map((o) => o.value),
-                      idx,
-                      (theme) => onChange({ ...prefs, theme }),
-                    )
-                  }
-                  className={cn(
-                    "min-h-10 rounded-lg border px-2 text-xs font-semibold transition-colors md:min-h-9",
-                    prefs.theme === c.value
-                      ? "border-border bg-elevated text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <SlidingSegmentGroup
+              ariaLabelledBy="a11y-theme-label"
+              value={prefs.theme}
+              options={themeChoices}
+              onSelect={(theme) => onChange({ ...prefs, theme })}
+            />
           </div>
 
           <div className="grid gap-1.5">
             <span id="a11y-size-label" className="text-xs font-semibold text-muted-foreground">
               Text size
             </span>
-            <div
-              role="radiogroup"
-              aria-labelledby="a11y-size-label"
-              className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-subtle p-1"
-            >
-              {sizeChoices.map((c, idx) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="radio"
-                  tabIndex={prefs.textSize === c.value ? 0 : -1}
-                  aria-checked={prefs.textSize === c.value}
-                  onClick={() => onChange({ ...prefs, textSize: c.value })}
-                  onKeyDown={(e) =>
-                    handleRadioKeyDown(
-                      e,
-                      sizeChoices.map((o) => o.value),
-                      idx,
-                      (textSize) => onChange({ ...prefs, textSize }),
-                    )
-                  }
-                  className={cn(
-                    "min-h-10 rounded-lg border px-2 text-xs font-semibold transition-colors md:min-h-9",
-                    prefs.textSize === c.value
-                      ? "border-border bg-elevated text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <SlidingSegmentGroup
+              ariaLabelledBy="a11y-size-label"
+              value={prefs.textSize}
+              options={sizeChoices}
+              onSelect={(textSize) => onChange({ ...prefs, textSize })}
+            />
           </div>
 
           <div className="grid gap-1.5">
             <span id="a11y-response-label" className="text-xs font-semibold text-muted-foreground">
               Response delivery
             </span>
-            <div
-              role="radiogroup"
-              aria-labelledby="a11y-response-label"
-              className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-subtle p-1"
-            >
-              {responseChoices.map((c, idx) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="radio"
-                  tabIndex={prefs.responseMode === c.value ? 0 : -1}
-                  aria-checked={prefs.responseMode === c.value}
-                  onClick={() => onChange({ ...prefs, responseMode: c.value })}
-                  onKeyDown={(e) =>
-                    handleRadioKeyDown(
-                      e,
-                      responseChoices.map((o) => o.value),
-                      idx,
-                      (responseMode) => onChange({ ...prefs, responseMode }),
-                    )
-                  }
-                  className={cn(
-                    "min-h-10 rounded-lg border px-2.5 text-xs font-semibold transition-colors md:min-h-9",
-                    prefs.responseMode === c.value
-                      ? "border-border bg-elevated text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <SlidingSegmentGroup
+              ariaLabelledBy="a11y-response-label"
+              value={prefs.responseMode}
+              options={responseChoices}
+              onSelect={(responseMode) => onChange({ ...prefs, responseMode })}
+            />
             <p className="text-xs text-muted-foreground">
               {prefs.responseMode === "blocks"
                 ? "Sections appear smoothly one block at a time once complete."
                 : "Words animate in live as the model generates them."}
+            </p>
+          </div>
+
+          <div className="grid gap-1.5">
+            <span id="a11y-busy-send-label" className="text-xs font-semibold text-muted-foreground">
+              Sending while replying
+            </span>
+            <SlidingSegmentGroup
+              ariaLabelledBy="a11y-busy-send-label"
+              value={prefs.busySendMode}
+              options={busySendChoices}
+              onSelect={(busySendMode) => onChange({ ...prefs, busySendMode })}
+            />
+            <p className="text-xs text-muted-foreground">
+              {prefs.busySendMode === "queue"
+                ? "New messages wait in a queue and send automatically once the current reply finishes."
+                : "New messages stop the current reply and redirect Jarvis immediately."}
             </p>
           </div>
 
@@ -1068,7 +1056,6 @@ export function ProfileSettingsDialog({
   open,
   onOpenChange,
   data,
-  speechEnabled,
   previewVoiceId,
   previewLoadingVoiceId,
   onSave,
@@ -1077,7 +1064,6 @@ export function ProfileSettingsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: ProfileSettingsData | null;
-  speechEnabled: boolean;
   previewVoiceId: string | null;
   previewLoadingVoiceId: string | null;
   onSave: (payload: { personality: string; voice: string }) => Promise<void>;
@@ -1145,6 +1131,7 @@ export function ProfileSettingsDialog({
     const isDefault = v.id === "kokoro:af_heart" || /the default/i.test(v.about || "");
     const isPlaying = previewVoiceId === v.id;
     const isLoading = previewLoadingVoiceId === v.id;
+    const canPreview = v.id.startsWith("kokoro:");
     const accent = (v.group || "").replace(/\s*(female|male)$/i, "").trim();
     const description = cleanVoiceAbout(v.about);
 
@@ -1164,7 +1151,7 @@ export function ProfileSettingsDialog({
           onKeyDown={(e) => handleRadioKeyDown(e, voiceIds, idx, selectVoice)}
           className={cn(
             "group flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border p-3 text-left transition-[color,background-color,border-color,box-shadow,transform] duration-150 motion-safe:active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-ring",
-            speechEnabled && "pr-12",
+            canPreview && "pr-12",
             selected
               ? "border-foreground/45 bg-elevated shadow-xs"
               : "border-border bg-subtle hover:border-border-strong hover:bg-hover",
@@ -1185,12 +1172,12 @@ export function ProfileSettingsDialog({
               </span>
               <strong className="text-sm font-semibold text-foreground">{v.name}</strong>
               {isDefault ? (
-                <span className="rounded-full border border-border-strong bg-surface px-1.5 py-0.25 text-[0.65rem] font-semibold text-muted-foreground">
+                <span className="rounded-full border border-border-strong bg-surface px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground">
                   Default
                 </span>
               ) : null}
             </div>
-            <span className="mt-0.5 block pl-5.5 text-[0.72rem] text-muted-foreground">
+            <span className="mt-0.5 block pl-5.5 text-xs text-muted-foreground">
               {accent ? `${accent} · ${genderLabel}` : genderLabel}
             </span>
           </div>
@@ -1200,7 +1187,7 @@ export function ProfileSettingsDialog({
           ) : null}
         </button>
 
-        {speechEnabled ? (
+        {canPreview ? (
           <button
             type="button"
             disabled={isLoading}
@@ -1275,8 +1262,8 @@ export function ProfileSettingsDialog({
                 <span id="voice-picker-label" className="text-xs font-semibold text-muted-foreground">
                   Spoken voice
                 </span>
-                {speechEnabled ? (
-                  <span className="text-[0.72rem] text-muted-foreground">
+                {curated.some((item) => item.voice.id.startsWith("kokoro:")) ? (
+                  <span className="text-xs text-muted-foreground">
                     Click play to sample a voice
                   </span>
                 ) : null}

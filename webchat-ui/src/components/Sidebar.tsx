@@ -190,7 +190,7 @@ export function Sidebar({
               e.preventDefault();
               onNewChat();
             }}
-            className="inline-flex items-center gap-2 text-base font-bold tracking-tight text-foreground no-underline"
+            className="inline-flex items-center gap-2 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline"
           >
             <img src="/mark.svg" alt="" width={28} height={28} className="block shrink-0" />
             <span translate="no">Jarvis</span>
@@ -303,7 +303,7 @@ export function Sidebar({
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span className="truncate">{chat.title}</span>
+                      <span dir="auto" className="truncate text-start">{chat.title}</span>
                       {isLive ? <span className="sr-only"> (replying)</span> : null}
                     </a>
 
@@ -361,7 +361,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
               >
                 <Settings className="size-4 shrink-0" aria-hidden="true" />
                 <span>Profile settings</span>
@@ -372,7 +372,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenConnections}
-                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
               >
                 <Link2 className="size-4 shrink-0" aria-hidden="true" />
                 <span>Connections</span>
@@ -383,7 +383,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenWhitelist}
-                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
               >
                 <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
                 <span>Whitelist</span>
@@ -393,7 +393,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onOpenAccessibility}
-              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
             >
               <Accessibility className="size-4 shrink-0" aria-hidden="true" />
               <span>Accessibility</span>
@@ -402,7 +402,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onOpenDiagnostics}
-              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
             >
               <Activity className="size-4 shrink-0" aria-hidden="true" />
               <span>Diagnostics</span>
@@ -411,7 +411,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCycleTheme}
-              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active"
             >
               <ThemeIcon className="size-4 shrink-0" aria-hidden="true" />
               <span>{THEME_LABEL[theme]}</span>
@@ -421,7 +421,7 @@ export function Sidebar({
           <div className="flex items-center gap-2.5 border-t border-border px-1 pt-2.5">
             <span
               aria-hidden="true"
-              className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-bold text-foreground"
+              className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
             >
               {profile.avatar && !avatarFailed ? (
                 <img
@@ -440,7 +440,7 @@ export function Sidebar({
               <strong className="block truncate text-xs font-semibold text-foreground">
                 {profile.name}
               </strong>
-              <small className="block truncate text-[0.72rem] text-muted-foreground">
+              <small className="block truncate text-xs text-muted-foreground">
                 {roleLabel}
               </small>
             </div>

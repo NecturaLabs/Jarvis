@@ -7,17 +7,18 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary-hover",
+        default:
+          "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90",
         secondary:
-          "border border-border-strong bg-field text-foreground hover:bg-hover",
+          "border border-border-strong bg-subtle text-foreground hover:bg-hover active:bg-active",
         outline:
-          "border border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+          "border border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
         ghost:
-          "bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
+          "bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground active:bg-active",
         destructive:
-          "bg-destructive text-destructive-foreground hover:opacity-90",
+          "bg-destructive text-destructive-foreground hover:brightness-95 active:brightness-90",
         "destructive-outline":
-          "border border-error-text bg-error-tint text-error-text hover:opacity-90",
+          "border border-error-border bg-error-tint text-error-text hover:border-error-text active:brightness-95",
       },
       size: {
         xs: "min-h-7 px-2 text-xs rounded-md",

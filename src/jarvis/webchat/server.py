@@ -1,5 +1,6 @@
 """Loopback HTTP service for Jarvis Chat."""
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__
+from jarvis import __version__, voices
 from jarvis.config import ConfigError
 from jarvis.longterm.store import StoreError
 from jarvis.spotify.auth import SpotifyAuthError
@@ -46,6 +47,7 @@ from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechError, clip_id
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.workspaces import (
+    MAX_EDIT_BYTES,
     WORKSPACE_BYTES,
     WorkspaceError,
     WorkspaceStaleError,
@@ -55,6 +57,7 @@ from jarvis.webchat.workspaces import (
     list_dir,
     read_preview,
     rename_file,
+    write_file,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +76,17 @@ ASSETS = {
     "/mark.svg": ("mark.svg", "image/svg+xml"),
     "/google-signin.png": ("google-signin.png", "image/png"),
     "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
+    "/inter-display-semibold.woff2": ("inter-display-semibold.woff2", "font/woff2"),
+    "/inter-regular.woff2": ("inter-regular.woff2", "font/woff2"),
+    "/inter-medium.woff2": ("inter-medium.woff2", "font/woff2"),
+    "/inter-semibold.woff2": ("inter-semibold.woff2", "font/woff2"),
+    "/jetbrains-mono-regular.woff2": ("jetbrains-mono-regular.woff2", "font/woff2"),
     "/terms": ("terms.html", "text/html; charset=utf-8"),
+    **{
+        f"/voice-demos/{voice.id}.mp3": (f"voice-demos/{voice.id}.mp3", "audio/mpeg")
+        for voice in voices.VOICES
+        if voice.prefix == voices.KOKORO
+    },
 }
 AVATARS = f"https://cdn.discordapp.com {GOOGLE_AVATAR_ORIGIN}"
 CSP = (
@@ -85,6 +98,7 @@ PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
+MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 MAX_MEMORY_OFFSET = 100_000  # the store keeps at most this many (`longterm.store.MAX_ITEMS`)
 
 
@@ -245,9 +259,12 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     """Serve the site, its chat routes, and its newline-delimited reply streams."""
 
+    protocol_version = "HTTP/1.1"
     BODY_DEADLINE_S = 10.0  # a JSON body arrives whole within this, however it is sent
+    WRITE_TIMEOUT_S = 60.0  # generous write timeout so large/streamed responses never truncate
     UPLOAD_DEADLINE_S = 15.0  # a picture or recording body, plus its time at `MIN_UPLOAD_RATE`
     MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
+    _chunked: bool = False
 
     @classmethod
     def upload_deadline(cls, length: int) -> float:
@@ -272,10 +289,15 @@ class Handler(BaseHTTPRequestHandler):
         extra: tuple[tuple[str, str], ...] = (),
     ) -> None:
         streaming = length is None
+        self._chunked = streaming
+        self.close_connection = True
+        with contextlib.suppress(OSError):
+            self.connection.settimeout(self.WRITE_TIMEOUT_S)
         self.send_response_only(status)
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store, no-transform" if streaming else "no-store")
         if streaming:
+            self.send_header("Transfer-Encoding", "chunked")
             self.send_header("X-Accel-Buffering", "no")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
@@ -299,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, kind: str, data: bytes) -> None:
         self._headers(status, kind, len(data))
         self.wfile.write(data)
+        self.wfile.flush()
 
     def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
         self._send(status, "application/json", json.dumps(data).encode())
@@ -546,6 +569,7 @@ class Handler(BaseHTTPRequestHandler):
         if user is not None and consented:
             payload["context_window"] = self._site.chat.model_status().context
             payload["file_rename"] = self._site.chat.sandbox is not None
+            payload["file_edit"] = self._site.chat.sandbox is not None
             payload["spotify"] = self._site.spotify is not None
             if store := self._site.auth_store:
                 payload["linked_signins"] = store.providers(user)
@@ -684,6 +708,44 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This file could not be renamed.")
         else:
             self._json({"path": path})
+
+    def _workspace_save(self, profile: str, body: dict[str, object]) -> None:
+        chat = self._site.chat
+        sandbox = chat.sandbox
+        rel, content, revision = body.get("path"), body.get("content"), body.get("revision")
+        if sandbox is None:
+            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
+            return
+        if (
+            not isinstance(rel, str)
+            or not isinstance(content, str)
+            or not isinstance(revision, str)
+        ):
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a file and provide text content to save.")
+            return
+        try:
+            with chat.workspace_change(profile):
+                mount = sandbox.workspaces.mount(profile)
+                preview = write_file(mount, rel, content, revision)
+        except ChatBusyError:
+            self._error(HTTPStatus.CONFLICT, "Wait for the current chat or file change to finish.")
+        except WorkspaceError:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
+        except WorkspaceStaleError:
+            self._error(
+                HTTPStatus.CONFLICT, "This file changed. Refresh its preview before saving."
+            )
+        except WorkspaceTooLargeError:
+            self._error(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                "This file is too large to edit here (128 KB limit).",
+            )
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Enter valid text without null bytes.")
+        except OSError:
+            self._error(HTTPStatus.NOT_FOUND, "This file could not be saved.")
+        else:
+            self._json(preview)
 
     def _workspace_download(self, profile: str, query: str) -> None:
         sandbox = self._site.chat.sandbox
@@ -840,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         return self._read_exact(length, deadline_s=self.upload_deadline(length))
 
-    def _body(self) -> dict[str, object]:
+    def _body(self, *, max_bytes: int = MAX_BODY) -> dict[str, object]:
         lengths = self.headers.get_all("Content-Length", [])
         if (
             len(lengths) != 1
@@ -849,7 +911,7 @@ class Handler(BaseHTTPRequestHandler):
         ):
             raise ValueError
         length = int(lengths[0])
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= max_bytes:
             raise ValueError
         body = json.loads(self._read_exact(length, deadline_s=self.BODY_DEADLINE_S))
         if not isinstance(body, dict):
@@ -870,7 +932,9 @@ class Handler(BaseHTTPRequestHandler):
             self._upload_image()
             return
         try:
-            body = self._body()
+            body = self._body(
+                max_bytes=MAX_EDIT_BODY if self.path == "/api/files/save" else MAX_BODY
+            )
         except ValueError, TypeError, TimeoutError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
@@ -1002,7 +1066,6 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/allow": lambda: self._allow_access(user, body),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
-            "/api/voice-preview": lambda: self._voice_preview(body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
             "/api/memories/forget": lambda: (
@@ -1012,6 +1075,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/files/rename": lambda: (
                 self._note_activity(user, "Edited workspace"),
                 self._workspace_rename(profile, body),
+            )[1],
+            "/api/files/save": lambda: (
+                self._note_activity(user, "Edited workspace"),
+                self._workspace_save(profile, body),
             )[1],
         }
         if handler := simple.get(self.path):
@@ -1124,6 +1191,12 @@ class Handler(BaseHTTPRequestHandler):
             self._event("stopped")
         except OSError:
             return
+        finally:
+            if self._chunked:
+                self._chunked = False
+                with contextlib.suppress(OSError):
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
 
     def _in_line(self, check: Callable[[], bool]) -> Callable[[int], bool]:
         """Tell the browser its place in line when it changes; give the place up when it ends."""
@@ -1343,26 +1416,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.OK, "audio/wav", audio)
 
-    def _voice_preview(self, body: dict[str, object]) -> None:
-        """Speak one fixed sample sentence for a catalogued voice inside profile settings."""
-        speech = self._site.chat.speech
-        if speech is None:
-            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
-            return
-        voice = body.get("voice")
-        if not isinstance(voice, str):
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a valid voice.")
-            return
-        try:
-            audio = speech.preview(voice)
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a valid voice.")
-            return
-        except SpeechError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't preview this voice.")
-            return
-        self._send(HTTPStatus.OK, "audio/wav", audio)
-
     def _check_session(self, stop: threading.Event, profile: str) -> Callable[[], bool]:
         authenticated = self._site.auth_store is not None
         checked = 0.0
@@ -1387,5 +1440,9 @@ class Handler(BaseHTTPRequestHandler):
         return ended
 
     def _event(self, kind: str, **values: object) -> None:
-        self.wfile.write(json.dumps({"type": kind, **values}).encode() + b"\n")
+        payload = json.dumps({"type": kind, **values}).encode() + b"\n"
+        if self._chunked:
+            self.wfile.write(f"{len(payload):x}\r\n".encode() + payload + b"\r\n")
+        else:
+            self.wfile.write(payload)
         self.wfile.flush()

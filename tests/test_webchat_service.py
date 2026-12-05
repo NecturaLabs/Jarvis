@@ -460,16 +460,41 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         ("recorder", "js"),
         ("mark", "svg"),
         ("google-signin", "png"),
+        ("inter-display-semibold", "woff2"),
+        ("inter-regular", "woff2"),
+        ("inter-medium", "woff2"),
+        ("inter-semibold", "woff2"),
+        ("jetbrains-mono-regular", "woff2"),
     ):
         matches = list(tmp_path.glob(f"{prefix}.*.{ext}"))
         assert len(matches) == 1
         hashed_name = matches[0].name
         assert re.fullmatch(rf"{prefix}\.[0-9a-f]{{8}}\.{ext}", hashed_name)
         assert f"/{hashed_name}\n  Cache-Control: public, max-age=31536000, immutable" in headers
-        if prefix not in {"recorder", "google-signin"}:
+        if prefix not in {
+            "recorder",
+            "google-signin",
+            "inter-display-semibold",
+            "inter-medium",
+            "jetbrains-mono-regular",
+        }:
             assert f'"/{hashed_name}"' in html
-        if (prefix in {"chat", "theme", "mark"} and ext != "js") or prefix == "theme":
+        if (prefix in {"chat", "theme", "mark"} and ext != "js") or prefix in {
+            "theme",
+            "inter-regular",
+            "inter-semibold",
+        }:
             assert f'"/{hashed_name}"' in terms_html
+    chat_css = next(tmp_path.glob("chat.*.css")).read_text()
+    for font_prefix in (
+        "inter-display-semibold",
+        "inter-regular",
+        "inter-medium",
+        "inter-semibold",
+        "jetbrains-mono-regular",
+    ):
+        font_name = next(tmp_path.glob(f"{font_prefix}.*.woff2")).name
+        assert f"/{font_name}" in chat_css
     chat_js = next(tmp_path.glob("chat.*.js")).read_text()
     recorder_name = next(tmp_path.glob("recorder.*.js")).name
     mark_name = next(tmp_path.glob("mark.*.svg")).name
@@ -477,6 +502,9 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert f'"/{recorder_name}"' in chat_js
     assert f'"/{mark_name}"' in chat_js
     assert f'"/{google_name}"' in chat_js
+    assert (tmp_path / "voice-demos" / "af_heart.mp3").is_file()
+    assert (tmp_path / "voice-demos" / "bm_lewis.mp3").is_file()
+    assert "/voice-demos/*\n  Cache-Control: public, max-age=86400" in headers
 
 
 def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
@@ -1063,43 +1091,47 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
     assert clean_stats({"tps": float("nan"), "context": {"used": -1, "window": 0}}) == {}
 
 
-def test_voice_preview_speaks_fixed_sample_caches_and_rejects_unknown(
+def test_voice_demos_are_served_as_static_mp3_assets(
     site: tuple[Server, str],
 ) -> None:
-    from jarvis.webchat.speech import PREVIEW_LINE  # ruff: ignore[import-outside-top-level]
-
-    server, origin = site
-    calls: list[tuple[str, str]] = []
-
-    def fake_speaker(setting: str, text: str) -> bytes:
-        calls.append((setting, text))
-        return wav_bytes(np.zeros(2400, np.int16), 24_000)
-
-    assert server.site.chat.speech is not None
-    server.site.chat.speech.speaker = fake_speaker
+    _server, origin = site
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        demo = client.get("/voice-demos/af_heart.mp3")
+        assert demo.status_code == 200
+        assert demo.headers["Content-Type"] == "audio/mpeg"
+        assert len(demo.content) > 1000
+
+        missing = client.get("/voice-demos/nonexistent.mp3")
+        assert missing.status_code == 404
+
+        legacy = client.post(
+            "/api/voice-preview", json={"voice": "kokoro:af_heart"}, headers={"Origin": origin}
+        )
+        assert legacy.status_code in {400, 403, 404}
+
+
+def test_webchat_serves_http11_with_chunked_reply_streams(site: tuple[Server, str]) -> None:
+    _server, origin = site
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        status = client.get("/api/status")
+        assert status.http_version == "HTTP/1.1"
         assert (
             client.post(
                 "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
             ).status_code
             == 200
         )
-        first = client.post(
-            "/api/voice-preview", json={"voice": "kokoro:af_heart"}, headers={"Origin": origin}
-        )
-        second = client.post(
-            "/api/voice-preview", json={"voice": "kokoro:af_heart"}, headers={"Origin": origin}
-        )
-        assert first.status_code == 200
-        assert first.headers["Content-Type"] == "audio/wav"
-        assert second.status_code == 200
-        assert first.content == second.content
-        assert calls == [("kokoro:af_heart", PREVIEW_LINE)]
-
-        bad = client.post(
-            "/api/voice-preview", json={"voice": "kokoro:nonexistent"}, headers={"Origin": origin}
-        )
-        assert bad.status_code == 400
+        with client.stream(
+            "POST",
+            "/api/send",
+            json={"message": "hello", "request": "a" * 32},
+            headers={"Origin": origin},
+        ) as resp:
+            assert resp.status_code == 200
+            assert resp.http_version == "HTTP/1.1"
+            assert resp.headers.get("transfer-encoding") == "chunked"
+            lines = [json.loads(line) for line in resp.iter_lines() if line.strip()]
+        assert any(ev.get("type") == "done" for ev in lines)
 
 
 def _workspace_fixture(tmp_path: Path) -> tuple[Server, str]:
@@ -2080,6 +2112,118 @@ def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> N
                 assert response.status_code == code, (path, name, response.text)
             assert (root / "unshared.md").read_text(encoding="utf-8") == "owned\n"
             assert (root / "bin.dat").read_bytes() == b"\x00\x01\x02\x03"
+            assert (tmp_path / "secret.txt").read_text(encoding="utf-8") == "top-secret"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: Path) -> None:
+    from jarvis.webchat.workspaces import MAX_EDIT_BYTES  # ruff: ignore[import-outside-top-level]
+
+    server, origin = _workspace_fixture(tmp_path)
+    root = tmp_path / "ws"
+    (root / "alias").hardlink_to(root / "notes.txt")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    save = "/api/files/save"
+    headers = {"Origin": origin}
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            assert "file_edit" not in client.get("/api/me").json()
+            assert (
+                client.post(
+                    save,
+                    json={"path": "sub/app.py", "content": "x\n", "revision": "0" * 64},
+                    headers=headers,
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/consent", json={"version": TERMS_VERSION}, headers=headers
+                ).status_code
+                == 200
+            )
+            assert client.get("/api/me").json()["file_edit"] is True
+            assert (
+                client.post(
+                    save,
+                    json={"path": "sub/app.py", "content": "x\n", "revision": "0" * 64},
+                    headers={"Origin": "https://example.test"},
+                ).status_code
+                == 403
+            )
+            preview = client.get("/api/file", params={"path": "sub/app.py"}).json()
+            rev = preview["revision"]
+
+            # Busy profile is refused with 409
+            with server.site.chat.claim("local", "request", threading.Event()):
+                assert (
+                    client.post(
+                        save,
+                        json={"path": "sub/app.py", "content": "print('busy')\n", "revision": rev},
+                        headers=headers,
+                    ).status_code
+                    == 409
+                )
+
+            # Valid save updates file and returns fresh preview + new revision
+            updated = client.post(
+                save,
+                json={"path": "sub/app.py", "content": "print('edited')\n", "revision": rev},
+                headers=headers,
+            )
+            assert updated.status_code == 200
+            data = updated.json()
+            assert data["content"] == "print('edited')\n"
+            assert data["revision"] != rev
+            assert (root / "sub" / "app.py").read_text(encoding="utf-8") == "print('edited')\n"
+
+            # Stale revision is rejected with 409
+            stale = client.post(
+                save,
+                json={"path": "sub/app.py", "content": "print('stale')\n", "revision": rev},
+                headers=headers,
+            )
+            assert stale.status_code == 409
+            assert (root / "sub" / "app.py").read_text(encoding="utf-8") == "print('edited')\n"
+
+            # Rejects NUL bytes, oversized payloads, hardlinks, symlinks, and traversal
+            fresh_rev = data["revision"]
+            assert (
+                client.post(
+                    save,
+                    json={"path": "sub/app.py", "content": "bad\x00byte", "revision": fresh_rev},
+                    headers=headers,
+                ).status_code
+                == 400
+            )
+            assert (
+                client.post(
+                    save,
+                    json={
+                        "path": "sub/app.py",
+                        "content": "a" * (MAX_EDIT_BYTES + 1),
+                        "revision": fresh_rev,
+                    },
+                    headers=headers,
+                ).status_code
+                == 413
+            )
+            for bad_path, expected in (
+                ("notes.txt", 404),
+                ("escape", 404),
+                ("root/secret.txt", 404),
+                ("../secret.txt", 400),
+                ("lost+found/ignored.txt", 400),
+            ):
+                resp = client.post(
+                    save,
+                    json={"path": bad_path, "content": "nope", "revision": fresh_rev},
+                    headers=headers,
+                )
+                assert resp.status_code == expected, (bad_path, resp.text)
             assert (tmp_path / "secret.txt").read_text(encoding="utf-8") == "top-secret"
     finally:
         server.shutdown()

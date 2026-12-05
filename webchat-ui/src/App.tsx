@@ -177,6 +177,10 @@ export function App() {
   const [assistantName, setAssistantName] = React.useState("Jarvis");
 
   const [inputValue, setInputValue] = React.useState("");
+  const [queuedMessage, setQueuedMessage] = React.useState<string | null>(null);
+  const queuedRef = React.useRef<string | null>(null);
+  const steerDraftRef = React.useRef<string | null>(null);
+  const submitOverrideRef = React.useRef<((overrideText?: string) => Promise<void>) | null>(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
   const [contextState, setContextState] = React.useState<ContextState | null>(null);
@@ -201,7 +205,9 @@ export function App() {
   // Files tab state
   const [filesPath, setFilesPath] = React.useState("");
   const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
+  const [loadingDir, setLoadingDir] = React.useState(false);
   const [selectedFile, setSelectedFile] = React.useState<WorkspaceFileData | null>(null);
+  const [openingFilePath, setOpeningFilePath] = React.useState<string>("");
   const [loadingFile, setLoadingFile] = React.useState(false);
   const [fileError, setFileError] = React.useState("");
   const [filesError, setFilesError] = React.useState("");
@@ -216,6 +222,7 @@ export function App() {
   const [memoryMore, setMemoryMore] = React.useState(false);
   const [memoryQuery, setMemoryQuery] = React.useState("");
   const [memoryLoading, setMemoryLoading] = React.useState(false);
+  const [memoryResetLoading, setMemoryResetLoading] = React.useState(false);
   const [memoryError, setMemoryError] = React.useState("");
   const [selectedMemories, setSelectedMemories] = React.useState<Set<string>>(() => new Set());
 
@@ -817,6 +824,7 @@ export function App() {
       }
       setFilesError("");
       setFilesPath(path);
+      setLoadingDir(true);
       try {
         const query = path ? `?path=${encodeURIComponent(path)}` : "";
         const data = (await (await api(`/api/files${query}`)).json()) as WorkspaceDirData;
@@ -832,6 +840,10 @@ export function App() {
           return;
         }
         setFilesError(err instanceof Error ? err.message : "Could not load files.");
+      } finally {
+        if (epoch === sessionEpochRef.current && req === filesDirReqRef.current) {
+          setLoadingDir(false);
+        }
       }
     },
     [api, filesPath],
@@ -843,6 +855,7 @@ export function App() {
       const req = ++fileReadReqRef.current;
       setFilesError("");
       setFileError("");
+      setOpeningFilePath(path);
       setLoadingFile(true);
       setMobileFileDetail(true);
       try {
@@ -864,6 +877,7 @@ export function App() {
       } finally {
         if (epoch === sessionEpochRef.current && req === fileReadReqRef.current) {
           setLoadingFile(false);
+          setOpeningFilePath("");
         }
       }
     },
@@ -902,6 +916,7 @@ export function App() {
       const offset = reset ? 0 : memoryOffsetRef.current;
       if (!keepError) setMemoryError("");
       setMemoryLoading(true);
+      if (reset) setMemoryResetLoading(true);
       try {
         const params = new URLSearchParams({ offset: String(offset) });
         if (q) params.set("q", q);
@@ -928,7 +943,10 @@ export function App() {
         if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
         setMemoryError(err instanceof Error ? err.message : "Could not load memories.");
       } finally {
-        if (epoch === sessionEpochRef.current) setMemoryLoading(false);
+        if (epoch === sessionEpochRef.current) {
+          setMemoryLoading(false);
+          if (reset) setMemoryResetLoading(false);
+        }
       }
     },
     [api, memoryQuery],
@@ -1335,20 +1353,18 @@ export function App() {
         return;
       }
       stopAudio();
+      const bare = voiceId.replace(/^kokoro:/, "");
+      if (!/^[a-z0-9_]+$/.test(bare)) return;
       const req = ++audioReqIdRef.current;
       setPreviewLoadingVoiceId(voiceId);
       try {
-        const res = await api("/api/voice-preview", { voice: voiceId });
-        if (req !== audioReqIdRef.current) return;
-        const url = URL.createObjectURL(await res.blob());
-        if (req !== audioReqIdRef.current) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        const audio = new Audio(url);
+        const audio = new Audio(`/voice-demos/${bare}.mp3`);
         audioRef.current = audio;
         setPreviewVoiceId(voiceId);
         audio.addEventListener("ended", stopAudio);
+        audio.addEventListener("error", () => {
+          if (req === audioReqIdRef.current) stopAudio();
+        });
         await audio.play();
       } catch {
         if (req === audioReqIdRef.current) stopAudio();
@@ -1356,7 +1372,7 @@ export function App() {
         if (req === audioReqIdRef.current) setPreviewLoadingVoiceId(null);
       }
     },
-    [previewVoiceId, stopAudio, api],
+    [previewVoiceId, stopAudio],
   );
 
   const finishRecording = React.useCallback(async () => {
@@ -1438,11 +1454,38 @@ export function App() {
 
   /* --- Send & Stream Message --------------------------------------------------------- */
 
-  const handleSubmit = React.useCallback(async () => {
-    const trimmed = inputValue.trim();
-    if (busy || pendingImages.some((i) => i.uploading)) return;
-    const attached = pendingImages.filter((i) => Boolean(i.id));
+  const handleStop = React.useCallback(async () => {
+    const reqId = requestIdRef.current;
+    if (!reqId) return;
+    try {
+      await api("/api/stop", { request: reqId });
+    } catch (err) {
+      if (!(err instanceof SessionEndedError)) {
+        setErrorText(err instanceof Error ? err.message : "Could not stop reply.");
+      }
+    }
+  }, [api]);
+
+  const handleSubmit = React.useCallback(async (overrideText?: string) => {
+    const trimmed = (overrideText !== undefined ? overrideText : inputValue).trim();
+    if (pendingImages.some((i) => i.uploading)) return;
+    const attached = overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
     if (!trimmed && !attached.length) return;
+
+    if (busy && overrideText === undefined) {
+      if (!trimmed) return;
+      setInputValue("");
+      if (prefs.busySendMode === "queue") {
+        queuedRef.current = trimmed;
+        setQueuedMessage(trimmed);
+      } else {
+        steerDraftRef.current = trimmed;
+        queuedRef.current = null;
+        setQueuedMessage(null);
+        void handleStop();
+      }
+      return;
+    }
 
     if (trimmed && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n")) {
       setInputValue("");
@@ -1657,8 +1700,12 @@ export function App() {
       setLiveChatId(undefined);
       setStatusText(outcome);
 
+      const nextSteer = steerDraftRef.current;
+      const nextQueued = !nextSteer ? queuedRef.current : null;
+      const hasFollowUp = Boolean(nextSteer || (outcome === "Reply ready." && nextQueued));
+
       if (outcome === "Reply ready.") {
-        if (isSameView() && speakReplies && doneTurn !== undefined) {
+        if (isSameView() && speakReplies && doneTurn !== undefined && !hasFollowUp) {
           void togglePlayTurn(doneTurn);
         }
       } else if (outcome === "Reply stopped." && streamBuf.trim()) {
@@ -1674,7 +1721,7 @@ export function App() {
       } else {
         if (isSameView()) {
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
-          setInputValue(trimmed);
+          if (!nextSteer) setInputValue(trimmed);
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
             setPendingImages(attached);
@@ -1689,6 +1736,15 @@ export function App() {
           }
         }
       }
+
+      if (nextSteer) {
+        steerDraftRef.current = null;
+        window.setTimeout(() => void submitOverrideRef.current?.(nextSteer), 0);
+      } else if (outcome === "Reply ready." && nextQueued) {
+        queuedRef.current = null;
+        setQueuedMessage(null);
+        window.setTimeout(() => void submitOverrideRef.current?.(nextQueued), 0);
+      }
     }
   }, [
     inputValue,
@@ -1700,26 +1756,29 @@ export function App() {
     api,
     coding,
     prefs.responseMode,
+    prefs.busySendMode,
     effectiveReduceMotion,
     speakReplies,
     togglePlayTurn,
+    handleStop,
   ]);
 
-  const handleStop = React.useCallback(async () => {
-    const reqId = requestIdRef.current;
-    if (!reqId) return;
-    try {
-      await api("/api/stop", { request: reqId });
-    } catch (err) {
-      if (!(err instanceof SessionEndedError)) {
-        setErrorText(err instanceof Error ? err.message : "Could not stop reply.");
-      }
-    }
-  }, [api]);
+  submitOverrideRef.current = handleSubmit;
 
   /* --- Render ------------------------------------------------------------------------ */
 
   const derivedStatus = deriveStatus(statusData);
+
+  const handleDismissSystemNote = React.useCallback((id: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const handleTogglePlayTurn = React.useCallback(
+    (t: number) => {
+      void togglePlayTurn(t);
+    },
+    [togglePlayTurn],
+  );
 
   if (loading) {
     return <AppBootSkeleton />;
@@ -1860,16 +1919,30 @@ export function App() {
             loadingTurn={loadingTurn}
             slashCommands={slashCommands}
             responseMode={prefs.responseMode}
+            busySendMode={prefs.busySendMode}
+            queuedMessage={queuedMessage}
             reduceMotion={effectiveReduceMotion}
             onInputChange={setInputValue}
             onSubmit={() => void handleSubmit()}
             onStop={() => void handleStop()}
+            onCancelQueued={() => {
+              queuedRef.current = null;
+              setQueuedMessage(null);
+            }}
+            onPromoteQueued={() => {
+              const q = queuedRef.current;
+              if (!q) return;
+              queuedRef.current = null;
+              setQueuedMessage(null);
+              steerDraftRef.current = q;
+              void handleStop();
+            }}
             onNewChat={startNewChat}
             onAttachFiles={attachFiles}
             onRemoveImage={removeImage}
             onToggleMic={() => void toggleMic()}
-            onTogglePlayTurn={(t) => void togglePlayTurn(t)}
-            onDismissSystemNote={(id) => setMessages((prev) => prev.filter((m) => m.id !== id))}
+            onTogglePlayTurn={handleTogglePlayTurn}
+            onDismissSystemNote={handleDismissSystemNote}
             onRunSlashCommand={(raw) => void runSlashCommand(raw)}
             onOpenLightbox={setLightboxSrc}
             inputRef={inputRef}
@@ -1879,12 +1952,15 @@ export function App() {
         {activeView === "files" ? (
           <FilesView
             dirData={dirData}
+            loadingDir={loadingDir}
             currentPath={filesPath}
             selectedFile={selectedFile}
+            openingFilePath={openingFilePath}
             loadingFile={loadingFile}
             fileError={fileError}
             errorText={filesError}
             canRename={Boolean(profile.file_rename)}
+            canEdit={Boolean(profile.file_edit ?? profile.file_rename)}
             onLoadDir={(p) => void loadWorkspaceDir(p)}
             onOpenFile={(p) => void openWorkspaceFile(p)}
             onClearMobileFile={() => setMobileFileDetail(false)}
@@ -1893,6 +1969,20 @@ export function App() {
             onRequestRename={(file) => {
               setRenameError("");
               setRenamingFile(file);
+            }}
+            onSaveFile={async (file, content) => {
+              const updated = (await (
+                await api("/api/files/save", {
+                  path: file.path,
+                  content,
+                  revision: file.revision,
+                })
+              ).json()) as WorkspaceFileData;
+              setSelectedFile(updated);
+              const dir = file.path.includes("/")
+                ? file.path.slice(0, file.path.lastIndexOf("/"))
+                : "";
+              if (filesPath === dir) void loadWorkspaceDir(dir);
             }}
             onAskJarvis={(path) => {
               setActiveView("chat");
@@ -1909,6 +1999,7 @@ export function App() {
             more={memoryMore}
             query={memoryQuery}
             loading={memoryLoading}
+            refreshing={memoryResetLoading}
             errorText={memoryError}
             selectedIds={selectedMemories}
             onSearchChange={(raw) => {
@@ -2026,7 +2117,6 @@ export function App() {
           if (!open && (previewVoiceId || previewLoadingVoiceId)) stopAudio();
         }}
         data={settingsData}
-        speechEnabled={Boolean(profile.speech)}
         previewVoiceId={previewVoiceId}
         previewLoadingVoiceId={previewLoadingVoiceId}
         onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}

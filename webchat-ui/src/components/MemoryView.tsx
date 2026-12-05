@@ -33,6 +33,7 @@ interface MemoryViewProps {
   more: boolean;
   query: string;
   loading: boolean;
+  refreshing: boolean;
   errorText: string;
   selectedIds: Set<string>;
   onSearchChange: (q: string) => void;
@@ -50,6 +51,7 @@ export function MemoryView({
   more,
   query,
   loading,
+  refreshing,
   errorText,
   selectedIds,
   onSearchChange,
@@ -140,9 +142,13 @@ export function MemoryView({
             variant="ghost"
             size="sm"
             aria-label="Reload memories"
+            disabled={loading}
             onClick={onReload}
           >
-            <RotateCw className="size-3.5" aria-hidden="true" />
+            <RotateCw
+              className={cn("size-3.5", loading && "motion-safe:animate-spin")}
+              aria-hidden="true"
+            />
             <span>Reload</span>
           </Button>
         </div>
@@ -161,7 +167,7 @@ export function MemoryView({
             a memory permanently wipes its words.
           </p>
 
-          {loading && items.length === 0 ? (
+          {refreshing || (loading && items.length === 0) ? (
             <MemoryListSkeleton />
           ) : items.length > 0 ? (
             <div className="overflow-hidden rounded-xl border border-border bg-surface">

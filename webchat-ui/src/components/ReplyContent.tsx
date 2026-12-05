@@ -138,8 +138,9 @@ function InlineNodes({
             return (
               <code
                 key={idx}
+                dir="ltr"
                 translate="no"
-                className="rounded-md border border-border bg-code-bg px-1.5 py-0.5 font-mono text-[0.84em] text-foreground"
+                className="rounded-md border border-border bg-code-bg px-1.5 py-0.5 font-mono text-[0.84em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
               >
                 {node.value}
               </code>
@@ -149,9 +150,10 @@ function InlineNodes({
             return (
               <span
                 key={idx}
+                dir="ltr"
                 translate="no"
                 className={cn(
-                  "rounded-md border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.88em] text-foreground [box-decoration-break:clone]",
+                  "rounded-md border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.88em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]",
                   formatted.length <= 24 && "whitespace-nowrap",
                 )}
               >
@@ -241,7 +243,7 @@ export const CodeCard = React.memo(function CodeCard({
             {prettyLang(lang)}
           </span>
           {lines.length >= 5 ? (
-            <span className="text-[0.72rem] tabular-nums text-muted-foreground">
+            <span className="text-xs tabular-nums text-muted-foreground">
               {lines.length} lines
             </span>
           ) : null}
@@ -441,7 +443,7 @@ const DataTableCard = React.memo(function DataTableCard({
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Filter rows…"
                 aria-label="Filter table rows"
-                className="h-7 w-32 rounded-md border border-border-strong bg-field pl-6 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="min-h-8 w-32 rounded-md border border-border-strong bg-field pl-6 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
               />
             </label>
           ) : null}
@@ -591,7 +593,7 @@ function CalloutCard({
         animateBlock && "animate-block-reveal",
       )}
     >
-      <div className={cn("inline-flex items-center gap-1.5 text-xs font-bold tracking-wide", head)}>
+      <div className={cn("inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide", head)}>
         <Icon className="size-4 shrink-0" aria-hidden="true" />
         <span>{title}</span>
       </div>
@@ -664,8 +666,9 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
                   className="mt-0.5"
                 />
                 <span
+                  dir="auto"
                   className={cn(
-                    "min-w-0",
+                    "min-w-0 text-start",
                     isChecked && "text-muted-foreground line-through decoration-muted-foreground/60",
                   )}
                 >
@@ -673,7 +676,7 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
                 </span>
               </label>
               {item.children.length > 0 ? (
-                <div className="pb-1.5 pl-9 pr-2">
+                <div className="pb-1.5 pe-2 ps-9">
                   {item.children.map((sub, si) => (
                     <ListBlock key={si} list={sub} nested />
                   ))}
@@ -711,9 +714,10 @@ function ListBlock({
   const Tag = list.ordered ? "ol" : "ul";
   return (
     <Tag
+      dir="auto"
       start={list.ordered && list.start !== 1 ? list.start : undefined}
       className={cn(
-        "m-0 grid gap-1.5 pl-5.5",
+        "m-0 grid gap-1.5 ps-5.5 text-start",
         list.ordered ? "list-decimal" : "list-disc",
         nested && "mt-1.5",
         animateBlock && "animate-block-reveal",
@@ -722,7 +726,7 @@ function ListBlock({
       {list.items.map((item, idx) => {
         const isLastItem = animateTail && idx === list.items.length - 1;
         return (
-          <li key={idx} className="min-w-0">
+          <li key={idx} dir="auto" className="min-w-0 text-start">
             <InlineNodes nodes={item.inlines} animateTail={isLastItem && item.children.length === 0} />
             {item.children.map((sub, si) => (
               <ListBlock
@@ -764,24 +768,24 @@ function BlockList({
             const cls = cn(
               "text-foreground leading-snug",
               idx > 0 ? (block.level <= 2 ? "mt-4" : "mt-3") : "mt-0.5",
-              block.level === 1 && "text-[1.4rem] font-bold tracking-[-0.028em]",
-              block.level === 2 && "border-b border-border pb-1.5 text-[1.15rem] font-bold tracking-[-0.02em]",
+              block.level === 1 && "font-display text-[1.45rem] font-semibold tracking-[-0.025em]",
+              block.level === 2 && "border-b border-border pb-1.5 font-display text-[1.18rem] font-semibold tracking-[-0.02em]",
               block.level === 3 && "text-[1.02rem] font-semibold tracking-[-0.014em]",
               block.level === 4 && "text-[0.94rem] font-semibold text-foreground",
-              block.level === 5 && "text-[0.84rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground",
-              block.level >= 6 && "text-[0.78rem] font-medium tracking-[0.03em] text-muted-foreground",
+              block.level === 5 && "text-[0.875rem] font-semibold text-muted-foreground",
+              block.level >= 6 && "text-xs font-semibold text-muted-foreground",
               enterCls,
             );
             const Tag = `h${Math.min(6, block.level + 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
             return (
-              <Tag key={idx} className={cls}>
+              <Tag key={idx} dir="auto" className={cn(cls, "text-start")}>
                 <InlineNodes nodes={block.inlines} animateTail={tailWords} />
               </Tag>
             );
           }
           case "paragraph":
             return (
-              <p key={idx} dir="auto" className={cn("m-0", enterCls)}>
+              <p key={idx} dir="auto" className={cn("m-0 text-start", enterCls)}>
                 <InlineNodes nodes={block.inlines} animateTail={tailWords} />
               </p>
             );
@@ -812,8 +816,9 @@ function BlockList({
             return (
               <blockquote
                 key={idx}
+                dir="auto"
                 className={cn(
-                  "m-0 grid gap-2 rounded-xl border border-border bg-subtle px-4 py-3 text-muted-foreground",
+                  "m-0 grid gap-2 rounded-xl border border-border bg-subtle px-4 py-3 text-start text-muted-foreground",
                   enterCls,
                 )}
               >
@@ -909,7 +914,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   const waitingForBlocks = isBlockModeStreaming || (paceBlocks && visibleCount < available);
 
   return (
-    <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" dir="auto">
+    <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       {visibleBlocks.length > 0 ? (
         <BlockList
           blocks={visibleBlocks}

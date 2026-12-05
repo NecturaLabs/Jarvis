@@ -104,9 +104,9 @@ export function ChatThreadSkeleton() {
 export function FilesListSkeleton() {
   const widths = ["w-24", "w-32", "w-44", "w-28", "w-52", "w-36"];
   return (
-    <div role="status" aria-label="Loading files" className="grid gap-1 p-1">
+    <div role="status" aria-label="Loading files" className="skeleton-fade grid gap-0.5">
       {widths.map((w, i) => (
-        <div key={i} className="flex min-h-9 items-center gap-2.5 rounded-lg px-2.5">
+        <div key={i} className="flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 md:min-h-9">
           <Skeleton className="size-4 shrink-0 rounded" />
           <Skeleton className={cn("h-3.5", w)} />
           <Skeleton className="ml-auto h-3 w-10" />
@@ -116,25 +116,35 @@ export function FilesListSkeleton() {
   );
 }
 
-export function FileCodeSkeleton() {
+export function FileCodeSkeleton({ path }: { path?: string }) {
   const widths = ["w-2/5", "w-3/5", "w-1/4", "w-4/5", "w-2/3", "w-1/2", "w-3/4", "w-3/5", "w-1/3", "w-2/3"];
   return (
-    <div role="status" aria-label="Loading file" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="grid gap-1.5">
-          <Skeleton className="h-4 w-40" />
-          <Skeleton className="h-3 w-16" />
+    <div role="status" aria-label="Loading file" className="skeleton-fade flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+        <div className="min-w-0 flex-1">
+          {path ? (
+            <strong
+              translate="no"
+              title={path}
+              className="block truncate font-mono text-sm font-semibold text-foreground"
+            >
+              {path}
+            </strong>
+          ) : (
+            <Skeleton className="h-4.5 w-40" />
+          )}
+          <Skeleton className="mt-1 h-3 w-16" />
         </div>
         <div className="flex items-center gap-1.5">
           <Skeleton className="h-8 w-16 rounded-lg" />
-          <Skeleton className="h-8 w-16 rounded-lg" />
+          <Skeleton className="h-8 w-18 rounded-lg" />
           <Skeleton className="h-8 w-24 rounded-lg" />
         </div>
       </div>
-      <div className="grid flex-1 content-start gap-2.5 bg-code-bg px-5 py-4">
+      <div className="grid flex-1 content-start gap-2.5 bg-code-bg px-4 py-4">
         {widths.map((w, i) => (
           <div key={i} className="flex items-center gap-4">
-            <Skeleton className="h-3 w-5 shrink-0" />
+            <Skeleton className="h-3 w-6 shrink-0" />
             <Skeleton className={cn("h-3.5", w)} />
           </div>
         ))}

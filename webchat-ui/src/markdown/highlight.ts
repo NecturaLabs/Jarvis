@@ -4,34 +4,70 @@ export interface HighlightToken {
 }
 
 const LANG_LABELS: Record<string, string> = {
-  py: "Python", python: "Python",
+  py: "Python", python: "Python", pyi: "Python",
   js: "JavaScript", javascript: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
-  ts: "TypeScript", typescript: "TypeScript", tsx: "TSX", jsx: "JSX",
-  sh: "Bash", bash: "Bash", zsh: "Zsh", shell: "Shell",
-  json: "JSON", jsonc: "JSON",
+  ts: "TypeScript", typescript: "TypeScript", mts: "TypeScript", cts: "TypeScript",
+  tsx: "TSX", jsx: "JSX",
+  sh: "Bash", bash: "Bash", zsh: "Zsh", fish: "Fish", shell: "Shell",
+  json: "JSON", jsonc: "JSON", jsonl: "JSON Lines",
   sql: "SQL", sqlite: "SQL", postgres: "SQL", postgresql: "SQL",
-  html: "HTML", xml: "XML", svg: "SVG",
-  css: "CSS", scss: "SCSS",
-  yml: "YAML", yaml: "YAML", toml: "TOML", ini: "INI",
+  html: "HTML", htm: "HTML", xml: "XML", svg: "SVG", vue: "Vue", svelte: "Svelte",
+  css: "CSS", scss: "SCSS", less: "Less",
+  yml: "YAML", yaml: "YAML", toml: "TOML", ini: "INI", conf: "Config", env: "Env",
   rs: "Rust", rust: "Rust",
   go: "Go", golang: "Go",
-  c: "C", h: "C", cpp: "C++", cxx: "C++", cc: "C++", hpp: "C++",
-  md: "Markdown", markdown: "Markdown",
+  c: "C", h: "C", cpp: "C++", cxx: "C++", cc: "C++", hpp: "C++", hh: "C++",
+  java: "Java", kt: "Kotlin", kotlin: "Kotlin", cs: "C#", swift: "Swift", zig: "Zig",
+  rb: "Ruby", ruby: "Ruby", php: "PHP", lua: "Lua",
+  makefile: "Makefile", dockerfile: "Dockerfile",
+  md: "Markdown", mdx: "MDX", markdown: "Markdown",
   diff: "Diff", patch: "Diff",
   txt: "Plain text", text: "Plain text", ascii: "Diagram",
 };
 
 const LANG_FROM_EXT: Record<string, string> = {
-  py: "python", js: "js", mjs: "js", cjs: "js", jsx: "jsx",
-  ts: "ts", tsx: "tsx", sh: "bash", bash: "bash", zsh: "bash",
-  json: "json", sql: "sql", html: "html", htm: "html", xml: "xml", svg: "xml",
-  css: "css", scss: "css", yml: "yaml", yaml: "yaml", toml: "toml",
-  rs: "rust", go: "go", c: "c", h: "c", cpp: "cpp", hpp: "cpp",
+  py: "python", pyi: "python",
+  js: "js", mjs: "js", cjs: "js", jsx: "jsx",
+  ts: "ts", mts: "ts", cts: "ts", tsx: "tsx",
+  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
+  json: "json", jsonc: "json", jsonl: "json",
+  sql: "sql",
+  html: "html", htm: "html", xml: "xml", svg: "svg", vue: "vue", svelte: "svelte",
+  css: "css", scss: "scss", less: "less",
+  yml: "yaml", yaml: "yaml", toml: "toml", ini: "ini",
+  conf: "conf", cfg: "ini", env: "env", properties: "ini",
+  rs: "rust", go: "go",
+  c: "c", h: "c", cpp: "cpp", cxx: "cpp", cc: "cpp", hpp: "cpp", hh: "cpp",
+  java: "java", kt: "kotlin", kts: "kotlin", cs: "cs", swift: "swift", zig: "zig",
+  rb: "ruby", php: "php", lua: "lua",
+  md: "markdown", mdx: "mdx", markdown: "markdown",
   diff: "diff", patch: "diff",
+  dockerfile: "dockerfile", mk: "makefile",
+};
+
+const LANG_FROM_NAME: Record<string, string> = {
+  dockerfile: "dockerfile",
+  makefile: "makefile",
+  gnumakefile: "makefile",
+  justfile: "makefile",
+  ".gitignore": "conf",
+  ".dockerignore": "conf",
+  ".editorconfig": "ini",
+  ".env": "env",
+  ".bashrc": "bash",
+  ".zshrc": "bash",
+  ".profile": "bash",
 };
 
 export function langFromPath(path: string): string {
-  const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
+  const base = String(path || "").split("/").pop()?.toLowerCase() || "";
+  if (!base) return "";
+  if (LANG_FROM_NAME[base]) return LANG_FROM_NAME[base];
+  if (base.startsWith(".env.")) return "env";
+  if (base.startsWith("dockerfile.")) return "dockerfile";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return "";
+  const ext = base.slice(dot + 1);
   return LANG_FROM_EXT[ext] || "";
 }
 
@@ -81,16 +117,24 @@ const KEYWORDS: Record<string, Set<string>> = {
 
 function langFamily(lang: string): string {
   const l = String(lang || "").trim().toLowerCase();
-  if (l === "py" || l === "python") return "python";
-  if (["js", "javascript", "mjs", "cjs", "ts", "typescript", "tsx", "jsx"].includes(l)) return "js";
-  if (["sh", "bash", "zsh", "shell"].includes(l)) return "bash";
+  if (l === "py" || l === "python" || l === "pyi") return "python";
+  if (["js", "javascript", "mjs", "cjs", "ts", "typescript", "mts", "cts", "tsx", "jsx"].includes(l)) return "js";
+  if (["sh", "bash", "zsh", "fish", "shell", "dockerfile", "makefile"].includes(l)) return "bash";
   if (["sql", "sqlite", "postgres", "postgresql"].includes(l)) return "sql";
-  if (l === "json" || l === "jsonc") return "json";
-  if (["html", "xml", "svg"].includes(l)) return "html";
-  if (l === "css" || l === "scss") return "css";
-  if (["yml", "yaml", "toml", "ini"].includes(l)) return "config";
+  if (l === "json" || l === "jsonc" || l === "jsonl") return "json";
+  if (["html", "htm", "xml", "svg", "vue", "svelte"].includes(l)) return "html";
+  if (["css", "scss", "less"].includes(l)) return "css";
+  if (["yml", "yaml", "toml", "ini", "conf", "env"].includes(l)) return "config";
+  if (["md", "mdx", "markdown"].includes(l)) return "markdown";
   if (l === "diff" || l === "patch") return "diff";
-  if (["c", "h", "cpp", "cxx", "cc", "hpp", "rs", "rust", "go", "golang"].includes(l)) return "c_like";
+  if (
+    [
+      "c", "h", "cpp", "cxx", "cc", "hpp", "hh", "rs", "rust", "go", "golang",
+      "java", "kt", "kotlin", "cs", "swift", "zig", "rb", "ruby", "php", "lua",
+    ].includes(l)
+  ) {
+    return "c_like";
+  }
   return "";
 }
 
@@ -101,6 +145,26 @@ function tokenizeLine(line: string, family: string): HighlightToken[] {
     if (line.startsWith("-") && !line.startsWith("---")) return [{ cls: "del", text: line }];
     if (line.startsWith("@@")) return [{ cls: "kw", text: line }];
     return [{ text: line }];
+  }
+  if (family === "markdown") {
+    if (/^\s*#{1,6}\s/.test(line)) return [{ cls: "kw", text: line }];
+    if (/^\s*```/.test(line)) return [{ cls: "cmt", text: line }];
+    if (/^\s*>\s?/.test(line)) return [{ cls: "cmt", text: line }];
+    if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) return [{ cls: "cmt", text: line }];
+    const mdRx = /(`[^`]+`)|(\[[^\]]+\])(\([^)]+\))|(\*\*[^*]+\*\*|__[^_]+__)|(^[\s]*(?:[-*+]|\d+\.)\s)/g;
+    const out: HighlightToken[] = [];
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = mdRx.exec(line)) !== null) {
+      if (m.index > last) out.push({ text: line.slice(last, m.index) });
+      if (m[1]) out.push({ cls: "str", text: m[1] });
+      else if (m[2] && m[3]) out.push({ cls: "fn", text: m[2] }, { cls: "str", text: m[3] });
+      else if (m[4]) out.push({ cls: "type", text: m[4] });
+      else if (m[5]) out.push({ cls: "attr", text: m[5] });
+      last = mdRx.lastIndex;
+    }
+    if (last < line.length) out.push({ text: line.slice(last) });
+    return out;
   }
 
   let rx: RegExp;

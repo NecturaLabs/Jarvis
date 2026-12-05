@@ -34,6 +34,16 @@ def test_truncated_utf16_retains_text_when_limit_splits_a_surrogate(tmp_path: Pa
     assert data["content"] == prefix
 
 
+def test_utf8_bom_markdown_previews_as_clean_text(tmp_path: Path) -> None:
+    text = "# Notes\nRead café and 📝.\n"
+    (tmp_path / "notes.md").write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+
+    data = read_preview(tmp_path, "notes.md")
+
+    assert data["binary"] is False
+    assert data["content"] == text
+
+
 @pytest.mark.parametrize("raw", [b"header\x00\xff", b"\xff\xfeA", b"\xff\xfe\x00\x00A\x00\x00\x00"])
 def test_binary_and_unsupported_text_are_not_previewed(tmp_path: Path, raw: bytes) -> None:
     (tmp_path / "notes.md").write_bytes(raw)

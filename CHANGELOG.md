@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat serves `HTTP/1.1` with RFC 9112 `Transfer-Encoding: chunked` on streaming replies
+  and a 60-second response write timeout, preventing truncated responses behind reverse proxies.
+- Browser chat isolates inline code (`dir="ltr"`, `unicode-bidi: isolate`) and uses logical list
+  indentation with per-block `dir="auto"` so mixed RTL (e.g. Hebrew) and English replies align
+  and punctuate cleanly.
+- Workspace file previews strip UTF-8 BOMs so BOM-prefixed Markdown files open cleanly as text.
+
 - Browser chat distinguishes a tester's workspace from the computer running Jarvis and its
   operator's files. This changes how replies address the user, not which tools can act.
 
@@ -25,6 +32,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   together, instead of jumping straight to the final text.
 
 ### Added
+
+- Configurable **Sending while replying** mode in browser chat Accessibility settings (default
+  **Steer** to interrupt and redirect immediately, or **Queue** to send once the current reply
+  finishes, with cancel and **Steer now** controls).
+- Edit regular UTF-8 workspace text files directly in browser chat's **Files** tab (`POST /api/files/save`)
+  with a line-numbered syntax-highlighted editor, extension-based highlighting, live cursor/selection
+  counts, revision-checked atomic saves (`Ctrl+S`), unsaved-change protection, and an optional safe
+  **Preview** toggle for Markdown files.
+- Pre-generated static MP3 voice demo clips (`/voice-demos/<voice>.mp3`, generated via `jarvis say` and
+  `tools/generate_voice_demos.py`) for instant voice previews in browser chat Profile settings without
+  on-demand Kokoro synthesis on the backend.
+- Self-hosted Inter Display, Inter, and JetBrains Mono fonts (OFL-1.1), Canopy-aligned Midnight dark
+  and crisp silver/gray light palettes, horizontally aligned Discord/Google sign-in buttons, sliding
+  segmented control animations, full skeleton loading states on refresh, and refined interactive states
+  across browser chat.
 
 - Browser chat displays pictures returned by the image tool. Click a picture to enlarge it.
 

@@ -70,7 +70,7 @@ export function GateView({
       <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-5">
         <a
           href="/"
-          className="inline-flex items-center gap-2.5 text-base font-bold tracking-tight text-foreground no-underline"
+          className="inline-flex items-center gap-2.5 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline"
         >
           <img src="/mark.svg" alt="" width={30} height={30} className="block shrink-0" />
           <span translate="no">Jarvis</span>
@@ -105,7 +105,7 @@ export function GateView({
       >
         <section className="m-auto flex w-full max-w-[33rem] flex-col items-center gap-3.5 px-5 py-10 text-center">
           <img src="/mark.svg" alt="" width={56} height={56} className="block shrink-0" />
-          <h1 className="text-3xl font-bold tracking-[-0.035em] text-foreground sm:text-4xl">
+          <h1 className="font-display text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             {title}
           </h1>
           <p className="max-w-[44ch] text-[0.975rem] text-muted-foreground">{copy}</p>
@@ -120,13 +120,13 @@ export function GateView({
 
           {mode === "signin" ? (
             <>
-              <div className="mt-2 flex flex-col items-center gap-2.5">
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
                 {loginProviders?.discord !== false ? (
                   <a
                     href={`${API}/auth/start`}
-                    className="inline-flex min-h-11 min-w-52 items-center justify-center gap-2.5 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground no-underline transition-[color,background-color,transform] duration-150 hover:bg-primary-hover motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    className="inline-flex h-11 w-[198px] items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-3 text-[0.825rem] font-semibold text-primary-foreground no-underline transition-[color,background-color,transform] duration-150 hover:bg-primary-hover motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
-                    <svg aria-hidden="true" width={18} height={18} viewBox="0 0 24 24">
+                    <svg aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" className="shrink-0">
                       <path
                         fill="currentColor"
                         d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.37-.44.86-.61 1.24a18.27 18.27 0 0 0-5.49 0c-.17-.39-.41-.87-.62-1.24a.08.08 0 0 0-.08-.04A19.74 19.74 0 0 0 3.67 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.07.07 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08.01c.12.1.24.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.83 19.83 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z"
@@ -140,14 +140,14 @@ export function GateView({
                   <a
                     href={`${API}/auth/google/start`}
                     aria-label="Sign in with Google"
-                    className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border bg-subtle px-2 py-0.5 transition-[border-color,background-color,transform] duration-150 hover:border-border-strong hover:bg-hover motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    className="inline-flex h-11 w-[198px] items-center justify-center rounded-full transition-[opacity,transform] duration-150 hover:opacity-90 motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     <img
                       src="/google-signin.png"
                       alt="Sign in with Google"
-                      width={180}
-                      height={40}
-                      className="block h-10 w-auto rounded-lg"
+                      width={198}
+                      height={44}
+                      className="block h-11 w-[198px] rounded-full"
                     />
                   </a>
                 ) : null}

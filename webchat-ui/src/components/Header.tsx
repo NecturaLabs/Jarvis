@@ -88,8 +88,9 @@ export function Header({
           </Button>
 
           <h1
+            dir="auto"
             title={heading}
-            className="min-w-0 truncate text-[0.94rem] font-semibold tracking-tight text-foreground"
+            className="min-w-0 truncate text-start text-[0.94rem] font-semibold tracking-tight text-foreground"
           >
             <span className="md:hidden">{heading}</span>
             <span className="hidden md:inline">{desktopTitle}</span>
@@ -146,10 +147,10 @@ export function Header({
                   onClick={onToggleSpeak}
                   title="Automatically speak Jarvis's replies aloud"
                   className={cn(
-                    "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors lg:px-2.5",
+                    "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] lg:px-2.5",
                     speakReplies
-                      ? "border-foreground/30 bg-elevated text-foreground shadow-xs"
-                      : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                      ? "border-accent-border bg-accent-tint text-foreground hover:bg-hover active:bg-active"
+                      : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
                   )}
                 >
                   <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
@@ -166,10 +167,10 @@ export function Header({
                   onClick={onToggleCoding}
                   title="Enable sandboxed shell and workspace coding tools"
                   className={cn(
-                    "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors disabled:opacity-50 lg:px-2.5",
+                    "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] disabled:opacity-50 lg:px-2.5",
                     coding
-                      ? "border-foreground/30 bg-elevated text-foreground shadow-xs"
-                      : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                      ? "border-accent-border bg-accent-tint text-foreground hover:bg-hover active:bg-active"
+                      : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
                   )}
                 >
                   <Code2 className="size-3.5 shrink-0" aria-hidden="true" />

@@ -3,59 +3,257 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  Code2,
   Copy,
   Download,
+  Eye,
   FileCode2,
   FileText,
   Folder,
   MessageSquarePlus,
   Pencil,
   RotateCw,
+  Save,
+  SquarePen,
   WrapText,
+  X,
 } from "lucide-react";
+import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
 import { formatBytes, formatDiskSize, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { highlightLines, langFromPath } from "@/markdown/highlight";
+import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
 import type { WorkspaceDirData, WorkspaceEntry, WorkspaceFileData } from "@/types";
 
 interface FilesViewProps {
   dirData: WorkspaceDirData | null;
+  loadingDir: boolean;
   currentPath: string;
   selectedFile: WorkspaceFileData | null;
+  openingFilePath: string;
   loadingFile: boolean;
   fileError: string;
   errorText: string;
   canRename: boolean;
+  canEdit: boolean;
   onLoadDir: (path: string) => void;
   onOpenFile: (path: string) => void;
   onClearMobileFile: () => void;
   mobileDetailOpen: boolean;
   onDownload: (path: string, format: "raw" | "zip", filename: string) => void;
   onRequestRename: (file: WorkspaceFileData) => void;
+  onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
   onAskJarvis: (path: string) => void;
 }
 
 export function FilesView({
   dirData,
+  loadingDir,
   currentPath,
   selectedFile,
+  openingFilePath,
   loadingFile,
   fileError,
   errorText,
   canRename,
+  canEdit,
   onLoadDir,
   onOpenFile,
   onClearMobileFile,
   mobileDetailOpen,
   onDownload,
   onRequestRename,
+  onSaveFile,
   onAskJarvis,
 }: FilesViewProps) {
   const [wrapped, setWrapped] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  const [mdPreview, setMdPreview] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState("");
+  const [savedFlash, setSavedFlash] = React.useState(false);
+  const [cursorPos, setCursorPos] = React.useState<{
+    line: number;
+    col: number;
+    selChars: number;
+    selLines: number;
+  }>({ line: 1, col: 1, selChars: 0, selLines: 0 });
   const lastTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const editorRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const selectedPath = selectedFile?.path ?? "";
+  const selectedRevision = selectedFile?.revision ?? "";
+  const activeListPath = openingFilePath || selectedPath;
+  const fileLang = selectedFile ? langFromPath(selectedFile.path) : "";
+  const isMarkdown = fileLang === "markdown" || fileLang === "mdx";
+  const isDirty = editing && selectedFile !== null && draft !== selectedFile.content;
+  const isEditable = Boolean(
+    canEdit && selectedFile && !selectedFile.binary && !selectedFile.truncated && !fileError,
+  );
+
+  React.useEffect(() => {
+    setEditing(false);
+    setMdPreview(false);
+    setDraft(selectedFile?.content ?? "");
+    setSaveError("");
+    setSavedFlash(false);
+    setCursorPos({ line: 1, col: 1, selChars: 0, selLines: 0 });
+  }, [selectedPath, selectedRevision]);
+
+  const updateCursorFromElement = React.useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? start;
+    const caret = el.selectionDirection === "backward" ? start : end;
+    const before = el.value.slice(0, caret);
+    const lines = before.split("\n");
+    const selChars = Math.max(0, end - start);
+    const selLines = selChars > 0 ? el.value.slice(start, end).split("\n").length : 0;
+    setCursorPos({
+      line: lines.length,
+      col: (lines[lines.length - 1]?.length ?? 0) + 1,
+      selChars,
+      selLines,
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (!editing) return;
+    const onSelectionChange = () => {
+      const el = editorRef.current;
+      if (el && document.activeElement === el) {
+        updateCursorFromElement(el);
+      }
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, [editing, updateCursorFromElement]);
+
+  const applyEditorChange = React.useCallback(
+    (nextValue: string, nextStart: number, nextEnd: number = nextStart) => {
+      setDraft(nextValue);
+      if (saveError) setSaveError("");
+      window.requestAnimationFrame(() => {
+        const el = editorRef.current;
+        if (!el) return;
+        el.selectionStart = nextStart;
+        el.selectionEnd = nextEnd;
+        updateCursorFromElement(el);
+      });
+    },
+    [saveError, updateCursorFromElement],
+  );
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      void handleSave();
+      return;
+    }
+    if (e.key === "Escape" && !isDirty && !saving) {
+      e.preventDefault();
+      cancelEditing();
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const value = el.value;
+      if (start === end && !e.shiftKey) {
+        const next = `${value.slice(0, start)}  ${value.slice(end)}`;
+        applyEditorChange(next, start + 2);
+        return;
+      }
+      const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+      const lineEndIdx = value.indexOf("\n", end);
+      const blockEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+      const block = value.slice(lineStart, blockEnd);
+      const lines = block.split("\n");
+      let firstDelta = 0;
+      let totalDelta = 0;
+      const updated = lines.map((line, i) => {
+        if (e.shiftKey) {
+          if (line.startsWith("  ")) {
+            if (i === 0) firstDelta = -2;
+            totalDelta -= 2;
+            return line.slice(2);
+          }
+          if (line.startsWith("\t") || line.startsWith(" ")) {
+            if (i === 0) firstDelta = -1;
+            totalDelta -= 1;
+            return line.slice(1);
+          }
+          return line;
+        }
+        if (i === 0) firstDelta = 2;
+        totalDelta += 2;
+        return `  ${line}`;
+      });
+      const next = `${value.slice(0, lineStart)}${updated.join("\n")}${value.slice(blockEnd)}`;
+      const nextStart = Math.max(lineStart, start + firstDelta);
+      const nextEnd = Math.max(nextStart, end + totalDelta);
+      applyEditorChange(next, nextStart, nextEnd);
+      return;
+    }
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const value = el.value;
+      const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+      const currentLine = value.slice(lineStart, start);
+      const indent = currentLine.match(/^[ \t]*/)?.[0] ?? "";
+      const insert = `\n${indent}`;
+      const next = `${value.slice(0, start)}${insert}${value.slice(end)}`;
+      applyEditorChange(next, start + insert.length);
+    }
+  };
+
+  const startEditing = () => {
+    if (!selectedFile || !isEditable) return;
+    setDraft(selectedFile.content);
+    setSaveError("");
+    setSavedFlash(false);
+    setMdPreview(false);
+    setEditing(true);
+    window.setTimeout(() => editorRef.current?.focus(), 0);
+  };
+
+  const cancelEditing = () => {
+    setEditing(false);
+    setDraft(selectedFile?.content ?? "");
+    setSaveError("");
+  };
+
+  const handleSave = async () => {
+    if (!selectedFile || !editing || saving || !isDirty) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSaveFile(selectedFile, draft);
+      setEditing(false);
+      setSavedFlash(true);
+      window.setTimeout(() => setSavedFlash(false), 2200);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Could not save file.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const guardUnsaved = (action: () => void) => {
+    if (isDirty) {
+      setSaveError("Save or cancel your edits before leaving this file.");
+      return;
+    }
+    if (editing) cancelEditing();
+    action();
+  };
 
   const parts = currentPath ? currentPath.split("/").filter(Boolean) : [];
   const used = dirData?.used;
@@ -67,8 +265,9 @@ export function FilesView({
 
   const highlighted = React.useMemo(() => {
     if (!selectedFile || selectedFile.binary) return [];
-    return highlightLines(selectedFile.content, langFromPath(selectedFile.path));
-  }, [selectedFile]);
+    const source = editing ? draft : selectedFile.content;
+    return highlightLines(source, fileLang);
+  }, [selectedFile, editing, draft, fileLang]);
 
   const handleCopy = async () => {
     if (!selectedFile || selectedFile.binary || !navigator.clipboard?.writeText) return;
@@ -82,8 +281,10 @@ export function FilesView({
   };
 
   const handleBack = () => {
-    onClearMobileFile();
-    window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
+    guardUnsaved(() => {
+      onClearMobileFile();
+      window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
+    });
   };
 
   return (
@@ -101,7 +302,7 @@ export function FilesView({
           <button
             type="button"
             aria-current={parts.length === 0 ? "location" : undefined}
-            onClick={() => onLoadDir("")}
+            onClick={() => guardUnsaved(() => onLoadDir(""))}
             className={cn(
               "min-h-7.5 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
               parts.length === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
@@ -121,7 +322,7 @@ export function FilesView({
                   type="button"
                   title={target}
                   aria-current={isLast ? "location" : undefined}
-                  onClick={() => onLoadDir(target)}
+                  onClick={() => guardUnsaved(() => onLoadDir(target))}
                   className={cn(
                     "min-h-7.5 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
                     isLast ? "font-semibold text-foreground" : "text-muted-foreground",
@@ -161,12 +362,18 @@ export function FilesView({
             variant="ghost"
             size="sm"
             aria-label="Reload workspace files"
-            onClick={() => {
-              onLoadDir(currentPath);
-              if (selectedFile?.path) onOpenFile(selectedFile.path);
-            }}
+            disabled={loadingDir}
+            onClick={() =>
+              guardUnsaved(() => {
+                onLoadDir(currentPath);
+                if (selectedFile?.path) onOpenFile(selectedFile.path);
+              })
+            }
           >
-            <RotateCw className="size-3.5" aria-hidden="true" />
+            <RotateCw
+              className={cn("size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
+              aria-hidden="true"
+            />
             <span>Reload</span>
           </Button>
         </div>
@@ -186,7 +393,7 @@ export function FilesView({
             mobileDetailOpen ? "hidden" : "block",
           )}
         >
-          {!dirData && !errorText ? (
+          {loadingDir || (!dirData && !errorText) ? (
             <FilesListSkeleton />
           ) : (
             <ul aria-label="Workspace files" className="grid list-none gap-0.5 p-0">
@@ -200,7 +407,7 @@ export function FilesView({
                       const parent = currentPath.includes("/")
                         ? currentPath.slice(0, currentPath.lastIndexOf("/"))
                         : "";
-                      onLoadDir(parent);
+                      guardUnsaved(() => onLoadDir(parent));
                     }}
                     className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover md:min-h-9"
                   >
@@ -211,7 +418,7 @@ export function FilesView({
               ) : null}
 
               {(dirData?.entries || []).map((entry: WorkspaceEntry) => {
-                const isSelected = selectedFile?.path === entry.path;
+                const isSelected = activeListPath === entry.path;
                 const isDir = entry.kind === "dir";
                 const isCode = !isDir && Boolean(langFromPath(entry.path));
                 return (
@@ -221,10 +428,10 @@ export function FilesView({
                       aria-current={isSelected ? "true" : undefined}
                       onClick={(e) => {
                         if (isDir) {
-                          onLoadDir(entry.path);
+                          guardUnsaved(() => onLoadDir(entry.path));
                         } else {
                           lastTriggerRef.current = e.currentTarget;
-                          onOpenFile(entry.path);
+                          guardUnsaved(() => onOpenFile(entry.path));
                         }
                       }}
                       className={cn(
@@ -248,7 +455,7 @@ export function FilesView({
                         {isDir ? `${entry.name}/` : entry.name}
                       </span>
                       {!isDir ? (
-                        <span className="shrink-0 text-[0.72rem] tabular-nums text-muted-foreground">
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                           {formatBytes(entry.size)}
                         </span>
                       ) : null}
@@ -275,7 +482,7 @@ export function FilesView({
             </ul>
           )}
 
-          {dirData && dirData.entries.length === 0 ? (
+          {!loadingDir && dirData && dirData.entries.length === 0 ? (
             <div className="grid gap-1 px-4 py-10 text-center text-sm text-muted-foreground">
               <p className="m-0 font-medium text-foreground">This folder is empty.</p>
               <small className="text-xs">
@@ -315,67 +522,171 @@ export function FilesView({
                     {selectedFile.path}
                   </strong>
                   <small className="block text-xs tabular-nums text-muted-foreground">
-                    {selectedFile.truncated
-                      ? `${formatBytes(selectedFile.size)} · showing first 128${NBSP}KB`
-                      : formatBytes(selectedFile.size)}
+                    {editing
+                      ? isDirty
+                        ? `Unsaved changes · ${formatBytes(new TextEncoder().encode(draft).length)}`
+                        : `Editing · ${formatBytes(selectedFile.size)}`
+                      : savedFlash
+                        ? `Saved · ${formatBytes(selectedFile.size)}`
+                        : selectedFile.truncated
+                          ? `${formatBytes(selectedFile.size)} · showing first 128${NBSP}KB`
+                          : formatBytes(selectedFile.size)}
                   </small>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {canRename ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onRequestRename(selectedFile)}
+                  {isMarkdown && !selectedFile.binary ? (
+                    <div
+                      role="radiogroup"
+                      aria-label="Markdown view"
+                      className="relative grid grid-cols-2 rounded-lg border border-border bg-subtle p-0.5"
                     >
-                      <Pencil className="size-3.5" aria-hidden="true" />
-                      <span>Rename</span>
-                    </Button>
-                  ) : null}
-                  {!selectedFile.binary ? (
-                    <>
-                      <Button
-                        variant={wrapped ? "outline" : "ghost"}
-                        size="sm"
-                        aria-pressed={wrapped}
-                        onClick={() => setWrapped((w) => !w)}
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: "calc((100% - 4px) / 2)",
+                          transform: `translate3d(${mdPreview ? 100 : 0}%, 0, 0)`,
+                        }}
+                        className="pointer-events-none absolute inset-y-0.5 left-0 z-0 ml-0.5 rounded-md bg-elevated ring-1 ring-inset ring-border shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                      />
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!mdPreview}
+                        onClick={() => setMdPreview(false)}
                         className={cn(
-                          wrapped && "border-accent-border bg-accent-tint text-accent-text",
+                          "relative z-10 inline-flex min-h-7 items-center justify-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors",
+                          !mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <WrapText className="size-3.5" aria-hidden="true" />
-                        <span>Wrap</span>
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={handleCopy}>
-                        {copied ? (
-                          <Check className="size-3.5 text-ok" aria-hidden="true" />
-                        ) : (
-                          <Copy className="size-3.5" aria-hidden="true" />
+                        <Code2 className="size-3.5" aria-hidden="true" />
+                        <span>Source</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={mdPreview}
+                        onClick={() => setMdPreview(true)}
+                        className={cn(
+                          "relative z-10 inline-flex min-h-7 items-center justify-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors",
+                          mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
-                        <span>{copied ? "Copied" : "Copy"}</span>
+                      >
+                        <Eye className="size-3.5" aria-hidden="true" />
+                        <span>Preview</span>
+                      </button>
+                    </div>
+                  ) : null}
+                  {editing ? (
+                    <>
+                      {!mdPreview ? (
+                        <Button
+                          variant={wrapped ? "outline" : "ghost"}
+                          size="sm"
+                          aria-pressed={wrapped}
+                          onClick={() => setWrapped((w) => !w)}
+                          className={cn(
+                            wrapped && "border-accent-border bg-accent-tint text-accent-text",
+                          )}
+                        >
+                          <WrapText className="size-3.5" aria-hidden="true" />
+                          <span>Wrap</span>
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={saving}
+                        onClick={cancelEditing}
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                        <span>Cancel</span>
+                      </Button>
+                      <Button
+                        variant="default"
+                        size="sm"
+                        disabled={saving || !isDirty}
+                        onClick={() => void handleSave()}
+                      >
+                        <Save className="size-3.5" aria-hidden="true" />
+                        <span>{saving ? "Saving…" : "Save"}</span>
                       </Button>
                     </>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      onDownload(selectedFile.path, "raw", selectedFile.name || "file")
-                    }
-                  >
-                    <Download className="size-3.5" aria-hidden="true" />
-                    <span>Download</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onAskJarvis(selectedFile.path)}
-                  >
-                    <MessageSquarePlus className="size-3.5 text-accent-text" aria-hidden="true" />
-                    <span>Ask Jarvis</span>
-                  </Button>
+                  ) : (
+                    <>
+                      {isEditable ? (
+                        <Button variant="ghost" size="sm" onClick={startEditing}>
+                          <SquarePen className="size-3.5" aria-hidden="true" />
+                          <span>Edit</span>
+                        </Button>
+                      ) : null}
+                      {canRename ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onRequestRename(selectedFile)}
+                        >
+                          <Pencil className="size-3.5" aria-hidden="true" />
+                          <span>Rename</span>
+                        </Button>
+                      ) : null}
+                      {!selectedFile.binary ? (
+                        <>
+                          {!mdPreview ? (
+                            <Button
+                              variant={wrapped ? "outline" : "ghost"}
+                              size="sm"
+                              aria-pressed={wrapped}
+                              onClick={() => setWrapped((w) => !w)}
+                              className={cn(
+                                wrapped && "border-accent-border bg-accent-tint text-accent-text",
+                              )}
+                            >
+                              <WrapText className="size-3.5" aria-hidden="true" />
+                              <span>Wrap</span>
+                            </Button>
+                          ) : null}
+                          <Button variant="ghost" size="sm" onClick={handleCopy}>
+                            {copied ? (
+                              <Check className="size-3.5 text-ok" aria-hidden="true" />
+                            ) : (
+                              <Copy className="size-3.5" aria-hidden="true" />
+                            )}
+                            <span>{copied ? "Copied" : "Copy"}</span>
+                          </Button>
+                        </>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          onDownload(selectedFile.path, "raw", selectedFile.name || "file")
+                        }
+                      >
+                        <Download className="size-3.5" aria-hidden="true" />
+                        <span>Download</span>
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onAskJarvis(selectedFile.path)}
+                      >
+                        <MessageSquarePlus className="size-3.5 text-accent-text" aria-hidden="true" />
+                        <span>Ask Jarvis</span>
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
+
+              {saveError ? (
+                <p
+                  role="alert"
+                  className="border-b border-error-border bg-error-tint px-4 py-2 text-xs font-medium text-error-text"
+                >
+                  {saveError}
+                </p>
+              ) : null}
 
               {selectedFile.binary ? (
                 <div className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-border bg-subtle p-7 text-center">
@@ -395,6 +706,117 @@ export function FilesView({
                     <Download className="size-4" aria-hidden="true" />
                     <span>Download file</span>
                   </Button>
+                </div>
+              ) : isMarkdown && mdPreview ? (
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-5 py-6 md:px-8">
+                  <div className="mx-auto max-w-[46rem]">
+                    <ReplyContent content={editing ? draft : selectedFile.content} />
+                  </div>
+                </div>
+              ) : editing ? (
+                <div className="flex min-h-0 flex-1 flex-col bg-code-bg">
+                  <div className="flex min-h-0 flex-1 overflow-auto overscroll-contain">
+                    {!wrapped ? (
+                      <div
+                        aria-hidden="true"
+                        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-code-bg px-3 py-4 text-right font-mono text-[0.82rem] leading-[1.6] tabular-nums"
+                      >
+                        {highlighted.map((_, idx) => (
+                          <div
+                            key={idx}
+                            className={cn(
+                              "min-w-[2ch]",
+                              cursorPos.line === idx + 1
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground/65",
+                            )}
+                          >
+                            {idx + 1}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="relative grid min-h-full min-w-0 flex-1">
+                      <pre
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none col-start-1 row-start-1 m-0 px-4 py-4 font-mono text-[0.82rem] leading-[1.6] [tab-size:4]",
+                          wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+                        )}
+                      >
+                        <code translate="no" className="block">
+                          {highlighted.map((tokens, idx) => (
+                            <React.Fragment key={idx}>
+                              {tokens.map((t, ti) =>
+                                t.cls ? (
+                                  <span key={ti} className={`tok-${t.cls}`}>
+                                    {t.text}
+                                  </span>
+                                ) : (
+                                  <React.Fragment key={ti}>{t.text}</React.Fragment>
+                                ),
+                              )}
+                              {idx < highlighted.length - 1 ? "\n" : "\u200b"}
+                            </React.Fragment>
+                          ))}
+                        </code>
+                      </pre>
+
+                      <textarea
+                        ref={editorRef}
+                        aria-label={`Edit ${selectedFile.path}`}
+                        value={draft}
+                        disabled={saving}
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        wrap={wrapped ? "soft" : "off"}
+                        onChange={(e) => {
+                          setDraft(e.target.value);
+                          if (saveError) setSaveError("");
+                          updateCursorFromElement(e.currentTarget);
+                        }}
+                        onSelect={(e) => updateCursorFromElement(e.currentTarget)}
+                        onKeyUp={(e) => updateCursorFromElement(e.currentTarget)}
+                        onClick={(e) => updateCursorFromElement(e.currentTarget)}
+                        onKeyDown={handleEditorKeyDown}
+                        className={cn(
+                          "file-editor-input col-start-1 row-start-1 min-h-full w-full resize-none overflow-hidden border-0 bg-transparent px-4 py-4 font-mono text-[0.82rem] leading-[1.6] text-transparent caret-foreground [tab-size:4] focus:outline-none",
+                          wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+                        )}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle px-4 py-1.5 text-xs tabular-nums text-muted-foreground">
+                    <div className="flex items-center gap-3">
+                      <span>
+                        Ln {cursorPos.line}, Col {cursorPos.col}
+                        {cursorPos.selChars > 0
+                          ? cursorPos.selLines > 1
+                            ? ` (${cursorPos.selChars.toLocaleString()} selected, ${cursorPos.selLines} lines)`
+                            : ` (${cursorPos.selChars.toLocaleString()} selected)`
+                          : ""}
+                      </span>
+                      <span aria-hidden="true" className="text-border-strong">·</span>
+                      <span>{highlighted.length} {highlighted.length === 1 ? "line" : "lines"}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span>{fileLang ? prettyLang(fileLang) : "Plain text"}</span>
+                      <span aria-hidden="true" className="hidden text-border-strong sm:inline">·</span>
+                      <span className="hidden sm:inline">Spaces: 2</span>
+                      <span aria-hidden="true" className="hidden text-border-strong sm:inline">·</span>
+                      <span className="hidden sm:inline">UTF-8</span>
+                      <span aria-hidden="true" className="text-border-strong">·</span>
+                      <span>
+                        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[0.7rem]">
+                          Ctrl+S
+                        </kbd>{" "}
+                        save
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <pre
@@ -428,7 +850,7 @@ export function FilesView({
               )}
             </>
           ) : loadingFile ? (
-            <FileCodeSkeleton />
+            <FileCodeSkeleton path={openingFilePath || selectedFile?.path} />
           ) : (
             <p className="m-auto max-w-[34ch] px-6 py-10 text-center text-sm text-muted-foreground">
               {fileError || "Select a file from your workspace to preview its contents."}

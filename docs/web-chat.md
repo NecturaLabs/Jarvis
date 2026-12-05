@@ -100,8 +100,10 @@ require Spotify's tester allowlist. The site's audio preference is stored for th
 
 ## Workspace files
 
-The Files tab lists and previews files in the profile's workspace. Markdown is shown as
-plain text, not rendered HTML. The preview accepts UTF-8 and UTF-16 files with a byte-order
+The Files tab lists and previews files in the profile's workspace. Markdown opens as plain
+syntax-highlighted source by default, with an optional **Preview** toggle rendered through the
+same sanitized Markdown view as chat replies (no raw HTML and no remote image fetches). The
+preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. To change a text file, ask in chat; the Files tab
 does not edit files. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
@@ -188,7 +190,8 @@ use a left-to-right, monospaced block that keeps their spacing.
 ## Persona and display
 
 Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and
-choose from a curated set of top Kokoro voices with in-card audio previews (defaulting to
+choose from a curated set of top Kokoro voices with instant pre-generated MP3 audio previews
+(`/voice-demos/<id>.mp3`, built with `tools/generate_voice_demos.py` via `jarvis say`, defaulting to
 Jarvis's default voice, `kokoro:af_heart`). Jarvis's name stays fixed. The personality is given
 to the model as the tester's description of how Jarvis comes across, below every other rule,
 never as what it is. Earlier replies in a chat are sent back as history; the model is told that
@@ -196,7 +199,8 @@ replies made under an earlier personality don't bind it, so a chat carries on un
 settings.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), higher
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), sending
+while replying (**Steer** to interrupt immediately by default, or **Queue** to send next), higher
 contrast, reduced motion, relaxed reading spacing, and always-underlined content links.
 
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
@@ -206,12 +210,15 @@ with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui
 speech is available, the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
-## Rename a workspace file
+## Rename or edit a workspace file
 
-In **Files**, open a file and choose **Rename**. Its new name stays in the same folder and
-cannot replace another entry. The server normalizes Unicode and refuses hidden names,
-path separators and control characters. Wait for the profile's current reply to finish
-before renaming.
+In **Files**, open a regular text file (up to 128 KB) and choose **Edit** to change its text
+directly in the browser (`Ctrl+S` or **Save**). Saves check the file's revision so a concurrent
+change is never overwritten, refuse symlinks, hardlinks and null bytes, and write atomically.
+
+Choose **Rename** to rename a file in the same folder without replacing another entry. The server
+normalizes Unicode and refuses hidden names, path separators and control characters. Wait for the
+profile's current reply to finish before editing or renaming.
 
 ## Memory
 

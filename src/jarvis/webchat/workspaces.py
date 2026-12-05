@@ -12,6 +12,7 @@ import time
 import unicodedata
 import zipfile
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from jarvis.textfiles import preview_text
 
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 WORKSPACE_BYTES = 10_000_000_000
 MAX_LIST_ENTRIES = 200
 MAX_PREVIEW_BYTES = 131_072
+MAX_EDIT_BYTES = MAX_PREVIEW_BYTES
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 MAX_ZIP_FILES = 1000
 MAX_REL_PATH = 512
@@ -261,6 +263,75 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     finally:
         os.close(parent_fd)
     return target
+
+
+def _expect_regular_revision(parent_fd: int, leaf: str, revision: str) -> os.stat_result:
+    """Stat `leaf` in `parent_fd`, ensuring it is one unlinked regular file matching `revision`.
+
+    Raises:
+        OSError: the entry is missing or not a single-link regular file.
+        WorkspaceStaleError: the file changed since its preview was opened.
+    """
+    info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OSError
+    if _file_revision(info) != revision:
+        raise WorkspaceStaleError
+    return info
+
+
+def _write_temp_file(parent_fd: int, name: str, mode: int, data: bytes) -> None:
+    """Create and fsync a new regular file in `parent_fd` without following symlinks."""
+    tmp_fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        mode,
+        dir_fd=parent_fd,
+    )
+    with os.fdopen(tmp_fd, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _replace_checked(parent_fd: int, leaf: str, data: bytes, revision: str) -> None:
+    """Write `data` to a temp file and atomically replace `leaf` only if `revision` still holds."""
+    before = _expect_regular_revision(parent_fd, leaf, revision)
+    temporary = f".jarvis-edit-{uuid4().hex}.tmp"
+    _write_temp_file(parent_fd, temporary, stat.S_IMODE(before.st_mode), data)
+    try:
+        _expect_regular_revision(parent_fd, leaf, revision)
+        os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=parent_fd)
+        raise
+
+
+def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, object]:
+    """Atomically save UTF-8 text to an existing regular workspace file if its revision matches.
+
+    Raises:
+        ValueError: the path, revision, or text content (e.g. NUL bytes) is invalid.
+        WorkspaceTooLargeError: the UTF-8 content exceeds `MAX_EDIT_BYTES`.
+    """
+    parts = _clean_parts(rel)
+    if (
+        not parts
+        or parts[0] == "lost+found"
+        or not re.fullmatch(r"[0-9a-f]{64}", revision)
+        or "\x00" in content
+    ):
+        raise ValueError
+    data = content.encode("utf-8")
+    if len(data) > MAX_EDIT_BYTES:
+        raise WorkspaceTooLargeError
+    parent_fd = _open_dir(root, parts[:-1])
+    try:
+        _replace_checked(parent_fd, parts[-1], data, revision)
+    finally:
+        os.close(parent_fd)
+    return read_preview(root, "/".join(parts))
 
 
 def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:

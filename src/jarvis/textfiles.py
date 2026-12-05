@@ -27,7 +27,7 @@ def preview_text(data: bytes, *, truncated: bool = False) -> str | None:
         return None
     encoding, bom = detected
     if not bom:
-        return data.decode(encoding, errors="replace")
+        return data.removeprefix(codecs.BOM_UTF8).decode(encoding, errors="replace")
     try:
         text = codecs.getincrementaldecoder(encoding)().decode(data[bom:], final=not truncated)
     except UnicodeDecodeError:
