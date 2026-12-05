@@ -44,6 +44,7 @@ from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.workspaces import (
     WORKSPACE_BYTES,
     WorkspaceError,
+    WorkspaceStaleError,
     WorkspaceTooLargeError,
     download_file,
     download_zip,
@@ -607,21 +608,25 @@ class Handler(BaseHTTPRequestHandler):
     def _workspace_rename(self, profile: str, body: dict[str, object]) -> None:
         chat = self._site.chat
         sandbox = chat.sandbox
-        rel, name = body.get("path"), body.get("name")
+        rel, name, revision = body.get("path"), body.get("name"), body.get("revision")
         if sandbox is None:
             self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
             return
-        if not isinstance(rel, str) or not isinstance(name, str):
+        if not isinstance(rel, str) or not isinstance(name, str) or not isinstance(revision, str):
             self._error(HTTPStatus.BAD_REQUEST, "Choose a file and enter its new name.")
             return
         try:
             with chat.workspace_change(profile):
                 mount = sandbox.workspaces.mount(profile)
-                path = rename_file(mount, rel, name)
+                path = rename_file(mount, rel, name, revision)
         except ChatBusyError:
             self._error(HTTPStatus.CONFLICT, "Wait for the current chat or file change to finish.")
         except WorkspaceError:
             self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
+        except WorkspaceStaleError:
+            self._error(
+                HTTPStatus.CONFLICT, "This file changed. Refresh its preview before renaming."
+            )
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Use a valid visible filename in the same folder.")
         except FileExistsError:

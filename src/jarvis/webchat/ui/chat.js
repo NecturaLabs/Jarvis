@@ -1884,6 +1884,15 @@ function renderBreadcrumbs(path) {
 async function loadWorkspaceDir(path) {
   const load = ++filesLoad;
   const epoch = sessionEpoch;
+  if (path !== currentFilesPath) {
+    filePreviewLoad++;
+    selectedFile = null;
+    show("file-head", false);
+    show("file-code", false);
+    text("file-content", "");
+    text("file-placeholder", "Select a file from your workspace to preview its contents.");
+    show("file-placeholder", true);
+  }
   text("files-error", "");
   renderBreadcrumbs(path);
   try {
@@ -2036,7 +2045,7 @@ async function renameWorkspaceFile() {
   text("rename-file-status", "");
   submit.disabled = cancel.disabled = true;
   try {
-    const data = await (await api("/api/files/rename", { path: file.path, name })).json();
+    const data = await (await api("/api/files/rename", { path: file.path, name, revision: file.revision })).json();
     if (epoch !== sessionEpoch || renamingFile !== file) return;
     dialog.close();
     if (currentFilesPath === dir) await loadWorkspaceDir(dir);

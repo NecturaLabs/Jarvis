@@ -1,6 +1,7 @@
 """Persistent, independently sized filesystem images for browser profiles."""
 
 import contextlib
+import hashlib
 import io
 import os
 import re
@@ -26,6 +27,10 @@ MAX_NAME_BYTES = 255
 MAX_RENAME_SIBLINGS = 10_000
 _PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
+
+
+class WorkspaceStaleError(Exception):
+    """The selected file changed since its preview was opened."""
 
 
 class WorkspaceTooLargeError(Exception):
@@ -143,6 +148,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
     data = raw[:MAX_PREVIEW_BYTES]
     binary = b"\x00" in data[:8192]
     return {
+        "revision": _file_revision(info),
         "path": "/".join(parts),
         "name": leaf,
         "size": info.st_size,
@@ -150,6 +156,11 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         "truncated": truncated and not binary,
         "content": "" if binary else data.decode("utf-8", errors="replace"),
     }
+
+
+def _file_revision(info: os.stat_result) -> str:
+    fields = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(":".join(map(str, fields)).encode()).hexdigest()
 
 
 def _rename_name(raw: str) -> str:
@@ -193,7 +204,7 @@ def _check_rename_siblings(parent_fd: int, source: str, name: str) -> None:
                 raise FileExistsError
 
 
-def _rename_link(parent_fd: int, source: str, name: str) -> None:
+def _rename_link(parent_fd: int, source: str, name: str, revision: str) -> None:
     """Change a single file entry without following links or replacing a destination.
 
     fuse2fs does not always implement renameat2 flags. The destination link is created
@@ -202,13 +213,19 @@ def _rename_link(parent_fd: int, source: str, name: str) -> None:
 
     Raises:
         OSError: the source is not a single regular file or could not be renamed.
+        WorkspaceStaleError: the selected file changed after previewing it.
     """
     before = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise OSError
+    if _file_revision(before) != revision:
+        raise WorkspaceStaleError
     if name == source:
         return
     _check_rename_siblings(parent_fd, source, name)
+    current = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
+    if _file_revision(current) != revision:
+        raise WorkspaceStaleError
     os.link(source, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
     try:
         _unlink_renamed(parent_fd, source, name, before)
@@ -219,7 +236,7 @@ def _rename_link(parent_fd: int, source: str, name: str) -> None:
         raise
 
 
-def rename_file(root: Path, rel: str, raw_name: str) -> str:
+def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     """Rename one regular file in its own workspace directory and return its new path.
 
     Raises:
@@ -228,11 +245,16 @@ def rename_file(root: Path, rel: str, raw_name: str) -> str:
     parts = _clean_parts(rel)
     name = _rename_name(raw_name)
     target = "/".join([*parts[:-1], name])
-    if not parts or parts[0] == "lost+found" or len(target) > MAX_REL_PATH:
+    if (
+        not parts
+        or parts[0] == "lost+found"
+        or len(target) > MAX_REL_PATH
+        or not re.fullmatch(r"[0-9a-f]{64}", revision)
+    ):
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _rename_link(parent_fd, parts[-1], name)
+        _rename_link(parent_fd, parts[-1], name, revision)
     finally:
         os.close(parent_fd)
     return target
