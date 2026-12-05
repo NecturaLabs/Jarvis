@@ -279,3 +279,19 @@ def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_pa
     assert "Strict-Transport-Security: max-age=86400" in headers
     assert any(p.name.startswith("mark-busy.") and p.suffix == ".svg" for p in out.iterdir())
     assert any(p.name.startswith("mark-ready.") and p.suffix == ".svg" for p in out.iterdir())
+
+
+def test_webchat_prompt_and_bundle_support_safe_visuals_without_raw_html() -> None:
+    from jarvis import app  # ruff: ignore[import-outside-top-level]
+
+    prompt = app.system_prompt(Config(), "chat", via="web")
+    assert "Never embed remote images in" in prompt
+    assert "`chart`" in prompt
+    assert "`mermaid`" in prompt
+    assert "`ascii`" in prompt
+
+    ui_src = Path(__file__).parents[1] / "webchat-ui" / "src"
+    for ts_file in sorted(ui_src.rglob("*.ts*")):
+        text = ts_file.read_text(encoding="utf-8")
+        assert "dangerouslySetInnerHTML" not in text, f"raw HTML injection found in {ts_file}"
+        assert ".innerHTML" not in text, f"innerHTML assignment found in {ts_file}"

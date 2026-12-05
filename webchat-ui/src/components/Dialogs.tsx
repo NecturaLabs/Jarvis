@@ -1,8 +1,11 @@
 import * as React from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Disc3,
+  Download,
   ExternalLink,
   ListMusic,
   Lock,
@@ -13,6 +16,8 @@ import {
   Square,
   Unlink2,
   UserMinus,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,6 +51,7 @@ import type {
   AccessibilityPrefs,
   ContextState,
   DiagnosticsData,
+  LightboxState,
   Profile,
   ProfileSettingsData,
   ResponseMode,
@@ -1962,29 +1968,153 @@ export function RenameFileDialog({
   );
 }
 
-/* --- Image Lightbox Dialog ----------------------------------------------------------- */
+/* --- Image & Visual Lightbox Dialog -------------------------------------------------- */
 
 export function ImageLightboxDialog({
-  src,
+  state,
+  onChangeIndex,
   onClose,
 }: {
-  src: string | null;
+  state: LightboxState | null;
+  onChangeIndex: (index: number) => void;
   onClose: () => void;
 }) {
+  const [zoomed, setZoomed] = React.useState(false);
+  const items = state?.items ?? [];
+  const index = state ? Math.max(0, Math.min(state.index, items.length - 1)) : 0;
+  const active = items[index] ?? null;
+  const hasMultiple = items.length > 1;
+
+  React.useEffect(() => {
+    setZoomed(false);
+  }, [index, state]);
+
+  React.useEffect(() => {
+    if (!state || !hasMultiple) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        onChangeIndex((index - 1 + items.length) % items.length);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        onChangeIndex((index + 1) % items.length);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [state, hasMultiple, index, items.length, onChangeIndex]);
+
+  const handleDownload = () => {
+    if (!active) return;
+    const link = document.createElement("a");
+    link.href = active.src;
+    link.download = active.filename || "jarvis-visual.png";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   return (
-    <Dialog open={Boolean(src)} onOpenChange={(v) => { if (!v) onClose(); }}>
+    <Dialog open={Boolean(active)} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent
         closeLabel="Close image preview"
-        className="w-fit max-w-[min(92vw,64rem)] bg-background p-3 sm:max-w-[min(92vw,64rem)] sm:p-3"
+        className="w-fit max-w-[min(94vw,72rem)] bg-background p-3 sm:max-w-[min(94vw,72rem)] sm:p-4"
       >
-        <DialogTitle className="sr-only">Attached image preview</DialogTitle>
-        <DialogDescription className="sr-only">Full size image preview</DialogDescription>
-        {src ? (
-          <img
-            src={src}
-            alt="Attached image full view"
-            className="block max-h-[84dvh] max-w-full rounded-lg object-contain"
-          />
+        <DialogTitle className="sr-only">
+          {active?.caption || active?.alt || "Visual preview"}
+        </DialogTitle>
+        <DialogDescription className="sr-only">
+          {hasMultiple
+            ? `Image ${index + 1} of ${items.length}. Use left and right arrow keys to browse.`
+            : "Full size visual preview"}
+        </DialogDescription>
+
+        {active ? (
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pe-10">
+              <div className="flex min-w-0 items-center gap-2">
+                {hasMultiple ? (
+                  <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
+                    {index + 1} / {items.length}
+                  </span>
+                ) : null}
+                <span
+                  dir="auto"
+                  className="truncate text-start text-sm font-medium text-foreground"
+                >
+                  {active.caption || active.alt || "Preview"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {hasMultiple ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      title="Previous image (Left arrow)"
+                      onClick={() => onChangeIndex((index - 1 + items.length) % items.length)}
+                      className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                    >
+                      <ChevronLeft className="size-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      title="Next image (Right arrow)"
+                      onClick={() => onChangeIndex((index + 1) % items.length)}
+                      className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                    >
+                      <ChevronRight className="size-4" aria-hidden="true" />
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={zoomed}
+                  aria-label={zoomed ? "Fit to screen" : "Zoom in"}
+                  title={zoomed ? "Fit to screen" : "Zoom in"}
+                  onClick={() => setZoomed((z) => !z)}
+                  className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                >
+                  {zoomed ? (
+                    <ZoomOut className="size-4" aria-hidden="true" />
+                  ) : (
+                    <ZoomIn className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Download image"
+                  title="Download"
+                  onClick={handleDownload}
+                  className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                >
+                  <Download className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={cn(
+                "overflow-auto rounded-lg bg-surface",
+                zoomed ? "max-h-[78dvh] max-w-[88vw]" : "flex max-h-[78dvh] items-center justify-center",
+              )}
+            >
+              <img
+                src={active.src}
+                alt={active.alt || active.caption || "Preview"}
+                onClick={() => setZoomed((z) => !z)}
+                className={cn(
+                  "block rounded-lg",
+                  zoomed
+                    ? "max-w-none cursor-zoom-out"
+                    : "max-h-[76dvh] max-w-full cursor-zoom-in object-contain",
+                )}
+              />
+            </div>
+          </div>
         ) : null}
       </DialogContent>
     </Dialog>

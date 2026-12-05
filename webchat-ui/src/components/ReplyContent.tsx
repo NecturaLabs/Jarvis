@@ -7,20 +7,31 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   ExternalLink,
+  Image as ImageIcon,
   Info,
   Lightbulb,
   Search,
   Table2,
   WrapText,
 } from "lucide-react";
+import { ChartCard, parseChartSpec } from "@/components/ChartCard";
+import { MermaidDiagramCard, parseMermaid } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { highlightLines, prettyLang } from "@/markdown/highlight";
 import {
-  parseInlines,
+  highlightLines,
+  isDiagramCodeBlock,
+  prettyLang,
+  shouldShowLineNumbers,
+  type HighlightToken,
+} from "@/markdown/highlight";
+import { MathExpression } from "@/markdown/math";
+import {
+  inlinePlainText,
   parseReply,
   type BlockNode,
   type CalloutTone,
@@ -28,75 +39,13 @@ import {
   type ListNode,
 } from "@/markdown/parse";
 import { cn, detectTextDir } from "@/lib/utils";
-import type { ResponseMode } from "@/types";
-
-/* --- Clean Unicode math formatting (no external runtime or innerHTML) ---------------- */
-
-const MATH_SYMBOLS: [RegExp, string][] = [
-  [/\\Theta\b/g, "Θ"],
-  [/\\Omega\b/g, "Ω"],
-  [/\\Delta\b/g, "Δ"],
-  [/\\Sigma\b/g, "Σ"],
-  [/\\Pi\b/g, "Π"],
-  [/\\Lambda\b/g, "Λ"],
-  [/\\Phi\b/g, "Φ"],
-  [/\\Psi\b/g, "Ψ"],
-  [/\\alpha\b/g, "α"],
-  [/\\beta\b/g, "β"],
-  [/\\gamma\b/g, "γ"],
-  [/\\delta\b/g, "δ"],
-  [/\\epsilon\b/g, "ε"],
-  [/\\theta\b/g, "θ"],
-  [/\\lambda\b/g, "λ"],
-  [/\\mu\b/g, "μ"],
-  [/\\pi\b/g, "π"],
-  [/\\sigma\b/g, "σ"],
-  [/\\tau\b/g, "τ"],
-  [/\\phi\b/g, "φ"],
-  [/\\omega\b/g, "ω"],
-  [/\\infty\b/g, "∞"],
-  [/\\times\b/g, "×"],
-  [/\\cdot\b/g, "·"],
-  [/\\pm\b/g, "±"],
-  [/\\leq?\b/g, "≤"],
-  [/\\geq?\b/g, "≥"],
-  [/\\neq?\b/g, "≠"],
-  [/\\approx\b/g, "≈"],
-  [/\\equiv\b/g, "≡"],
-  [/\\rightarrow\b|\\to\b/g, "→"],
-  [/\\leftarrow\b/g, "←"],
-  [/\\Rightarrow\b/g, "⇒"],
-  [/\\sum\b/g, "∑"],
-  [/\\prod\b/g, "∏"],
-  [/\\int\b/g, "∫"],
-  [/\\partial\b/g, "∂"],
-  [/\\in\b/g, "∈"],
-  [/\\notin\b/g, "∉"],
-  [/\\subset\b/g, "⊂"],
-  [/\\cup\b/g, "∪"],
-  [/\\cap\b/g, "∩"],
-  [/\\forall\b/g, "∀"],
-  [/\\exists\b/g, "∃"],
-  [/\\sqrt\{([^}]+)\}/g, "√($1)"],
-  [/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1) / ($2)"],
-  [/\\(log|ln|sin|cos|tan|min|max|lim|exp)\b/g, "$1"],
-];
-
-function formatMathDisplay(raw: string): string {
-  let out = raw;
-  for (const [pattern, replacement] of MATH_SYMBOLS) {
-    out = out.replace(pattern, replacement);
-  }
-  return out;
-}
+import type { ExpandedVisualPayload, ResponseMode } from "@/types";
 
 /* --- Inline renderer (supports subtle word-reveal animation while streaming) --------- */
 
 function AnimatedText({ text, animate }: { text: string; animate: boolean }) {
   if (!animate) return <>{text}</>;
   const parts = text.split(/(\s+)/);
-  // Only animate the last few trailing words so earlier text never re-animates,
-  // keying by stable token index so long words growing across frames never flicker.
   const cutoff = Math.max(0, parts.length - 8);
   return (
     <>
@@ -140,27 +89,40 @@ function InlineNodes({
                 key={idx}
                 dir="ltr"
                 translate="no"
-                className="rounded-md border border-border bg-code-bg px-1.5 py-0.5 font-mono text-[0.84em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-code-bg px-1.5 py-0.5 align-baseline font-mono text-[0.84em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
               >
-                {node.value}
+                {node.color ? (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block size-2.5 shrink-0 rounded-xs border border-border-strong"
+                    style={{ backgroundColor: node.color }}
+                  />
+                ) : null}
+                <span>{node.value}</span>
               </code>
             );
-          case "math": {
-            const formatted = formatMathDisplay(node.value);
+          case "kbd":
+            return (
+              <kbd
+                key={idx}
+                dir="ltr"
+                translate="no"
+                className="inline-block rounded-md border border-border-strong bg-subtle px-1.5 py-0.5 font-mono text-[0.78em] font-medium text-foreground shadow-[inset_0_-1px_0_var(--strong-rule)] [unicode-bidi:isolate]"
+              >
+                {node.value}
+              </kbd>
+            );
+          case "math":
             return (
               <span
                 key={idx}
                 dir="ltr"
                 translate="no"
-                className={cn(
-                  "rounded-md border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.88em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]",
-                  formatted.length <= 24 && "whitespace-nowrap",
-                )}
+                className="inline-block rounded-md border border-border bg-subtle px-1.5 py-0.5 text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
               >
-                {formatted}
+                <MathExpression latex={node.value} />
               </span>
             );
-          }
           case "strong":
             return (
               <strong key={idx} className="font-semibold text-foreground">
@@ -180,13 +142,34 @@ function InlineNodes({
               </del>
             );
           case "link":
+            if (node.isImageRef) {
+              return (
+                <a
+                  key={idx}
+                  href={node.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={node.title || node.href}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 align-baseline text-[0.84em] font-medium text-foreground no-underline transition-colors [unicode-bidi:isolate] hover:border-border-strong hover:bg-hover"
+                >
+                  <ImageIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>
+                    <InlineNodes nodes={node.children} />
+                  </span>
+                  <ExternalLink
+                    className="size-3 shrink-0 opacity-75 rtl:-scale-x-100"
+                    aria-hidden="true"
+                  />
+                </a>
+              );
+            }
             return (
               <a
                 key={idx}
                 href={node.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                title={node.href}
+                title={node.title || node.href}
                 className="inline font-medium text-foreground underline decoration-border-strong underline-offset-[3px] transition-colors [unicode-bidi:isolate] hover:decoration-foreground"
               >
                 <InlineNodes nodes={node.children} />
@@ -202,27 +185,100 @@ function InlineNodes({
   );
 }
 
-/* --- Interactive Code Card React Component ------------------------------------------- */
+/* --- Display Math Block Component ---------------------------------------------------- */
+
+const DisplayMathCard = React.memo(function DisplayMathCard({
+  latex,
+  enterCls,
+}: {
+  latex: string;
+  enterCls?: string;
+}) {
+  const [copied, setCopied] = React.useState(false);
+
+  const handleCopy = async () => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(latex);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "group relative overflow-hidden rounded-xl border border-border bg-subtle",
+        enterCls,
+      )}
+    >
+      <div
+        dir="ltr"
+        translate="no"
+        className="overflow-x-auto overscroll-x-contain px-5 py-4 text-center text-foreground"
+      >
+        <MathExpression latex={latex} display />
+      </div>
+      <button
+        type="button"
+        onClick={handleCopy}
+        title="Copy LaTeX"
+        aria-label="Copy LaTeX formula"
+        className="absolute right-2 top-2 inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-surface/90 px-2 text-[0.72rem] font-medium text-muted-foreground opacity-80 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        {copied ? (
+          <Check className="size-3 text-ok" aria-hidden="true" />
+        ) : (
+          <Copy className="size-3" aria-hidden="true" />
+        )}
+        <span>{copied ? "Copied" : "LaTeX"}</span>
+      </button>
+    </div>
+  );
+});
+
+/* --- Interactive Code & ASCII Diagram Card Component --------------------------------- */
+
+function extractMetaLabel(meta?: string): string {
+  if (!meta) return "";
+  const quoted = meta.match(/(?:title|file|filename)=["']([^"']+)["']/i);
+  if (quoted) return quoted[1].trim().slice(0, 64);
+  const plain = meta.match(/(?:title|file|filename)=(\S+)/i);
+  if (plain) return plain[1].trim().slice(0, 64);
+  const firstToken = meta.split(/\s+/)[0] || "";
+  if (/[./_-]/.test(firstToken) && !firstToken.startsWith("{")) {
+    return firstToken.slice(0, 64);
+  }
+  return "";
+}
 
 export const CodeCard = React.memo(function CodeCard({
   lang,
+  meta,
   code,
   streaming = false,
 }: {
   lang: string;
+  meta?: string;
   code: string;
   streaming?: boolean;
 }) {
   const [wrapped, setWrapped] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
-  const lines = React.useMemo(() => highlightLines(code, lang), [code, lang]);
-  const isLong = !streaming && lines.length > 26;
-  const [collapsed, setCollapsed] = React.useState(isLong);
-  const showLineNumbers = lang.toLowerCase() !== "ascii" && lines.length >= 3;
-
-  React.useEffect(() => {
-    if (!streaming && lines.length > 26) setCollapsed(true);
-  }, [streaming, lines.length]);
+  const isDiagram = React.useMemo(() => isDiagramCodeBlock(lang, code), [lang, code]);
+  const lines = React.useMemo<HighlightToken[][]>(
+    () => (isDiagram ? code.split("\n").map((text) => [{ text }]) : highlightLines(code, lang)),
+    [code, lang, isDiagram],
+  );
+  // Only default-collapse long blocks loaded from history; never yank a live-streamed block shut.
+  const startedStreamingRef = React.useRef(streaming);
+  const isLong = !streaming && lines.length > 28;
+  const [collapsed, setCollapsed] = React.useState(() => !startedStreamingRef.current && isLong);
+  const showLineNumbers = shouldShowLineNumbers(lang, lines.length, isDiagram);
+  const metaLabel = extractMetaLabel(meta);
+  const langLabel = isDiagram && !lang ? "Diagram" : prettyLang(lang);
 
   const handleCopy = React.useCallback(async () => {
     if (!navigator.clipboard?.writeText) return;
@@ -240,31 +296,41 @@ export const CodeCard = React.memo(function CodeCard({
       <div className="flex items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span translate="no" className="text-xs font-semibold text-foreground">
-            {prettyLang(lang)}
+            {langLabel}
           </span>
-          {lines.length >= 5 ? (
-            <span className="text-xs tabular-nums text-muted-foreground">
+          {metaLabel ? (
+            <span
+              translate="no"
+              className="truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground"
+            >
+              {metaLabel}
+            </span>
+          ) : null}
+          {!isDiagram && lines.length >= 5 ? (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
               {lines.length} lines
             </span>
           ) : null}
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-pressed={wrapped}
-            aria-label="Toggle line wrap"
-            title="Toggle line wrap"
-            onClick={() => setWrapped((w) => !w)}
-            className={cn(
-              "inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors md:min-h-7 md:min-w-0",
-              wrapped
-                ? "border-accent-border bg-accent-tint text-accent-text"
-                : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
-            )}
-          >
-            <WrapText className="size-3.5" aria-hidden="true" />
-            <span className="max-[24rem]:hidden">Wrap</span>
-          </button>
+          {!isDiagram ? (
+            <button
+              type="button"
+              aria-pressed={wrapped}
+              aria-label="Toggle line wrap"
+              title="Toggle line wrap"
+              onClick={() => setWrapped((w) => !w)}
+              className={cn(
+                "inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors md:min-h-7 md:min-w-0",
+                wrapped
+                  ? "border-accent-border bg-accent-tint text-accent-text"
+                  : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
+              )}
+            >
+              <WrapText className="size-3.5" aria-hidden="true" />
+              <span className="max-[24rem]:hidden">Wrap</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={handleCopy}
@@ -283,8 +349,9 @@ export const CodeCard = React.memo(function CodeCard({
       <pre
         dir="ltr"
         className={cn(
-          "m-0 overflow-x-auto overscroll-x-contain px-4 py-3.5 font-mono text-[0.83rem] leading-[1.6] [tab-size:4]",
-          wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+          "m-0 overflow-x-auto overscroll-x-contain px-4 py-3.5 font-mono text-[0.83rem] [tab-size:4]",
+          isDiagram ? "leading-[1.32] whitespace-pre" : "leading-[1.6]",
+          !isDiagram && (wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre"),
           collapsed && isLong ? "max-h-80 overflow-y-hidden code-fade-mask" : "",
         )}
       >
@@ -336,23 +403,114 @@ export const CodeCard = React.memo(function CodeCard({
   );
 });
 
+/* --- Visual Block Dispatcher (Chart, Mermaid, or CodeCard) --------------------------- */
+
+function FencedBlock({
+  lang,
+  meta,
+  value,
+  streaming,
+  onExpandVisual,
+}: {
+  lang: string;
+  meta?: string;
+  value: string;
+  streaming?: boolean;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
+}) {
+  const key = lang.trim().toLowerCase();
+
+  if (key === "chart") {
+    const spec = parseChartSpec(value);
+    if (spec) {
+      return <ChartCard spec={spec} rawSource={value} onExpand={onExpandVisual} />;
+    }
+    if (streaming) {
+      return (
+        <div
+          role="status"
+          aria-label="Drafting chart"
+          className="grid gap-2.5 rounded-xl border border-border bg-subtle p-4"
+        >
+          <span className="text-xs font-medium text-muted-foreground">Drafting chart…</span>
+          <Skeleton className="h-44 w-full rounded-lg" />
+        </div>
+      );
+    }
+  }
+
+  if (key === "mermaid") {
+    const model = parseMermaid(value);
+    if (model) {
+      return <MermaidDiagramCard model={model} rawSource={value} onExpand={onExpandVisual} />;
+    }
+    if (streaming) {
+      return (
+        <div
+          role="status"
+          aria-label="Drafting diagram"
+          className="grid gap-2.5 rounded-xl border border-border bg-subtle p-4"
+        >
+          <span className="text-xs font-medium text-muted-foreground">Drafting diagram…</span>
+          <Skeleton className="h-40 w-full rounded-lg" />
+        </div>
+      );
+    }
+  }
+
+  return <CodeCard lang={lang} meta={meta} code={value} streaming={streaming} />;
+}
+
 /* --- Interactive Sortable & Filterable Data Table Component -------------------------- */
 
-function cellSortValue(raw: string) {
-  const clean = String(raw || "").replace(/[`*_~]/g, "").trim();
-  const num = clean.replace(/^[~≈$€£+\s]+/, "").replace(/[,%\s]+/g, "");
-  if (/^-?\d+(?:\.\d+)?$/.test(num)) return { isNum: true, num: Number(num), str: clean.toLowerCase() };
+const UNIT_MULTIPLIERS: Record<string, number> = {
+  b: 1,
+  kb: 1e3,
+  kib: 1024,
+  mb: 1e6,
+  mib: 1024 ** 2,
+  gb: 1e9,
+  gib: 1024 ** 3,
+  tb: 1e12,
+  tib: 1024 ** 4,
+  us: 1e-6,
+  µs: 1e-6,
+  ms: 1e-3,
+  s: 1,
+  sec: 1,
+  m: 60,
+  min: 60,
+  h: 3600,
+  hr: 3600,
+  hz: 1,
+  khz: 1e3,
+  mhz: 1e6,
+  ghz: 1e9,
+};
+
+function cellSortValue(plain: string) {
+  const clean = plain.trim();
+  const stripped = clean.replace(/^[~≈$€£¥₪₹+\s]+/, "").replace(/,/g, "");
+  const m = stripped.match(/^(-?\d+(?:\.\d+)?)\s*([%a-zA-Zµ/]*)$/);
+  if (m) {
+    const base = Number(m[1]);
+    if (Number.isFinite(base)) {
+      const unit = (m[2] || "").toLowerCase();
+      const mult = UNIT_MULTIPLIERS[unit] ?? 1;
+      return { isNum: true, num: base * mult, str: clean.toLowerCase() };
+    }
+  }
   return { isNum: false, num: 0, str: clean.toLowerCase() };
 }
 
-function looksNumericCell(raw: string): boolean {
-  const clean = String(raw || "").replace(/[`*_~]/g, "").trim();
-  return /^[~≈$€£+-]?\d[\d.,\s–-]*([%a-zA-Z/]+)?$/.test(clean);
+function looksNumericCell(plain: string): boolean {
+  const clean = plain.trim();
+  return /^[~≈$€£¥₪₹+-]?\d[\d.,\s–-]*([%°a-zA-Zµ/]+)?$/.test(clean);
 }
 
 function tableToCsv(headers: string[], rows: string[][]): string {
   const esc = (v: string) => {
-    const clean = String(v || "").replace(/[`*_~]/g, "").trim();
+    const clean = v.trim();
     return /[",\n]/.test(clean) ? `"${clean.replace(/"/g, '""')}"` : clean;
   };
   return [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
@@ -363,25 +521,35 @@ const DataTableCard = React.memo(function DataTableCard({
   aligns,
   rows,
 }: {
-  headers: string[];
+  headers: InlineNode[][];
   aligns: ("left" | "center" | "right")[];
-  rows: string[][];
+  rows: InlineNode[][][];
 }) {
   const [sortCol, setSortCol] = React.useState<number>(-1);
   const [sortDir, setSortDir] = React.useState<"ascending" | "descending" | "none">("none");
   const [filter, setFilter] = React.useState("");
   const [copied, setCopied] = React.useState(false);
 
+  const plainHeaders = React.useMemo(() => headers.map(inlinePlainText), [headers]);
+  const plainRows = React.useMemo(
+    () => rows.map((row) => row.map(inlinePlainText)),
+    [rows],
+  );
+
   const visibleRows = React.useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const indexed = rows.map((cells, origIdx) => ({ cells, origIdx }));
+    const indexed = rows.map((cells, origIdx) => ({
+      cells,
+      plain: plainRows[origIdx] ?? [],
+      origIdx,
+    }));
     let list = q
-      ? indexed.filter((r) => r.cells.some((cell) => cell.toLowerCase().includes(q)))
+      ? indexed.filter((r) => r.plain.some((text) => text.toLowerCase().includes(q)))
       : indexed;
     if (sortCol >= 0 && sortDir !== "none") {
       list = list.slice().sort((a, b) => {
-        const av = cellSortValue(a.cells[sortCol] ?? "");
-        const bv = cellSortValue(b.cells[sortCol] ?? "");
+        const av = cellSortValue(a.plain[sortCol] ?? "");
+        const bv = cellSortValue(b.plain[sortCol] ?? "");
         const cmp =
           av.isNum && bv.isNum
             ? av.num - bv.num
@@ -390,7 +558,7 @@ const DataTableCard = React.memo(function DataTableCard({
       });
     }
     return list;
-  }, [rows, filter, sortCol, sortDir]);
+  }, [rows, plainRows, filter, sortCol, sortDir]);
 
   const handleSort = (idx: number) => {
     if (sortCol === idx) {
@@ -413,8 +581,8 @@ const DataTableCard = React.memo(function DataTableCard({
     try {
       await navigator.clipboard.writeText(
         tableToCsv(
-          headers,
-          visibleRows.map((r) => r.cells),
+          plainHeaders,
+          visibleRows.map((r) => r.plain),
         ),
       );
       setCopied(true);
@@ -472,22 +640,22 @@ const DataTableCard = React.memo(function DataTableCard({
         role="region"
         aria-label="Data table"
       >
-        <table className="w-full border-collapse text-left text-[0.865rem] leading-snug">
+        <table className="w-full border-collapse text-start text-[0.865rem] leading-snug">
           <thead>
             <tr className="border-b border-border bg-subtle">
-              {headers.map((hText, colIdx) => {
+              {headers.map((hNodes, colIdx) => {
                 const align = aligns[colIdx] || "left";
                 const isSorted = sortCol === colIdx && sortDir !== "none";
                 return (
                   <th
                     key={colIdx}
                     scope="col"
+                    dir="auto"
                     aria-sort={isSorted ? sortDir : "none"}
                     className={cn(
-                      "whitespace-nowrap text-xs font-semibold text-foreground",
+                      "min-w-[4.5rem] text-xs font-semibold text-foreground",
                       rows.length < 2 && "px-3.5 py-2.5",
-                      align === "center" && "text-center",
-                      align === "right" && "text-right",
+                      align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
                     )}
                   >
                     {rows.length >= 2 ? (
@@ -500,19 +668,19 @@ const DataTableCard = React.memo(function DataTableCard({
                           align === "right" && "justify-end",
                         )}
                       >
-                        <InlineNodes nodes={parseInlines(hText)} />
+                        <InlineNodes nodes={hNodes} />
                         {isSorted ? (
                           sortDir === "ascending" ? (
-                            <ArrowUp className="size-3 text-accent-text" aria-hidden="true" />
+                            <ArrowUp className="size-3 shrink-0 text-accent-text" aria-hidden="true" />
                           ) : (
-                            <ArrowDown className="size-3 text-accent-text" aria-hidden="true" />
+                            <ArrowDown className="size-3 shrink-0 text-accent-text" aria-hidden="true" />
                           )
                         ) : (
-                          <ArrowUpDown className="size-3 text-muted-foreground opacity-75" aria-hidden="true" />
+                          <ArrowUpDown className="size-3 shrink-0 text-muted-foreground opacity-75" aria-hidden="true" />
                         )}
                       </button>
                     ) : (
-                      <InlineNodes nodes={parseInlines(hText)} />
+                      <InlineNodes nodes={hNodes} />
                     )}
                   </th>
                 );
@@ -536,20 +704,21 @@ const DataTableCard = React.memo(function DataTableCard({
                   className="border-b border-border last:border-b-0 transition-colors hover:bg-subtle/80"
                 >
                   {headers.map((_, cIdx) => {
-                    const val = row.cells[cIdx] ?? "";
+                    const cellNodes = row.cells[cIdx] ?? [];
+                    const plain = row.plain[cIdx] ?? "";
                     const align = aligns[cIdx] || "left";
-                    const num = looksNumericCell(val);
+                    const num = looksNumericCell(plain);
                     return (
                       <td
                         key={cIdx}
+                        dir="auto"
                         className={cn(
                           "px-3.5 py-2.5 align-top text-foreground",
-                          align === "center" && "text-center",
-                          align === "right" && "text-right",
+                          align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
                           num && "whitespace-nowrap tabular-nums",
                         )}
                       >
-                        <InlineNodes nodes={parseInlines(val)} />
+                        <InlineNodes nodes={cellNodes} />
                       </td>
                     );
                   })}
@@ -581,12 +750,14 @@ function CalloutCard({
   blocks,
   streaming,
   animateBlock,
+  onExpandVisual,
 }: {
   tone: CalloutTone;
   title: string;
   blocks: BlockNode[];
   streaming?: boolean;
   animateBlock?: boolean;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const { wrap, head, Icon } = CALLOUT_STYLES[tone];
   return (
@@ -602,9 +773,53 @@ function CalloutCard({
         <span>{title}</span>
       </div>
       <div className="grid gap-2 text-[0.9375rem] text-foreground">
-        <BlockList blocks={blocks} streaming={streaming} />
+        <BlockList blocks={blocks} streaming={streaming} onExpandVisual={onExpandVisual} />
       </div>
     </aside>
+  );
+}
+
+/* --- Collapsible Details Block Component --------------------------------------------- */
+
+function DetailsCard({
+  summary,
+  blocks,
+  defaultOpen = false,
+  streaming,
+  enterCls,
+  onExpandVisual,
+}: {
+  summary: InlineNode[];
+  blocks: BlockNode[];
+  defaultOpen?: boolean;
+  streaming?: boolean;
+  enterCls?: string;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
+}) {
+  return (
+    <details
+      open={defaultOpen || undefined}
+      className={cn(
+        "group overflow-hidden rounded-xl border border-border bg-subtle",
+        enterCls,
+      )}
+    >
+      <summary
+        dir="auto"
+        className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-start text-sm font-semibold text-foreground transition-colors hover:bg-hover/60 [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight
+          className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90 rtl:rotate-180"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1">
+          <InlineNodes nodes={summary} />
+        </span>
+      </summary>
+      <div className="grid gap-2.5 border-t border-border bg-surface/50 px-4 py-3">
+        <BlockList blocks={blocks} streaming={streaming} onExpandVisual={onExpandVisual} />
+      </div>
+    </details>
   );
 }
 
@@ -754,11 +969,13 @@ function BlockList({
   streaming = false,
   animateWords = false,
   animateBlocks = false,
+  onExpandVisual,
 }: {
   blocks: BlockNode[];
   streaming?: boolean;
   animateWords?: boolean;
   animateBlocks?: boolean;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   return (
     <>
@@ -791,12 +1008,24 @@ function BlockList({
             return (
               <p key={idx} dir="auto" className={cn("m-0 text-start", enterCls)}>
                 <InlineNodes nodes={block.inlines} animateTail={tailWords} />
+                {streaming && isLast && animateWords ? (
+                  <span
+                    aria-hidden="true"
+                    className="animate-stream-cursor ms-1 inline-block h-[1em] w-1.5 translate-y-[0.14em] rounded-xs bg-primary align-baseline"
+                  />
+                ) : null}
               </p>
             );
           case "code":
             return (
               <div key={idx} className={enterCls}>
-                <CodeCard lang={block.lang} code={block.value} streaming={streaming} />
+                <FencedBlock
+                  lang={block.lang}
+                  meta={block.meta}
+                  value={block.value}
+                  streaming={streaming && isLast}
+                  onExpandVisual={onExpandVisual}
+                />
               </div>
             );
           case "table":
@@ -814,6 +1043,7 @@ function BlockList({
                 blocks={block.blocks}
                 streaming={streaming}
                 animateBlock={animateBlocks}
+                onExpandVisual={onExpandVisual}
               />
             );
           case "blockquote":
@@ -826,8 +1056,25 @@ function BlockList({
                   enterCls,
                 )}
               >
-                <BlockList blocks={block.blocks} streaming={streaming} animateWords={tailWords} />
+                <BlockList
+                  blocks={block.blocks}
+                  streaming={streaming}
+                  animateWords={tailWords}
+                  onExpandVisual={onExpandVisual}
+                />
               </blockquote>
+            );
+          case "details":
+            return (
+              <DetailsCard
+                key={idx}
+                summary={block.summary}
+                blocks={block.blocks}
+                defaultOpen={block.open}
+                streaming={streaming}
+                enterCls={enterCls}
+                onExpandVisual={onExpandVisual}
+              />
             );
           case "list":
             return (
@@ -841,18 +1088,7 @@ function BlockList({
           case "hr":
             return <hr key={idx} className={cn("my-1.5 border-0 border-t border-border", enterCls)} />;
           case "math":
-            return (
-              <div
-                key={idx}
-                translate="no"
-                className={cn(
-                  "overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-subtle px-4 py-3 text-center font-mono text-sm text-foreground",
-                  enterCls,
-                )}
-              >
-                {formatMathDisplay(block.value)}
-              </div>
-            );
+            return <DisplayMathCard key={idx} latex={block.value} enterCls={enterCls} />;
         }
       })}
     </>
@@ -866,11 +1102,13 @@ export const ReplyContent = React.memo(function ReplyContent({
   streaming = false,
   responseMode = "streamed",
   reduceMotion = false,
+  onExpandVisual,
 }: {
   content: string;
   streaming?: boolean;
   responseMode?: ResponseMode;
   reduceMotion?: boolean;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
   const [live] = React.useState(streaming);
@@ -888,7 +1126,6 @@ export const ReplyContent = React.memo(function ReplyContent({
       setRevealed(available);
       return;
     }
-    // Reveal completed blocks even when several arrive together, including with done.
     const timer = window.setTimeout(() => {
       setRevealed(revealed + Math.max(1, Math.ceil((available - revealed) / 8)));
     }, revealed === 0 ? 0 : 95);
@@ -916,6 +1153,7 @@ export const ReplyContent = React.memo(function ReplyContent({
 
   const visibleBlocks = parsed.blocks.slice(0, visibleCount);
   const waitingForBlocks = isBlockModeStreaming || (paceBlocks && visibleCount < available);
+  const lastBlockIsPara = visibleBlocks.at(-1)?.type === "paragraph";
 
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
@@ -925,6 +1163,7 @@ export const ReplyContent = React.memo(function ReplyContent({
           streaming={streaming && !isBlockModeStreaming}
           animateWords={streaming && responseMode === "streamed" && !reduceMotion}
           animateBlocks={paceBlocks}
+          onExpandVisual={onExpandVisual}
         />
       ) : null}
 
@@ -968,7 +1207,7 @@ export const ReplyContent = React.memo(function ReplyContent({
         </div>
       ) : null}
 
-      {streaming && responseMode === "streamed" ? (
+      {streaming && responseMode === "streamed" && (!lastBlockIsPara || reduceMotion) ? (
         <span
           aria-hidden="true"
           className="animate-stream-cursor inline-block h-4 w-1.5 rounded-xs bg-primary"

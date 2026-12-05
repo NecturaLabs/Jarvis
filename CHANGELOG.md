@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Browser chat reply formatting fixes stray `!` rendering on Markdown image syntax (showing a safe
+  link chip without fetching remote images), preserves links with title attributes and
+  `<https://...>` autolinks, handles fenced code info strings and code blocks inside blockquotes
+  and callouts, keeps indented continuation lines attached to list items, handles pipes inside
+  inline code and `<br>` tags in Markdown tables, extracts table links into the Sources bar,
+  exports plain text in table CSVs with unit-aware numeric sorting, avoids misparsing price ranges
+  (such as `$5-$10`) as math or `2*3*4` as italics, fixes multi-line comments/docstrings in syntax
+  highlighting, hides misleading line numbers on diffs and text diagrams, keeps live-streamed code
+  blocks expanded when streaming completes, and enforces left-to-right display math in RTL chats.
+
 - Browser chat flips the composer and search inputs in RTL languages (such as Hebrew) so action
   buttons sit on the left opposite the cursor, applies the same softened focus ring to search and
   dialog inputs as the composer, isolates inline links with logical spacing and mirrored external
@@ -40,6 +50,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   together, instead of jumping straight to the final text.
 
 ### Added
+
+- Browser chat native visual capabilities (pure React + SVG, strict CSP-safe with zero `innerHTML`):
+  interactive `chart` JSON blocks (bar, horizontal bar, line, area, donut, and scatter with
+  hover/keyboard tooltips, Data/Source views, CSV copy, lightbox expand, and PNG/SVG export),
+  vector `mermaid` diagrams (flowcharts, sequence diagrams, state diagrams, pie charts, and
+  timelines with Diagram/Source views, lightbox expand, and PNG/SVG export), structured LaTeX math
+  rendering (stacked fractions, superscripts/subscripts, radicals, matrices, and Copy LaTeX),
+  dedicated tight-leading ASCII/box-drawing diagram cards, inline hex color swatches, `<kbd>`
+  keycaps, collapsible `<details>` disclosures, upgraded responsive reply-image galleries and
+  lightbox (captions, multi-image arrow navigation, zoom toggle, and download), and inline raster
+  image previews in the **Files** tab.
 
 - Live browser tab title, status favicons (`/mark-busy.svg`, `/mark-ready.svg`), and opt-in
   browser notifications in Accessibility settings while Jarvis works on a prompt.
