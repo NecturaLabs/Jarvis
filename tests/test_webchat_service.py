@@ -2679,6 +2679,91 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     assert Speech(Config(), speaker=lambda _v, _t: b"x").warm() is None
 
 
+def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
+    from typing import Any, override  # ruff: ignore[import-outside-top-level]
+
+    import numpy as np  # ruff: ignore[import-outside-top-level]
+
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.speech import (  # ruff: ignore[import-outside-top-level]
+        SpeechError,
+        StreamSpeaker,
+    )
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    pcm_chunk = np.zeros(240, dtype=np.int16)
+
+    (tmp_path / "voices" / "kokoro").mkdir(parents=True)
+    (tmp_path / "voices" / "bluetts").mkdir(parents=True)
+    warmed: list[str] = []
+
+    class _WarmSpeech(Speech):
+        @override
+        def _kokoro(self, setting: str) -> Any:
+            warmed.append(setting)
+            return object()
+
+        @override
+        def _bluetts(self, setting: str) -> Any:
+            warmed.append(setting)
+            return object()
+
+    warm_thread = _WarmSpeech(Config(data_dir=tmp_path)).warm()
+    assert warm_thread is not None
+    warm_thread.join(5)
+    assert any(v.startswith("kokoro:") for v in warmed)
+    assert any(v.startswith("bluetts:") for v in warmed)
+
+    with pytest.raises(SpeechError):
+        Speech(Config(), speaker=lambda _v, _t: b"").say_piece(root, "Hello.")
+
+    rates = iter((24000, 44100))
+
+    class _MixedSpeech(Speech):
+        @override
+        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+            del root, text
+            rate = next(rates, 24000)
+            return wav_bytes(pcm_chunk, rate), pcm_chunk, rate
+
+    def _boom(_seq: int, _wav: bytes) -> None:
+        raise OSError
+
+    mixed_speech = _MixedSpeech(Config())
+    boom_speaker = StreamSpeaker(mixed_speech, root, session, lambda: False, _boom)
+    boom_speaker.feed("First sentence. ")
+    boom_speaker.finish("First sentence. Second.")
+
+    mixed = StreamSpeaker(mixed_speech, root, session, lambda: False, lambda _s, _b: None)
+    mixed.feed("First sentence. Second sentence. ")
+    mixed.finish("First sentence. Second sentence.")
+
+    mixed_speech.keep_reply(root, "not-a-session", "hi", b"123")
+    mixed_speech.keep_reply(root, session, "hi", b"")
+
+    from jarvis.model import ModelStatus  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.store import Chats  # ruff: ignore[import-outside-top-level]
+
+    class _EmptyModel:
+        @staticmethod
+        def probe() -> ModelStatus:
+            return ModelStatus(reachable=True, state="loaded", latency_ms=1, name="fixture-model")
+
+        @staticmethod
+        def chat(*_args: object, **_kwargs: object) -> dict[str, object]:
+            return {"content": "   "}
+
+    svc = ChatService(cast("StrataModel", _EmptyModel()), speech=mixed_speech)
+    chats = Chats(root / "chat.sqlite3")
+    events_out: list[str] = []
+    svc.reply(chats, None, "Hi", lambda: False, lambda k, **_kw: events_out.append(k), speak=True)
+    svc.reply(chats, None, "Hi", lambda: True, lambda k, **_kw: events_out.append(k), speak=True)
+    assert "error" in events_out
+    assert "stopped" in events_out
+
+
 def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     from jarvis.agent import Progress  # ruff: ignore[import-outside-top-level]
     from jarvis.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
