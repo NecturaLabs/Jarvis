@@ -2590,3 +2590,122 @@ def test_worker_events_sanitizes_and_relays_step_events() -> None:
         is None
     )
     assert received == [{"kind": "tool", "label": "Reading a page"}]
+    assert clean_step("not-a-dict") is None
+    assert clean_step(
+        {
+            "kind": "progress",
+            "label": "Thinking",
+            "ok": True,
+            "tokens": "120",
+            "rate": "60 tok/s",
+            "step": 1,
+        }
+    ) == {
+        "kind": "progress",
+        "label": "Thinking",
+        "ok": True,
+        "tokens": "120",
+        "rate": "60 tok/s",
+        "step": 1,
+    }
+
+
+def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path: Path) -> None:
+    import numpy as np  # ruff: ignore[import-outside-top-level]
+
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.speech import (  # ruff: ignore[import-outside-top-level]
+        SpeechError,
+        StreamSpeaker,
+    )
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    emitted: list[tuple[int, bytes]] = []
+    pcm_chunk = np.zeros(240, dtype=np.int16)
+
+    from typing import override  # ruff: ignore[import-outside-top-level]
+
+    class _PcmSpeech(Speech):
+        @override
+        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+            del root, text
+            return wav_bytes(pcm_chunk, 24000), pcm_chunk, 24000
+
+    speech = _PcmSpeech(Config())
+    speaker = StreamSpeaker(
+        speech, root, session, lambda: False, lambda s, b: emitted.append((s, b))
+    )
+    # Unclosed code fence holds back speaking past the fence until closed.
+    speaker.feed("Intro clause with enough words, then more.\n```python\nprint('hi')")
+    speaker.feed("Intro clause with enough words, then more.\n```python\nprint('hi')\n```\nDone.")
+    speaker.finish("Intro clause with enough words, then more.\n```python\nprint('hi')\n```\nDone.")
+    assert len(emitted) >= 2
+    assert (speech_folder(root) / session).is_dir()
+
+    # Draft reset after speaking does not crash or re-speak from zero.
+    emitted2: list[tuple[int, bytes]] = []
+    speaker2 = StreamSpeaker(
+        speech, root, session, lambda: False, lambda s, b: emitted2.append((s, b))
+    )
+    speaker2.feed("First sentence. ")
+    speaker2.feed("Completely different text")
+    speaker2.finish("Completely different text")
+    assert len(emitted2) == 1
+
+    # Error in say_piece stops cleanly without raising.
+    class _FailingSpeech(Speech):
+        @override
+        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+            del root, text
+            raise SpeechError
+
+    err_speaker = StreamSpeaker(
+        _FailingSpeech(Config()), root, session, lambda: False, lambda _s, _b: None
+    )
+    err_speaker.feed("One sentence. ")
+    err_speaker.finish("One sentence. Two.")
+
+    # Abort stops cleanly when cancelled.
+    cancelled = threading.Event()
+    abort_speaker = StreamSpeaker(speech, root, session, cancelled.is_set, lambda _s, _b: None)
+    abort_speaker.feed("Wait here. ")
+    cancelled.set()
+    abort_speaker.abort()
+
+    # Warm returns None when speaker stub is set or no voice files exist.
+    assert Speech(Config(data_dir=tmp_path)).warm() is None
+    assert Speech(Config(), speaker=lambda _v, _t: b"x").warm() is None
+
+
+def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
+    from jarvis.agent import Progress  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
+
+    steps: list[dict[str, object]] = []
+    hooks = build_hooks(lambda _t: None, None, steps.append)
+    assert hooks.recorded is not None
+    assert hooks.progress is not None
+    hooks.recorded({"event": "tool_call", "op": "web_search", "args": {"query": "weather"}})
+    hooks.recorded({"event": "tool_call", "op": "web_search", "verdict": "deny"})
+    hooks.recorded({"event": "tool_result", "op": "web_search", "ok": True})
+    hooks.recorded({"event": "tool_failed", "op": "web_read", "ok": False})
+    hooks.recorded({"event": "memory_summarized", "turns": 4})
+    hooks.progress(Progress(doing="thinking", tokens=120, seconds=2.0, step=1))
+    hooks.progress(Progress(doing="reply", tokens=50, seconds=1.0, step=1))
+    assert steps == [
+        {"kind": "tool", "label": "Searching the web", "detail": "weather"},
+        {"kind": "tool_done", "ok": True, "label": "Thinking"},
+        {"kind": "tool_done", "ok": False, "label": "Thinking"},
+        {"kind": "status", "label": "Compacting the conversation"},
+        {"kind": "progress", "label": "Thinking", "tokens": "120", "rate": "60 tok/s", "step": 1},
+    ]
+
+
+def test_send_rejects_non_boolean_speak_option(site: tuple[Server, str]) -> None:
+    _, origin = site
+    _consent(origin)
+    body = json.dumps({"message": "Hi", "request": "a" * 32, "speak": "yes"}).encode()
+    status, _, _ = _call(origin, "POST", "/api/send", body)
+    assert status == 400

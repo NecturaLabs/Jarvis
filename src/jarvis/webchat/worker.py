@@ -148,11 +148,13 @@ def _emit_progress_step(info: Progress, on_step: Callable[[dict[str, object]], N
     on_step(payload)
 
 
-def _build_hooks(
+def build_hooks(
     preview: Callable[[str], None],
     shown: ShownImages | None,
     on_step: Callable[[dict[str, object]], None] | None,
 ) -> Hooks:
+    """Build agent hooks that relay drafts, shown images, and live step/progress events."""
+
     def _recorded(entry: dict[str, object]) -> None:
         if shown is not None:
             shown.record(entry)
@@ -256,7 +258,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    hooks = _build_hooks(preview, shown, on_step)
+    hooks = build_hooks(preview, shown, on_step)
     try:
         reply = agent.handle(words, hooks, pictures=pictures)
     finally:
