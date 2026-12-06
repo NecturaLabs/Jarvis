@@ -282,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
     UPLOAD_DEADLINE_S = 15.0  # a picture or recording body, plus its time at `MIN_UPLOAD_RATE`
     MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
     _chunked: bool = False
+    _write_lock: threading.Lock | None = None
 
     @classmethod
     def upload_deadline(cls, length: int) -> float:
@@ -314,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
     ) -> None:
         streaming = length is None
         self._chunked = streaming
+        if streaming:
+            self._write_lock = threading.Lock()
         self.close_connection = True
         with contextlib.suppress(OSError):
             self.connection.settimeout(self.WRITE_TIMEOUT_S)
@@ -1161,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _parse_reply(
         self, body: dict[str, object]
-    ) -> tuple[str | None, str, bool, str, tuple[str, ...]] | str:
+    ) -> tuple[str | None, str, bool, str, tuple[str, ...], bool] | str:
         """Validate `/api/send` fields, returning a tuple or a plain error message."""
         images = self._parse_images(body)
         if isinstance(images, str):
@@ -1176,13 +1179,16 @@ class Handler(BaseHTTPRequestHandler):
         coding = body.get("coding", False)
         if not isinstance(coding, bool) or (coding and self._site.chat.sandbox is None):
             return "Coding mode is unavailable."
+        speak = body.get("speak", False)
+        if not isinstance(speak, bool):
+            return "Invalid speech option."
         try:
             key = body.get("chat")
             chat = None if key is None else chat_id(key)
             clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
         except ValueError, TypeError:
             return "Invalid chat or recording."
-        return chat, words.strip(), coding, clip, images
+        return chat, words.strip(), coding, clip, images, speak
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
@@ -1191,7 +1197,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
-        chat, words, coding, clip, images = parsed
+        chat, words, coding, clip, images, speak = parsed
         service = self._site.chat
         stop = threading.Event()
         check = self._check_session(stop, profile)
@@ -1214,6 +1220,7 @@ class Handler(BaseHTTPRequestHandler):
                     clip=clip,
                     web_owner=web_owner,
                     images=images,
+                    speak=speak,
                 )
         except ChatBusyError:
             self._event(
@@ -1227,7 +1234,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if self._chunked:
                 self._chunked = False
-                with contextlib.suppress(OSError):
+                with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
 
@@ -1256,6 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
         clip: str,
         web_owner: bool,
         images: tuple[str, ...] = (),
+        speak: bool = False,
     ) -> None:
         try:
             self._site.chat.reply(
@@ -1269,6 +1277,7 @@ class Handler(BaseHTTPRequestHandler):
                 clip=clip,
                 web_owner=web_owner,
                 images=images,
+                speak=speak,
             )
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
@@ -1482,8 +1491,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _event(self, kind: str, **values: object) -> None:
         payload = json.dumps({"type": kind, **values}).encode() + b"\n"
-        if self._chunked:
-            self.wfile.write(f"{len(payload):x}\r\n".encode() + payload + b"\r\n")
-        else:
-            self.wfile.write(payload)
-        self.wfile.flush()
+        frame = f"{len(payload):x}\r\n".encode() + payload + b"\r\n" if self._chunked else payload
+        with self._write_lock or contextlib.nullcontext():
+            self.wfile.write(frame)
+            self.wfile.flush()

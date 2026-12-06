@@ -18,6 +18,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Browser chat streaming speech, TTS latency, live steps, and speech-to-text diagnostics:
+  with **Speak replies** enabled, `/api/send` synthesizes and streams sentence-by-sentence WAV
+  chunks in parallel with model generation (`StreamSpeaker`) for gapless Web Audio playback as text
+  arrives while caching the combined WAV for later replay; pre-warms installed Kokoro and BlueTTS
+  ONNX sessions in the background at webchat startup and synthesizes Kokoro replies directly
+  without unused word-alignment overhead; relays live tool steps and progress events from the
+  sandboxed worker into the reply stream (shown inline before text arrives and as a collapsible step
+  summary once the answer starts); and displays the active speech-to-text model name (stripped of
+  host paths) in **Diagnostics**.
 - Browser chat typography and full-site mobile ergonomics overhaul: replaces Inter and JetBrains
   Mono with self-hosted variable **Schibsted Grotesk** (display/headings), **IBM Plex Sans** plus
   on-demand **IBM Plex Sans Hebrew** (UI/prose), and **IBM Plex Mono** (code/data); tightens

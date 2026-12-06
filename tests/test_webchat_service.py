@@ -355,7 +355,11 @@ def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, st
     report = json.loads(body)
     assert report["model"]["name"] == "fixture-model"
     assert report["line"]["slots"] == 1
-    assert report["speech"] == {"transcribe": True, "speak": True}
+    assert report["speech"] == {
+        "transcribe": True,
+        "transcribe_model": "small.en",
+        "speak": True,
+    }
     assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
     assert str(server.site.root) not in body.decode()
 
@@ -2485,3 +2489,104 @@ def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
 
     with pytest.raises(ValueError, match="Invalid personality"):
         change(root, {"personality": "p" * 4001, "voice": "kokoro:af_heart"})
+
+
+def test_diagnostics_speech_model_never_exposes_host_paths() -> None:
+    cfg = Config()
+    cfg = cfg.model_copy(
+        update={
+            "audio": cfg.audio.model_copy(
+                update={
+                    "transcribe_engine": "gguf",
+                    "transcribe_model": "/private/host/dir/Qwen3-ASR-1.7B-Q8_0.gguf",
+                }
+            )
+        }
+    )
+    ready = Speech(cfg, transcribe=lambda _s: "", speaker=lambda _v, _t: b"").ready()
+    assert ready["transcribe_model"] == "Qwen3-ASR-1.7B-Q8_0 (gguf)"
+    assert "/private/host" not in str(ready["transcribe_model"])
+
+
+def test_send_streams_tts_audio_chunks_as_sentences_arrive(
+    tmp_path: Path,
+) -> None:
+    from jarvis.model import Delta, ModelStatus  # ruff: ignore[import-outside-top-level]
+
+    spoken_pieces: list[str] = []
+
+    class _MultiSentenceModel:
+        @staticmethod
+        def probe() -> ModelStatus:
+            return ModelStatus(reachable=True, state="loaded", latency_ms=1, name="fixture-model")
+
+        @staticmethod
+        def chat(
+            _messages: list[dict[str, object]],
+            _tools: list[dict[str, object]],
+            *,
+            on_delta: Callable[[Delta], None] | None = None,
+            **_kwargs: object,
+        ) -> dict[str, object]:
+            text = "First sentence here. Second sentence follows."
+            if on_delta is not None:
+                for chunk in ("First sentence here. ", "Second sentence follows."):
+                    on_delta(Delta(text=chunk))
+            return {"content": text}
+
+    speech = Speech(
+        Config(),
+        transcribe=lambda _s: "hello",
+        speaker=lambda _v, piece: spoken_pieces.append(piece) or _recording(),
+    )
+    server = Server(
+        0,
+        Site(
+            "http://127.0.0.1",
+            tmp_path,
+            ChatService(cast("StrataModel", _MultiSentenceModel()), speech=speech),
+        ),
+    )
+    port = server.server_address[1]
+    origin = f"http://127.0.0.1:{port}"
+    server.site = replace(server.site, origin=origin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _consent(origin)
+        body = json.dumps({"message": "Hi", "request": "f" * 32, "speak": True}).encode()
+        status, _, raw = _call(origin, "POST", "/api/send", body)
+        assert status == 200
+        events = [json.loads(line) for line in raw.splitlines()]
+        audio_events = [e for e in events if e.get("type") == "audio"]
+        assert len(audio_events) == 2
+        assert [e["seq"] for e in audio_events] == [0, 1]
+        assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_worker_events_sanitizes_and_relays_step_events() -> None:
+    from jarvis.webchat.sandbox import WorkerEvents, clean_step  # ruff: ignore[import-outside-top-level]
+
+    assert clean_step({"kind": "invalid", "label": "Hi"}) is None
+    assert clean_step({"kind": "tool", "label": "   "}) is None
+    cleaned = clean_step(
+        {"kind": "tool", "label": "Searching\x00 the web", "detail": "weather\nnow", "step": 2}
+    )
+    assert cleaned == {
+        "kind": "tool",
+        "label": "Searching the web",
+        "detail": "weather now",
+        "step": 2,
+    }
+
+    received: list[dict[str, object]] = []
+    events = WorkerEvents(lambda _d: None, {}, None, step=received.append)
+    assert (
+        events.accept(json.dumps({"step": {"kind": "tool", "label": "Reading a page"}}).encode())
+        is None
+    )
+    assert received == [{"kind": "tool", "label": "Reading a page"}]

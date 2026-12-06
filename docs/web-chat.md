@@ -171,9 +171,13 @@ The microphone button records up to a minute in the browser. The page sends the 
 (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
 before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
-a reply's language requires it). With **Speak replies** on, each new reply is played as it
-arrives. Each kind of speech runs one request at a time. A reply played again after the
-profile's voice changed is spoken anew in the new voice.
+a reply's language requires it). With **Speak replies** on, each new reply is synthesized
+sentence by sentence as it streams and played aloud concurrently over Web Audio, while caching the
+combined recording for later replay. Installed TTS models are pre-warmed in the background at
+startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
+request at a time. A reply played again after the profile's voice changed is spoken anew in the
+new voice. While Jarvis works before replying, live tool steps and progress appear inline above
+the reply and collapse into a step summary once the answer begins.
 
 ## Images
 
@@ -267,7 +271,7 @@ The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, V
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available, the PC's processor and graphics card by name with their load, workspace
+speech is available (including the active speech-to-text model name without host paths), the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
 ## Rename or edit a workspace file

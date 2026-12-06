@@ -178,6 +178,8 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         page=args.page or "",
         google=google,
     )
+    if site.chat.speech is not None:
+        site.chat.speech.warm()
     try:
         listener: Server | TlsHttp3Server = (
             TlsHttp3Server(args.port, site, *tls_pair) if tls_pair else Server(args.port, site)

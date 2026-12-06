@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
+MAX_STEP_EVENTS = 200
+MAX_STEP_CHARS = 120
+_STEP_KINDS = frozenset({"tool", "tool_done", "progress", "status"})
 SOURCE = Path(__file__).resolve().parents[2]
 
 
@@ -81,6 +84,7 @@ class Sandbox:
         pictures: Sequence[Picture] = (),
         stats: dict[str, object] | None = None,
         web_turn: WebTurn | None = None,
+        step: Callable[[dict[str, object]], None] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -133,7 +137,7 @@ class Sandbox:
                 return _reply(
                     process.stdout.fileno(),
                     cancelled,
-                    WorkerEvents(draft, stats, web_turn),
+                    WorkerEvents(draft, stats, web_turn, step=step),
                     timeout=180 if coding else 100,
                 )
             finally:
@@ -281,6 +285,38 @@ def clean_stats(raw: object) -> dict[str, object]:
     return clean
 
 
+def _clean_text(value: object, limit: int = MAX_STEP_CHARS) -> str:
+    if not isinstance(value, str):
+        return ""
+    plain = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    return plain[:limit]
+
+
+def clean_step(raw: object) -> dict[str, object] | None:
+    """Keep only bounded, safe fields from a worker step/progress event."""
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind not in _STEP_KINDS:
+        return None
+    label = _clean_text(raw.get("label"))
+    if not label:
+        return None
+    clean: dict[str, object] = {"kind": kind, "label": label}
+    if detail := _clean_text(raw.get("detail")):
+        clean["detail"] = detail
+    if isinstance(raw.get("ok"), bool):
+        clean["ok"] = raw["ok"]
+    if tokens := _clean_text(raw.get("tokens"), 24):
+        clean["tokens"] = tokens
+    if rate := _clean_text(raw.get("rate"), 24):
+        clean["rate"] = rate
+    step_num = raw.get("step")
+    if type(step_num) is int and 0 < step_num <= MAX_STEP_EVENTS:
+        clean["step"] = step_num
+    return clean
+
+
 @dataclass(slots=True)
 class WorkerEvents:
     """Collect bounded worker output until a reply completes."""
@@ -290,6 +326,8 @@ class WorkerEvents:
     web_turn: WebTurn | None
     web_state: str | None = None
     image_events: int = 0
+    step: Callable[[dict[str, object]], None] | None = None
+    step_events: int = 0
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -308,17 +346,32 @@ class WorkerEvents:
         if "shown_image" in event:
             self._image(event)
             return None
+        if "step" in event:
+            self._step(event["step"])
+            return None
         if "web_state" in event:
             self.web_state = clean_web_state(event["web_state"])
         if "done" in event:
-            if self.web_turn is not None:
-                self.web_turn.current = self.web_state
-            if self.stats is not None:
-                self.stats.update(clean_stats(event.get("stats")))
-            return str(event["done"])
+            return self._done(event)
         if "draft" in event:
             self.draft(str(event["draft"]))
         return None
+
+    def _done(self, event: dict[str, object]) -> str:
+        if self.web_turn is not None:
+            self.web_turn.current = self.web_state
+        if self.stats is not None:
+            self.stats.update(clean_stats(event.get("stats")))
+        return str(event["done"])
+
+    def _step(self, raw: object) -> None:
+        if (
+            self.step is not None
+            and self.step_events < MAX_STEP_EVENTS
+            and (cleaned := clean_step(raw))
+        ):
+            self.step_events += 1
+            self.step(cleaned)
 
     def _image(self, event: dict[str, object]) -> None:
         if self.web_turn is None or self.image_events >= MAX_REPLY_IMAGES:

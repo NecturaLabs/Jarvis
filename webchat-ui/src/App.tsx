@@ -20,6 +20,7 @@ import { MobileNav } from "@/components/MobileNav";
 import { Sidebar } from "@/components/Sidebar";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
+import { StreamAudioPlayer } from "@/lib/streamAudio";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGES,
@@ -317,6 +318,7 @@ export function App() {
   const messagesRef = React.useRef<ChatMessage[]>(messages);
   const chatCacheRef = React.useRef<Map<string, ChatDetail>>(new Map());
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const streamAudioRef = React.useRef<StreamAudioPlayer | null>(null);
   const audioReqIdRef = React.useRef(0);
   const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
   const filesDirReqRef = React.useRef(0);
@@ -498,6 +500,10 @@ export function App() {
 
   const stopAudio = React.useCallback(() => {
     audioReqIdRef.current += 1;
+    if (streamAudioRef.current) {
+      streamAudioRef.current.stop();
+      streamAudioRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       if (audioRef.current.src.startsWith("blob:")) URL.revokeObjectURL(audioRef.current.src);
@@ -1727,7 +1733,28 @@ export function App() {
     let doneTurn: number | undefined;
     let doneText = "";
     let imagesTaken = false;
+    let streamedAudioChunks = 0;
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
+    const wantStreamSpeak = Boolean(profile?.speech && speakReplies);
+    let streamPlayer: StreamAudioPlayer | null = null;
+    let streamAudioReqId = 0;
+    if (wantStreamSpeak) {
+      stopAudio();
+      streamAudioReqId = ++audioReqIdRef.current;
+      streamPlayer = new StreamAudioPlayer((playing) => {
+        if (audioReqIdRef.current !== streamAudioReqId) return;
+        if (playing) {
+          setPlayingTurn(doneTurn ?? priorAssistantCount);
+        } else {
+          setPlayingTurn(null);
+          if (streamAudioRef.current === streamPlayer) {
+            streamAudioRef.current = null;
+          }
+        }
+      });
+      streamAudioRef.current = streamPlayer;
+      streamPlayer.prime();
+    }
 
     const stopPacer = () => {
       if (rafId) {
@@ -1803,6 +1830,7 @@ export function App() {
         request: reqId,
         coding,
         clip: sentClip,
+        ...(wantStreamSpeak ? { speak: true } : {}),
         ...(imageIds.length ? { images: imageIds } : {}),
       });
 
@@ -1829,6 +1857,72 @@ export function App() {
             { id: event.id!, title: startedTitle },
             ...prev.filter((c) => c.id !== event.id),
           ].slice(0, 100));
+        } else if (event.type === "step" && event.label) {
+          if (event.kind === "tool") {
+            setStatusText(`${event.label}…`);
+          }
+          if (isSameView()) {
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== asstMsgId) return m;
+                const currentSteps = m.steps ?? [];
+                if (event.kind === "tool") {
+                  const settled = currentSteps.map((s) =>
+                    s.status === "running" ? { ...s, status: "done" as const } : s,
+                  );
+                  return {
+                    ...m,
+                    steps: [
+                      ...settled,
+                      {
+                        label: event.label!,
+                        detail: event.detail,
+                        status: "running" as const,
+                      },
+                    ],
+                  };
+                }
+                if (event.kind === "tool_done") {
+                  let updated = false;
+                  const nextSteps = currentSteps.map((s, idx) => {
+                    if (!updated && s.status === "running" && idx === currentSteps.length - 1) {
+                      updated = true;
+                      return { ...s, status: event.ok === false ? ("error" as const) : ("done" as const) };
+                    }
+                    return s;
+                  });
+                  return {
+                    ...m,
+                    steps: nextSteps,
+                    progress: { label: event.label || "Thinking" },
+                  };
+                }
+                if (event.kind === "status") {
+                  return {
+                    ...m,
+                    steps: [
+                      ...currentSteps,
+                      { label: event.label!, detail: event.detail, status: "done" as const },
+                    ],
+                  };
+                }
+                return {
+                  ...m,
+                  progress: {
+                    label: event.label!,
+                    tokens: event.tokens,
+                    rate: event.rate,
+                    step: event.step,
+                  },
+                };
+              }),
+            );
+          }
+        } else if (event.type === "audio" && typeof event.data === "string") {
+          if (streamPlayer && audioReqIdRef.current === streamAudioReqId) {
+            streamedAudioChunks += 1;
+            streamPlayer.enqueueBase64(event.data);
+          }
         } else if (event.type === "draft" && typeof event.text === "string") {
           setStatusText(`${assistantName} is replying…`);
           if (!event.text.startsWith(streamBuf.slice(0, shownLen))) {
@@ -1845,6 +1939,9 @@ export function App() {
           doneText = finalText;
           const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
           doneTurn = resolvedTurn;
+          if (streamPlayer && audioReqIdRef.current === streamAudioReqId && streamedAudioChunks > 0) {
+            setPlayingTurn(resolvedTurn);
+          }
           setLastTimings(event.timings || null);
           if (startedChat) {
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
@@ -1862,6 +1959,10 @@ export function App() {
                         ...m,
                         content: finalText,
                         streaming: false,
+                        progress: null,
+                        steps: m.steps?.map((s) =>
+                          s.status === "running" ? { ...s, status: "done" as const } : s,
+                        ),
                         turn: resolvedTurn,
                         timings: event.timings,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
@@ -1877,18 +1978,22 @@ export function App() {
           outcome = "Reply ready.";
         } else if (event.type === "stopped") {
           stopPacer();
+          streamPlayer?.stop();
           outcome = "Reply stopped.";
         } else if (event.type === "error") {
           stopPacer();
+          streamPlayer?.stop();
           if (event.reattach) imagesTaken = true;
           throw new Error(event.error || "Jarvis couldn’t finish that reply.");
         }
       });
 
+      streamPlayer?.markStreamDone();
       await completion;
       if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
     } catch (err) {
       stopPacer();
+      streamPlayer?.stop();
       if (!(err instanceof SessionEndedError)) {
         const errMsg = err instanceof Error ? err.message : "Could not send message.";
         setErrorText(errMsg);
@@ -1909,7 +2014,13 @@ export function App() {
         if (!hasFollowUp) {
           notifyBackground(`${assistantName} replied`, doneText || streamBuf || "Reply ready.");
         }
-        if (isSameView() && speakReplies && doneTurn !== undefined && !hasFollowUp) {
+        if (
+          isSameView() &&
+          speakReplies &&
+          doneTurn !== undefined &&
+          !hasFollowUp &&
+          streamedAudioChunks === 0
+        ) {
           void togglePlayTurn(doneTurn);
         }
       } else if (outcome === "Reply stopped." && streamBuf.trim()) {
@@ -1918,7 +2029,17 @@ export function App() {
           const finalPartial = streamBuf;
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === asstMsgId ? { ...m, content: finalPartial, streaming: false } : m,
+              m.id === asstMsgId
+                ? {
+                    ...m,
+                    content: finalPartial,
+                    streaming: false,
+                    progress: null,
+                    steps: m.steps?.map((s) =>
+                      s.status === "running" ? { ...s, status: "done" as const } : s,
+                    ),
+                  }
+                : m,
             ),
           );
         }

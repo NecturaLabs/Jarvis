@@ -1,5 +1,6 @@
 """Bounded streaming chat with Strata and profile-local conversation context."""
 
+import base64
 import math
 import threading
 import time
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from jarvis.model import Delta, StrataModel
     from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
-    from jarvis.webchat.speech import Speech
+    from jarvis.webchat.speech import Speech, StreamSpeaker
     from jarvis.webchat.store import Chats, Message
 
 MAX_INPUT = 10_000
@@ -258,6 +259,7 @@ class ChatService:
         clip: str = "",
         web_owner: bool = False,
         images: Sequence[str] = (),
+        speak: bool = False,
     ) -> None:
         """Stream reply text, then commit the turn before reporting completion.
 
@@ -290,6 +292,9 @@ class ChatService:
         began = self.clock()
         timings: dict[str, float] = {"waited_s": round(waited, 2)}
         stats: dict[str, object] = {}
+        stream_speaker = self._make_speaker(
+            chats.file.parent, session, cancelled, send, speak=speak
+        )
         reply = self._run_turn(
             chats,
             history,
@@ -303,14 +308,10 @@ class ChatService:
             web_turn=web_turn,
             timings=timings,
             began=began,
+            speaker=stream_speaker,
         )
+        reply = self._finish_reply(reply, cancelled, send, stream_speaker)
         if reply is None:
-            return
-        if cancelled():
-            send("stopped")
-            return
-        if not isinstance(reply, str) or not reply.strip():
-            send("error", error="The model returned an empty reply. Try sending again.")
             return
         extra: dict[str, object] = {}
         if shown := chats.add(
@@ -333,6 +334,57 @@ class ChatService:
             turn=min(len(history) // 2, MAX_TURNS - 1),
             **extra,
         )
+        if stream_speaker is not None:
+            stream_speaker.finish(reply)
+
+    def _make_speaker(
+        self,
+        root: Path,
+        session: str,
+        cancelled: Callable[[], bool],
+        send: Callable[..., None],
+        *,
+        speak: bool,
+    ) -> StreamSpeaker | None:
+        if not speak or self.speech is None:
+            return None
+        from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level] - circular import guard
+
+        return StreamSpeaker(
+            self.speech,
+            root,
+            session,
+            cancelled,
+            lambda seq, wav: send(
+                "audio",
+                seq=seq,
+                mime="audio/wav",
+                data=base64.b64encode(wav).decode("ascii"),
+            ),
+        )
+
+    @staticmethod
+    def _finish_reply(
+        reply: object,
+        cancelled: Callable[[], bool],
+        send: Callable[..., None],
+        speaker: StreamSpeaker | None,
+    ) -> str | None:
+        if reply is None:
+            if speaker is not None:
+                speaker.abort()
+            return None
+        if cancelled():
+            if speaker is not None:
+                speaker.abort()
+            send("stopped")
+            return None
+        if not isinstance(reply, str) or not reply.strip():
+            if speaker is not None:
+                speaker.abort()
+            send("error", error="The model returned an empty reply. Try sending again.")
+            return None
+        return reply
 
     def _run_turn(  # ruff: ignore[too-many-arguments] - executes one turn with timing capture
         self,
@@ -349,6 +401,7 @@ class ChatService:
         web_turn: WebTurn,
         timings: dict[str, float],
         began: float,
+        speaker: StreamSpeaker | None = None,
     ) -> object:
         try:
             self._ready(cancelled, send)
@@ -364,6 +417,7 @@ class ChatService:
                 pictures=pictures,
                 stats=stats,
                 web_turn=web_turn,
+                speaker=speaker,
             )
         except ChatStoppedError, ModelCancelledError:
             send("stopped")
@@ -421,6 +475,7 @@ class ChatService:
         pictures: Sequence[Picture],
         stats: dict[str, object],
         web_turn: WebTurn,
+        speaker: StreamSpeaker | None = None,
     ) -> object:
         if cancelled():
             raise ChatStoppedError
@@ -436,6 +491,8 @@ class ChatService:
                 else:
                     send("draft", text=text)
                 sent = text
+                if speaker is not None:
+                    speaker.feed(text)
 
             reply = self.sandbox.reply(
                 chats.file.parent,
@@ -450,6 +507,7 @@ class ChatService:
                 pictures=pictures,
                 stats=stats,
                 web_turn=web_turn,
+                step=lambda info: send("step", **info),
             )
         else:
             began = self.clock()
@@ -467,6 +525,7 @@ class ChatService:
                 persona=_persona(root),
                 pictures=pictures,
                 web_owner=web_turn.web_owner,
+                speaker=speaker,
             )
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
@@ -485,10 +544,17 @@ class ChatService:
         persona: config.PersonaConfig,
         pictures: Sequence[Picture] = (),
         web_owner: bool = False,
+        speaker: StreamSpeaker | None = None,
     ) -> object:
+        acc = ""
+
         def delta(piece: Delta) -> None:
+            nonlocal acc
             if piece.text:
                 send("text", text=piece.text)
+                if speaker is not None:
+                    acc += piece.text
+                    speaker.feed(acc)
 
         status = self.model_status()
         reported = status.name

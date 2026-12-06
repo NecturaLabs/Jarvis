@@ -79,6 +79,19 @@ export interface ExpandedVisualPayload {
   svg: SVGSVGElement;
 }
 
+export interface StepItem {
+  label: string;
+  detail?: string;
+  status: "running" | "done" | "error";
+}
+
+export interface LiveProgress {
+  label: string;
+  tokens?: string;
+  rate?: string;
+  step?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
@@ -88,6 +101,8 @@ export interface ChatMessage {
   replyImages?: ReplyImageRef[];
   timings?: TurnTimings | null;
   streaming?: boolean;
+  steps?: StepItem[];
+  progress?: LiveProgress | null;
   systemTitle?: string;
   systemRows?: [string, string][];
 }
@@ -170,6 +185,7 @@ export interface DiagnosticsData {
   };
   speech: {
     transcribe: boolean;
+    transcribe_model?: string;
     speak: boolean;
   };
   hardware?: {
@@ -266,7 +282,18 @@ export interface AccessData {
 }
 
 export interface StreamEvent {
-  type: "queued" | "waiting" | "started" | "draft" | "text" | "done" | "stopped" | "error" | "ping";
+  type:
+    | "queued"
+    | "waiting"
+    | "started"
+    | "step"
+    | "draft"
+    | "text"
+    | "audio"
+    | "done"
+    | "stopped"
+    | "error"
+    | "ping";
   place?: number;
   id?: string;
   title?: string;
@@ -277,4 +304,14 @@ export interface StreamEvent {
   reply_images?: ReplyImageRef[];
   error?: string;
   reattach?: boolean;
+  kind?: "tool" | "tool_done" | "progress" | "status";
+  label?: string;
+  detail?: string;
+  ok?: boolean;
+  tokens?: string;
+  rate?: string;
+  step?: number;
+  seq?: number;
+  mime?: string;
+  data?: string;
 }

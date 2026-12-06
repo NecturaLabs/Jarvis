@@ -7,7 +7,8 @@ import sys
 from typing import TYPE_CHECKING
 
 from jarvis import config, paths
-from jarvis.agent import Hooks
+from jarvis.activity import call_target, progress_parts, working_label
+from jarvis.agent import Hooks, Progress
 from jarvis.app import build
 from jarvis.memory import Turn
 from jarvis.model import StrataModel
@@ -117,6 +118,54 @@ def web_files(owner: config.FilesConfig) -> config.FilesConfig:
     )
 
 
+def _emit_recorded_step(
+    entry: dict[str, object], on_step: Callable[[dict[str, object]], None]
+) -> None:
+    event = entry.get("event")
+    if event == "tool_call" and entry.get("verdict") != "deny":
+        if label := working_label(entry):
+            payload: dict[str, object] = {"kind": "tool", "label": label}
+            if detail := call_target(entry.get("args")):
+                payload["detail"] = detail
+            on_step(payload)
+    elif event in {"tool_result", "tool_failed"}:
+        on_step({"kind": "tool_done", "ok": bool(entry.get("ok")), "label": "Thinking"})
+    elif event == "memory_summarized":
+        on_step({"kind": "status", "label": "Compacting the conversation"})
+
+
+def _emit_progress_step(info: Progress, on_step: Callable[[dict[str, object]], None]) -> None:
+    if info.doing == "reply":
+        return
+    parts = progress_parts(info.doing, info.tokens, info.rate)
+    payload: dict[str, object] = {"kind": "progress", "label": parts.verb}
+    if parts.tokens:
+        payload["tokens"] = parts.tokens
+    if parts.rate:
+        payload["rate"] = parts.rate
+    if info.step > 0:
+        payload["step"] = info.step
+    on_step(payload)
+
+
+def _build_hooks(
+    preview: Callable[[str], None],
+    shown: ShownImages | None,
+    on_step: Callable[[dict[str, object]], None] | None,
+) -> Hooks:
+    def _recorded(entry: dict[str, object]) -> None:
+        if shown is not None:
+            shown.record(entry)
+        if on_step is not None:
+            _emit_recorded_step(entry, on_step)
+
+    return Hooks(
+        preview=preview,
+        recorded=_recorded if (shown is not None or on_step is not None) else None,
+        progress=(lambda info: _emit_progress_step(info, on_step)) if on_step is not None else None,
+    )
+
+
 def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
@@ -135,6 +184,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     found: Found | None = None,
     web_owner: bool = False,
     shown: ShownImages | None = None,
+    on_step: Callable[[dict[str, object]], None] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -206,7 +256,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    hooks = Hooks(preview=preview, recorded=shown.record if shown is not None else None)
+    hooks = _build_hooks(preview, shown, on_step)
     try:
         reply = agent.handle(words, hooks, pictures=pictures)
     finally:
@@ -239,6 +289,7 @@ def main() -> None:
         found=found,
         web_owner=request.get("web_owner") is True,
         shown=ShownImages(),
+        on_step=lambda info: print(json.dumps({"step": info}, ensure_ascii=False), flush=True),
     )
     print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
     payload: dict[str, object] = {"done": reply}

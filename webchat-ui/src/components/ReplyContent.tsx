@@ -39,7 +39,12 @@ import {
   type ListNode,
 } from "@/markdown/parse";
 import { cn, detectTextDir } from "@/lib/utils";
-import type { ExpandedVisualPayload, ResponseMode } from "@/types";
+import type {
+  ExpandedVisualPayload,
+  LiveProgress,
+  ResponseMode,
+  StepItem,
+} from "@/types";
 
 /* --- Inline renderer (supports subtle word-reveal animation while streaming) --------- */
 
@@ -1097,6 +1102,60 @@ function BlockList({
   );
 }
 
+/* --- Live & Collapsible Steps Component ---------------------------------------------- */
+
+function StepRow({ step }: { step: StepItem }) {
+  return (
+    <li className="flex items-start gap-2 text-xs leading-snug">
+      <span className="mt-0.5 inline-grid size-4 shrink-0 place-items-center" aria-hidden="true">
+        {step.status === "running" ? (
+          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+        ) : step.status === "error" ? (
+          <AlertTriangle className="size-3.5 text-warn" />
+        ) : (
+          <Check className="size-3.5 text-ok" />
+        )}
+      </span>
+      <span className="min-w-0 text-foreground/90">
+        <span className="font-medium">{step.label}</span>
+        {step.detail ? (
+          <span className="ms-1.5 break-words text-muted-foreground">{step.detail}</span>
+        ) : null}
+      </span>
+    </li>
+  );
+}
+
+function CollapsibleSteps({ steps }: { steps: StepItem[] }) {
+  const [open, setOpen] = React.useState(false);
+  if (!steps.length) return null;
+  const label = steps.length === 1 ? "1 step" : `${steps.length} steps`;
+  return (
+    <div className="mb-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="hit-expand-sm inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-border bg-subtle/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+      >
+        {open ? (
+          <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </button>
+      {open ? (
+        <ul className="mt-2 grid list-none gap-1.5 rounded-xl border border-border bg-subtle/60 px-3 py-2.5 p-0">
+          {steps.map((step, idx) => (
+            <StepRow key={idx} step={step} />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 /* --- Public ReplyContent Component --------------------------------------------------- */
 
 export const ReplyContent = React.memo(function ReplyContent({
@@ -1104,12 +1163,16 @@ export const ReplyContent = React.memo(function ReplyContent({
   streaming = false,
   responseMode = "streamed",
   reduceMotion = false,
+  steps,
+  progress,
   onExpandVisual,
 }: {
   content: string;
   streaming?: boolean;
   responseMode?: ResponseMode;
   reduceMotion?: boolean;
+  steps?: StepItem[];
+  progress?: LiveProgress | null;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
@@ -1135,20 +1198,39 @@ export const ReplyContent = React.memo(function ReplyContent({
   }, [available, paceBlocks, revealed]);
 
   if (!content) {
+    const activeStep = steps?.find((s) => s.status === "running");
+    const heading = activeStep?.label || progress?.label || "Thinking";
+    const metaParts: string[] = [];
+    if (progress?.step && progress.step > 1) metaParts.push(`step ${progress.step}`);
+    if (progress?.tokens && !activeStep) metaParts.push(`${progress.tokens} tokens`);
+    if (progress?.rate && !activeStep) metaParts.push(progress.rate);
     return (
-      <div className="grid gap-2.5 py-1" role="status" aria-label="Jarvis is thinking">
-        <div className="inline-flex items-center gap-2.5 text-sm text-muted-foreground">
+      <div className="grid gap-2.5 py-1" role="status" aria-label={`Jarvis is ${heading.toLowerCase()}`}>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1" aria-hidden="true">
             <span className="animate-dot-1 size-1.5 rounded-full bg-primary" />
             <span className="animate-dot-2 size-1.5 rounded-full bg-primary" />
             <span className="animate-dot-3 size-1.5 rounded-full bg-primary" />
           </span>
-          <span>Thinking…</span>
+          <span className="font-medium text-foreground/90">{heading}…</span>
+          {metaParts.length ? (
+            <span className="text-xs tabular-nums text-muted-foreground/85">
+              {metaParts.join(" · ")}
+            </span>
+          ) : null}
         </div>
-        <div className="grid max-w-md gap-2">
-          <Skeleton className="h-3.5 w-11/12" />
-          <Skeleton className="h-3.5 w-3/4" />
-        </div>
+        {steps?.length ? (
+          <ul className="grid list-none gap-1.5 rounded-xl border border-border bg-subtle/60 px-3 py-2.5 p-0">
+            {steps.map((step, idx) => (
+              <StepRow key={idx} step={step} />
+            ))}
+          </ul>
+        ) : (
+          <div className="grid max-w-md gap-2">
+            <Skeleton className="h-3.5 w-11/12" />
+            <Skeleton className="h-3.5 w-3/4" />
+          </div>
+        )}
       </div>
     );
   }
@@ -1159,6 +1241,7 @@ export const ReplyContent = React.memo(function ReplyContent({
 
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+      {steps?.length ? <CollapsibleSteps steps={steps} /> : null}
       {visibleBlocks.length > 0 ? (
         <BlockList
           blocks={visibleBlocks}

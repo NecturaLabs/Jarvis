@@ -1668,7 +1668,11 @@ export function DiagnosticsDialog({
               ) : null}
               <FactRow
                 label="Speech to text"
-                value={data.speech.transcribe ? "Available" : "Unavailable"}
+                value={
+                  data.speech.transcribe
+                    ? data.speech.transcribe_model || "Available"
+                    : "Unavailable"
+                }
                 tone={data.speech.transcribe ? "good" : "bad"}
               />
               <FactRow

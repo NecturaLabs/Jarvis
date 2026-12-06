@@ -263,6 +263,8 @@ const MessageRow = React.memo(function MessageRow({
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
+        steps={msg.steps}
+        progress={msg.progress}
         onExpandVisual={onExpandVisual}
       />
 
