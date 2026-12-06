@@ -2856,6 +2856,44 @@ def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Pat
     assert (folder / "deleted" / f"{active_session}.jsonl").is_file()
 
 
+def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> None:
+    from typing import Any  # ruff: ignore[import-outside-top-level]
+
+    class _StepSandbox:
+        @staticmethod
+        def reply(
+            *_args: object,
+            step: Callable[[dict[str, object]], None] | None = None,
+            draft: Callable[[str], None] | None = None,
+            **_kwargs: object,
+        ) -> str:
+            if step is not None:
+                step({"kind": "progress", "label": "Thinking", "tokens": "12"})
+                step({"kind": "tool", "label": "Searching the web", "detail": "weather"})
+                step({"kind": "tool_done", "ok": True, "label": "Thinking"})
+            if draft is not None:
+                draft("Sunny today.")
+            return "Sunny today."
+
+    service = ChatService(_model(), sandbox=cast("Any", _StepSandbox()))
+    server, origin = _consented_site(tmp_path, service)
+    try:
+        body = json.dumps({"message": "Weather?", "request": "c" * 32}).encode()
+        status, _, raw = _call(origin, "POST", "/api/send", body)
+        assert status == 200
+        events = [json.loads(line) for line in raw.splitlines()]
+        step_events = [e for e in events if e.get("type") == "step"]
+        assert step_events == [
+            {"type": "step", "kind": "progress", "label": "Thinking", "tokens": "12"},
+            {"type": "step", "kind": "tool", "label": "Searching the web", "detail": "weather"},
+            {"type": "step", "kind": "tool_done", "ok": True, "label": "Thinking"},
+        ]
+        assert any(e.get("type") == "done" and e.get("text") == "Sunny today." for e in events)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     from jarvis.agent import Progress  # ruff: ignore[import-outside-top-level]
     from jarvis.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]

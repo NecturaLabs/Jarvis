@@ -1489,7 +1489,7 @@ class Handler(BaseHTTPRequestHandler):
 
         return ended
 
-    def _event(self, kind: str, **values: object) -> None:
+    def _event(self, kind: str, /, **values: object) -> None:
         payload = json.dumps({"type": kind, **values}).encode() + b"\n"
         frame = f"{len(payload):x}\r\n".encode() + payload + b"\r\n" if self._chunked else payload
         with self._write_lock or contextlib.nullcontext():
