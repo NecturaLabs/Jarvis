@@ -51,6 +51,7 @@ from jarvis.audio.mic import push_frame as push_frame
 from jarvis.audio.speaker import AUDIO_PROGRAM_END_S as AUDIO_PROGRAM_END_S
 from jarvis.audio.speaker import AUDIO_PROGRAM_POLL_S as AUDIO_PROGRAM_POLL_S
 from jarvis.audio.speaker import AUDIO_PROGRAM_STDERR_BYTES as AUDIO_PROGRAM_STDERR_BYTES
+from jarvis.audio.speaker import BLUETTS_PREFIX as BLUETTS_PREFIX
 from jarvis.audio.speaker import CUE_RATE as CUE_RATE
 from jarvis.audio.speaker import CUES as CUES
 from jarvis.audio.speaker import DEFAULT_CUE_LEVEL as DEFAULT_CUE_LEVEL

@@ -12,6 +12,7 @@ extra-paths = ["tests", "tools", "typings"]
 
 [src]
 include = ["src", "tests", "tools", "fuzz", "typings"]
+exclude = ["src/jarvis/vendor"]
 
 [[overrides]]
 include = ["src/jarvis/azure_wake_helper.py"]

@@ -4,7 +4,7 @@ extend = ".lint/ruff.toml"
 target-version = "py314"
 
 # Paths ruff leaves alone (generated or vendored code):
-# extend-exclude = ["vendor"]
+extend-exclude = ["src/jarvis/vendor"]
 
 [lint]
 # The base ignores PT009 and PT027 for stdlib unittest scripts; this project tests with pytest.
@@ -30,6 +30,7 @@ known-first-party = ["jarvis"]
 # library's client (the tests keep httpx out of it); tests/conftest.py allows only loopback ports a test bound.
 "tests/test_spotify_auth.py" = ["TID251"]
 # These tests import a lazy module at the top because it is what they test; the other tests defer it.
+"tests/test_bluetts.py" = ["TID253"]
 "tests/test_chat.py" = ["TID253"]
 "tests/test_cli.py" = ["TID253"]
 "tests/test_kokoro.py" = ["TID253"]
@@ -43,6 +44,7 @@ known-first-party = ["jarvis"]
 [lint.flake8-tidy-imports]
 banned-module-level-imports = [
   "azure.cognitiveservices.speech",
+  "jarvis.bluetts",
   "jarvis.chat.app",
   "jarvis.kokoro",
   "livekit",

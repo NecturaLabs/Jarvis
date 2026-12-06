@@ -139,6 +139,7 @@ DialogOverlay.displayName = "DialogOverlay";
 
 export interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement> {
   showClose?: boolean;
+  showHandle?: boolean;
   closeLabel?: string;
   /** Keep initial focus on the dialog container rather than slapping a focus ring on a button when opened. */
   focusContainerOnOpen?: boolean;
@@ -150,6 +151,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
       className,
       children,
       showClose = true,
+      showHandle = true,
       closeLabel = "Close dialog",
       focusContainerOnOpen = true,
       onKeyDown,
@@ -244,20 +246,26 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           tabIndex={-1}
           onKeyDown={handlePanelKeyDown}
           className={cn(
-            "dialog-panel fixed z-50 grid w-full border border-border bg-surface text-foreground shadow-dialog overflow-y-auto overscroll-contain focus:outline-none",
+            "dialog-panel fixed z-50 flex w-full flex-col overflow-hidden border border-border bg-surface text-foreground shadow-dialog focus:outline-none",
             // Mobile: bottom sheet
-            "inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl border-x-0 border-b-0 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]",
+            "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-2xl border-x-0 border-b-0 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]",
             // Desktop: centered modal
             "sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[calc(100dvh-2.5rem)] sm:w-[min(32rem,calc(100%-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6",
             className,
           )}
           {...props}
         >
+          {showHandle ? (
+            <span
+              aria-hidden="true"
+              className="mx-auto mb-2.5 block h-1 w-9 shrink-0 rounded-full bg-border-strong/75 sm:hidden"
+            />
+          ) : null}
           {children}
           {showClose ? (
             <DialogClose
               aria-label={closeLabel}
-              className="absolute right-3 top-3 inline-grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4 sm:size-9"
+              className="absolute right-2.5 top-2.5 inline-grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4 sm:size-9"
             >
               <X className="size-4" aria-hidden="true" />
             </DialogClose>
@@ -270,7 +278,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 DialogContent.displayName = "DialogContent";
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("mb-3.5 flex flex-col gap-1 pr-10", className)} {...props} />;
+  return <div className={cn("mb-3.5 flex shrink-0 flex-col gap-1 pr-11", className)} {...props} />;
 }
 
 export const DialogTitle = React.forwardRef<

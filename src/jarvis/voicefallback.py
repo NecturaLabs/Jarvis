@@ -1,0 +1,120 @@
+"""Language-aware voice fallback across installed Kokoro and BlueTTS models.
+
+When the active voice model cannot speak the language of a reply (inferred from its script or
+explicitly requested), Jarvis falls back to the best installed model that can, matching the
+active voice's gender (`female` or `male`). When no installed model can speak that language,
+Jarvis says so in English using the active voice rather than garbling the text.
+"""
+
+import re
+from typing import TYPE_CHECKING
+
+from jarvis import voices
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+KOKORO_LANGS: frozenset[str] = frozenset({"", "en", "es", "fr", "hi", "it", "ja", "pt-br", "zh"})
+BLUETTS_LANGS: frozenset[str] = frozenset({"", "en", "he", "es", "de", "it"})
+
+FALLBACK_BLUETTS: dict[str, str] = {"female": "bluetts:noa", "male": "bluetts:adam"}
+FALLBACK_KOKORO: dict[str, str] = {"female": "kokoro:af_heart", "male": "kokoro:am_michael"}
+UNSUPPORTED_NOTICE = "I don't have a voice that can speak that language yet."
+
+_HEBREW = re.compile(r"[\u0590-\u05ff]")
+_KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]")
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+_ARABIC = re.compile(r"[\u0600-\u06ff]")
+_CYRILLIC = re.compile(r"[\u0400-\u04ff]")
+_HANGUL = re.compile(r"[\uac00-\ud7af]")
+
+
+_SCRIPTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_HEBREW, "he"),
+    (_KANA, "ja"),
+    (_DEVANAGARI, "hi"),
+    (_ARABIC, "ar"),
+    (_CYRILLIC, "ru"),
+    (_HANGUL, "ko"),
+)
+
+
+def inferred_language(text: str, chosen: str = "") -> str:
+    """Infer the language code needed to speak `text`, preferring non-Latin script over `chosen`."""
+    code = chosen.strip().lower()
+    for pattern, lang in _SCRIPTS:
+        if pattern.search(text):
+            return lang
+    if _HAN.search(text):
+        return "ja" if code == "ja" else "zh"
+    return code or "en"
+
+
+def can_speak(setting: str, lang: str) -> bool:
+    """Say whether the voice model for `setting` supports language code `lang`."""
+    code = lang.strip().lower()
+    if setting.startswith(voices.KOKORO):
+        return code in KOKORO_LANGS
+    if setting.startswith(voices.BLUETTS):
+        return code in BLUETTS_LANGS
+    return code in {"", "en"}
+
+
+def _preferred_gender(setting: str) -> str:
+    found = voices.find(setting)
+    if found is not None and found.gender == "male":
+        return "male"
+    return "female"
+
+
+def _has_bluetts(data_dir: Path, voice_id: str) -> bool:
+    base = data_dir / "voices" / "bluetts"
+    return (
+        (base / "vocoder.onnx").is_file()
+        and (base / "renikud_int8.onnx").is_file()
+        and (base / "voices" / f"{voice_id}.json").is_file()
+    )
+
+
+def _has_kokoro(data_dir: Path) -> bool:
+    base = data_dir / "voices" / "kokoro"
+    return (base / "kokoro-v1.0.onnx").is_file() and (base / "voices-v1.0.bin").is_file()
+
+
+def _is_installed(setting: str, data_dir: Path) -> bool:
+    if setting.startswith(voices.BLUETTS):
+        return _has_bluetts(data_dir, setting.removeprefix(voices.BLUETTS))
+    if setting.startswith(voices.KOKORO):
+        return _has_kokoro(data_dir)
+    return False
+
+
+def resolve_voice(
+    primary: str,
+    text: str,
+    chosen_lang: str,
+    data_dir: Path,
+    *,
+    fallback: str = "",
+) -> tuple[str, str]:
+    """Return `(voice_setting, spoken_text)` for `text` under `primary` and `chosen_lang`.
+
+    Uses `primary` when it supports the inferred language; otherwise prefers an explicit
+    user-chosen `fallback` if installed and able to speak it; otherwise picks the best installed
+    fallback model matching `primary`'s gender; otherwise returns `primary` with
+    `UNSUPPORTED_NOTICE` so the user hears a clear English message instead of garbled audio.
+    """
+    lang = inferred_language(text, chosen_lang)
+    if can_speak(primary, lang):
+        return primary, text
+    if fallback and can_speak(fallback, lang) and _is_installed(fallback, data_dir):
+        return fallback, text
+    gender = _preferred_gender(primary)
+    if lang in BLUETTS_LANGS:
+        candidate = FALLBACK_BLUETTS[gender]
+        if _has_bluetts(data_dir, candidate.removeprefix(voices.BLUETTS)):
+            return candidate, text
+    if lang in KOKORO_LANGS and _has_kokoro(data_dir):
+        return FALLBACK_KOKORO[gender], text
+    return primary, UNSUPPORTED_NOTICE

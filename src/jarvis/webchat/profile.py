@@ -36,16 +36,23 @@ def preferences(root: Path) -> dict[str, object]:
         "name": cfg.persona.name,
         "personality": cfg.persona.personality,
         "voice": cfg.audio.voice,
+        "fallback_voice": cfg.audio.fallback_voice,
         "voices": [_voice_choice(voice) for voice in voices.catalogue()],
     }
 
 
 def _voice_choice(voice: voices.Voice) -> dict[str, str]:
-    """Return a voice as the settings list shows it: its name, its group and what it sounds like."""
+    """Return a voice as the settings list shows it: its name, engine, group and timbre."""
     about = voice.about.strip().rstrip(".")
+    engine = voice.prefix.rstrip(":") or "custom"
+    languages = "Hebrew & English" if voice.prefix == voices.BLUETTS else "English"
     return {
         "id": voice.setting,
         "name": voice.name,
+        "engine": engine,
+        "gender": voice.gender,
+        "accent": voice.accent,
+        "languages": languages,
         "group": f"{voice.accent} {voice.gender}" if voice.accent else "Custom voices",
         "about": f"{about[:1].upper()}{about[1:]}." if about else "",
         "grade": voice.grade,
@@ -53,19 +60,25 @@ def _voice_choice(voice: voices.Voice) -> dict[str, str]:
 
 
 def change(root: Path, body: dict[str, object]) -> None:
-    """Save only personality and voice without renaming Jarvis or touching other settings.
+    """Save only personality, primary voice and fallback voice without touching other settings.
 
     Raises:
         ValueError: a requested preference is invalid.
     """
     file = settings_path(root)
     saved = config.load(file)
-    personality, voice = body.get("personality"), body.get("voice")
+    known = {item.setting for item in voices.catalogue()}
+    personality = body.get("personality", saved.persona.personality)
+    voice = body.get("voice", saved.audio.voice)
+    fallback_voice = body.get("fallback_voice", saved.audio.fallback_voice)
     if not isinstance(personality, str) or len(personality) > MAX_PERSONALITY:
         msg = "Invalid personality."
         raise ValueError(msg)
-    if not isinstance(voice, str) or voice not in {item.setting for item in voices.catalogue()}:
+    if not isinstance(voice, str) or voice not in known:
         msg = "Invalid voice."
+        raise ValueError(msg)
+    if not isinstance(fallback_voice, str) or (fallback_voice and fallback_voice not in known):
+        msg = "Invalid fallback voice."
         raise ValueError(msg)
     persona = config.PersonaConfig.model_validate(
         {
@@ -73,7 +86,7 @@ def change(root: Path, body: dict[str, object]) -> None:
             "personality": personality.strip(),
         }
     )
-    audio = saved.audio.model_copy(update={"voice": voice})
+    audio = saved.audio.model_copy(update={"voice": voice, "fallback_voice": fallback_voice})
     config.save(saved.model_copy(update={"persona": persona, "audio": audio}), file, base=saved)
 
 

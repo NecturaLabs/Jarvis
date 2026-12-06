@@ -6,6 +6,29 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Added
+
+- Local Hebrew and multilingual speech via BlueTTS v3 ONNX (`bluetts:<name>` voices in
+  `src/jarvis/bluetts.py`, `src/jarvis/voices.py`, `src/jarvis/audio/speaker.py`, `jarvis doctor`,
+  `src/jarvis/models.py` and `src/jarvis/webchat/`) with lazy-loaded RenikudPlus int8 Hebrew G2P
+  (vendored MIT `src/jarvis/vendor/renikud_onnx.py`), zero new Python dependencies, per-voice
+  loudness matching against Kokoro, automatic gender-matched language fallback
+  (`src/jarvis/voicefallback.py`), and a dedicated **Voices** tab in Jarvis Web with live audio
+  previews, primary/fallback slots, model and gender filters, and a sticky save bar.
+
+### Changed
+
+- Browser chat responsive and mobile UI redesign across phones (320px portrait and short landscape
+  viewports), tablets (`768px`–`1023px`), and desktops (`1024px+`): moves the persistent sidebar
+  breakpoint to `1024px` (`lg:`) with a slide-over drawer on tablets, fixes mobile header titles
+  to reflect the active tab, upgrades the four-tab mobile bottom navigation bar and compact
+  landscape chrome, docks the empty-chat composer to the bottom on phones above symmetrical
+  starter cards, renders **Voices** as an audition-first grouped list on phones with separate
+  non-nested slot controls and a sticky unsaved-changes bar, adds scrollable bottom-sheet bodies
+  under sticky dialog headers, preserves table/code word wrapping inside `.reply-prose`, adds
+  tap-to-inspect chart tooltips and stacked mobile donut legends, and enforces touch-friendly
+  controls and safe-area insets (including `/terms.html`).
+
 ### Fixed
 
 - Browser chat fixes workspace file tool schemas and guides to target `/workspace` instead of `~/`,

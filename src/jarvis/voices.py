@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from jarvis.config import Config, RvcConfig
 
 KOKORO = "kokoro:"
+BLUETTS = "bluetts:"
 RVC = "rvc:"
 SET_VOICE = "set_voice"
 DEFAULT_FEMALE = "af_heart"  # the voice "female" picks
@@ -77,6 +78,8 @@ class Voice:
         """
         if self.prefix == RVC:
             return self.id
+        if self.prefix == BLUETTS:
+            return self.id.capitalize()
         parts = blend_parts(self.id)
         if parts is not None:
             return " and ".join(_plain(part) for part, _weight in parts)
@@ -87,6 +90,8 @@ class Voice:
         """What the voice is, in a few words."""
         if self.prefix == RVC:
             return f"{self.about or 'an RVC voice'} (RVC)"
+        if self.prefix == BLUETTS:
+            return f"BlueTTS {self.gender}, {self.about}"
         return f"{self.accent} {self.gender}, {self.about}"
 
 
@@ -132,6 +137,40 @@ VOICES: tuple[Voice, ...] = (
 )
 
 
+def _b(voice_id: str, gender: str, gain_db: float, about: str) -> Voice:
+    return Voice(
+        voice_id,
+        "BlueTTS",
+        gender,
+        "v3",
+        about,
+        gain_db,
+        BLUETTS,
+    )
+
+
+# BlueTTS v3 voices (notmax123/BlueV3-onnx, CC-BY-4.0 LibriTTS-R speaker styles).
+# Gains measured on 2026-12-06 against Kokoro's -22.04 dBFS speech level over the six lines of
+# `tools/voice_loudness.py`, so switching between Kokoro and BlueTTS keeps the same volume.
+BLUETTS_VOICES: tuple[Voice, ...] = (
+    _b("noa", "female", -7.1, "clear and expressive, Hebrew and English"),
+    _b("maya", "female", -7.9, "warm and bright, Hebrew and English"),
+    _b("lily", "female", -6.2, "soft and gentle, Hebrew and English"),
+    _b("tamar", "female", -6.9, "calm and articulate, Hebrew and English"),
+    _b("shira", "female", -7.7, "lively and crisp, Hebrew and English"),
+    _b("yael", "female", -7.5, "steady and conversational, Hebrew and English"),
+    _b("emma", "female", -9.2, "energetic and clear, Hebrew and English"),
+    _b("sara", "female", -7.7, "even and friendly, Hebrew and English"),
+    _b("adam", "male", -7.3, "warm and balanced, Hebrew and English"),
+    _b("daniel", "male", -7.4, "steady and clear, Hebrew and English"),
+    _b("david", "male", -5.5, "calm and measured, Hebrew and English"),
+    _b("jonathan", "male", -6.0, "crisp and confident, Hebrew and English"),
+    _b("ethan", "male", -6.4, "relaxed and natural, Hebrew and English"),
+    _b("michael", "male", -7.6, "direct and articulate, Hebrew and English"),
+    _b("ariel", "male", -7.5, "bright and expressive, Hebrew and English"),
+)
+
+
 def rvc_voices(rvc: RvcConfig) -> tuple[Voice, ...]:
     """Return the owner's RVC voices, by name."""
     return tuple(
@@ -141,8 +180,9 @@ def rvc_voices(rvc: RvcConfig) -> tuple[Voice, ...]:
 
 
 def catalogue(rvc: RvcConfig | None = None) -> tuple[Voice, ...]:
-    """Return every voice: the Kokoro ones, then the RVC voices of `rvc`."""
-    return VOICES if rvc is None else VOICES + rvc_voices(rvc)
+    """Return every voice: Kokoro, BlueTTS, then the RVC voices of `rvc`."""
+    base = VOICES + BLUETTS_VOICES
+    return base if rvc is None else base + rvc_voices(rvc)
 
 
 MIN_BLEND = 2  # voices in one blend, at least
@@ -208,15 +248,23 @@ def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     """
     wanted = name.strip().lower()
     if wanted.startswith(RVC):
-        return next((v for v in catalogue(rvc)[len(VOICES) :] if v.setting == wanted), None)
+        return next((v for v in rvc_voices(rvc) if v.setting == wanted), None) if rvc else None
+    if wanted.startswith(BLUETTS):
+        return next((v for v in BLUETTS_VOICES if v.setting == wanted), None)
     parts = blend_parts(wanted)
     if parts is not None:
         return _blend(parts)
-    listed = VOICES if wanted.startswith(KOKORO) else catalogue(rvc)
     wanted = wanted.removeprefix(KOKORO)
     wanted = {"female": DEFAULT_FEMALE, "male": DEFAULT_MALE}.get(wanted, wanted)
-    by_id = next((v for v in listed if v.id == wanted), None)
-    return by_id or next((v for v in listed if v.name.casefold() == wanted), None)
+    kokoro_match = next(
+        (v for v in VOICES if v.id == wanted or v.name.casefold() == wanted),
+        None,
+    )
+    if kokoro_match is not None or name.strip().lower().startswith(KOKORO):
+        return kokoro_match
+    extra = catalogue(rvc)[len(VOICES) :]
+    by_id = next((v for v in extra if v.id == wanted), None)
+    return by_id or next((v for v in extra if v.name.casefold() == wanted), None)
 
 
 def with_voice(config: Config, setting: str) -> Config:

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from jarvis.bluetts import BlueTTS
     from jarvis.kokoro import Kokoro
 
 log = logging.getLogger(__name__)
@@ -123,6 +124,7 @@ class Speech:
     _hearing_profiles: set[str] = field(default_factory=set[str])
     _speaking_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
+    _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
 
     @contextlib.contextmanager
     def _claim(self, active: set[str], profile: str) -> Generator[None]:
@@ -189,8 +191,8 @@ class Speech:
         Raises:
             SpeechError: the voice could not be loaded or said nothing.
         """
-        setting = _profile_voice(root, self.cfg)
-        digest = hashlib.sha256(f"{setting}\0{text}".encode()).hexdigest()[:16]
+        setting, fallback = _profile_voices(root, self.cfg)
+        digest = hashlib.sha256(f"{setting}\0{fallback}\0{text}".encode()).hexdigest()[:16]
         name = f"reply-{digest}.wav"
         keep = SESSION_ID.fullmatch(session) is not None
         if keep:
@@ -202,7 +204,7 @@ class Speech:
                     return _read_kept(root, session, name)
             with self._speaking:
                 try:
-                    data = self._synthesize(setting, text)
+                    data = self._synthesize(setting, text, fallback=fallback)
                 except (OSError, ValueError, RuntimeError) as exc:
                     log.warning("a web reply could not be spoken: %s", exc)
                     raise SpeechError from exc
@@ -215,19 +217,52 @@ class Speech:
                     _record(root, session, speech_folder(root) / session / name, "reply")
             return data
 
-    def _synthesize(self, setting: str, text: str) -> bytes:
+    def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
         if self.speaker is not None:
             return self.speaker(setting, text)
         from jarvis.voice.speakable import speakable  # ruff: ignore[import-outside-top-level] - the speech stack, loaded only when speech is used
+        from jarvis.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when speech is used
+
+        target, words = resolve_voice(
+            setting,
+            speakable(text)[:MAX_SPOKEN_CHARS],
+            "",
+            self.cfg.data_dir,
+            fallback=fallback,
+        )
+        if target.startswith(voices.BLUETTS):
+            from jarvis.bluetts import SAMPLE_RATE as BLUETTS_RATE
+
+            pcm = self._bluetts(target).synthesize(words)
+            if not len(pcm):
+                msg = "nothing was spoken"
+                raise ValueError(msg)
+            return wav_bytes(pcm, BLUETTS_RATE)
         from jarvis.wordtimes import speak  # ruff: ignore[import-outside-top-level] - imports the voice model's module
 
-        spoken = speak(
-            self._kokoro(setting), speakable(text)[:MAX_SPOKEN_CHARS], self.cfg.audio.speech_speed
-        )
+        spoken = speak(self._kokoro(target), words, self.cfg.audio.speech_speed)
         if not len(spoken.audio):
             msg = "nothing was spoken"
             raise ValueError(msg)
         return wav_bytes((np.clip(spoken.audio, -1, 1) * 32767).astype(np.int16), spoken.rate)
+
+    def _bluetts(self, setting: str) -> BlueTTS:
+        if (loaded := self._blue_voices.get(setting)) is not None:
+            return loaded
+        from jarvis.bluetts import BlueTTS
+
+        chosen = voices.find(setting)
+        if chosen is None or chosen.prefix != voices.BLUETTS:
+            msg = "not a BlueTTS voice"
+            raise ValueError(msg)
+        blue = BlueTTS(
+            self.cfg.data_dir / "voices" / "bluetts",
+            chosen.id,
+            speed=self.cfg.audio.speech_speed,
+        )
+        self._blue_voices.clear()  # one voice in memory at a time
+        self._blue_voices[setting] = blue
+        return blue
 
     def _kokoro(self, setting: str) -> Kokoro:
         if (loaded := self._voices.get(setting)) is not None:
@@ -249,28 +284,42 @@ class Speech:
         """Say whether each half can run here, without loading or running either."""
         return {
             "transcribe": self.transcribe is not None or shutil.which("voxtype") is not None,
-            "speak": self.speaker is not None or bool(self._voices) or _voice_files(self.cfg),
+            "speak": self.speaker is not None
+            or bool(self._voices)
+            or bool(self._blue_voices)
+            or _voice_files(self.cfg),
         }
 
 
 def _voice_files(cfg: config.Config) -> bool:
-    """Say whether the Kokoro model is on disk, without loading it."""
-    return (cfg.data_dir / "voices" / "kokoro").is_dir()
+    """Say whether a Kokoro or BlueTTS model is on disk, without loading it."""
+    return (cfg.data_dir / "voices" / "kokoro").is_dir() or (
+        cfg.data_dir / "voices" / "bluetts"
+    ).is_dir()
 
 
-def _profile_voice(root: Path, cfg: config.Config) -> str:
+_WEB_PREFIXES = frozenset({voices.KOKORO, voices.BLUETTS})
+
+
+def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
     try:
-        setting = config.load(settings_path(root)).audio.synth_voice
+        audio = config.load(settings_path(root)).audio
+        setting, fb = audio.synth_voice, audio.fallback_voice
     except config.ConfigError:
-        setting = ""
+        setting, fb = "", ""
     chosen = voices.find(setting) if setting else None
-    if chosen is None or chosen.prefix != voices.KOKORO:
+    if chosen is None or chosen.prefix not in _WEB_PREFIXES:
         chosen = voices.find(cfg.audio.synth_voice)
-    return (
+    primary = (
         chosen.setting
-        if chosen is not None and chosen.prefix == voices.KOKORO
+        if chosen is not None and chosen.prefix in _WEB_PREFIXES
         else "kokoro:af_heart"
     )
+    fb_chosen = voices.find(fb) if fb else voices.find(cfg.audio.fallback_voice)
+    fallback = (
+        fb_chosen.setting if fb_chosen is not None and fb_chosen.prefix in _WEB_PREFIXES else ""
+    )
+    return primary, fallback
 
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC

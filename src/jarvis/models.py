@@ -77,6 +77,55 @@ KNOWN_MODELS: tuple[KnownModel, ...] = (
         file="voices/kokoro/voices-v1.0.bin",
     ),
     KnownModel(
+        role="bluetts-duration",
+        project=(
+            "BlueTTS v3 duration predictor (notmax123/BlueV3-onnx duration_predictor_style.onnx)"
+        ),
+        version="e9fbcd90b01e0f265c176ce00533bb14fc329944",
+        sha256="46197a2c10f06e151adc6dd109082889e6aaf903c46ce25d798eebaa7b07e313",
+        licence="MIT",
+        size=1_524_267,
+        file="voices/bluetts/duration_predictor_style.onnx",
+    ),
+    KnownModel(
+        role="bluetts-text-encoder",
+        project="BlueTTS v3 text encoder (notmax123/BlueV3-onnx text_encoder.onnx)",
+        version="e9fbcd90b01e0f265c176ce00533bb14fc329944",
+        sha256="9dd84651a48048dce980d9d54c11fd3c04170602fb4f9e66957c08eeee2e55ba",
+        licence="MIT",
+        size=27_951_369,
+        file="voices/bluetts/text_encoder.onnx",
+    ),
+    KnownModel(
+        role="bluetts-flow",
+        project="BlueTTS v3 flow estimator (notmax123/BlueV3-onnx vector_estimator.int8.onnx)",
+        version="e9fbcd90b01e0f265c176ce00533bb14fc329944",
+        sha256="0f9ac63e1e501a1b4996d508b2c3b1aeb5d4ff4b4e91aa5e46fdbe9dc967f61e",
+        licence="MIT",
+        size=66_080_072,
+        file="voices/bluetts/vector_estimator.int8.onnx",
+    ),
+    KnownModel(
+        role="bluetts-vocoder",
+        project=(
+            "BlueTTS v3 vocoder (notmax123/BlueV3-onnx vocoder.onnx, fine-tuned from Supertonic-3)"
+        ),
+        version="e9fbcd90b01e0f265c176ce00533bb14fc329944",
+        sha256="054a700e9ef17d43de203212dca335fa2cd000cd9ca7701df49fcc544b49ccbe",
+        licence="LicenseRef-BigScience-OpenRAIL-M",
+        size=101_428_551,
+        file="voices/bluetts/vocoder.onnx",
+    ),
+    KnownModel(
+        role="bluetts-renikud",
+        project="RenikudPlus Hebrew G2P (notmax123/RenikudPlus model_int8.onnx)",
+        version="679c56ca449d41873fb8ff7711ddf7563d28198f",
+        sha256="0337468fad56eadf5ecc7becfdf21648a4d668de41de5bc27e860141b5afcadd",
+        licence="Apache-2.0",
+        size=311_605_741,
+        file="voices/bluetts/renikud_int8.onnx",
+    ),
+    KnownModel(
         role="vision",
         project="Qwen4-35B-A3B picture reader (unsloth/Qwen4-35B-A3B-GGUF mmproj-BF16.gguf)",
         version="85a51187d937d87d799be9a10fa30732ee31432c",

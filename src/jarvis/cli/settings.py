@@ -70,6 +70,9 @@ def cmd_voice(args: argparse.Namespace) -> int:
         default = {voices.DEFAULT_FEMALE: "; female default", voices.DEFAULT_MALE: "; male default"}
         about = v.about + default.get(v.id, "")
         print(f"{mark} {v.id:<12} {v.accent:<8} {v.gender:<6} {v.grade:<3} {about}")
+    for v in voices.BLUETTS_VOICES:
+        mark = "*" if v.setting == current else " "
+        print(f"{mark} {v.choice:<16} {v.accent:<8} {v.gender:<6} {v.grade:<3} {v.about}")
     for v in voices.rvc_voices(cfg.audio.rvc):
         mark = "*" if v.setting == current else " "
         base = cfg.audio.rvc.voices[v.id].base.removeprefix(voices.KOKORO)

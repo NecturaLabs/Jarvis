@@ -71,13 +71,22 @@ def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
 
 def _model_files(cfg: config.Config) -> list[tuple[str, Path]]:
     """Return the (role, file) pairs the doctor can check against a known release."""
-    from jarvis.audio import KOKORO_PREFIX, voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio import BLUETTS_PREFIX, KOKORO_PREFIX, voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
     from jarvis.sing.engines import singer_files  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as above
 
     found = [*(("wake", path) for path in wake_files(cfg)), ("vad", cfg.data_dir / VAD_MODEL)]
     if cfg.audio.synth_voice.startswith(KOKORO_PREFIX):
         model, voices = voice_files(cfg.data_dir, cfg.audio.synth_voice)
         found += [("kokoro-model", model), ("kokoro-voices", voices)]
+    elif cfg.audio.synth_voice.startswith(BLUETTS_PREFIX):
+        base = cfg.data_dir / "voices" / "bluetts"
+        found += [
+            ("bluetts-duration", base / "duration_predictor_style.onnx"),
+            ("bluetts-text-encoder", base / "text_encoder.onnx"),
+            ("bluetts-flow", base / "vector_estimator.int8.onnx"),
+            ("bluetts-vocoder", base / "vocoder.onnx"),
+            ("bluetts-renikud", base / "renikud_int8.onnx"),
+        ]
     found += singer_files(cfg)
     if cfg.strata.mode == "local":
         with contextlib.suppress(services.StrataSetupError):  # `_model_checks` reports it

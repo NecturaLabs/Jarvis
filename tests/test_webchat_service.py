@@ -2035,10 +2035,16 @@ def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
     assert found["kokoro:af_heart"] == {
         "id": "kokoro:af_heart",
         "name": "Heart",
+        "engine": "kokoro",
+        "gender": "female",
+        "accent": "American",
+        "languages": "English",
         "group": "American female",
         "about": "Warm and expressive, steady pace; the default.",
         "grade": "A",
     }
+    assert found["bluetts:noa"]["engine"] == "bluetts"
+    assert found["bluetts:noa"]["languages"] == "Hebrew & English"
     assert found["kokoro:bm_george"]["group"] == "British male"
 
 

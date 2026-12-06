@@ -2,7 +2,7 @@ export type ThemeMode = "system" | "dark" | "light";
 export type TextSizeMode = "default" | "lg" | "xl";
 export type ResponseMode = "streamed" | "blocks";
 export type BusySendMode = "steer" | "queue";
-export type ActiveView = "chat" | "files" | "memory";
+export type ActiveView = "chat" | "files" | "memory" | "voices";
 
 export interface AccessibilityPrefs {
   theme: ThemeMode;
@@ -132,6 +132,10 @@ export interface Profile {
 export interface VoiceInfo {
   id: string;
   name: string;
+  engine?: string;
+  gender?: string;
+  accent?: string;
+  languages?: string;
   group?: string;
   about?: string;
   grade?: string;
@@ -141,6 +145,7 @@ export interface ProfileSettingsData {
   name: string;
   personality: string;
   voice: string;
+  fallback_voice?: string;
   voices: VoiceInfo[];
   spotify: boolean;
   spotify_linked: boolean;

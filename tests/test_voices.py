@@ -121,7 +121,7 @@ def test_voice_answers_an_agent_with_the_catalogue(capsys: pytest.CaptureFixture
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["voice"] == "kokoro:af_heart"
-    assert len(answer["voices"]) == 28
+    assert len(answer["voices"]) == len(voices.catalogue())
     assert [v["id"] for v in answer["voices"] if v["current"]] == ["af_heart"]
 
 

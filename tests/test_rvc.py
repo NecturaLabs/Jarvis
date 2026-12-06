@@ -445,8 +445,9 @@ def test_the_catalogue_lists_rvc_voices_and_set_voice_offers_them(
     rvc_cfg = _rvc(checkout, _voice(tmp_path))
     listed = voices.catalogue(rvc_cfg)
 
-    assert listed[: len(voices.VOICES)] == voices.VOICES
-    (added,) = listed[len(voices.VOICES) :]
+    base = voices.VOICES + voices.BLUETTS_VOICES
+    assert listed[: len(base)] == base
+    (added,) = listed[len(base) :]
     assert (added.setting, added.choice, added.summary) == (
         "rvc:test",
         "rvc:test",

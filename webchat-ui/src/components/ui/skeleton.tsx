@@ -16,9 +16,9 @@ export function AppBootSkeleton() {
     <div
       aria-busy="true"
       aria-label="Loading Jarvis Chat"
-      className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground md:grid-cols-[15.75rem_minmax(0,1fr)]"
+      className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]"
     >
-      <aside className="hidden flex-col gap-3 px-3 py-3 md:flex">
+      <aside className="hidden flex-col gap-3 px-3 py-3 lg:flex">
         <div className="flex items-center gap-2.5 px-1 py-1">
           <Skeleton className="size-7 rounded-lg" />
           <Skeleton className="h-4.5 w-16" />
@@ -45,7 +45,7 @@ export function AppBootSkeleton() {
         </div>
       </aside>
 
-      <main className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:my-2 md:mr-2 md:rounded-2xl md:border md:border-border">
+      <main className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:m-2 md:rounded-2xl md:border md:border-border lg:ml-0">
         <div className="flex min-h-13.5 items-center justify-between gap-3 border-b border-border px-4 py-2 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <Skeleton className="h-4.5 w-44" />
           <Skeleton className="hidden h-9 w-56 rounded-xl md:block" />

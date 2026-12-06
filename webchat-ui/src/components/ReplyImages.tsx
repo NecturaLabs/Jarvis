@@ -42,7 +42,7 @@ function ReplyImageCard({
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-2 top-2 inline-grid size-7 place-items-center rounded-lg border border-border bg-surface/85 text-foreground opacity-0 shadow-xs backdrop-blur-xs transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            className="pointer-events-none absolute right-2 top-2 inline-grid size-8 place-items-center rounded-lg border border-border bg-surface/85 text-foreground opacity-0 shadow-xs backdrop-blur-xs transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-90"
           >
             <Maximize2 className="size-3.5" />
           </span>
@@ -61,7 +61,7 @@ function ReplyImageCard({
           <button
             type="button"
             onClick={onRetry}
-            className="shrink-0 rounded-md border border-border bg-surface px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover"
+            className="min-h-10 shrink-0 rounded-md border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover sm:min-h-7 sm:px-2 sm:py-0.5"
           >
             Retry
           </button>

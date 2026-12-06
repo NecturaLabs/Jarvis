@@ -90,7 +90,7 @@ export function MemoryView({
       aria-busy={loading}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2 md:px-5">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2 md:px-5">
         <form
           role="search"
           dir={searchDir}
@@ -121,23 +121,23 @@ export function MemoryView({
               setDraftQuery(e.target.value);
               onSearchChange(e.target.value);
             }}
-            className="search-input min-h-9 min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
+            className="search-input min-h-11 min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-9"
           />
           {draftQuery ? (
             <button
               type="button"
               onClick={clearSearch}
               aria-label="Clear search"
-              className="inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="inline-grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-7"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
           ) : null}
         </form>
 
-        <div className="ml-auto flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           {count > 0 ? (
-            <span className="text-xs tabular-nums text-muted-foreground">
+            <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
               {numberFormat.format(count)} kept
             </span>
           ) : null}
@@ -145,14 +145,16 @@ export function MemoryView({
             variant="ghost"
             size="sm"
             aria-label="Reload memories"
+            title="Reload"
             disabled={loading}
             onClick={onReload}
+            className="min-h-11 min-w-11 px-2.5 sm:min-h-8 sm:min-w-0"
           >
             <RotateCw
-              className={cn("size-3.5", loading && "motion-safe:animate-spin")}
+              className={cn("size-4 sm:size-3.5", loading && "motion-safe:animate-spin")}
               aria-hidden="true"
             />
-            <span>Reload</span>
+            <span className="hidden sm:inline">Reload</span>
           </Button>
         </div>
       </div>
@@ -166,7 +168,7 @@ export function MemoryView({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 pb-8 md:px-6">
         <div className="mx-auto grid max-w-[52rem] gap-3.5">
           <p className="text-sm leading-relaxed text-muted-foreground">
-            What Jarvis remembers about you across chats. Click any topic pill to filter. Forgetting
+            What Jarvis remembers about you across chats. Select any topic pill to filter. Forgetting
             a memory permanently wipes its words.
           </p>
 
@@ -192,6 +194,7 @@ export function MemoryView({
                   onClick={() =>
                     onRequestForget(items.filter((it) => selectedIds.has(it.id)))
                   }
+                  className="min-h-11 md:min-h-8"
                 >
                   {selectedCount > 0 ? `Forget selected (${selectedCount})` : "Forget selected"}
                 </Button>
@@ -243,7 +246,7 @@ export function MemoryView({
                                     setDraftQuery(topic);
                                     onSearchImmediate(topic);
                                   }}
-                                  className="inline-flex min-h-9 items-center rounded-full border border-border bg-subtle px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:min-h-7 md:px-2.5"
+                                  className="inline-flex min-h-10 min-w-11 items-center justify-center rounded-full border border-border bg-subtle px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:min-h-7 md:min-w-0 md:px-2.5"
                                 >
                                   {topic}
                                 </button>

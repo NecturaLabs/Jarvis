@@ -67,33 +67,35 @@ export function GateView({
 
   return (
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)] bg-background text-foreground">
-      <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-5">
+      <header className="flex min-h-14 items-center justify-between gap-3 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-5">
         <a
           href="/"
-          className="inline-flex items-center gap-2.5 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline"
+          className="inline-flex min-h-11 items-center gap-2.5 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline md:min-h-9"
         >
           <img src="/mark.svg" alt="" width={30} height={30} className="block shrink-0" />
           <span translate="no">Jarvis</span>
         </a>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {isLocal ? <Badge variant="accent">Local preview</Badge> : null}
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-touch"
             onClick={onOpenAccessibility}
             aria-label="Accessibility options"
             title="Accessibility options"
+            className="md:size-9"
           >
-            <Accessibility className="size-4" aria-hidden="true" />
+            <Accessibility className="size-4.5 md:size-4" aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-touch"
             onClick={onCycleTheme}
             aria-label={THEME_LABEL[theme]}
             title={THEME_LABEL[theme]}
+            className="md:size-9"
           >
-            <ThemeIcon className="size-4" aria-hidden="true" />
+            <ThemeIcon className="size-4.5 md:size-4" aria-hidden="true" />
           </Button>
         </div>
       </header>
@@ -101,10 +103,10 @@ export function GateView({
       <main
         id="main"
         tabIndex={-1}
-        className="flex min-h-0 flex-col overflow-y-auto overscroll-contain border-border bg-surface sm:mx-2.5 sm:mb-2.5 sm:rounded-2xl sm:border"
+        className="flex min-h-0 flex-col overflow-y-auto overscroll-contain border-border bg-surface pb-[env(safe-area-inset-bottom)] sm:mx-2.5 sm:mb-2.5 sm:rounded-2xl sm:border"
       >
-        <section className="m-auto flex w-full max-w-[33rem] flex-col items-center gap-3.5 px-5 py-10 text-center">
-          <img src="/mark.svg" alt="" width={56} height={56} className="block shrink-0" />
+        <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3.5 px-5 py-8 text-center sm:py-10">
+          <img src="/mark.svg" alt="" width={56} height={56} className="gate-mark block shrink-0" />
           <h1 className="font-display text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             {title}
           </h1>
@@ -153,20 +155,24 @@ export function GateView({
                 ) : null}
               </div>
 
-              <div className="mt-5 flex w-full max-w-96 flex-col items-center gap-2.5 border-t border-border pt-5">
+              <div className="mt-4 flex w-full max-w-96 flex-col items-center gap-1.5 border-t border-border pt-4 sm:mt-5 sm:gap-2 sm:pt-5">
                 <ul
                   aria-label="Pilot overview"
-                  className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground"
+                  className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground"
                 >
-                  <li>Local model</li>
-                  <li aria-hidden="true" className="text-border-strong">·</li>
-                  <li>Isolated profile</li>
-                  <li aria-hidden="true" className="text-border-strong">·</li>
-                  <li>Voice and coding</li>
+                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
+                    Local model
+                  </li>
+                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
+                    Isolated profile
+                  </li>
+                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
+                    Voice and coding
+                  </li>
                 </ul>
                 <a
                   href="/terms"
-                  className="inline-link text-xs font-medium text-accent-text hover:underline"
+                  className="inline-link inline-flex min-h-11 items-center rounded-md px-3 text-xs font-medium text-accent-text hover:underline md:min-h-8"
                 >
                   Terms of use
                 </a>
@@ -195,7 +201,7 @@ export function GateView({
                   href="/terms"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-link font-medium text-accent-text hover:underline"
+                  className="inline-link inline-flex min-h-11 items-center font-medium text-accent-text hover:underline sm:min-h-8"
                 >
                   Read the full terms of use
                 </a>
@@ -214,7 +220,7 @@ export function GateView({
                 <span>I have read the terms of use and agree to them.</span>
               </label>
               <div>
-                <Button type="submit" disabled={!checked || submitting}>
+                <Button type="submit" disabled={!checked || submitting} className="min-h-11 w-full sm:min-h-10 sm:w-auto">
                   {submitting ? "Continuing…" : "Agree and continue"}
                 </Button>
               </div>

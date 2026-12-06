@@ -722,6 +722,31 @@ the sentences before and after it can.
   the player and the 0.03 s of kept silence come on top; the time from the end of the owner's speech to the
   first word is in [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
 
+### BlueTTS v3 (`bluetts:<name>`)
+
+- BlueTTS v3 (`notmax123/BlueV3-onnx`) on ONNX Runtime, 44.1 kHz output, for Hebrew and multilingual
+  speech (`src/jarvis/bluetts.py`). Runs directly on `onnxruntime` and `numpy` with no `blue-onnx`
+  dependency. Hebrew text is phonemized lazily on first Hebrew utterance with RenikudPlus
+  (`notmax123/RenikudPlus`, `model_int8.onnx`, 312 MB) via the vendored MIT `src/jarvis/vendor/renikud_onnx.py`;
+  English, Spanish, German and Italian use `piper-tts`'s `espeak-ng`, including inline Latin runs
+  inside Hebrew sentences.
+- Files under `<data_dir>/voices/bluetts/`: `duration_predictor_style.onnx` (1.5 MB),
+  `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB), `vocoder.onnx` (101 MB),
+  `stats.npz`, `uncond.npz`, `vocab.json`, `tts.json`, `renikud_int8.onnx` (312 MB), and voice JSONs
+  under `voices/<name>.json` (0.29 MB each). `jarvis doctor` verifies the five ONNX files against the
+  sha256 pins in `src/jarvis/models.py`.
+- Licences (checked 2026-12-06 against `notmax123/BlueV3-onnx/LICENSES.md` and `notmax123/RenikudPlus`):
+  MIT for `duration_predictor_style.onnx`, `text_encoder.onnx`, `vector_estimator.int8.onnx` and
+  `renikud_onnx.py`; **BigScience OpenRAIL-M** for `vocoder.onnx` (fine-tuned from
+  `Supertone/supertonic-3`, carries use-based restrictions); **Apache-2.0** for `renikud_int8.onnx`;
+  **CC-BY-4.0** for the 15 voice JSONs (LibriTTS-R speaker styles). Jarvis ships none of the model files.
+- Measured on 2026-12-06 on the reference machine (CPU, `onnxruntime` 1.32.0, `session_options()`
+  non-spinning, over the six lines of `tools/voice_loudness.py`, 22–25 s of speech): cold load 0.48 s
+  (0.25 s TTS + 0.23 s RenikudPlus), English 647–688 ms (**32.5–34.3× real-time**, vs Kokoro
+  `af_heart` 1,691 ms / 14.2×), Hebrew including G2P 906–952 ms (**26.0–27.4× real-time**). Voices
+  carry per-voice `gain_db` (-5.5 to -9.2 dB) in `src/jarvis/voices.py` to match Kokoro's -22.04 dBFS
+  level.
+
 ### Piper (any other `audio.voice` value)
 
 - `piper-tts` 1.8.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with

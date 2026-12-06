@@ -62,15 +62,31 @@ if TYPE_CHECKING:
 
 
 KOKORO_PREFIX = "kokoro:"
+BLUETTS_PREFIX = "bluetts:"
+BLUETTS_FILES: tuple[str, ...] = (
+    "duration_predictor_style.onnx",
+    "text_encoder.onnx",
+    "vector_estimator.int8.onnx",
+    "vocoder.onnx",
+    "stats.npz",
+    "uncond.npz",
+    "vocab.json",
+    "tts.json",
+    "renikud_int8.onnx",
+)
 BOOST_FRESH_S = 2.0  # how long one reading of whether other audio plays is used
 SPEECH_BOOST_DB = 3.0  # how much louder speech is while another program plays audio
 
 
 def voice_files(data_dir: Path, voice: str) -> list[Path]:
-    """Return the files a voice setting needs (`kokoro:<name>` or a Piper voice name)."""
+    """Return the files a voice setting needs (`kokoro:`, `bluetts:`, or a Piper voice name)."""
     if voice.startswith(KOKORO_PREFIX):
         base = data_dir / "voices" / "kokoro"
         return [base / "kokoro-v1.0.onnx", base / "voices-v1.0.bin"]
+    if voice.startswith(BLUETTS_PREFIX):
+        base = data_dir / "voices" / "bluetts"
+        name = voice.removeprefix(BLUETTS_PREFIX)
+        return [*(base / file for file in BLUETTS_FILES), base / "voices" / f"{name}.json"]
     return [data_dir / "voices" / f"{voice}.onnx", data_dir / "voices" / f"{voice}.onnx.json"]
 
 
@@ -130,7 +146,7 @@ class SpeechBoost:
             return self._factor if self._others else 1.0
 
 
-def make_synthesizer(
+def _build_synthesizer(
     data_dir: Path,
     voice: str,
     speed: float,
@@ -138,11 +154,6 @@ def make_synthesizer(
     phoneme_map: bool = False,
     language: Callable[[], str] = str,
 ) -> Callable[[str], tuple[bytes, int]]:
-    """Return text -> (int16 PCM bytes, sample rate) for the configured voice.
-
-    `phoneme_map` and `language` (the code of the language chosen to speak, `jarvis.speechlang`)
-    are for a Kokoro voice only: a Piper voice speaks its own language.
-    """
     files = voice_files(data_dir, voice)
     if voice.startswith(KOKORO_PREFIX):
         from jarvis.kokoro import SAMPLE_RATE, Kokoro
@@ -156,6 +167,17 @@ def make_synthesizer(
             language=language,
         )
         return lambda text: (kokoro.synthesize(text).tobytes(), SAMPLE_RATE)
+    if voice.startswith(BLUETTS_PREFIX):
+        from jarvis.bluetts import SAMPLE_RATE as BLUETTS_RATE
+        from jarvis.bluetts import BlueTTS
+
+        blue = BlueTTS(
+            data_dir / "voices" / "bluetts",
+            voice.removeprefix(BLUETTS_PREFIX),
+            speed=speed,
+            language=language,
+        )
+        return lambda text: (blue.synthesize(text).tobytes(), BLUETTS_RATE)
     from piper import PiperVoice, SynthesisConfig
 
     piper = PiperVoice.load(files[0])
@@ -169,6 +191,40 @@ def make_synthesizer(
         return b"".join(chunk.audio_int16_bytes for chunk in chunks), rate
 
     return run
+
+
+def make_synthesizer(  # ruff: ignore[too-many-arguments] - the voice, its fallback and how it speaks
+    data_dir: Path,
+    voice: str,
+    speed: float,
+    *,
+    phoneme_map: bool = False,
+    language: Callable[[], str] = str,
+    fallback_voice: str = "",
+) -> Callable[[str], tuple[bytes, int]]:
+    """Return text -> (int16 PCM bytes, sample rate) for the configured voice.
+
+    Falls back lazily to `fallback_voice` (or the best installed gender-matched voice model) when
+    `voice` cannot speak the language of an utterance, or speaks an English notice if no model can.
+    """
+    from jarvis.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when building a speaker
+
+    primary = _build_synthesizer(data_dir, voice, speed, phoneme_map=phoneme_map, language=language)
+    fallbacks: dict[str, Callable[[str], tuple[bytes, int]]] = {}
+
+    def speak(text: str) -> tuple[bytes, int]:
+        target, spoken = resolve_voice(voice, text, language(), data_dir, fallback=fallback_voice)
+        if target == voice:
+            return primary(spoken)
+        runner = fallbacks.get(target)
+        if runner is None:
+            runner = _build_synthesizer(
+                data_dir, target, speed, phoneme_map=phoneme_map, language=language
+            )
+            fallbacks[target] = runner
+        return runner(spoken)
+
+    return speak
 
 
 AUDIO_PROGRAM_STDERR_BYTES = 4096  # the end of an audio program's error output kept for the log

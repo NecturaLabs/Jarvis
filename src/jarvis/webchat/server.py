@@ -89,6 +89,13 @@ ASSETS = {
         for voice in voices.VOICES
         if voice.prefix == voices.KOKORO
     },
+    **{
+        f"/voice-demos/bluetts_{voice.id}.mp3": (
+            f"voice-demos/bluetts_{voice.id}.mp3",
+            "audio/mpeg",
+        )
+        for voice in voices.BLUETTS_VOICES
+    },
 }
 AVATARS = f"https://cdn.discordapp.com {GOOGLE_AVATAR_ORIGIN}"
 CSP = (

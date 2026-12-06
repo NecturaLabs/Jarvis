@@ -167,10 +167,11 @@ of use say. The page names the signed-in person as Owner or Tester under their n
 The microphone button records up to a minute in the browser. The page sends the recording as
 16 kHz mono WAV, and Voxtype turns it into text using the voice's own settings
 (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
-before sending. **Play** under a reply speaks it with Kokoro in the profile's chosen voice. With
-**Speak replies** on, each new reply is played as it arrives. Each kind of speech runs one
-request at a time. A reply played again after the profile's voice changed is spoken anew in the
-new voice.
+before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
+BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
+a reply's language requires it). With **Speak replies** on, each new reply is played as it
+arrives. Each kind of speech runs one request at a time. A reply played again after the
+profile's voice changed is spoken anew in the new voice.
 
 ## Images
 
@@ -231,16 +232,26 @@ injection:
   inside blockquotes/callouts, and unit-aware sortable tables whose links appear in the **Sources**
   bar.
 
-## Persona and display
+## Persona, voices and display
 
-Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and
-choose from a curated set of top Kokoro voices with instant pre-generated MP3 audio previews
-(`/voice-demos/<id>.mp3`, built with `tools/generate_voice_demos.py` via `jarvis say`, defaulting to
-Jarvis's default voice, `kokoro:af_heart`). Jarvis's name stays fixed. The personality is given
-to the model as the tester's description of how Jarvis comes across, below every other rule,
-never as what it is. Earlier replies in a chat are sent back as history; the model is told that
-replies made under an earlier personality don't bind it, so a chat carries on under the current
-settings.
+Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and jump
+to the dedicated **Voices** tab (`Chat · Files · Memory · Voices`). The **Voices** tab lists the
+curated local Kokoro (American and British English) and BlueTTS v3 (Hebrew and English) voices
+with model and gender filters, instant pre-generated MP3 previews (`/voice-demos/<id>.mp3`,
+defaulting to `kokoro:af_heart`), and separate primary and language-fallback voice slots. Jarvis's
+name stays fixed. The personality is given to the model as the tester's description of how Jarvis
+comes across, below every other rule, never as what it is. Earlier replies in a chat are sent back
+as history; the model is told that replies made under an earlier personality don't bind it, so a
+chat carries on under the current settings.
+
+The browser interface adapts across phones (down to 320px width and short landscape viewports),
+tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
+compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
+to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
+starter cards, dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
+a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
+stacked legends on narrow viewports, while tables and diagrams scroll horizontally without
+breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
 delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), sending

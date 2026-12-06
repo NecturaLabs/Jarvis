@@ -217,7 +217,7 @@ const DisplayMathCard = React.memo(function DisplayMathCard({
       <div
         dir="ltr"
         translate="no"
-        className="overflow-x-auto overscroll-x-contain px-5 py-4 text-center text-foreground"
+        className="overflow-x-auto overscroll-x-contain px-4 pt-11 pb-4 text-center text-foreground sm:px-5 sm:pt-4"
       >
         <MathExpression latex={latex} display />
       </div>
@@ -226,7 +226,7 @@ const DisplayMathCard = React.memo(function DisplayMathCard({
         onClick={handleCopy}
         title="Copy LaTeX"
         aria-label="Copy LaTeX formula"
-        className="absolute right-2 top-2 inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-surface/90 px-2 text-[0.72rem] font-medium text-muted-foreground opacity-80 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute right-2 top-2 inline-flex min-h-9 items-center gap-1 rounded-md border border-border bg-surface/90 px-2.5 text-[0.72rem] font-medium text-muted-foreground opacity-85 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 md:min-h-7 md:px-2"
       >
         {copied ? (
           <Check className="size-3 text-ok" aria-hidden="true" />
@@ -292,27 +292,28 @@ export const CodeCard = React.memo(function CodeCard({
   }, [code]);
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-code-bg">
+    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-code-bg [overflow-wrap:normal]">
       <div className="flex items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span translate="no" className="text-xs font-semibold text-foreground">
+          <span translate="no" className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">
             {langLabel}
           </span>
           {metaLabel ? (
             <span
               translate="no"
-              className="truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground"
+              title={metaLabel}
+              className="min-w-0 truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground"
             >
               {metaLabel}
             </span>
           ) : null}
           {!isDiagram && lines.length >= 5 ? (
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            <span className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline">
               {lines.length} lines
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {!isDiagram ? (
             <button
               type="button"
@@ -321,25 +322,25 @@ export const CodeCard = React.memo(function CodeCard({
               title="Toggle line wrap"
               onClick={() => setWrapped((w) => !w)}
               className={cn(
-                "inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors md:min-h-7 md:min-w-0",
+                "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors md:min-h-7 md:min-w-0",
                 wrapped
                   ? "border-accent-border bg-accent-tint text-accent-text"
                   : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
-              <WrapText className="size-3.5" aria-hidden="true" />
-              <span className="max-[24rem]:hidden">Wrap</span>
+              <WrapText className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Wrap</span>
             </button>
           ) : null}
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex min-h-10 items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7 md:px-2"
           >
             {copied ? (
-              <Check className="size-3.5 text-ok" aria-hidden="true" />
+              <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
             ) : (
-              <Copy className="size-3.5" aria-hidden="true" />
+              <Copy className="size-3.5 shrink-0" aria-hidden="true" />
             )}
             <span>{copied ? "Copied" : "Copy"}</span>
           </button>
@@ -384,7 +385,7 @@ export const CodeCard = React.memo(function CodeCard({
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex min-h-9 w-full items-center justify-center gap-1.5 border-t border-border bg-code-head px-3 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-hover"
+          className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border bg-code-head px-3 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-hover md:min-h-9"
         >
           {collapsed ? (
             <>
@@ -593,21 +594,21 @@ const DataTableCard = React.memo(function DataTableCard({
   };
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-muted-foreground">
-          <Table2 className="size-3.5 text-accent-text" aria-hidden="true" />
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-muted-foreground">
+          <Table2 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
           <span>
-            {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} columns
+            {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} cols
           </span>
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:flex-none sm:gap-2">
           {rows.length >= 6 ? (
             <label
               dir={detectTextDir(filter)}
-              className="composer-field flex items-center gap-1.5 rounded-lg border ps-2 pe-2"
+              className="composer-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border ps-2.5 pe-2 sm:w-36 sm:flex-none"
             >
-              <Search className="pointer-events-none size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 type="search"
                 dir="auto"
@@ -615,19 +616,19 @@ const DataTableCard = React.memo(function DataTableCard({
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Filter rows…"
                 aria-label="Filter table rows"
-                className="search-input min-h-8 w-28 border-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
+                className="search-input min-h-10 w-full min-w-0 border-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-8"
               />
             </label>
           ) : null}
           <button
             type="button"
             onClick={handleCopyCsv}
-            className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7 md:px-2"
           >
             {copied ? (
-              <Check className="size-3.5 text-ok" aria-hidden="true" />
+              <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
             ) : (
-              <Copy className="size-3.5" aria-hidden="true" />
+              <Copy className="size-3.5 shrink-0" aria-hidden="true" />
             )}
             <span>{copied ? "Copied" : "Copy CSV"}</span>
           </button>
@@ -640,7 +641,7 @@ const DataTableCard = React.memo(function DataTableCard({
         role="region"
         aria-label="Data table"
       >
-        <table className="w-full border-collapse text-start text-[0.865rem] leading-snug">
+        <table className="w-full min-w-max border-collapse text-start text-[0.865rem] leading-snug">
           <thead>
             <tr className="border-b border-border bg-subtle">
               {headers.map((hNodes, colIdx) => {
@@ -653,7 +654,7 @@ const DataTableCard = React.memo(function DataTableCard({
                     dir="auto"
                     aria-sort={isSorted ? sortDir : "none"}
                     className={cn(
-                      "min-w-[4.5rem] text-xs font-semibold text-foreground",
+                      "whitespace-nowrap text-xs font-semibold text-foreground",
                       rows.length < 2 && "px-3.5 py-2.5",
                       align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
                     )}
@@ -663,7 +664,7 @@ const DataTableCard = React.memo(function DataTableCard({
                         type="button"
                         onClick={() => handleSort(colIdx)}
                         className={cn(
-                          "inline-flex min-h-11 w-full items-center gap-1 px-3.5 py-2.5 text-inherit transition-colors hover:bg-hover/60 hover:text-accent-text md:min-h-9",
+                          "inline-flex min-h-11 w-full items-center gap-1 whitespace-nowrap px-3.5 py-2.5 text-inherit transition-colors hover:bg-hover/60 hover:text-accent-text md:min-h-9",
                           align === "center" && "justify-center",
                           align === "right" && "justify-end",
                         )}
@@ -713,7 +714,7 @@ const DataTableCard = React.memo(function DataTableCard({
                         key={cIdx}
                         dir="auto"
                         className={cn(
-                          "px-3.5 py-2.5 align-top text-foreground",
+                          "max-w-[18rem] px-3.5 py-2.5 align-top text-foreground [overflow-wrap:break-word]",
                           align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
                           num && "whitespace-nowrap tabular-nums",
                         )}
@@ -806,7 +807,7 @@ function DetailsCard({
     >
       <summary
         dir="auto"
-        className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-start text-sm font-semibold text-foreground transition-colors hover:bg-hover/60 [&::-webkit-details-marker]:hidden"
+        className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-start text-sm font-semibold text-foreground transition-colors hover:bg-hover/60 [&::-webkit-details-marker]:hidden md:min-h-10"
       >
         <ChevronRight
           className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90 rtl:rotate-180"
@@ -1197,7 +1198,7 @@ export const ReplyContent = React.memo(function ReplyContent({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={src.href}
-                className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-subtle px-3 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover md:min-h-7 md:px-2.5"
               >
                 <span>{src.host}</span>
                 <ExternalLink className="size-3 shrink-0 text-accent-text rtl:-scale-x-100" aria-hidden="true" />

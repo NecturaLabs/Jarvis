@@ -339,7 +339,7 @@ function VerticalBarOrLineSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (${spec.type} chart)` : `${spec.type} chart`}
-      className="block h-auto w-full select-none"
+      className={cn("block h-auto w-full select-none", n > 5 && "min-w-[28rem]")}
       onMouseLeave={() => handleSelect(null)}
     >
       {/* Gridlines and Y ticks */}
@@ -509,6 +509,7 @@ function VerticalBarOrLineSvg({
             fill="transparent"
             tabIndex={0}
             aria-label={`${lbl}: ${spec.series.map((s) => `${s.name} ${s.values[idx] ?? "n/a"}`).join(", ")}`}
+            onClick={() => handleSelect(activeIdx === idx ? null : idx)}
             onMouseEnter={() => handleSelect(idx)}
             onFocus={() => handleSelect(idx)}
             onBlur={() => handleSelect(null)}
@@ -575,7 +576,7 @@ function HorizontalBarSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (horizontal bar chart)` : "Horizontal bar chart"}
-      className="block h-auto w-full select-none"
+      className="block h-auto w-full min-w-[26rem] select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {ticks.map((tick, ti) => {
@@ -616,6 +617,7 @@ function HorizontalBarSvg({
             key={idx}
             tabIndex={0}
             aria-label={`${lbl}: ${spec.series.map((s) => `${s.name} ${s.values[idx] ?? "n/a"}`).join(", ")}`}
+            onClick={() => handleSelect(activeIdx === idx ? null : idx)}
             onMouseEnter={() => handleSelect(idx)}
             onFocus={() => handleSelect(idx)}
             onBlur={() => handleSelect(null)}
@@ -688,10 +690,12 @@ function HorizontalBarSvg({
 function DonutSvg({
   spec,
   svgRef,
+  compact,
   onHover,
 }: {
   spec: ChartSpec;
   svgRef: React.RefObject<SVGSVGElement | null>;
+  compact: boolean;
   onHover: (tip: TooltipState | null) => void;
 }) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
@@ -705,12 +709,16 @@ function DonutSvg({
     .filter((s) => s.value > 0);
   const total = slices.reduce((sum, s) => sum + s.value, 0) || 1;
 
-  const cx = 148;
-  const cy = 128;
-  const outerR = 96;
-  const innerR = 58;
-  const width = 560;
-  const height = Math.max(256, 34 + slices.length * 26);
+  const cx = compact ? 160 : 148;
+  const cy = compact ? 104 : 128;
+  const outerR = compact ? 84 : 96;
+  const innerR = compact ? 52 : 58;
+  const width = compact ? 320 : 560;
+  const legendTop = compact ? 214 : 28;
+  const legendStep = compact ? 28 : 26;
+  const height = compact
+    ? legendTop + slices.length * legendStep + 8
+    : Math.max(256, 34 + slices.length * legendStep);
 
   const handleSelect = (idx: number | null) => {
     setActiveIdx(idx);
@@ -762,7 +770,7 @@ function DonutSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (donut chart)` : "Donut chart"}
-      className="block h-auto w-full select-none"
+      className="mx-auto block h-auto w-full select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {arcs.map(({ idx, s, full, d }) =>
@@ -786,6 +794,7 @@ function DonutSvg({
             opacity={activeIdx === null || activeIdx === idx ? 0.95 : 0.4}
             tabIndex={0}
             aria-label={`${s.label}: ${formatMetric(s.value, spec.unit, spec.unitPosition)}`}
+            onClick={() => handleSelect(activeIdx === idx ? null : idx)}
             onMouseEnter={() => handleSelect(idx)}
             onFocus={() => handleSelect(idx)}
             onBlur={() => handleSelect(null)}
@@ -821,21 +830,25 @@ function DonutSvg({
         {focused ? truncateLabel(focused.label, 14) : "Total"}
       </text>
 
-      {/* Side legend */}
+      {/* Legend (stacked cleanly below on narrow phones, side-by-side on wider viewports) */}
       {slices.map((s, idx) => {
-        const ly = 28 + idx * 26;
+        const ly = legendTop + idx * legendStep;
         const pct = ((s.value / total) * 100).toFixed(1);
+        const swatchX = compact ? 10 : 276;
+        const labelX = compact ? 28 : 294;
+        const valX = compact ? width - 10 : width - 14;
         return (
           <g
             key={idx}
             tabIndex={0}
+            onClick={() => handleSelect(activeIdx === idx ? null : idx)}
             onMouseEnter={() => handleSelect(idx)}
             onFocus={() => handleSelect(idx)}
             onBlur={() => handleSelect(null)}
             className="cursor-pointer outline-none"
           >
             <rect
-              x={276}
+              x={swatchX}
               y={ly - 5}
               width={10}
               height={10}
@@ -844,23 +857,23 @@ function DonutSvg({
               opacity={activeIdx === null || activeIdx === idx ? 1 : 0.45}
             />
             <text
-              x={294}
+              x={labelX}
               y={ly}
               dominantBaseline="middle"
               fill={activeIdx === idx ? "var(--ink)" : "var(--muted)"}
-              fontSize="12"
+              fontSize={compact ? "12.5" : "12"}
               fontWeight={activeIdx === idx ? "600" : "500"}
               fontFamily="var(--font-sans-stack)"
             >
-              {truncateLabel(s.label, 22)}
+              {truncateLabel(s.label, compact ? 20 : 22)}
             </text>
             <text
-              x={width - 14}
+              x={valX}
               y={ly}
               textAnchor="end"
               dominantBaseline="middle"
               fill="var(--ink)"
-              fontSize="11.5"
+              fontSize={compact ? "12" : "11.5"}
               fontFamily="var(--font-mono-stack)"
             >
               {formatMetric(s.value, spec.unit, spec.unitPosition)} ({pct}%)
@@ -907,7 +920,7 @@ function ScatterSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (scatter plot)` : "Scatter plot"}
-      className="block h-auto w-full select-none"
+      className="block h-auto w-full min-w-[26rem] select-none"
       onMouseLeave={() => onHover(null)}
     >
       {yAxis.ticks.map((t, i) => (
@@ -972,6 +985,18 @@ function ScatterSvg({
                 opacity={0.9}
                 tabIndex={0}
                 aria-label={`${p.label || s.name}: (${p.x}, ${p.y})`}
+                onClick={() =>
+                  onHover({
+                    label: p.label || s.name,
+                    entries: [
+                      {
+                        name: s.name,
+                        value: `(${numFmt.format(p.x)}, ${formatMetric(p.y, spec.unit, spec.unitPosition)})`,
+                        color,
+                      },
+                    ],
+                  })
+                }
                 onMouseEnter={() =>
                   onHover({
                     label: p.label || s.name,
@@ -1021,7 +1046,20 @@ export const ChartCard = React.memo(function ChartCard({
   const [view, setView] = React.useState<"chart" | "data" | "source">("chart");
   const [tooltip, setTooltip] = React.useState<TooltipState | null>(null);
   const [copied, setCopied] = React.useState(false);
+  const [compactDonut, setCompactDonut] = React.useState(false);
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
+
+  React.useEffect(() => {
+    if (spec.type !== "donut") return;
+    const el = cardRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const sync = () => setCompactDonut(el.clientWidth > 0 && el.clientWidth < 460);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [spec.type]);
 
   const legendItems =
     spec.type === "scatter"
@@ -1066,7 +1104,10 @@ export const ChartCard = React.memo(function ChartCard({
   };
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
+    <div
+      ref={cardRef}
+      className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <BarChart3 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
@@ -1082,7 +1123,7 @@ export const ChartCard = React.memo(function ChartCard({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex w-full flex-wrap items-center justify-between gap-1 sm:w-auto sm:justify-end">
           <div
             role="tablist"
             aria-label="Chart view"
@@ -1096,24 +1137,25 @@ export const ChartCard = React.memo(function ChartCard({
                 aria-selected={view === tab}
                 onClick={() => setView(tab)}
                 className={cn(
-                  "inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+                  "inline-flex min-h-10 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors md:min-h-7",
                   view === tab
                     ? "bg-surface text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {tab === "chart" ? (
-                  <BarChart3 className="size-3" aria-hidden="true" />
+                  <BarChart3 className="size-3 shrink-0" aria-hidden="true" />
                 ) : tab === "data" ? (
-                  <Table2 className="size-3" aria-hidden="true" />
+                  <Table2 className="size-3 shrink-0" aria-hidden="true" />
                 ) : (
-                  <Code2 className="size-3" aria-hidden="true" />
+                  <Code2 className="size-3 shrink-0" aria-hidden="true" />
                 )}
                 <span className="capitalize">{tab}</span>
               </button>
             ))}
           </div>
 
+          <div className="flex items-center gap-0.5 sm:gap-1">
           {view === "chart" ? (
             <>
               <button
@@ -1121,9 +1163,9 @@ export const ChartCard = React.memo(function ChartCard({
                 title="Download PNG"
                 aria-label="Download chart as PNG"
                 onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, spec.title || "chart", "chart")}
-                className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:min-w-0"
               >
-                <Download className="size-3.5" aria-hidden="true" />
+                <Download className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">PNG</span>
               </button>
               <button
@@ -1131,7 +1173,7 @@ export const ChartCard = React.memo(function ChartCard({
                 title="Download SVG"
                 aria-label="Download chart as SVG"
                 onClick={() => svgRef.current && downloadSvgElement(svgRef.current, spec.title || "chart", "chart")}
-                className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:min-w-0"
               >
                 <span>SVG</span>
               </button>
@@ -1143,7 +1185,7 @@ export const ChartCard = React.memo(function ChartCard({
                   onClick={() =>
                     svgRef.current && onExpand({ title: spec.title || "Chart", svg: svgRef.current })
                   }
-                  className="inline-grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  className="inline-grid size-10 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-8"
                 >
                   <Maximize2 className="size-3.5" aria-hidden="true" />
                 </button>
@@ -1153,16 +1195,17 @@ export const ChartCard = React.memo(function ChartCard({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="inline-flex min-h-10 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:px-2"
             >
               {copied ? (
-                <Check className="size-3.5 text-ok" aria-hidden="true" />
+                <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
               ) : (
-                <Copy className="size-3.5" aria-hidden="true" />
+                <Copy className="size-3.5 shrink-0" aria-hidden="true" />
               )}
               <span>{copied ? "Copied" : view === "data" ? "Copy CSV" : "Copy"}</span>
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -1200,15 +1243,15 @@ export const ChartCard = React.memo(function ChartCard({
                 ))}
               </div>
             ) : (
-              <span className="text-[0.72rem] text-muted-foreground">Hover or focus points to inspect</span>
+              <span className="text-[0.72rem] text-muted-foreground">Tap or hover points to inspect</span>
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overscroll-x-contain">
             {spec.type === "hbar" ? (
               <HorizontalBarSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
             ) : spec.type === "donut" ? (
-              <DonutSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
+              <DonutSvg spec={spec} svgRef={svgRef} compact={compactDonut} onHover={setTooltip} />
             ) : spec.type === "scatter" ? (
               <ScatterSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
             ) : (

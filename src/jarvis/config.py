@@ -584,9 +584,9 @@ class AudioConfig(_Section):
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv
     voice: str = "kokoro:af_heart"
+    fallback_voice: str = ""  # empty: automatic gender-matched fallback for other languages
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
-    # Rewrite espeak's phonemes into the symbols Kokoro was trained on; off until heard to help.
-    kokoro_phoneme_map: bool = False
+    kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
     transcribe_engine: str = ""
     transcribe_model: str = "small.en"  # measured faster and more accurate than base.en here

@@ -173,7 +173,7 @@ const MessageRow = React.memo(function MessageRow({
             type="button"
             onClick={() => onDismissNote(msg.id)}
             aria-label={`Dismiss ${msg.systemTitle || "notice"}`}
-            className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+            className="inline-grid size-10 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-7"
           >
             <X className="size-3.5" aria-hidden="true" />
           </button>
@@ -367,12 +367,21 @@ export function ChatView({
   const [isNarrow, setIsNarrow] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches,
   );
+  const [isMobileLayout, setIsMobileLayout] = React.useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
+  );
 
   React.useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    const mqNarrow = window.matchMedia("(max-width: 639px)");
+    const mqMobile = window.matchMedia("(max-width: 767px)");
+    const onNarrow = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
+    const onMobile = (e: MediaQueryListEvent) => setIsMobileLayout(e.matches);
+    mqNarrow.addEventListener("change", onNarrow);
+    mqMobile.addEventListener("change", onMobile);
+    return () => {
+      mqNarrow.removeEventListener("change", onNarrow);
+      mqMobile.removeEventListener("change", onMobile);
+    };
   }, []);
 
   const closeCtxPopover = React.useCallback((restoreFocus = false) => {
@@ -574,42 +583,587 @@ export function ChatView({
     : 0;
   const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
 
-  return (
+  const isCenteredEmpty = isEmpty && !isMobileLayout;
+
+  const composerSection = (
     <div
       className={cn(
-        "flex min-h-0 flex-1 flex-col",
-        isEmpty && "justify-center pb-[10dvh]",
+        "mx-auto w-full max-w-[48rem]",
+        isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2.5 md:px-6 md:pb-3.5",
       )}
     >
-      <div className={cn("relative flex min-h-0 flex-col", isEmpty ? "shrink" : "flex-1")}>
-        <div
-          ref={scrollRef}
-          tabIndex={isEmpty ? undefined : 0}
-          aria-label="Conversation"
-          onScroll={handleScroll}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2",
-            isEmpty && "pb-3",
-          )}
+      {errorText ? (
+        <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
+          {errorText}
+        </p>
+      ) : null}
+
+      <div className="relative">
+        {slashItems.length > 0 ? (
+          <div
+            id="slash-menu"
+            role="listbox"
+            aria-label="Slash commands"
+            className={cn(
+              "animate-popover-enter absolute inset-x-0 z-20 grid gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 shadow-float",
+              isCenteredEmpty
+                ? "top-[calc(100%+0.45rem)] max-h-[min(15rem,38dvh)]"
+                : "bottom-[calc(100%+0.45rem)] max-h-[min(17rem,42dvh)]",
+            )}
+          >
+            {slashItems.map((item, idx) => (
+              <div
+                key={item.value}
+                id={`slash-opt-${idx}`}
+                role="option"
+                aria-selected={idx === slashIndex}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applySlash(item, item.execute);
+                }}
+                className={cn(
+                  "flex min-h-11 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-lg border px-3 py-1.5 text-sm sm:min-h-9 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3",
+                  idx === slashIndex
+                    ? "border-accent-border bg-accent-tint"
+                    : "border-transparent hover:bg-hover",
+                )}
+              >
+                <span className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text">
+                  {item.name}
+                  {item.hint ? (
+                    <span className="ml-1.5 font-normal text-muted-foreground">{item.hint}</span>
+                  ) : null}
+                </span>
+                <span className="max-w-full truncate text-xs text-muted-foreground sm:text-right">
+                  {item.about}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {queuedMessage ? (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-1.5 text-xs">
+            <span className="shrink-0 font-semibold text-muted-foreground">Queued</span>
+            <span dir="auto" className="min-w-0 flex-1 truncate text-start text-foreground">
+              {queuedMessage}
+            </span>
+            <button
+              type="button"
+              onClick={onPromoteQueued}
+              className="min-h-10 shrink-0 rounded-md px-2.5 font-semibold text-accent-text transition-colors hover:bg-hover sm:min-h-7 sm:px-2"
+            >
+              Steer now
+            </button>
+            <button
+              type="button"
+              aria-label="Cancel queued message"
+              onClick={onCancelQueued}
+              className="inline-grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-6"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit();
+          }}
         >
-          {chatLoading ? (
-            <ChatThreadSkeleton />
-          ) : isEmpty ? (
-            <div className="mx-auto my-auto flex max-w-xl flex-col items-center gap-3.5 pt-2 text-center">
+          <div
+            onDragOver={(e) => {
+              if (!profile.vision || busy) return;
+              if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+                e.preventDefault();
+                setDragOver(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+            }}
+            onDrop={(e) => {
+              setDragOver(false);
+              if (!profile.vision || busy) return;
+              const files = Array.from(e.dataTransfer?.files || []);
+              if (files.length) {
+                e.preventDefault();
+                onAttachFiles(files);
+              }
+            }}
+            data-dragging={dragOver || undefined}
+            dir={inputDir}
+            className={cn(
+              "composer-field grid gap-1.5 rounded-2xl border px-3 py-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150 sm:ps-3.5 sm:pe-2",
+              isCenteredEmpty ? "sm:py-2.5 md:ps-4 md:pe-2.5" : "sm:py-2",
+            )}
+          >
+            {pendingImages.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pb-0.5">
+                {pendingImages.map((img) => (
+                  <div
+                    key={img.localId}
+                    className={cn(
+                      "inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-surface p-1 pr-1.5 text-xs sm:max-w-52",
+                      img.uploading && "opacity-70",
+                    )}
+                  >
+                    <img
+                      src={img.url}
+                      alt=""
+                      className="size-8 shrink-0 rounded-md bg-subtle object-cover"
+                    />
+                    <div className="grid min-w-0 leading-tight">
+                      <span className="truncate font-medium text-foreground">{img.name}</span>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {img.uploading ? "Uploading…" : `${img.width}×${img.height}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${img.name}`}
+                      onClick={() => onRemoveImage(img.localId)}
+                      className="inline-grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-6.5"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <label htmlFor="message" className="sr-only">
+                Message {assistantName}
+              </label>
+              <textarea
+                ref={inputRef}
+                id="message"
+                name="message"
+                dir="auto"
+                rows={1}
+                maxLength={MAX_MESSAGE_LEN}
+                autoComplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
+                aria-expanded={slashItems.length > 0}
+                aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
+                placeholder={
+                  isNarrow
+                    ? `Message ${assistantName}…`
+                    : `Message ${assistantName}… (type / for commands)`
+                }
+                value={inputValue}
+                onChange={(e) => onInputChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
+                className="composer-textarea max-h-[26dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-[0.96rem] leading-normal text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+
+              <input
+                ref={fileInputRef}
+                id="image-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = "";
+                  if (files.length) onAttachFiles(files);
+                }}
+              />
+
+              <div className={cn("flex items-center justify-between gap-2 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
+                {profile.vision || canMic ? (
+                  <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                    {profile.vision ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        title="Attach image"
+                        aria-label="Attach image"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="composer-control inline-grid size-11 shrink-0 place-items-center rounded-xl border motion-safe:active:scale-[0.97] md:size-10"
+                      >
+                        <ImagePlus className="size-4.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    {canMic ? (
+                      <button
+                        type="button"
+                        disabled={busy || micDisabled}
+                        title={recording ? "Finish speaking" : "Speak your message"}
+                        aria-label={recording ? "Finish speaking" : "Speak your message"}
+                        onClick={onToggleMic}
+                        className={cn(
+                          "inline-grid size-11 shrink-0 place-items-center rounded-xl border motion-safe:active:scale-[0.97] md:size-10",
+                          recording
+                            ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
+                            : "composer-control",
+                        )}
+                      >
+                        <Mic className="size-4.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className={cn("ms-auto flex items-center sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                  {busy ? (
+                    <>
+                      {!sendLooksEmpty ? (
+                        <button
+                          type="submit"
+                          dir="ltr"
+                          aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-10 md:min-w-10"
+                        >
+                          <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
+                          <ArrowUp className="size-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      <Button variant="destructive" dir="ltr" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
+                        <Square className="size-3.5 fill-current" aria-hidden="true" />
+                        <span>Stop</span>
+                      </Button>
+                    </>
+                  ) : (
+                    <button
+                      type="submit"
+                      dir="ltr"
+                      disabled={sendLooksEmpty}
+                      aria-label="Send message"
+                      className={cn(
+                        "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-10 md:min-w-10",
+                        sendLooksEmpty
+                          ? "composer-control border"
+                          : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98]",
+                      )}
+                    >
+                      <span>Send</span>
+                      <ArrowUp className="size-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground",
+          isCenteredEmpty ? "pt-2.5" : "pt-0.5 md:pt-1.5",
+        )}
+      >
+        <span className="hidden lg:inline">
+          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+            Enter
+          </kbd>{" "}
+          send ·{" "}
+          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+            Shift
+          </kbd>{" "}
+          +{" "}
+          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+            Enter
+          </kbd>{" "}
+          line ·{" "}
+          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
+            /
+          </kbd>{" "}
+          commands
+        </span>
+
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
+          {inputValue.length >= 8000 ? (
+            <span
+              className={cn(
+                "tabular-nums",
+                inputValue.length >= 9500 && "font-semibold text-warn",
+              )}
+            >
+              {numberFormat.format(inputValue.length)} / {numberFormat.format(MAX_MESSAGE_LEN)}
+            </span>
+          ) : null}
+
+          <span
+            role="status"
+            className={cn(
+              "min-w-0 text-right tabular-nums break-words",
+              (!statusText || statusText === "Reply ready.") && "sr-only",
+            )}
+          >
+            {statusText}
+          </span>
+
+          {hasMessages && contextState?.window ? (
+            <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
+              <button
+                ref={ctxTriggerRef}
+                type="button"
+                aria-expanded={ctxOpen}
+                aria-haspopup="dialog"
+                onClick={() => setCtxOpen((o) => !o)}
+                title="Inspect context window usage"
+                className={cn(
+                  "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
+                  ctxLevel === "high"
+                    ? "border-error-border bg-error-tint text-error-text"
+                    : ctxLevel === "warn"
+                      ? "border-warn-border bg-warn-tint text-warn"
+                      : ctxOpen
+                        ? "border-accent-border bg-accent-tint text-accent-text"
+                        : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                )}
+              >
+                <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
+                  <span
+                    className={cn(
+                      "block h-full rounded-full transition-[width]",
+                      ctxLevel === "high"
+                        ? "bg-error-text"
+                        : ctxLevel === "warn"
+                          ? "bg-warn"
+                          : "bg-primary",
+                    )}
+                    style={{ width: `${ctxPct}%` }}
+                  />
+                </span>
+                <span>
+                  Ctx {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                  {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
+                  {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
+                </span>
+              </button>
+
+              {ctxOpen ? (
+                <div
+                  ref={ctxDialogRef}
+                  role="dialog"
+                  tabIndex={-1}
+                  aria-label="Context window usage"
+                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-72 gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-xs font-semibold text-foreground">
+                      Context window
+                    </strong>
+                    <span
+                      className={cn(
+                        "text-xs font-semibold tabular-nums",
+                        ctxLevel === "high"
+                          ? "text-error-text"
+                          : ctxLevel === "warn"
+                            ? "text-warn"
+                            : "text-accent-text",
+                      )}
+                    >
+                      {ctxPct}% used
+                    </span>
+                  </div>
+
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-[width]",
+                        ctxLevel === "high"
+                          ? "bg-error-text"
+                          : ctxLevel === "warn"
+                            ? "bg-warn"
+                            : "bg-primary",
+                      )}
+                      style={{ width: `${ctxPct}%` }}
+                    />
+                  </div>
+
+                  <dl className="m-0 grid gap-1.5 text-xs tabular-nums">
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-muted-foreground">Used</dt>
+                      <dd className="m-0 font-medium text-foreground">
+                        {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                        {numberFormat.format(contextState.used)} tokens
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-muted-foreground">Remaining</dt>
+                      <dd className="m-0 font-medium text-foreground">
+                        {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                        {numberFormat.format(ctxRemaining)} tokens
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-muted-foreground">Capacity</dt>
+                      <dd className="m-0 font-medium text-foreground">
+                        {numberFormat.format(contextState.window)} tokens
+                      </dd>
+                    </div>
+                    {contextState.turns > 0 ? (
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">Exchanges</dt>
+                        <dd className="m-0 font-medium text-foreground">
+                          {contextState.turns} {contextState.turns === 1 ? "turn" : "turns"}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+
+                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                    {contextState.estimated && contextState.used > 0
+                      ? "Rough estimate until your next reply. Start a new chat when this fills up."
+                      : "Measured from this conversation. Start a new chat to reset the window."}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() => {
+                        setCtxOpen(false);
+                        onNewChat();
+                      }}
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      <span>New chat</span>
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => closeCtxPopover(true)}
+                      className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (isEmpty && isMobileLayout) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-6 px-3.5 pt-8 pb-3">
+            <div className="my-auto flex flex-col items-center gap-2 text-center">
               <img
                 src="/mark.svg"
                 alt=""
-                width={48}
-                height={48}
-                className="block shrink-0 max-[580px]:hidden"
+                width={40}
+                height={40}
+                className="empty-chat-mark block shrink-0 rounded-xl"
               />
-              <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-3xl">
+              <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground">
                 How can I help?
               </h2>
-              <p className="max-w-[42ch] text-sm text-muted-foreground sm:text-[0.95rem]">
-                Ask a question, plan a project, or speak with the microphone.
+              <p className="max-w-[34ch] text-xs leading-relaxed text-muted-foreground">
+                Ask anything, attach an image, or tap the mic to speak.
               </p>
             </div>
+
+            <div
+              aria-label="Starter prompts"
+              className="empty-chat-starters grid grid-cols-1 gap-2 min-[360px]:grid-cols-2"
+            >
+              {STARTER_PROMPTS.map(({ label, prompt, Icon }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    onInputChange(prompt);
+                    inputRef.current?.focus();
+                  }}
+                  className="empty-chat-starter-card group flex min-h-14 flex-col items-start justify-between gap-1.5 rounded-2xl border border-border bg-subtle px-3.5 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover active:bg-active motion-safe:active:scale-[0.985] min-[360px]:last:odd:col-span-2"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Icon
+                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                      aria-hidden="true"
+                    />
+                    <span>{label}</span>
+                  </span>
+                  <span className="empty-chat-starter-desc line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
+                    {prompt}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <footer className="border-t border-border/60 bg-surface pt-1">{composerSection}</footer>
+      </div>
+    );
+  }
+
+  if (isEmpty) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-center gap-4 px-3 py-6 md:px-6 md:pb-[10dvh]">
+          <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
+            <img
+              src="/mark.svg"
+              alt=""
+              width={48}
+              height={48}
+              className="empty-chat-mark block shrink-0 max-[480px]:hidden"
+            />
+            <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-3xl">
+              How can I help?
+            </h2>
+            <p className="max-w-[42ch] text-sm text-muted-foreground sm:text-[0.95rem]">
+              Ask a question, plan a project, or speak with the microphone.
+            </p>
+          </div>
+
+          {composerSection}
+
+          <div
+            aria-label="Starter prompts"
+            className="empty-chat-starters mt-2 flex flex-wrap justify-center gap-2.5 sm:gap-3 md:mt-4"
+          >
+            {STARTER_PROMPTS.map(({ label, prompt, Icon }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  onInputChange(prompt);
+                  inputRef.current?.focus();
+                }}
+                className="group inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-subtle px-3.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active motion-safe:active:scale-[0.985] md:min-h-9"
+              >
+                <Icon className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          tabIndex={0}
+          aria-label="Conversation"
+          onScroll={handleScroll}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2"
+        >
+          {chatLoading ? (
+            <ChatThreadSkeleton />
           ) : (
             <ol
               ref={messageListRef}
@@ -656,478 +1210,7 @@ export function ChatView({
         ) : null}
       </div>
 
-      <footer className={cn(
-        "mx-auto w-full max-w-[48rem] px-3 pb-2.5 md:px-6 md:pb-3.5",
-        isEmpty ? "pt-4 md:pt-5" : "pt-1.5",
-      )}>
-        {errorText ? (
-          <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
-            {errorText}
-          </p>
-        ) : null}
-
-        <div className="relative">
-          {slashItems.length > 0 ? (
-            <div
-              id="slash-menu"
-              role="listbox"
-              aria-label="Slash commands"
-              className="animate-popover-enter absolute inset-x-0 bottom-[calc(100%+0.45rem)] z-20 grid max-h-[min(17rem,42dvh)] gap-0.5 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-float"
-            >
-              {slashItems.map((item, idx) => (
-                <div
-                  key={item.value}
-                  id={`slash-opt-${idx}`}
-                  role="option"
-                  aria-selected={idx === slashIndex}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applySlash(item, item.execute);
-                  }}
-                  className={cn(
-                    "flex min-h-9 cursor-pointer flex-col items-start justify-between gap-0.5 rounded-lg border px-3 py-1.5 text-sm sm:flex-row sm:items-baseline sm:gap-3",
-                    idx === slashIndex
-                      ? "border-accent-border bg-accent-tint"
-                      : "border-transparent hover:bg-hover",
-                  )}
-                >
-                  <span className="font-mono text-xs font-semibold text-accent-text whitespace-nowrap">
-                    {item.name}
-                    {item.hint ? (
-                      <span className="ml-1.5 font-normal text-muted-foreground">{item.hint}</span>
-                    ) : null}
-                  </span>
-                  <span className="truncate text-xs text-muted-foreground sm:text-right">
-                    {item.about}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {queuedMessage ? (
-            <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-2 text-xs">
-              <span className="shrink-0 font-semibold text-muted-foreground">Queued</span>
-              <span dir="auto" className="min-w-0 flex-1 truncate text-start text-foreground">
-                {queuedMessage}
-              </span>
-              <button
-                type="button"
-                onClick={onPromoteQueued}
-                className="shrink-0 rounded-md px-2 py-1 font-semibold text-accent-text transition-colors hover:bg-hover"
-              >
-                Steer now
-              </button>
-              <button
-                type="button"
-                aria-label="Cancel queued message"
-                onClick={onCancelQueued}
-                className="inline-grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSubmit();
-            }}
-          >
-            <div
-              onDragOver={(e) => {
-                if (!profile.vision || busy) return;
-                if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
-                  e.preventDefault();
-                  setDragOver(true);
-                }
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
-              }}
-              onDrop={(e) => {
-                setDragOver(false);
-                if (!profile.vision || busy) return;
-                const files = Array.from(e.dataTransfer?.files || []);
-                if (files.length) {
-                  e.preventDefault();
-                  onAttachFiles(files);
-                }
-              }}
-              data-dragging={dragOver || undefined}
-              dir={inputDir}
-              className={cn(
-                "composer-field grid gap-1.5 rounded-2xl border ps-3.5 pe-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150",
-                isEmpty ? "py-2.5 md:ps-4 md:pe-2.5" : "py-2",
-              )}
-            >
-              {pendingImages.length > 0 ? (
-                <div className="flex flex-wrap gap-2 pb-0.5">
-                  {pendingImages.map((img) => (
-                    <div
-                      key={img.localId}
-                      className={cn(
-                        "inline-flex max-w-52 items-center gap-2 rounded-lg border border-border bg-surface p-1 pr-1.5 text-xs",
-                        img.uploading && "opacity-70",
-                      )}
-                    >
-                      <img
-                        src={img.url}
-                        alt=""
-                        className="size-8 shrink-0 rounded-md bg-subtle object-cover"
-                      />
-                      <div className="grid min-w-0 leading-tight">
-                        <span className="truncate font-medium text-foreground">{img.name}</span>
-                        <span className="text-xs tabular-nums text-muted-foreground">
-                          {img.uploading ? "Uploading…" : `${img.width}×${img.height}`}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${img.name}`}
-                        onClick={() => onRemoveImage(img.localId)}
-                        className="inline-grid size-6.5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-                <label htmlFor="message" className="sr-only">
-                  Message {assistantName}
-                </label>
-                <textarea
-                  ref={inputRef}
-                  id="message"
-                  name="message"
-                  dir="auto"
-                  rows={1}
-                  maxLength={MAX_MESSAGE_LEN}
-                  autoComplete="off"
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
-                  aria-expanded={slashItems.length > 0}
-                  aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
-                  placeholder={
-                    isNarrow
-                      ? `Message ${assistantName}…`
-                      : `Message ${assistantName}… (type / for commands)`
-                  }
-                  value={inputValue}
-                  onChange={(e) => onInputChange(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  onPaste={handlePaste}
-                  onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
-                  className="composer-textarea max-h-[26dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-[0.96rem] leading-normal text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-
-                <input
-                  ref={fileInputRef}
-                  id="image-input"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    const files = e.target.files ? Array.from(e.target.files) : [];
-                    e.target.value = "";
-                    if (files.length) onAttachFiles(files);
-                  }}
-                />
-
-                <div className={cn("flex items-center", isEmpty ? "gap-2" : "gap-1.5")}>
-                  {profile.vision ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      title="Attach image"
-                      aria-label="Attach image"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-grid size-11 shrink-0 place-items-center rounded-xl border composer-control motion-safe:active:scale-[0.97] md:size-10"
-                    >
-                      <ImagePlus className="size-4.5" aria-hidden="true" />
-                    </button>
-                  ) : null}
-
-                  {canMic ? (
-                    <button
-                      type="button"
-                      disabled={busy || micDisabled}
-                      title={recording ? "Finish speaking" : "Speak your message"}
-                      aria-label={recording ? "Finish speaking" : "Speak your message"}
-                      onClick={onToggleMic}
-                      className={cn(
-                        "inline-grid size-11 shrink-0 place-items-center rounded-xl border motion-safe:active:scale-[0.97] md:size-10",
-                        recording
-                          ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
-                          : "composer-control",
-                      )}
-                    >
-                      <Mic className="size-4.5" aria-hidden="true" />
-                    </button>
-                  ) : null}
-
-                  {busy ? (
-                    <>
-                      {!sendLooksEmpty ? (
-                        <button
-                          type="submit"
-                          dir="ltr"
-                          aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3.5 md:min-h-10 md:min-w-10"
-                        >
-                          <span className="hidden sm:inline">
-                            {busySendMode === "queue" ? "Queue" : "Steer"}
-                          </span>
-                          <ArrowUp className="size-4" aria-hidden="true" />
-                        </button>
-                      ) : null}
-                      <Button variant="destructive" dir="ltr" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
-                        <Square className="size-3.5 fill-current" aria-hidden="true" />
-                        <span>Stop</span>
-                      </Button>
-                    </>
-                  ) : (
-                    <button
-                      type="submit"
-                      dir="ltr"
-                      disabled={sendLooksEmpty}
-                      aria-label="Send message"
-                      className={cn(
-                        "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3.5 md:min-h-10 md:min-w-10",
-                        sendLooksEmpty
-                          ? "border composer-control"
-                          : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98]",
-                      )}
-                    >
-                      <span className="hidden sm:inline">Send</span>
-                      <ArrowUp className="size-4" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </form>
-        </div>
-
-        <div className={cn(
-          "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground",
-          isEmpty ? "pt-3" : "pt-1.5",
-        )}>
-          <span className="hidden md:inline">
-            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-              Enter
-            </kbd>{" "}
-            send ·{" "}
-            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-              Shift
-            </kbd>{" "}
-            +{" "}
-            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-              Enter
-            </kbd>{" "}
-            line ·{" "}
-            <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-              /
-            </kbd>{" "}
-            commands
-          </span>
-
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
-            {inputValue.length >= 8000 ? (
-              <span
-                className={cn(
-                  "tabular-nums",
-                  inputValue.length >= 9500 && "font-semibold text-warn",
-                )}
-              >
-                {numberFormat.format(inputValue.length)} / {numberFormat.format(MAX_MESSAGE_LEN)}
-              </span>
-            ) : null}
-
-            <span
-              role="status"
-              className={cn(
-                "min-w-0 text-right tabular-nums break-words",
-                (!statusText || statusText === "Reply ready.") && "sr-only",
-              )}
-            >
-              {statusText}
-            </span>
-
-            {hasMessages && contextState?.window ? (
-              <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
-                <button
-                  ref={ctxTriggerRef}
-                  type="button"
-                  aria-expanded={ctxOpen}
-                  aria-haspopup="dialog"
-                  onClick={() => setCtxOpen((o) => !o)}
-                  title="Inspect context window usage"
-                  className={cn(
-                    "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
-                    ctxLevel === "high"
-                      ? "border-error-border bg-error-tint text-error-text"
-                      : ctxLevel === "warn"
-                        ? "border-warn-border bg-warn-tint text-warn"
-                        : ctxOpen
-                          ? "border-accent-border bg-accent-tint text-accent-text"
-                          : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
-                  )}
-                >
-                  <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
-                    <span
-                      className={cn(
-                        "block h-full rounded-full transition-[width]",
-                        ctxLevel === "high"
-                          ? "bg-error-text"
-                          : ctxLevel === "warn"
-                            ? "bg-warn"
-                            : "bg-primary",
-                      )}
-                      style={{ width: `${ctxPct}%` }}
-                    />
-                  </span>
-                  <span>
-                    Ctx {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                    {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
-                    {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
-                  </span>
-                </button>
-
-                {ctxOpen ? (
-                  <div
-                    ref={ctxDialogRef}
-                    role="dialog"
-                    tabIndex={-1}
-                    aria-label="Context window usage"
-                    className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-72 gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <strong className="text-xs font-semibold text-foreground">
-                        Context window
-                      </strong>
-                      <span
-                        className={cn(
-                          "text-xs font-semibold tabular-nums",
-                          ctxLevel === "high"
-                            ? "text-error-text"
-                            : ctxLevel === "warn"
-                              ? "text-warn"
-                              : "text-accent-text",
-                        )}
-                      >
-                        {ctxPct}% used
-                      </span>
-                    </div>
-
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
-                      <div
-                        className={cn(
-                          "h-full rounded-full transition-[width]",
-                          ctxLevel === "high"
-                            ? "bg-error-text"
-                            : ctxLevel === "warn"
-                              ? "bg-warn"
-                              : "bg-primary",
-                        )}
-                        style={{ width: `${ctxPct}%` }}
-                      />
-                    </div>
-
-                    <dl className="m-0 grid gap-1.5 text-xs tabular-nums">
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-muted-foreground">Used</dt>
-                        <dd className="m-0 font-medium text-foreground">
-                          {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                          {numberFormat.format(contextState.used)} tokens
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-muted-foreground">Remaining</dt>
-                        <dd className="m-0 font-medium text-foreground">
-                          {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                          {numberFormat.format(ctxRemaining)} tokens
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-muted-foreground">Capacity</dt>
-                        <dd className="m-0 font-medium text-foreground">
-                          {numberFormat.format(contextState.window)} tokens
-                        </dd>
-                      </div>
-                      {contextState.turns > 0 ? (
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-muted-foreground">Exchanges</dt>
-                          <dd className="m-0 font-medium text-foreground">
-                            {contextState.turns} {contextState.turns === 1 ? "turn" : "turns"}
-                          </dd>
-                        </div>
-                      ) : null}
-                    </dl>
-
-                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                      {contextState.estimated && contextState.used > 0
-                        ? "Rough estimate until your next reply. Start a new chat when this fills up."
-                        : "Measured from this conversation. Start a new chat to reset the window."}
-                    </p>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={busy}
-                        onClick={() => {
-                          setCtxOpen(false);
-                          onNewChat();
-                        }}
-                      >
-                        <Plus className="size-3.5" aria-hidden="true" />
-                        <span>New chat</span>
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={() => closeCtxPopover(true)}
-                        className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
-                      >
-                        Close
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-          </div>
-        </div>
-
-        {isEmpty ? (
-          <div
-            aria-label="Starter prompts"
-            className="mt-6 flex flex-wrap justify-center gap-3 md:mt-8"
-          >
-            {STARTER_PROMPTS.map(({ label, prompt, Icon }) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => {
-                  onInputChange(prompt);
-                  inputRef.current?.focus();
-                }}
-                className="group inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-subtle px-3.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active motion-safe:active:scale-[0.985] md:min-h-9"
-              >
-                <Icon className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </footer>
+      <footer>{composerSection}</footer>
     </div>
   );
 }

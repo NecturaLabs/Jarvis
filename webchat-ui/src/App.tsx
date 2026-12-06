@@ -18,6 +18,7 @@ import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
 import { MobileNav } from "@/components/MobileNav";
 import { Sidebar } from "@/components/Sidebar";
+import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
 import {
   ALLOWED_IMAGE_TYPES,
@@ -436,7 +437,9 @@ export function App() {
       ? "Workspace files"
       : activeView === "memory"
         ? "Memory"
-        : activeChatTitle || "New chat";
+        : activeView === "voices"
+          ? "Voices"
+          : activeChatTitle || "New chat";
 
   React.useEffect(() => {
     const setFavicon = (href: string) => {
@@ -467,6 +470,8 @@ export function App() {
         : "Workspace files · Jarvis Chat";
     } else if (activeView === "memory") {
       baseTitle = "Memory · Jarvis Chat";
+    } else if (activeView === "voices") {
+      baseTitle = "Voices · Jarvis Chat";
     } else {
       baseTitle = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
     }
@@ -1086,15 +1091,40 @@ export function App() {
     [api, memoryQuery],
   );
 
+  const loadProfileSettings = React.useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    try {
+      const data = (await (await api("/api/profile")).json()) as ProfileSettingsData;
+      if (epoch !== sessionEpochRef.current) return;
+      setSettingsData(data);
+      setSpotifyEnabled(Boolean(data.spotify));
+      setSpotifyLinked(Boolean(data.spotify_linked));
+      if (data.name?.trim()) setAssistantName(data.name.trim());
+    } catch {
+      // keep existing settingsData if transient
+    }
+  }, [api]);
+
   const changeView = React.useCallback(
     (next: ActiveView) => {
       const allowed: ActiveView =
         next === "files" && !profile?.sandbox ? "chat" : next;
+      if (activeView === "voices" && allowed !== "voices") stopAudio();
       setActiveView(allowed);
       if (allowed === "files") void loadWorkspaceDir(filesPath);
       if (allowed === "memory") void loadMemories({ reset: true });
+      if (allowed === "voices" && !settingsData) void loadProfileSettings();
     },
-    [profile?.sandbox, loadWorkspaceDir, filesPath, loadMemories],
+    [
+      activeView,
+      profile?.sandbox,
+      loadWorkspaceDir,
+      filesPath,
+      loadMemories,
+      settingsData,
+      loadProfileSettings,
+      stopAudio,
+    ],
   );
 
   /* --- Modes & Slash Commands -------------------------------------------------------- */
@@ -1487,12 +1517,14 @@ export function App() {
         return;
       }
       stopAudio();
-      const bare = voiceId.replace(/^kokoro:/, "");
-      if (!/^[a-z0-9_]+$/.test(bare)) return;
+      const demoFile = voiceId.startsWith("bluetts:")
+        ? `bluetts_${voiceId.slice("bluetts:".length)}`
+        : voiceId.replace(/^kokoro:/, "");
+      if (!/^[a-z0-9_]+$/.test(demoFile)) return;
       const req = ++audioReqIdRef.current;
       setPreviewLoadingVoiceId(voiceId);
       try {
-        const audio = new Audio(`/voice-demos/${bare}.mp3`);
+        const audio = new Audio(`/voice-demos/${demoFile}.mp3`);
         audioRef.current = audio;
         setPreviewVoiceId(voiceId);
         audio.addEventListener("ended", stopAudio);
@@ -1958,7 +1990,7 @@ export function App() {
   if (!profile) return null;
 
   return (
-    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground md:grid-cols-[15.75rem_minmax(0,1fr)]">
+    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
         profile={profile}
         chats={chats}
@@ -1990,22 +2022,22 @@ export function App() {
         id="main"
         tabIndex={-1}
         inert={drawerOpen || undefined}
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:my-2 md:mr-2 md:rounded-2xl md:border md:border-border"
+        className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:m-2 md:rounded-2xl md:border md:border-border lg:ml-0"
       >
         {updateAvailable && !updateDismissed ? (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-border bg-accent-tint px-4 py-2 text-xs text-foreground"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-border bg-accent-tint px-3 py-2 text-xs text-foreground sm:px-4"
           >
-            <div className="inline-flex items-center gap-2">
-              <RotateCw className="size-3.5 text-accent-text" aria-hidden="true" />
+            <div className="inline-flex min-w-0 items-center gap-2">
+              <RotateCw className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
               <span>An update has been deployed. Reload to use the latest version.</span>
             </div>
             <div className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="min-h-7.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+                className="min-h-11 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover sm:min-h-7.5 sm:px-3"
               >
                 Reload page
               </button>
@@ -2013,7 +2045,7 @@ export function App() {
                 type="button"
                 aria-label="Dismiss update notice"
                 onClick={() => setUpdateDismissed(true)}
-                className="inline-grid size-7.5 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+                className="inline-grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-7.5"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -2179,6 +2211,20 @@ export function App() {
           />
         ) : null}
 
+        {activeView === "voices" ? (
+          <VoiceCatalogueView
+            data={settingsData}
+            loading={!settingsData}
+            previewVoiceId={previewVoiceId}
+            previewLoadingVoiceId={previewLoadingVoiceId}
+            onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
+            onSaveVoices={async (payload) => {
+              await api("/api/profile", payload);
+              setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
+            }}
+          />
+        ) : null}
+
         <MobileNav
           activeView={activeView}
           showFiles={Boolean(profile.sandbox)}
@@ -2256,14 +2302,12 @@ export function App() {
 
       <ProfileSettingsDialog
         open={settingsOpen}
-        onOpenChange={(open) => {
-          setSettingsOpen(open);
-          if (!open && (previewVoiceId || previewLoadingVoiceId)) stopAudio();
-        }}
+        onOpenChange={setSettingsOpen}
         data={settingsData}
-        previewVoiceId={previewVoiceId}
-        previewLoadingVoiceId={previewLoadingVoiceId}
-        onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
+        onOpenVoices={() => {
+          setSettingsOpen(false);
+          changeView("voices");
+        }}
         onSave={async (payload) => {
           await api("/api/profile", payload);
           setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));

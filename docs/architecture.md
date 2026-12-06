@@ -47,7 +47,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
-| `kokoro.py`, `wordtimes.py` | Kokoro speech, timed per sound and word. | Play audio. |
+| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `vendor/renikud_onnx.py` | Kokoro (timed) and BlueTTS v3 ONNX speech (RenikudPlus G2P). | Play audio; download. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvis speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
 | `levels.py` | The sound levels of one capture, logged before transcribing. | Keep or log the sound. |
@@ -148,7 +148,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |
 | `rvc.py` | Optional speech conversion of synthesized PCM. | Choose text; listen; train. |
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |
-| `voices.py` | The voice catalogue `jarvis voice` lists. | List a voice the file lacks. |
+| `voices.py`, `voicefallback.py` | Voice catalogue (`jarvis voice`) and language fallback. | List missing voices; play audio. |
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
@@ -240,19 +240,19 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the transitions and their triggers are in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the mic (`IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK`, `FOLLOW_UP`); see [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 
-Wake word, capture, transcription, the model and its tool calls through policy, then the reply spoken a sentence at a time as it is written. The path step by step, with timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
+Wake word, capture, transcription, model and policy-checked tools, then speech per sentence; see [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
 
 ## Threads and processes
 
-Beside the voice loop, short-lived threads speak, watch for barge-in, warm models, transcribe early and run look-ups; Voxtype, PipeWire's tools and Strata are processes of their own. Every thread and lock: [threads and processes](reference/support-and-state.md#threads-and-processes).
+Short-lived threads speak, watch barge-in, warm models, transcribe early and run look-ups; Voxtype, PipeWire and Strata are separate processes: [threads and processes](reference/support-and-state.md#threads-and-processes).
 
 ## Voice and chat as two channels
 
-The voice service and the chat window are two front ends of one agent design, each with its own agent; with `[channels] shared` they keep one conversation (ADR 0028, ADR 0035). See [two channels](reference/support-and-state.md#voice-and-chat-as-two-channels).
+Voice and chat share one agent design; with `[channels] shared` they share a conversation (ADR 0028, ADR 0035): [two channels](reference/support-and-state.md#voice-and-chat-as-two-channels).
 
 ## Where state lives
 

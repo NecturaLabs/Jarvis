@@ -9,11 +9,9 @@ import {
   ExternalLink,
   ListMusic,
   Lock,
-  Play,
   Plus,
   RotateCcw,
   ShieldCheck,
-  Square,
   Unlink2,
   UserMinus,
   ZoomIn,
@@ -168,6 +166,7 @@ export function ConnectionsDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
         {loading ? (
           <ConnectionsSkeleton />
         ) : hasAny ? (
@@ -198,7 +197,7 @@ export function ConnectionsDialog({
                         className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <strong className="text-sm font-semibold text-foreground">{label}</strong>
                             <Badge variant={isLinked ? "ok" : "default"}>
                               <span
@@ -224,6 +223,7 @@ export function ConnectionsDialog({
                             size="sm"
                             disabled={linkingProvider !== null}
                             onClick={() => onLinkProvider(provider)}
+                            className="min-h-11 sm:min-h-9"
                           >
                             <span>
                               {linkingProvider === provider ? "Redirecting…" : `Link ${label}`}
@@ -244,13 +244,13 @@ export function ConnectionsDialog({
                 className="overflow-hidden rounded-xl border border-border bg-subtle"
               >
                 {/* Card header */}
-                <div className="flex items-start justify-between gap-3 border-b border-border bg-surface/60 px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-surface/60 px-4 py-3.5">
                   <div className="flex min-w-0 items-center gap-3">
                     <div
                       aria-hidden="true"
-                      className="grid size-11 shrink-0 place-items-center rounded-xl border border-ok-border bg-ok-tint text-ok"
+                      className="grid size-10 shrink-0 place-items-center rounded-xl border border-ok-border bg-ok-tint text-ok sm:size-11"
                     >
-                      <SpotifyMark className="size-6" />
+                      <SpotifyMark className="size-5.5 sm:size-6" />
                     </div>
                     <div className="min-w-0">
                       <h3 id="spotify-title" className="text-sm font-semibold tracking-tight text-foreground">
@@ -325,7 +325,7 @@ export function ConnectionsDialog({
                       size="sm"
                       disabled={disconnecting}
                       onClick={onDisconnectSpotify}
-                      className="border-error-border text-error-text hover:border-error-text hover:bg-error-tint hover:text-error-text"
+                      className="min-h-11 border-error-border text-error-text hover:border-error-text hover:bg-error-tint hover:text-error-text sm:min-h-9"
                     >
                       <Unlink2 className="size-3.5" aria-hidden="true" />
                       <span>{disconnecting ? "Disconnecting…" : "Disconnect"}</span>
@@ -333,7 +333,7 @@ export function ConnectionsDialog({
                   ) : (
                     <a
                       href={`${API}/spotify/start`}
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover"
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover sm:min-h-9"
                     >
                       <span>Connect Spotify</span>
                       <ExternalLink className="size-3.5" aria-hidden="true" />
@@ -354,6 +354,7 @@ export function ConnectionsDialog({
             <StatusMessage text={statusText} tone={statusTone} />
           </div>
         ) : null}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -398,7 +399,7 @@ function SlidingSegmentGroup<T extends string>({
   compact = false,
 }: {
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; shortLabel?: string }[];
   onSelect: (next: T) => void;
   ariaLabel?: string;
   ariaLabelledBy?: string;
@@ -448,14 +449,21 @@ function SlidingSegmentGroup<T extends string>({
             )
           }
           className={cn(
-            "relative z-10 px-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-            compact ? "min-h-9 rounded-md md:min-h-8" : "min-h-10 rounded-lg md:min-h-9",
+            "relative z-10 px-2 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-2.5",
+            compact ? "min-h-11 rounded-md md:min-h-8" : "min-h-11 rounded-lg md:min-h-9",
             value === opt.value
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          {opt.label}
+          {opt.shortLabel ? (
+            <>
+              <span className="sm:hidden">{opt.shortLabel}</span>
+              <span className="hidden sm:inline">{opt.label}</span>
+            </>
+          ) : (
+            opt.label
+          )}
         </button>
       ))}
     </div>
@@ -609,9 +617,9 @@ export function WhitelistDialog({
                         ? "tester@example.com"
                         : "Numeric Discord user ID (e.g. 123456789012345678)"
                     }
-                    className="text-field min-h-10 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
+                    className="text-field min-h-11 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-10"
                   />
-                  <Button type="submit" disabled={submitting || !account.trim()} className="shrink-0">
+                  <Button type="submit" disabled={submitting || !account.trim()} className="min-h-11 shrink-0 sm:min-h-10">
                     <Plus className="size-4" aria-hidden="true" />
                     <span>{submitting ? "Adding…" : "Approve"}</span>
                   </Button>
@@ -629,7 +637,7 @@ export function WhitelistDialog({
                 aria-labelledby="whitelist-count-label"
                 className="overflow-hidden rounded-xl border border-border bg-subtle"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-border bg-surface/60 px-4 py-2.5">
+                <div className="flex flex-col items-start gap-0.5 border-b border-border bg-surface/60 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <h3
                     id="whitelist-count-label"
                     className="text-xs font-semibold text-muted-foreground"
@@ -723,6 +731,7 @@ export function WhitelistDialog({
                                       size="xs"
                                       disabled={isRevoking}
                                       onClick={() => setConfirmKey(null)}
+                                      className="min-h-10 px-3 sm:min-h-7 sm:px-2"
                                     >
                                       Cancel
                                     </Button>
@@ -731,6 +740,7 @@ export function WhitelistDialog({
                                       size="xs"
                                       disabled={isRevoking}
                                       onClick={() => handleRevoke(entry.provider, entry.id, rowKey)}
+                                      className="min-h-10 px-3 sm:min-h-7 sm:px-2"
                                     >
                                       {isRevoking ? "Revoking…" : "Confirm revoke"}
                                     </Button>
@@ -740,7 +750,7 @@ export function WhitelistDialog({
                                     variant="outline"
                                     size="xs"
                                     onClick={() => setConfirmKey(rowKey)}
-                                    className="hover:border-error-border hover:bg-error-tint hover:text-error-text"
+                                    className="min-h-10 px-3 hover:border-error-border hover:bg-error-tint hover:text-error-text sm:min-h-7 sm:px-2"
                                   >
                                     <UserMinus className="size-3.5" aria-hidden="true" />
                                     <span>Revoke</span>
@@ -807,7 +817,7 @@ export function WhitelistDialog({
 
               {data.providers.google ? (
                 <details className="rounded-xl border border-border bg-subtle px-3.5 py-2.5 text-xs">
-                  <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                  <summary className="flex min-h-10 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-0">
                     Revoke a pending Google invite by email address
                   </summary>
                   <form onSubmit={handleRevokeByEmail} className="mt-2.5 flex flex-col gap-2 sm:flex-row">
@@ -822,13 +832,14 @@ export function WhitelistDialog({
                       value={revokeEmail}
                       onChange={(e) => setRevokeEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="text-field min-h-9 flex-1 rounded-lg border px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
+                      className="text-field min-h-11 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
                     />
                     <Button
                       type="submit"
                       variant="destructive-outline"
                       size="sm"
                       disabled={revokingEmail || !revokeEmail.trim()}
+                      className="min-h-11 sm:min-h-8"
                     >
                       {revokingEmail ? "Revoking…" : "Revoke email"}
                     </Button>
@@ -870,13 +881,13 @@ export function AccessibilityDialog({
     { value: "lg", label: "Large" },
     { value: "xl", label: "Extra large" },
   ];
-  const responseChoices: { value: ResponseMode; label: string }[] = [
-    { value: "streamed", label: "Streamed (word by word)" },
-    { value: "blocks", label: "Blocks (section by section)" },
+  const responseChoices: { value: ResponseMode; label: string; shortLabel: string }[] = [
+    { value: "streamed", label: "Streamed (word by word)", shortLabel: "Streamed" },
+    { value: "blocks", label: "Blocks (section by section)", shortLabel: "Blocks" },
   ];
-  const busySendChoices: { value: AccessibilityPrefs["busySendMode"]; label: string }[] = [
-    { value: "steer", label: "Steer (interrupt)" },
-    { value: "queue", label: "Queue (send next)" },
+  const busySendChoices: { value: AccessibilityPrefs["busySendMode"]; label: string; shortLabel: string }[] = [
+    { value: "steer", label: "Steer (interrupt)", shortLabel: "Steer" },
+    { value: "queue", label: "Queue (send next)", shortLabel: "Queue" },
   ];
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">(() =>
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
@@ -926,6 +937,7 @@ export function AccessibilityDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-4">
           <div className="grid gap-1.5">
             <span id="a11y-theme-label" className="text-xs font-semibold text-muted-foreground">
@@ -1060,126 +1072,80 @@ export function AccessibilityDialog({
           </div>
 
           <div className="flex justify-end border-t border-border pt-2">
-            <Button variant="ghost" size="sm" onClick={() => onChange({ ...DEFAULT_PREFS })}>
+            <Button variant="ghost" size="sm" onClick={() => onChange({ ...DEFAULT_PREFS })} className="min-h-11 sm:min-h-8">
               <RotateCcw className="size-3.5" aria-hidden="true" />
               <span>Reset to defaults</span>
             </Button>
           </div>
+        </div>
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-/* --- Profile Settings Dialog (Focused on Persona & Curated Top 2F / 2M Voices) ------- */
-
-const GRADE_ORDER = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F+", "F"];
-
-function gradeRank(grade?: string): number {
-  const idx = GRADE_ORDER.indexOf((grade || "").toUpperCase());
-  return idx === -1 ? 99 : idx;
-}
-
-function cleanVoiceAbout(raw?: string): string {
-  if (!raw) return "";
-  return raw
-    .replace(/;\s*the default\.?$/i, ".")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function curateVoices(
-  all: ProfileSettingsData["voices"],
-  currentVoice: string,
-): { voice: ProfileSettingsData["voices"][number]; genderLabel: string }[] {
-  const isFemale = (v: ProfileSettingsData["voices"][number]) =>
-    /\bfemale\b/i.test(v.group || "") || /^kokoro:[ab]f_/i.test(v.id);
-  const isMale = (v: ProfileSettingsData["voices"][number]) =>
-    /\bmale\b/i.test(v.group || "") && !isFemale(v);
-
-  const pickTopTwo = (list: ProfileSettingsData["voices"]) => {
-    const sorted = list.slice().sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade));
-    const top = sorted.slice(0, 2);
-    const active = list.find((v) => v.id === currentVoice);
-    if (active && !top.some((v) => v.id === active.id)) {
-      return [active, ...top.slice(0, 1)];
-    }
-    return top;
-  };
-
-  const curated = [
-    ...pickTopTwo(all.filter(isFemale)).map((voice) => ({ voice, genderLabel: "Female" })),
-    ...pickTopTwo(all.filter(isMale)).map((voice) => ({ voice, genderLabel: "Male" })),
-  ];
-
-  // Fallback: always preserve an active voice outside female/male groups (e.g. Piper)
-  const active = all.find((v) => v.id === currentVoice);
-  if (active && !curated.some((c) => c.voice.id === active.id)) {
-    curated.unshift({ voice: active, genderLabel: active.group || "Voice" });
-    if (curated.length > 4) curated.pop();
-  }
-  if (curated.length === 0 && all.length > 0) {
-    return all.slice(0, 4).map((voice) => ({ voice, genderLabel: voice.group || "Voice" }));
-  }
-  return curated;
-}
+/* --- Profile Settings Dialog (Persona + Link to Dedicated Voice Catalogue) ----------- */
 
 export function ProfileSettingsDialog({
   open,
   onOpenChange,
   data,
-  previewVoiceId,
-  previewLoadingVoiceId,
   onSave,
-  onTogglePreview,
+  onOpenVoices,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: ProfileSettingsData | null;
-  previewVoiceId: string | null;
-  previewLoadingVoiceId: string | null;
   onSave: (payload: { personality: string; voice: string }) => Promise<void>;
-  onTogglePreview: (voiceId: string) => void;
+  onOpenVoices: () => void;
 }) {
   const [personality, setPersonality] = React.useState("");
-  const [voice, setVoice] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [savedFlash, setSavedFlash] = React.useState(false);
   const [status, setStatus] = React.useState<{ text: string; tone: "" | "ok" | "warn" | "error" }>({
     text: "",
     tone: "",
   });
+  const flashTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (data) {
       setPersonality(data.personality);
-      setVoice(data.voice || "kokoro:af_heart");
       setStatus({ text: "", tone: "" });
       setSavedFlash(false);
     }
   }, [data]);
 
-  const savedVoice = data ? data.voice || "kokoro:af_heart" : "";
-  const dirty =
-    data !== null &&
-    (personality !== data.personality || voice !== savedVoice);
+  React.useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
 
-  const curated = React.useMemo(
-    () => curateVoices(data?.voices || [], data?.voice || "kokoro:af_heart"),
-    [data?.voices, data?.voice],
-  );
-  const voiceIds = React.useMemo(() => curated.map((c) => c.voice.id), [curated]);
-  const selectedVoiceIdx = voiceIds.indexOf(voice);
+  const savedVoice = data ? data.voice || "kokoro:af_heart" : "";
+  const dirty = data !== null && personality !== data.personality;
+  const activeVoice = (data?.voices || []).find((v) => v.id === savedVoice) || null;
+  const fallbackVoice = data?.fallback_voice
+    ? (data.voices || []).find((v) => v.id === data.fallback_voice) || null
+    : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setStatus({ text: "Saving settings…", tone: "" });
     try {
-      await onSave({ personality, voice });
+      await onSave({ personality, voice: savedVoice });
       setStatus({ text: "Saved for your next reply", tone: "ok" });
       setSavedFlash(true);
-      window.setTimeout(() => setSavedFlash(false), 2000);
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+      flashTimerRef.current = window.setTimeout(() => {
+        setSavedFlash(false);
+        flashTimerRef.current = null;
+      }, 2000);
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : "Could not save settings.", tone: "error" });
     } finally {
@@ -1193,181 +1159,96 @@ export function ProfileSettingsDialog({
       ? { text: "Unsaved changes", tone: "warn" as const }
       : { text: "", tone: "" as const };
 
-  const renderVoiceCard = (
-    v: ProfileSettingsData["voices"][number],
-    genderLabel: string,
-    idx: number,
-  ) => {
-    const selected = voice === v.id;
-    const tabStop = selected || (selectedVoiceIdx === -1 && idx === 0);
-    const isDefault = v.id === "kokoro:af_heart" || /the default/i.test(v.about || "");
-    const isPlaying = previewVoiceId === v.id;
-    const isLoading = previewLoadingVoiceId === v.id;
-    const canPreview = v.id.startsWith("kokoro:");
-    const accent = (v.group || "").replace(/\s*(female|male)$/i, "").trim();
-    const description = cleanVoiceAbout(v.about);
-
-    const selectVoice = (nextId: string) => {
-      setVoice(nextId);
-      if (status.tone === "ok") setStatus({ text: "", tone: "" });
-    };
-
-    return (
-      <div key={v.id} className="relative flex">
-        <button
-          type="button"
-          role="radio"
-          tabIndex={tabStop ? 0 : -1}
-          aria-checked={selected}
-          onClick={() => selectVoice(v.id)}
-          onKeyDown={(e) => handleRadioKeyDown(e, voiceIds, idx, selectVoice)}
-          className={cn(
-            "group flex h-full w-full cursor-pointer flex-col gap-2 rounded-xl border p-3 text-left transition-[color,background-color,border-color,box-shadow,transform] duration-150 motion-safe:active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-ring",
-            canPreview && "pr-12",
-            selected
-              ? "border-foreground/45 bg-elevated shadow-xs"
-              : "border-border bg-subtle hover:border-border-strong hover:bg-hover",
-          )}
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "inline-grid size-4 shrink-0 place-items-center rounded-full border transition-colors",
-                  selected
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border-strong bg-surface",
-                )}
-              >
-                {selected ? <Check className="size-2.5 stroke-[3]" /> : null}
-              </span>
-              <strong className="text-sm font-semibold text-foreground">{v.name}</strong>
-              {isDefault ? (
-                <span className="rounded-full border border-border-strong bg-surface px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground">
-                  Default
-                </span>
-              ) : null}
-            </div>
-            <span className="mt-0.5 block pl-5.5 text-xs text-muted-foreground">
-              {accent ? `${accent} · ${genderLabel}` : genderLabel}
-            </span>
-          </div>
-
-          {description ? (
-            <p className="m-0 text-xs leading-snug text-muted-foreground">{description}</p>
-          ) : null}
-        </button>
-
-        {canPreview ? (
-          <button
-            type="button"
-            disabled={isLoading}
-            aria-label={isPlaying ? `Stop ${v.name} preview` : `Preview ${v.name} voice`}
-            title={isPlaying ? "Stop preview" : `Preview ${v.name}`}
-            onClick={() => onTogglePreview(v.id)}
-            className={cn(
-              "absolute right-2.5 top-2.5 inline-grid size-9 shrink-0 place-items-center rounded-lg border transition-colors md:size-8",
-              isPlaying
-                ? "border-accent-border bg-primary text-primary-foreground"
-                : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground",
-            )}
-          >
-            {isPlaying ? (
-              <Square className="size-3 fill-current" aria-hidden="true" />
-            ) : (
-              <Play className="size-3 fill-current translate-x-[0.5px]" aria-hidden="true" />
-            )}
-          </button>
-        ) : null}
-      </div>
-    );
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         closeLabel="Close profile settings"
-        className="sm:w-[min(35rem,calc(100%-2rem))]"
+        className="sm:w-[min(34rem,calc(100%-2rem))]"
       >
         <DialogHeader>
           <DialogTitle>Profile settings</DialogTitle>
           <DialogDescription>
-            Customize Jarvis’s personality and spoken voice.
+            Customize Jarvis’s personality and manage your spoken voice.
           </DialogDescription>
         </DialogHeader>
 
-        {!data ? (
-          <ProfileFormSkeleton />
-        ) : (
-          <form onSubmit={handleSubmit} className="grid gap-3.5">
-            <div className="grid gap-1.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <label htmlFor="personality" className="text-xs font-semibold text-muted-foreground">
-                  Personality
-                </label>
-                <span
-                  className={cn(
-                    "text-xs tabular-nums text-muted-foreground",
-                    personality.length >= 3600 && "font-semibold text-warn",
-                  )}
-                >
-                  {numberFormat.format(personality.length)} / {numberFormat.format(MAX_PERSONALITY_LEN)}
-                </span>
-              </div>
-              <textarea
-                id="personality"
-                rows={3}
-                maxLength={MAX_PERSONALITY_LEN}
-                autoComplete="off"
-                value={personality}
-                onChange={(e) => {
-                  setPersonality(e.target.value);
-                  if (status.tone === "ok") setStatus({ text: "", tone: "" });
-                }}
-                dir="auto"
-                className="text-field min-h-20 w-full resize-y rounded-lg border px-3 py-2 text-sm text-foreground focus:outline-none focus-visible:outline-none"
-              />
-            </div>
-
-            <div className="grid gap-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span id="voice-picker-label" className="text-xs font-semibold text-muted-foreground">
-                  Spoken voice
-                </span>
-                {curated.some((item) => item.voice.id.startsWith("kokoro:")) ? (
-                  <span className="text-xs text-muted-foreground">
-                    Click play to sample a voice
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+          {!data ? (
+            <ProfileFormSkeleton />
+          ) : (
+            <form onSubmit={handleSubmit} className="grid gap-4">
+              <div className="grid gap-1.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <label htmlFor="personality" className="text-xs font-semibold text-muted-foreground">
+                    Personality
+                  </label>
+                  <span
+                    className={cn(
+                      "text-xs tabular-nums text-muted-foreground",
+                      personality.length >= 3600 && "font-semibold text-warn",
+                    )}
+                  >
+                    {numberFormat.format(personality.length)} / {numberFormat.format(MAX_PERSONALITY_LEN)}
                   </span>
-                ) : null}
+                </div>
+                <textarea
+                  id="personality"
+                  rows={4}
+                  maxLength={MAX_PERSONALITY_LEN}
+                  autoComplete="off"
+                  value={personality}
+                  onChange={(e) => {
+                    setPersonality(e.target.value);
+                    if (status.tone === "ok") setStatus({ text: "", tone: "" });
+                  }}
+                  dir="auto"
+                  className="text-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-sm text-foreground focus:outline-none focus-visible:outline-none"
+                />
               </div>
 
-              <div
-                role="radiogroup"
-                aria-labelledby="voice-picker-label"
-                className="grid gap-2 sm:grid-cols-2"
-              >
-                {curated.map((item, idx) => renderVoiceCard(item.voice, item.genderLabel, idx))}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-3">
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-muted-foreground">
+                    Spoken voice
+                  </span>
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+                    <strong className="font-semibold text-foreground">
+                      {activeVoice ? activeVoice.name : "Heart"}
+                    </strong>
+                    <span className="text-xs text-muted-foreground">
+                      · Fallback: {fallbackVoice ? fallbackVoice.name : "Automatic"}
+                    </span>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenVoices}
+                  className="min-h-11 sm:min-h-9"
+                >
+                  Open voice catalogue
+                </Button>
               </div>
-            </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-              <Button type="submit" disabled={!data || saving}>
-                {savedFlash ? (
-                  <>
-                    <Check className="size-4" aria-hidden="true" />
-                    <span>Saved</span>
-                  </>
-                ) : saving ? (
-                  "Saving…"
-                ) : (
-                  "Save settings"
-                )}
-              </Button>
-              <StatusMessage text={shownStatus.text} tone={shownStatus.tone} />
-            </div>
-          </form>
-        )}
+              <div className="mt-1 flex flex-wrap items-center gap-3 border-t border-border pt-3">
+                <Button type="submit" disabled={!data || saving} className="min-h-11 sm:min-h-10">
+                  {savedFlash ? (
+                    <>
+                      <Check className="size-4" aria-hidden="true" />
+                      <span>Saved</span>
+                    </>
+                  ) : saving ? (
+                    "Saving…"
+                  ) : (
+                    "Save settings"
+                  )}
+                </Button>
+                <StatusMessage text={shownStatus.text} tone={shownStatus.tone} />
+              </div>
+            </form>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -1717,6 +1598,7 @@ export function MobileOptionsDialog({
           <DialogDescription>Configure reply modes, delivery style, and context usage.</DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-2.5">
           {profile.speech ? (
             <label
@@ -1784,7 +1666,7 @@ export function MobileOptionsDialog({
                     )
                   }
                   className={cn(
-                    "min-h-10 rounded-md border px-2 text-xs font-semibold transition-colors md:min-h-8.5",
+                    "min-h-11 rounded-md border px-2 text-xs font-semibold transition-colors md:min-h-8.5",
                     responseMode === c.value
                       ? "border-border bg-elevated text-foreground shadow-xs"
                       : "border-transparent text-muted-foreground hover:text-foreground",
@@ -1825,6 +1707,7 @@ export function MobileOptionsDialog({
                 onOpenChange(false);
                 onOpenAccessibility();
               }}
+              className="min-h-11"
             >
               Accessibility
             </Button>
@@ -1834,10 +1717,12 @@ export function MobileOptionsDialog({
                 onOpenChange(false);
                 onOpenDiagnostics();
               }}
+              className="min-h-11"
             >
               Diagnostics
             </Button>
           </div>
+        </div>
         </div>
       </DialogContent>
     </Dialog>
@@ -1877,11 +1762,11 @@ export function ConfirmDialog({
             {errorText}
           </p>
         ) : null}
-        <div className="mt-2 flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+          <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-11 sm:min-h-10">
             Cancel
           </Button>
-          <Button variant="destructive" disabled={busy} onClick={onConfirm}>
+          <Button variant="destructive" disabled={busy} onClick={onConfirm} className="min-h-11 sm:min-h-10">
             {busy ? "Working…" : confirmLabel}
           </Button>
         </div>
@@ -1954,11 +1839,11 @@ export function RenameFileDialog({
               {errorText}
             </p>
           ) : null}
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+            <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-11 sm:min-h-10">
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className="min-h-11 sm:min-h-10">
               {busy ? "Renaming…" : "Rename"}
             </Button>
           </div>
@@ -2018,8 +1903,9 @@ export function ImageLightboxDialog({
   return (
     <Dialog open={Boolean(active)} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent
+        showHandle={false}
         closeLabel="Close image preview"
-        className="w-fit max-w-[min(94vw,72rem)] bg-background p-3 sm:max-w-[min(94vw,72rem)] sm:p-4"
+        className="inset-auto left-1/2 top-1/2 max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-[min(96vw,72rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background p-3 pb-3 sm:w-fit sm:max-w-[min(94vw,72rem)] sm:p-4"
       >
         <DialogTitle className="sr-only">
           {active?.caption || active?.alt || "Visual preview"}
@@ -2031,9 +1917,9 @@ export function ImageLightboxDialog({
         </DialogDescription>
 
         {active ? (
-          <div className="grid gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pe-10">
-              <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 sm:gap-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:pe-11">
+              <div className="flex min-w-0 flex-1 items-center gap-2 pe-11 sm:pe-0">
                 {hasMultiple ? (
                   <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
                     {index + 1} / {items.length}
@@ -2041,13 +1927,13 @@ export function ImageLightboxDialog({
                 ) : null}
                 <span
                   dir="auto"
-                  className="truncate text-start text-sm font-medium text-foreground"
+                  className="min-w-0 truncate text-start text-sm font-medium text-foreground"
                 >
                   {active.caption || active.alt || "Preview"}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-1">
                 {hasMultiple ? (
                   <>
                     <button
@@ -2055,7 +1941,7 @@ export function ImageLightboxDialog({
                       aria-label="Previous image"
                       title="Previous image (Left arrow)"
                       onClick={() => onChangeIndex((index - 1 + items.length) % items.length)}
-                      className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                      className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronLeft className="size-4" aria-hidden="true" />
                     </button>
@@ -2064,7 +1950,7 @@ export function ImageLightboxDialog({
                       aria-label="Next image"
                       title="Next image (Right arrow)"
                       onClick={() => onChangeIndex((index + 1) % items.length)}
-                      className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                      className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronRight className="size-4" aria-hidden="true" />
                     </button>
@@ -2076,7 +1962,7 @@ export function ImageLightboxDialog({
                   aria-label={zoomed ? "Fit to screen" : "Zoom in"}
                   title={zoomed ? "Fit to screen" : "Zoom in"}
                   onClick={() => setZoomed((z) => !z)}
-                  className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                  className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   {zoomed ? (
                     <ZoomOut className="size-4" aria-hidden="true" />
@@ -2089,7 +1975,7 @@ export function ImageLightboxDialog({
                   aria-label="Download image"
                   title="Download"
                   onClick={handleDownload}
-                  className="inline-grid size-8 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                  className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   <Download className="size-4" aria-hidden="true" />
                 </button>
@@ -2098,8 +1984,8 @@ export function ImageLightboxDialog({
 
             <div
               className={cn(
-                "overflow-auto rounded-lg bg-surface",
-                zoomed ? "max-h-[78dvh] max-w-[88vw]" : "flex max-h-[78dvh] items-center justify-center",
+                "min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg bg-surface",
+                zoomed ? "max-h-[74dvh] max-w-[88vw]" : "flex max-h-[74dvh] items-center justify-center",
               )}
             >
               <img
@@ -2110,7 +1996,7 @@ export function ImageLightboxDialog({
                   "block rounded-lg",
                   zoomed
                     ? "max-w-none cursor-zoom-out"
-                    : "max-h-[76dvh] max-w-full cursor-zoom-in object-contain",
+                    : "max-h-[72dvh] max-w-full cursor-zoom-in object-contain",
                 )}
               />
             </div>
