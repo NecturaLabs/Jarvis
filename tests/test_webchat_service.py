@@ -2764,6 +2764,61 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     assert "stopped" in events_out
 
 
+def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(tmp_path: Path) -> None:
+    from typing import Any, override  # ruff: ignore[import-outside-top-level]
+
+    import numpy as np  # ruff: ignore[import-outside-top-level]
+
+    from jarvis.webchat.speech import SpeechError  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    pcm_chunk = np.zeros(240, dtype=np.int16)
+
+    class _Voice:
+        def __init__(self, out: np.ndarray) -> None:
+            self._out = out
+
+        def synthesize(self, _text: str) -> np.ndarray:
+            return self._out
+
+    class _EngineSpeech(Speech):
+        def __init__(self, cfg: Config, out: np.ndarray) -> None:
+            super().__init__(cfg)
+            self._out = out
+
+        @override
+        def _kokoro(self, setting: str) -> Any:
+            del setting
+            return _Voice(self._out)
+
+        @override
+        def _bluetts(self, setting: str) -> Any:
+            del setting
+            return _Voice(self._out)
+
+    cfg = Config(data_dir=tmp_path)
+    wav, pcm, rate = _EngineSpeech(cfg, pcm_chunk).say_piece(root, "Hello world.")
+    assert wav.startswith(b"RIFF")
+    assert pcm is not None
+    assert rate == 24000
+
+    with pytest.raises(SpeechError):
+        _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
+
+    from jarvis import voices  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.profile import change  # ruff: ignore[import-outside-top-level]
+
+    change(root, {"name": "Jarvis", "personality": "", "voice": voices.BLUETTS_VOICES[0].setting})
+    wav_b, pcm_b, rate_b = _EngineSpeech(cfg, pcm_chunk).say_piece(root, "Hello world.")
+    assert wav_b.startswith(b"RIFF")
+    assert pcm_b is not None
+    assert rate_b == 44100
+
+    with pytest.raises(SpeechError):
+        _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
+
+
 def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     from jarvis.agent import Progress  # ruff: ignore[import-outside-top-level]
     from jarvis.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
