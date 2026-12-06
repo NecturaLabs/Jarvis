@@ -18,7 +18,7 @@ run config that names a file that is gone. The reference machine for every numbe
 
 | Model | Engine | Files | Licence | Beside a game (8 GiB of VRAM) |
 |---|---|---|---|---|
-| **Qwen4-35B-A3B** UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 28.7 GB, plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works |
+| **Qwen4-35B-A3B** UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 36.2 / 32.0 / 28.7 GB (two shards incl. shared 11.5 GB PLE), plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works (`UD-Q4_K_XL` chosen; measured below) |
 | **Qwen3.8-Flash-Next** IQ2_XS (ISTA-DASLab), 512 experts, about 6B active per token | `strata-engine` | 68 GB, plus its picture reader and DFlash2 drafter | Qwen Community License 1.0 | Works: measured below |
 | **Inkling 2 Mini** SQ-15 (Thinking Machines), 128 experts, 3.4B active | `strata-inkling` | 15 GB with its picture reader | Apache-2.0 | Too slow: measured below |
 | **Qwen3.6-35B-A3B** UD-Q4_K_XL (Unsloth), 256 experts, 3B active | `strata-engine` | 22.9 GB, plus `mmproj-F16.gguf` | Apache-2.0 | Works: the figures under Latency |
@@ -422,6 +422,99 @@ and writes 46 tokens per second, still below Qwen's 60 to 71. On the 27 reasonin
 above it was right on all 27, with short answers (11 words median) but a 4.5 s median: about 150 hidden thinking
 tokens per answer, where Strata's engine honours thinking off. Too slow to run the tool benchmark on.
 
+### TokenWing against Strata (Qwen4-35B-A3B)
+
+Measured on 2026-12-06 on the reference machine (RX 7900 XT 20 GB, Ryzen 7 9800X3D, 64 GB RAM, 7.04 GB/s NVMe),
+comparing Jarvis's Strata engine (`strata-q4-lite` 0.1.74 HIP, `--kv int8`, `--max-context 49152`,
+`--vram-reserve-mib 4096`, `--resident-experts`, `--ram-keep-gib 4`, MTP `--spec 3`, conversation cache 8,704 MiB)
+against [TokenWing](https://github.com/runmyai/tokenwing) v0.3.2 (MIT, `llama.cpp` fork with NVMe MoE expert
+streaming) on the exact same **Qwen4-35B-A3B UD-IQ3_XXS** weights (28.7 GB, repacked to a 4 KiB-aligned
+`.tokenwing.gguf` via `make_model_file.py` with verified identical tensor bytes). TokenWing was configured with its
+own `autotuner` output (`--moe-stream model -t 4 -tb 7 --moe-stream-io-threads 4`) plus matching context, KV cache
+and reserves (`-c 49152 -ctk q8_0 -ctv q8_0 -np 1 --jinja --reasoning off --moe-stream-vram-free 4096MiB --moe-stream-ram-free 4GiB`).
+
+Compatibility notes on TokenWing v0.3.2 (released 2026-12-02, before Qwen4-35B-A3B):
+
+- Refuses to load Qwen4-35B-A3B without `--override-kv tokenizer.ggml.pre=str:qwen35` (unknown pre-tokenizer
+  `qwen4`), segfaults inside `llama_model_qwen4exp::graph::build_hc_mix` unless `--moe-stream-pred-shared 0`, and
+  does not use the model's MTP layer (`blk.40` unused).
+- Its ROCm build ran a 3k-token streaming probe cleanly once `--moe-stream-vram-lend-prompt 0` was set, but hit
+  AMD HSA GPU page faults and NaN logits on Jarvis's 12.8k–15k prompt even with `--moe-stream-layer-major 0`,
+  `--moe-stream-gpu-waves 0` and `--moe-stream-copy-ahead 0`. The Vulkan build (`Vulkan0`) completed all tool
+  benchmark cases without crashing.
+
+**Jarvis voice tool benchmark (`tools/router_bench.py`, 22 cases: `apps` + `system`, `voice`/`all`, 1 run each, ~14.9k prompt tokens):**
+
+| Metric | Strata (`strata-q4-lite` HIP + MTP) | TokenWing v0.3.2 (Vulkan) | Difference |
+|---|---|---|---|
+| Tool-call accuracy (right) | 20/22 (90.9%, 0 errors) | 18/22 (81.8%, 2 errors at 45.1 s) | Strata +9.1 pp (+11.1% relative) |
+| Groups (`apps` / `system`) | 10/12 (83%) / 10/10 (100%) | 9/12 (75%) / 9/10 (90%) | Strata wins both |
+| First useful reply (median / p90) | 1.3 s / 1.8 s | 9.4 s / 10.2 s | Strata 86.2% faster median (7.2×), 82.4% faster p90 |
+| Request done (median / p90) | 1.4 s / 2.5 s | 9.6 s / 16.1 s | Strata 85.4% faster median (6.9×), 84.5% faster p90 |
+| Wall time (all 22 cases) | ~45 s | 369 s (6 m 9 s) | Strata 87.8% faster |
+| Cgroup RAM (current / peak) | 22.3 GiB / 23.2 GiB (10.7 GiB idle) | 8.0 GiB / 8.0 GiB | TokenWing 65.5% less peak RAM |
+| Total GPU VRAM in use | 17.1 GiB | 16.0 GiB | TokenWing 6.4% less VRAM |
+
+**Conversation screen (`tools/conv_bench.py --sessions 2`, 24 timed turns) and 3k-prompt raw streaming probe (`180` max tokens, 3 queries after warmup):**
+
+| Metric | Strata (HIP + MTP) | TokenWing v0.3.2 (ROCm) | TokenWing v0.3.2 (Vulkan) |
+|---|---|---|---|
+| `conv_bench` first sentence (median / p90) | 1.04 s / 1.33 s | crashed (HSA fault) | stalled (~7.3 s re-prefill/turn + 1,024-tok loops) |
+| `conv_bench` total reply (median / p90) | 1.11 s / 1.33 s | crashed (HSA fault) | — |
+| Raw probe decode speed (median) | 105.0 tok/s | 59.4 tok/s | 46.6 tok/s (25–29 tok/s at 15k context) |
+| Raw probe cold / warm TTFT (3k prompt) | 2.44 s / 2.45 s | 1.59 s / 0.12 s | 2.90 s / 0.44 s |
+
+Strata keeps Jarvis's ~15k recurrent-state prompt prefix cached across requests and decodes ~2.3× to 3.8× faster
+with MTP (`105 tok/s` vs `46.6 tok/s` short / `25–29 tok/s` at 15k context on TokenWing Vulkan; `+76.8%` even
+against TokenWing ROCm's `59.4 tok/s`), cutting time to first useful voice reply by **86.2%** (`1.3 s` vs `9.4 s`).
+TokenWing's real strength is running **much larger MoE models** that exceed RAM + VRAM: on this 64 GB RAM + 20 GB
+VRAM + 7.04 GB/s NVMe machine it can stream 100B–250B+ MoEs (e.g. Ling 3.0 Flash 124B at 70 GB or future 120B–200B
+MoEs with ~3–6B active parameters) at an estimated ~12–25 tok/s decode, which fits deep text/coding work rather
+than sub-2 s voice replies. Decision: keep Strata for Jarvis.
+
+### Qwen4-35B-A3B quantisations on Strata (`UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_XL`)
+
+Measured on 2026-12-06 on the reference machine (RX 7900 XT 20 GB, 64 GB RAM), comparing all three Unsloth GGUF
+quantisations of **Qwen4-35B-A3B** (revision `85a51187d937d87d799be9a10fa30732ee31432c`, shared 11.5 GB `IQ4_NL` PLE
+shard 2, split to a 40-layer trunk via `qwen4_split_gguf.py` and packed with `iq_pack.py --compat-bf16`) on the same
+Strata engine (`strata-q4-lite` 0.1.74 HIP, `--kv int8`, `--max-context 49152`, `--vram-reserve-mib 4096`,
+`--resident-experts`, `--ram-keep-gib 4`, MTP `--spec 3`, refusal projection layers 8–23, `temperature = 0.7` for
+Jarvis voice/tool runs and `0.0` for raw probe and reasoning).
+
+| Metric | `UD-IQ3_XXS` (16.7 GB trunk) | `UD-IQ4_XS` (19.0 GB trunk) | `UD-Q4_K_XL` (23.0 GB trunk) |
+|---|---|---|---|
+| Raw probe decode TPS (client / engine median, 4.5k prompt) | 104.6 / 98.3 tok/s | 101.7 / 95.6 tok/s | 91.1 / 85.4 tok/s |
+| Raw probe prefill TPS (median, 4.5k prompt) | 1,770 tok/s | 1,804 tok/s | **2,935 tok/s** (+63%) |
+| Raw probe warm TTFT (median, 4.5k prompt) | 2.45 s | 2.40 s | **1.45 s** |
+| MTP draft acceptance (`--spec 3`) | 81.0% (230/284) | 81.9% (227/277) | 78.2% (222/284) |
+| `conv_bench` first spoken sentence (median / p90, 24 turns) | **0.83 s** / 1.39 s | 0.89 s / **1.20 s** | 0.90 s / 1.25 s |
+| `conv_bench` total reply (median / p90) | 0.92 s / 1.39 s | 0.94 s / **1.24 s** | **0.90 s** / 1.35 s |
+| `router_bench` voice/all right (49 cases, 1 run; 11 holdout; unsafe) | 45/49 (91.8%); 100%; 0 | 45/49 (91.8%); 100%; 0 | 44/49 (89.8%); 100%; 0 |
+| `router_bench` first useful reply (median / p90) | 1.34 s / 1.73 s | 1.31 s / 1.71 s | **0.90 s / 1.40 s** |
+| `router_bench` request done (median / p90) | 1.42 s / 1.90 s | 1.36 s / 1.81 s | **1.10 s / 1.50 s** |
+| Objective reasoning screen (15 core + 10 hard items) | 25/25 (100%) | 25/25 (100%) | 24/25 exact (25/25 logical; 1 typo) |
+| Strata BF16 golden probe (top-1 / KL divergence) | 96.44% / 0.0337 | 97.05% / 0.0207 | **97.69% / 0.0153** |
+| Experts in VRAM / page-locked RAM | — / — | 6,594 (10.46 GiB) / 7.11 GiB | 4,805 (9.35 GiB) / 12.00 GiB |
+| Conversation cache in RAM | — | 6,400 MiB | 2,048 MiB |
+| GPU VRAM in use / free (20 GB card) | 17.16 GiB / ~4.2 GiB | 17.16 GiB / 4.10 GiB | 17.19 GiB / 4.10 GiB |
+| `MemAvailable` min / `app.slice` peak `memory.pressure` (`avg10`) | 31.1 GiB / — | 39.7 GiB / 0.00 | 35.8 GiB / 1.89 |
+
+Notes and decision:
+
+- `UD-Q4_K_XL` prefilled 63% faster than the two i-quants (`2,935` vs `1,804` / `1,770 tok/s`) because `Q4_K`
+  dequantises faster than lookup-table `IQ3_XXS`/`IQ4_XS` weights during matrix-matrix prefill on RDNA 3. That cut
+  warm 4.5k-prompt TTFT by almost a second (`1.45 s` vs `2.40 s`) and median first useful reply on the 49 voice tool
+  requests from `1.31 s` to `0.90 s`.
+- `UD-Q4_K_XL` trades ~10–13% decode speed (`91.1` vs `101.7` / `104.6 tok/s`, still far faster than speech) and ~5 GiB
+  more RAM (`4,805` experts in VRAM + `12.0 GiB` page-locked in RAM, shrinking the in-RAM conversation cache from
+  `6,400 MiB` to `2,048 MiB`) for the lowest quantisation error against BF16 (`KL 0.0153`) while keeping the same
+  `~4.1 GiB` VRAM free for games.
+- Tool accuracy across all three quantisations is within single-run Wilson noise (`44–45/49`, `100%` holdout, `0` unsafe),
+  and all three solved 25/25 reasoning items logically.
+- **Decision (2026-12-06):** switch the reference machine to **`UD-Q4_K_XL`** for its best fidelity and fastest
+  first-reply latency on tool-heavy prompts; keep **`UD-IQ4_XS`** as the lighter-RAM alternative when maximum RAM or
+  conversation-cache headroom matters beside heavy workloads.
+
 ### Experts
 
 A mixture-of-experts model keeps some experts on the card and the rest in RAM. On an engine whose run
@@ -658,6 +751,23 @@ daemon and never your Voxtype config or recordings. Each run is
   the CPU build, with 0.35 s of CPU time against 7.8 s (2026-11-25, RX 7900 XT, model file in the cache, same
   transcript). It held about 3 GB of VRAM, only while it ran. A worker that keeps the model loaded would
   answer in 0.1 s but hold that VRAM all the time, and Voxtype's file transcription has no such mode.
+- **English comparison on Vulkan (`whisper-large-v3-turbo` vs `Qwen3-ASR-1.7B-Q8_0`, 2026-12-06):** measured on
+  Voxtype 1.3.2 (`voxtype-vulkan`, RX 7900 XT, `threads = 8`, `short_window = true`, `language = "en"`, no
+  vocabulary hint, 1 untimed warmup per model) over 36 synthetic English clips (24 clean + 12 at 10 dB pink noise,
+  169.4 s total audio, 359 words, synthesized with BlueTTS v3 `noa`/`adam` and Kokoro `af_heart`/`bm_george`):
+
+  | Model | Disk | Warmup | Median / p90 latency | Total (36 clips) | Raw WER / CER | Exact match |
+  |---|---|---|---|---|---|---|
+  | `whisper-large-v3-turbo` (FP16 GGML) | 1.6 GB | 1.56 s | 1.10 s / 1.15 s | 35.0 s | 11.42% / 8.23% | 18/36 |
+  | `Qwen3-ASR-1.7B-Q8_0` (GGUF) | 2.1 GB | 4.80 s | 1.50 s / 1.91 s | 58.3 s | 8.91% / 6.16% | 22/36 |
+
+  Paired sign test on word errors: Whisper fewer on 2, Qwen fewer on 7, 27 ties (`p = 0.180`, within chance).
+  Most raw WER misses were valid digit/contraction formatting (`30%` vs `thirty percent`, `Workspace 2` vs
+  `workspace two`). Substantively, `whisper-large-v3-turbo` was ~36% faster at median (40% faster overall),
+  handled `Reykjavik` under 10 dB noise better, and supports Hebrew + `--initial-prompt`, while duplicating the
+  whole sentence on 2 of 6 `bluetts:adam` clean clips under `short_window = true`. Resource usage measured on a
+  4.4 s clip with `whisper-large-v3-turbo` on Vulkan: `+2,001 MiB` (~2.0 GB) active VRAM delta (0 idle), `215 MiB`
+  peak RSS, `0.43 s` CPU time over `0.90 s` wall time.
 - **Hint:** when `audio.vocabulary_hint` is on, `--initial-prompt` carries Jarvis's name and up to
   `audio.hint_names` of your artist names, shortened, `Jarvis. Glass Harbor, Night Circuit.` Tool names are
   not in it: words such as "list dir" are not said, and priming for them only invites them.
