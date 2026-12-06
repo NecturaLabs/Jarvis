@@ -1926,14 +1926,22 @@ def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path)
             assert (
                 client.post("/api/chats/delete", json={"chat": "f" * 32}, headers=headers)
             ).status_code == 404
+            deleted_session = Chats(root / "chat.sqlite3").session(key)
             gone = client.post("/api/chats/delete", json={"chat": key}, headers=headers)
             assert gone.status_code == 200
             assert [chat["title"] for chat in client.get("/api/chats").json()] == ["keep me"]
             assert client.get(f"/api/chat?chat={key}").status_code == 404
-            assert (
-                sorted(transcript_folder(root).glob("*.jsonl")) == transcripts
-            )  # the record stays
+            remaining = sorted(transcript_folder(root).glob("*.jsonl"))
+            archived = sorted((transcript_folder(root) / "deleted").glob("*.jsonl"))
+            assert len(remaining) == len(transcripts) - 1
+            assert [p.stem for p in archived] == [deleted_session]
             assert not Chats(root / "chat.sqlite3").session(key)  # its session row went with it
+            # Deleted chats are excluded from earlier-session indexing and search_transcripts.
+            from jarvis.transcript import TranscriptSearch  # ruff: ignore[import-outside-top-level]
+
+            index = TranscriptSearch(transcript_folder(root)).index("")
+            assert deleted_session not in index.sessions
+            assert "never bring them up unprompted" in index.text
     finally:
         server.shutdown()
         server.server_close()
@@ -2817,6 +2825,35 @@ def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(tmp_path: Pat
 
     with pytest.raises(SpeechError):
         _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
+
+
+def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Path) -> None:
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profile"
+    chats = Chats(root / "chat.sqlite3")
+    active_session = new_session_id()
+    orphan_session = new_session_id()
+    current_session = new_session_id()
+    chats.add("a" * 32, "Keep", "hi", "hello", 1, session=active_session)
+    folder = transcript_folder(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    for sid in (active_session, orphan_session, current_session):
+        (folder / f"{sid}.jsonl").write_text("{}\n", encoding="utf-8")
+    (folder / "not-a-session.jsonl").write_text("{}\n", encoding="utf-8")
+
+    moved = chats.archive_orphan_transcripts(keep=current_session)
+    assert moved == 1
+    assert (folder / f"{active_session}.jsonl").is_file()
+    assert (folder / f"{current_session}.jsonl").is_file()
+    assert (folder / "not-a-session.jsonl").is_file()
+    assert not (folder / f"{orphan_session}.jsonl").exists()
+    assert (folder / "deleted" / f"{orphan_session}.jsonl").is_file()
+
+    # delete_many also archives transcripts of deleted chats.
+    assert chats.delete_many(["a" * 32]) == ["a" * 32]
+    assert not (folder / f"{active_session}.jsonl").exists()
+    assert (folder / "deleted" / f"{active_session}.jsonl").is_file()
 
 
 def test_worker_step_hooks_emit_tool_and_progress_events() -> None:

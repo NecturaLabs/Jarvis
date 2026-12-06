@@ -16,6 +16,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   (`src/jarvis/voicefallback.py`), and a dedicated **Voices** tab in Jarvis Web with live audio
   previews, primary/fallback slots, model and gender filters, and a sticky save bar.
 
+### Fixed
+
+- Deleted browser chats are no longer indexed or recalled by Jarvis: deleting one or more chats
+  moves their transcripts under `transcripts/deleted/` (and orphaned transcripts from earlier
+  deletions are archived before a turn), keeping records on disk while hiding them from the
+  earlier-session index and `search_transcripts`; both the earlier-session index prompt and
+  `search_transcripts` description now instruct Jarvis never to reference or search earlier
+  sessions unprompted.
+
 ### Changed
 
 - Browser chat streaming speech, TTS latency, live steps, and speech-to-text diagnostics:

@@ -828,8 +828,9 @@ class TranscriptSearch:
         """Return the operation; a session's exchanges fill at most `room` characters."""
         return Operation(
             "search_transcripts",  # SEARCH_NAME, written out for the product-rule scan
-            "Search earlier sessions (voice and chat) for words the owner asked, you answered or "
-            "a tool found, when they refer to a past conversation (this one you already know). "
+            "Search earlier sessions (voice and chat) only when the user explicitly refers to a "
+            "past conversation or asks what was discussed earlier (this conversation you already "
+            "know). Never call this or mention earlier sessions unprompted. "
             "`session`: a [tag] from the index or a hit, to read that session's exchanges.",
             {
                 "type": "object",
@@ -993,7 +994,9 @@ def index_note(
     )
     text = (
         "\n\nEarlier sessions, newest first, each by its [tag] and the first thing the owner "
-        "asked in it; search_transcripts finds what was said in them, and with a tag reads "
+        "asked in it. Ignore these unless the user explicitly refers to an earlier conversation "
+        "or asks you to look one up; never bring them up unprompted. When asked, "
+        "search_transcripts finds what was said in them, and with a tag reads "
         f"that session{apart}\n"
         f'<data origin="transcript">{inert(chr(10).join(listed))}</data>'
     )

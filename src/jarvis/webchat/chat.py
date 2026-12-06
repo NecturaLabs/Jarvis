@@ -287,6 +287,7 @@ class ChatService:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
             return
         send("started", id=key, title=title)
+        chats.archive_orphan_transcripts(keep=session)
         if clip and self.speech is not None:
             self.speech.keep_heard(chats.file.parent, session, clip)
         began = self.clock()

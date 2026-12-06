@@ -1,5 +1,7 @@
 """Conversations kept in a separate database for each authenticated profile."""
 
+import contextlib
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -7,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
-from jarvis.transcript import new_session_id
+from jarvis.transcript import SESSION_ID, new_session_id
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 
 if TYPE_CHECKING:
@@ -28,6 +30,26 @@ class Message(TypedDict):
     role: str
     content: str
     reply_images: NotRequired[list[ReplyImage]]
+
+
+def _archive_deleted_transcript(root: Path, session: str) -> bool:
+    """Move a deleted chat's transcript under `transcripts/deleted/` without following symlinks."""
+    folder = root / "state" / "jarvis" / "transcripts"
+    src = folder / f"{session}.jsonl"
+    archived = folder / "deleted"
+    if not SESSION_ID.fullmatch(session) or not folder.is_dir() or folder.is_symlink():
+        return False
+    if src.is_symlink() or not src.is_file() or archived.is_symlink():
+        return False
+    try:
+        archived.mkdir(mode=0o700, exist_ok=True)
+        dst = archived / f"{session}.jsonl"
+        if dst.is_symlink():
+            return False
+        src.replace(dst)
+    except OSError:
+        return False
+    return True
 
 
 def chat_id(value: object) -> str:
@@ -148,22 +170,62 @@ class Chats:
     def delete(self, key: str) -> bool:
         """Remove a conversation and its turns from this profile's list; say if it was there.
 
-        Its transcript and recordings stay where they are kept (`jarvis.webchat.chat`).
+        Its transcript moves under `transcripts/deleted/` so the record stays on disk while Jarvis
+        no longer indexes or recalls it.
         """
         with self._open() as db:
-            return db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
+            row = db.execute("SELECT session FROM chat_session WHERE chat = ?", (key,)).fetchone()
+            deleted = db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
+        if deleted and row is not None:
+            _archive_deleted_transcript(self.file.parent, str(row[0]))
+        return deleted
 
     def delete_many(self, keys: Sequence[str]) -> list[str]:
         """Remove these conversations in one transaction; return the ones that were there.
 
-        Like `delete`, their transcripts and recordings stay where they are kept.
+        Like `delete`, their transcripts move under `transcripts/deleted/` so records stay on disk
+        without being indexed or recalled by Jarvis.
         """
+        removed: list[str] = []
+        sessions: list[str] = []
         with self._open() as db:
-            return [
-                key
-                for key in dict.fromkeys(keys)
-                if db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
-            ]
+            for key in dict.fromkeys(keys):
+                row = db.execute(
+                    "SELECT session FROM chat_session WHERE chat = ?", (key,)
+                ).fetchone()
+                if db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0:
+                    removed.append(key)
+                    if row is not None:
+                        sessions.append(str(row[0]))
+        for session in sessions:
+            _archive_deleted_transcript(self.file.parent, session)
+        return removed
+
+    def active_sessions(self) -> frozenset[str]:
+        """Return transcript session IDs for conversations currently in this profile's list."""
+        with self._open() as db:
+            rows = db.execute(
+                "SELECT s.session FROM chat_session s INNER JOIN chat c ON c.id = s.chat"
+            ).fetchall()
+        return frozenset(str(row[0]) for row in rows)
+
+    def archive_orphan_transcripts(self, *, keep: str = "") -> int:
+        """Move transcripts of already-deleted chats into `transcripts/deleted/`."""
+        folder = self.file.parent / "state" / "jarvis" / "transcripts"
+        if not folder.is_dir() or folder.is_symlink():
+            return 0
+        active = self.active_sessions()
+        moved = 0
+        with contextlib.suppress(OSError):
+            for entry in os.scandir(folder):
+                if not entry.name.endswith(".jsonl") or not entry.is_file(follow_symlinks=False):
+                    continue
+                session = entry.name[:-6]
+                if session == keep or session in active or not SESSION_ID.fullmatch(session):
+                    continue
+                if _archive_deleted_transcript(self.file.parent, session):
+                    moved += 1
+        return moved
 
     def session(self, key: str) -> str:
         """Return the transcript session a saved chat is kept in, giving an older chat one.

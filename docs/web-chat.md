@@ -163,8 +163,9 @@ open other chats or start a new one; a dot marks the chat that is replying, and 
 place when they come back to it. Sending waits until the reply is done.
 
 The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
-no reply runs. The chat can't be opened again; its transcript and recordings stay, as the terms
-of use say. The page names the signed-in person as Owner or Tester under their name.
+no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`
+so the record stays on disk (as the terms of use say) without Jarvis indexing or recalling it. The
+page names the signed-in person as Owner or Tester under their name.
 
 The microphone button records up to a minute in the browser. The page sends the recording as
 16 kHz mono WAV, and Voxtype turns it into text using the voice's own settings
