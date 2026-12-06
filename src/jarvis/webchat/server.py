@@ -78,11 +78,14 @@ ASSETS = {
     "/mark-ready.svg": ("mark-ready.svg", "image/svg+xml"),
     "/google-signin.png": ("google-signin.png", "image/png"),
     "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
-    "/inter-display-semibold.woff2": ("inter-display-semibold.woff2", "font/woff2"),
-    "/inter-regular.woff2": ("inter-regular.woff2", "font/woff2"),
-    "/inter-medium.woff2": ("inter-medium.woff2", "font/woff2"),
-    "/inter-semibold.woff2": ("inter-semibold.woff2", "font/woff2"),
-    "/jetbrains-mono-regular.woff2": ("jetbrains-mono-regular.woff2", "font/woff2"),
+    "/schibsted-grotesk-latin.woff2": ("schibsted-grotesk-latin.woff2", "font/woff2"),
+    "/schibsted-grotesk-latin-ext.woff2": ("schibsted-grotesk-latin-ext.woff2", "font/woff2"),
+    "/ibm-plex-sans-latin.woff2": ("ibm-plex-sans-latin.woff2", "font/woff2"),
+    "/ibm-plex-sans-latin-ext.woff2": ("ibm-plex-sans-latin-ext.woff2", "font/woff2"),
+    "/ibm-plex-sans-hebrew-400.woff2": ("ibm-plex-sans-hebrew-400.woff2", "font/woff2"),
+    "/ibm-plex-sans-hebrew-600.woff2": ("ibm-plex-sans-hebrew-600.woff2", "font/woff2"),
+    "/ibm-plex-mono-400-latin.woff2": ("ibm-plex-mono-400-latin.woff2", "font/woff2"),
+    "/ibm-plex-mono-500-latin.woff2": ("ibm-plex-mono-500-latin.woff2", "font/woff2"),
     "/terms": ("terms.html", "text/html; charset=utf-8"),
     **{
         f"/voice-demos/{voice.id}.mp3": (f"voice-demos/{voice.id}.mp3", "audio/mpeg")
@@ -1020,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "Choose a provider and enter an account.")
             return
         try:
-            entry_id = store.approve_entry(provider, account)
+            entry_id, already_approved = store.approve_entry_with_status(provider, account)
         except ValueError:
             hint = (
                 "Enter a valid Google email address."
@@ -1031,7 +1034,13 @@ class Handler(BaseHTTPRequestHandler):
             )
             self._error(HTTPStatus.BAD_REQUEST, hint)
             return
-        self._json({"id": entry_id, **self._access_payload(store)})
+        self._json(
+            {
+                "id": entry_id,
+                "already_approved": already_approved,
+                **self._access_payload(store),
+            }
+        )
 
     def _revoke_access(self, user: Identity, body: dict[str, object]) -> None:
         store = self._owner_store(user)
@@ -1046,6 +1055,9 @@ class Handler(BaseHTTPRequestHandler):
             profiles = store.revoke_entry(provider, target, caller_profile=self._profile(user))
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Enter a valid account to revoke.")
+            return
+        except LookupError as exc:
+            self._error(HTTPStatus.NOT_FOUND, str(exc))
             return
         except PermissionError as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))

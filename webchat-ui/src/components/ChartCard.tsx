@@ -1137,7 +1137,7 @@ export const ChartCard = React.memo(function ChartCard({
                 aria-selected={view === tab}
                 onClick={() => setView(tab)}
                 className={cn(
-                  "inline-flex min-h-10 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors md:min-h-7",
+                  "hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors",
                   view === tab
                     ? "bg-surface text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -1163,7 +1163,7 @@ export const ChartCard = React.memo(function ChartCard({
                 title="Download PNG"
                 aria-label="Download chart as PNG"
                 onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, spec.title || "chart", "chart")}
-                className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:min-w-0"
+                className="hit-expand-sm inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
               >
                 <Download className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">PNG</span>
@@ -1173,7 +1173,7 @@ export const ChartCard = React.memo(function ChartCard({
                 title="Download SVG"
                 aria-label="Download chart as SVG"
                 onClick={() => svgRef.current && downloadSvgElement(svgRef.current, spec.title || "chart", "chart")}
-                className="inline-flex min-h-10 min-w-10 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:min-w-0"
+                className="hit-expand-sm inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
               >
                 <span>SVG</span>
               </button>
@@ -1185,7 +1185,7 @@ export const ChartCard = React.memo(function ChartCard({
                   onClick={() =>
                     svgRef.current && onExpand({ title: spec.title || "Chart", svg: svgRef.current })
                   }
-                  className="inline-grid size-10 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-8"
+                  className="hit-expand inline-grid size-7.5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
                   <Maximize2 className="size-3.5" aria-hidden="true" />
                 </button>
@@ -1195,7 +1195,7 @@ export const ChartCard = React.memo(function ChartCard({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex min-h-10 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-8 md:px-2"
+              className="hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             >
               {copied ? (
                 <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />

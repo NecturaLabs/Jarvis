@@ -90,7 +90,7 @@ export function MemoryView({
       aria-busy={loading}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2 md:px-5">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-1.5 md:px-5 md:py-2">
         <form
           role="search"
           dir={searchDir}
@@ -121,14 +121,14 @@ export function MemoryView({
               setDraftQuery(e.target.value);
               onSearchChange(e.target.value);
             }}
-            className="search-input min-h-11 min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-9"
+            className="search-input min-h-9.5 min-w-0 flex-1 border-0 bg-transparent py-1 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-9 md:text-sm"
           />
           {draftQuery ? (
             <button
               type="button"
               onClick={clearSearch}
               aria-label="Clear search"
-              className="inline-grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-7"
+              className="hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -148,10 +148,10 @@ export function MemoryView({
             title="Reload"
             disabled={loading}
             onClick={onReload}
-            className="min-h-11 min-w-11 px-2.5 sm:min-h-8 sm:min-w-0"
+            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
           >
             <RotateCw
-              className={cn("size-4 sm:size-3.5", loading && "motion-safe:animate-spin")}
+              className={cn("size-3.5", loading && "motion-safe:animate-spin")}
               aria-hidden="true"
             />
             <span className="hidden sm:inline">Reload</span>
@@ -167,7 +167,7 @@ export function MemoryView({
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 pb-8 md:px-6">
         <div className="mx-auto grid max-w-[52rem] gap-3.5">
-          <p className="text-sm leading-relaxed text-muted-foreground">
+          <p className="text-[0.8125rem] leading-relaxed text-muted-foreground sm:text-sm">
             What Jarvis remembers about you across chats. Select any topic pill to filter. Forgetting
             a memory permanently wipes its words.
           </p>
@@ -176,8 +176,8 @@ export function MemoryView({
             <MemoryListSkeleton />
           ) : items.length > 0 ? (
             <div className="overflow-hidden rounded-xl border border-border bg-surface">
-              <div className="flex flex-wrap items-center gap-3 border-b border-border bg-subtle px-3.5 py-2">
-                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs font-medium text-muted-foreground md:min-h-8">
+              <div className="flex flex-wrap items-center gap-2.5 border-b border-border bg-subtle px-3 py-1.5 sm:gap-3 sm:px-3.5 sm:py-2">
+                <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-xs font-medium text-muted-foreground">
                   <Checkbox
                     checked={allState}
                     onCheckedChange={(v) => onToggleSelectAll(v === true)}
@@ -194,7 +194,7 @@ export function MemoryView({
                   onClick={() =>
                     onRequestForget(items.filter((it) => selectedIds.has(it.id)))
                   }
-                  className="min-h-11 md:min-h-8"
+                  className="hit-expand-sm min-h-8"
                 >
                   {selectedCount > 0 ? `Forget selected (${selectedCount})` : "Forget selected"}
                 </Button>
@@ -213,7 +213,7 @@ export function MemoryView({
                     <li
                       key={item.id}
                       className={cn(
-                        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-3.5 py-3.5 transition-colors",
+                        "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-2 px-3 py-3 transition-colors sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-3 sm:px-3.5 sm:py-3.5",
                         picked ? "bg-accent-tint" : "hover:bg-subtle/70",
                       )}
                     >
@@ -226,16 +226,27 @@ export function MemoryView({
                       </div>
 
                       <div className="grid min-w-0 gap-1.5">
-                        <p dir="auto" className="text-[0.94rem] leading-relaxed text-foreground">
-                          {item.text}
-                        </p>
-                        <p className="text-xs tabular-nums text-muted-foreground">
+                        <div className="flex items-start justify-between gap-2">
+                          <p dir="auto" className="min-w-0 flex-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
+                            {item.text}
+                          </p>
+                          <button
+                            type="button"
+                            title="Forget"
+                            aria-label={`Forget “${item.text.slice(0, 60)}”`}
+                            onClick={() => onRequestForget([item])}
+                            className="hit-expand -mt-0.5 -mr-1 inline-grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:hidden"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <p className="text-[0.73rem] tabular-nums text-muted-foreground sm:text-xs">
                           {formatMeta(item)}
                         </p>
                         {item.topics.length > 0 || item.outside ? (
                           <ul
                             aria-label="Found by"
-                            className="m-0 flex list-none flex-wrap gap-1.5 p-0 pt-0.5"
+                            className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0 pt-0.5"
                           >
                             {item.topics.map((topic) => (
                               <li key={topic}>
@@ -246,7 +257,7 @@ export function MemoryView({
                                     setDraftQuery(topic);
                                     onSearchImmediate(topic);
                                   }}
-                                  className="inline-flex min-h-10 min-w-11 items-center justify-center rounded-full border border-border bg-subtle px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:min-h-7 md:min-w-0 md:px-2.5"
+                                  className="hit-expand-sm inline-flex min-h-6.5 items-center justify-center rounded-full border border-border bg-subtle px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
                                 >
                                   {topic}
                                 </button>
@@ -271,7 +282,7 @@ export function MemoryView({
                         title="Forget"
                         aria-label={`Forget “${item.text.slice(0, 60)}”`}
                         onClick={() => onRequestForget([item])}
-                        className="inline-grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text md:size-8.5"
+                        className="hidden size-8.5 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:inline-grid"
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </button>

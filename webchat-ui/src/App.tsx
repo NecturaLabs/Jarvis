@@ -286,6 +286,7 @@ export function App() {
   const [linkingProvider, setLinkingProvider] = React.useState<"discord" | "google" | null>(null);
   const [whitelistOpen, setWhitelistOpen] = React.useState(false);
   const [whitelistLoading, setWhitelistLoading] = React.useState(false);
+  const [whitelistRefreshing, setWhitelistRefreshing] = React.useState(false);
   const [whitelistData, setWhitelistData] = React.useState<AccessData | null>(null);
   const [whitelistStatus, setWhitelistStatus] = React.useState<{
     text: string;
@@ -656,17 +657,40 @@ export function App() {
     }
   }, [api]);
 
+  const refreshWhitelist = React.useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    setWhitelistRefreshing(true);
+    try {
+      const data = (await (await api("/api/access")).json()) as AccessData;
+      if (epoch !== sessionEpochRef.current) return;
+      setWhitelistData(data);
+      setWhitelistStatus((prev) => (prev.tone === "error" ? { text: "", tone: "" } : prev));
+    } catch (err) {
+      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      setWhitelistStatus({
+        text: err instanceof Error ? err.message : "Could not refresh the whitelist.",
+        tone: "error",
+      });
+    } finally {
+      if (epoch === sessionEpochRef.current) setWhitelistRefreshing(false);
+    }
+  }, [api]);
+
   const allowWhitelistEntry = React.useCallback(
     async (provider: "google" | "discord", account: string): Promise<boolean> => {
       try {
         const res = (await (
           await api("/api/access/allow", { provider, account })
-        ).json()) as AccessData & { id?: string };
+        ).json()) as AccessData & { id?: string; already_approved?: boolean };
         setWhitelistData({ entries: res.entries, providers: res.providers });
         if (res.id && provider === "google") {
           setWhitelistRecentLabels((prev) => ({ ...prev, [res.id!]: account.trim().toLowerCase() }));
         }
-        setWhitelistStatus({ text: `Approved ${account.trim()}.`, tone: "ok" });
+        setWhitelistStatus(
+          res.already_approved
+            ? { text: `${account.trim()} is already on the whitelist.`, tone: "warn" }
+            : { text: `Approved ${account.trim()}.`, tone: "ok" },
+        );
         return true;
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
@@ -682,13 +706,20 @@ export function App() {
   );
 
   const revokeWhitelistEntry = React.useCallback(
-    async (provider: "google" | "discord", target: string): Promise<boolean> => {
+    async (
+      provider: "google" | "discord",
+      target: string,
+      displayLabel?: string,
+    ): Promise<boolean> => {
       try {
         const res = (await (
           await api("/api/access/revoke", { provider, id: target })
         ).json()) as AccessData;
         setWhitelistData({ entries: res.entries, providers: res.providers });
-        setWhitelistStatus({ text: "Access revoked.", tone: "ok" });
+        setWhitelistStatus({
+          text: displayLabel ? `Revoked access for ${displayLabel}.` : "Access revoked.",
+          tone: "ok",
+        });
         return true;
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
@@ -2037,7 +2068,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="min-h-11 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover sm:min-h-7.5 sm:px-3"
+                className="hit-expand-sm min-h-8 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
               >
                 Reload page
               </button>
@@ -2045,7 +2076,7 @@ export function App() {
                 type="button"
                 aria-label="Dismiss update notice"
                 onClick={() => setUpdateDismissed(true)}
-                className="inline-grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-7.5"
+                className="hit-expand inline-grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -2095,6 +2126,8 @@ export function App() {
             busySendMode={prefs.busySendMode}
             queuedMessage={queuedMessage}
             reduceMotion={effectiveReduceMotion}
+            coding={coding}
+            speakReplies={speakReplies}
             onInputChange={setInputValue}
             onSubmit={() => void handleSubmit()}
             onStop={() => void handleStop()}
@@ -2114,6 +2147,9 @@ export function App() {
             onAttachFiles={attachFiles}
             onRemoveImage={removeImage}
             onToggleMic={() => void toggleMic()}
+            onToggleCoding={toggleCoding}
+            onToggleSpeak={toggleSpeak}
+            onOpenMobileOptions={() => setMobileOptionsOpen(true)}
             onTogglePlayTurn={handleTogglePlayTurn}
             onDismissSystemNote={handleDismissSystemNote}
             onRunSlashCommand={(raw) => void runSlashCommand(raw)}
@@ -2285,9 +2321,12 @@ export function App() {
           onOpenChange={setWhitelistOpen}
           data={whitelistData}
           loading={whitelistLoading}
+          refreshing={whitelistRefreshing}
           recentLabels={whitelistRecentLabels}
           statusText={whitelistStatus.text}
           statusTone={whitelistStatus.tone}
+          onRefresh={() => void refreshWhitelist()}
+          onDismissStatus={() => setWhitelistStatus({ text: "", tone: "" })}
           onAllow={allowWhitelistEntry}
           onRevoke={revokeWhitelistEntry}
         />

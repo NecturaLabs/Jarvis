@@ -18,11 +18,14 @@ from urllib.parse import urlsplit
 
 UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
 FONT_ASSETS = (
-    "inter-display-semibold.woff2",
-    "inter-regular.woff2",
-    "inter-medium.woff2",
-    "inter-semibold.woff2",
-    "jetbrains-mono-regular.woff2",
+    "schibsted-grotesk-latin.woff2",
+    "schibsted-grotesk-latin-ext.woff2",
+    "ibm-plex-sans-latin.woff2",
+    "ibm-plex-sans-latin-ext.woff2",
+    "ibm-plex-sans-hebrew-400.woff2",
+    "ibm-plex-sans-hebrew-600.woff2",
+    "ibm-plex-mono-400-latin.woff2",
+    "ibm-plex-mono-500-latin.woff2",
 )
 LEAF_ASSETS = (
     *FONT_ASSETS,

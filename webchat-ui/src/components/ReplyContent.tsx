@@ -89,7 +89,10 @@ function InlineNodes({
                 key={idx}
                 dir="ltr"
                 translate="no"
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-code-bg px-1.5 py-0.5 align-baseline font-mono text-[0.84em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
+                className={cn(
+                  "rounded-[5px] border border-border bg-code-bg px-[0.38em] py-[0.1em] align-baseline font-mono text-[0.84em] text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]",
+                  node.color ? "inline-flex items-center gap-1.5" : "inline",
+                )}
               >
                 {node.color ? (
                   <span
@@ -107,7 +110,7 @@ function InlineNodes({
                 key={idx}
                 dir="ltr"
                 translate="no"
-                className="inline-block rounded-md border border-border-strong bg-subtle px-1.5 py-0.5 font-mono text-[0.78em] font-medium text-foreground shadow-[inset_0_-1px_0_var(--strong-rule)] [unicode-bidi:isolate]"
+                className="inline-block rounded-[5px] border border-border-strong bg-subtle px-[0.42em] py-[0.08em] font-mono text-[0.78em] font-medium leading-[1.35] text-foreground shadow-[inset_0_-1px_0_var(--strong-rule)] [unicode-bidi:isolate]"
               >
                 {node.value}
               </kbd>
@@ -226,7 +229,7 @@ const DisplayMathCard = React.memo(function DisplayMathCard({
         onClick={handleCopy}
         title="Copy LaTeX"
         aria-label="Copy LaTeX formula"
-        className="absolute right-2 top-2 inline-flex min-h-9 items-center gap-1 rounded-md border border-border bg-surface/90 px-2.5 text-[0.72rem] font-medium text-muted-foreground opacity-85 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 md:min-h-7 md:px-2"
+        className="hit-expand-sm absolute right-2 top-2 inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-surface/90 px-2 text-[0.72rem] font-medium text-muted-foreground opacity-85 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
       >
         {copied ? (
           <Check className="size-3 text-ok" aria-hidden="true" />
@@ -322,7 +325,7 @@ export const CodeCard = React.memo(function CodeCard({
               title="Toggle line wrap"
               onClick={() => setWrapped((w) => !w)}
               className={cn(
-                "inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors md:min-h-7 md:min-w-0",
+                "hit-expand-sm inline-flex min-h-7.5 min-w-7.5 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors",
                 wrapped
                   ? "border-accent-border bg-accent-tint text-accent-text"
                   : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -335,7 +338,7 @@ export const CodeCard = React.memo(function CodeCard({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7 md:px-2"
+            className="hit-expand-sm inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             {copied ? (
               <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
@@ -385,7 +388,7 @@ export const CodeCard = React.memo(function CodeCard({
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border bg-code-head px-3 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-hover md:min-h-9"
+          className="flex min-h-9 w-full items-center justify-center gap-1.5 border-t border-border bg-code-head px-3 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-hover"
         >
           {collapsed ? (
             <>
@@ -602,37 +605,35 @@ const DataTableCard = React.memo(function DataTableCard({
             {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} cols
           </span>
         </span>
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:flex-none sm:gap-2">
-          {rows.length >= 6 ? (
-            <label
-              dir={detectTextDir(filter)}
-              className="composer-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border ps-2.5 pe-2 sm:w-36 sm:flex-none"
-            >
-              <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
-                type="search"
-                dir="auto"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter rows…"
-                aria-label="Filter table rows"
-                className="search-input min-h-10 w-full min-w-0 border-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-8"
-              />
-            </label>
-          ) : null}
-          <button
-            type="button"
-            onClick={handleCopyCsv}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:min-h-7 md:px-2"
+        {rows.length >= 6 ? (
+          <label
+            dir={detectTextDir(filter)}
+            className="composer-field order-last flex basis-full items-center gap-1.5 rounded-lg border ps-2.5 pe-2 sm:order-none sm:ms-auto sm:w-40 sm:basis-auto"
           >
-            {copied ? (
-              <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
-            ) : (
-              <Copy className="size-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{copied ? "Copied" : "Copy CSV"}</span>
-          </button>
-        </div>
+            <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              type="search"
+              dir="auto"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter rows…"
+              aria-label="Filter table rows"
+              className="search-input min-h-8 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:text-xs"
+            />
+          </label>
+        ) : null}
+        <button
+          type="button"
+          onClick={handleCopyCsv}
+          className="hit-expand-sm inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        >
+          {copied ? (
+            <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{copied ? "Copied" : "Copy CSV"}</span>
+        </button>
       </div>
 
       <div
@@ -664,7 +665,7 @@ const DataTableCard = React.memo(function DataTableCard({
                         type="button"
                         onClick={() => handleSort(colIdx)}
                         className={cn(
-                          "inline-flex min-h-11 w-full items-center gap-1 whitespace-nowrap px-3.5 py-2.5 text-inherit transition-colors hover:bg-hover/60 hover:text-accent-text md:min-h-9",
+                          "inline-flex min-h-9 w-full items-center gap-1 whitespace-nowrap px-3.5 py-2 text-inherit transition-colors hover:bg-hover/60 hover:text-accent-text",
                           align === "center" && "justify-center",
                           align === "right" && "justify-end",
                         )}
@@ -875,7 +876,7 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
             <li key={idx} className="min-w-0 rounded-lg transition-colors hover:bg-hover/40">
               <label
                 htmlFor={itemId}
-                className="grid min-h-11 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 px-2 py-2 md:min-h-9 md:py-1.5"
+                className="grid min-h-9 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 px-2 py-1.5"
               >
                 <Checkbox
                   id={itemId}
@@ -990,9 +991,9 @@ function BlockList({
             const cls = cn(
               "text-foreground leading-snug",
               idx > 0 ? (block.level <= 2 ? "mt-4" : "mt-3") : "mt-0.5",
-              block.level === 1 && "font-display text-[1.45rem] font-semibold tracking-[-0.025em]",
-              block.level === 2 && "border-b border-border pb-1.5 font-display text-[1.18rem] font-semibold tracking-[-0.02em]",
-              block.level === 3 && "text-[1.02rem] font-semibold tracking-[-0.014em]",
+              block.level === 1 && "font-display text-[1.4rem] font-semibold tracking-[-0.025em]",
+              block.level === 2 && "border-b border-border pb-1.5 font-display text-[1.15rem] font-semibold tracking-[-0.02em]",
+              block.level === 3 && "font-display text-[1.01rem] font-semibold tracking-[-0.014em]",
               block.level === 4 && "text-[0.94rem] font-semibold text-foreground",
               block.level === 5 && "text-[0.875rem] font-semibold text-muted-foreground",
               block.level >= 6 && "text-xs font-semibold text-muted-foreground",
@@ -1198,7 +1199,7 @@ export const ReplyContent = React.memo(function ReplyContent({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={src.href}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-subtle px-3 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover md:min-h-7 md:px-2.5"
+                className="hit-expand-sm inline-flex min-h-7 items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover"
               >
                 <span>{src.host}</span>
                 <ExternalLink className="size-3 shrink-0 text-accent-text rtl:-scale-x-100" aria-hidden="true" />

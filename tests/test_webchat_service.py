@@ -460,11 +460,14 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         ("recorder", "js"),
         ("mark", "svg"),
         ("google-signin", "png"),
-        ("inter-display-semibold", "woff2"),
-        ("inter-regular", "woff2"),
-        ("inter-medium", "woff2"),
-        ("inter-semibold", "woff2"),
-        ("jetbrains-mono-regular", "woff2"),
+        ("schibsted-grotesk-latin", "woff2"),
+        ("schibsted-grotesk-latin-ext", "woff2"),
+        ("ibm-plex-sans-latin", "woff2"),
+        ("ibm-plex-sans-latin-ext", "woff2"),
+        ("ibm-plex-sans-hebrew-400", "woff2"),
+        ("ibm-plex-sans-hebrew-600", "woff2"),
+        ("ibm-plex-mono-400-latin", "woff2"),
+        ("ibm-plex-mono-500-latin", "woff2"),
     ):
         matches = list(tmp_path.glob(f"{prefix}.*.{ext}"))
         assert len(matches) == 1
@@ -474,24 +477,30 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         if prefix not in {
             "recorder",
             "google-signin",
-            "inter-display-semibold",
-            "inter-medium",
-            "jetbrains-mono-regular",
+            "schibsted-grotesk-latin-ext",
+            "ibm-plex-sans-latin-ext",
+            "ibm-plex-sans-hebrew-400",
+            "ibm-plex-sans-hebrew-600",
+            "ibm-plex-mono-400-latin",
+            "ibm-plex-mono-500-latin",
         }:
             assert f'"/{hashed_name}"' in html
         if (prefix in {"chat", "theme", "mark"} and ext != "js") or prefix in {
             "theme",
-            "inter-regular",
-            "inter-semibold",
+            "ibm-plex-sans-latin",
+            "schibsted-grotesk-latin",
         }:
             assert f'"/{hashed_name}"' in terms_html
     chat_css = next(tmp_path.glob("chat.*.css")).read_text()
     for font_prefix in (
-        "inter-display-semibold",
-        "inter-regular",
-        "inter-medium",
-        "inter-semibold",
-        "jetbrains-mono-regular",
+        "schibsted-grotesk-latin",
+        "schibsted-grotesk-latin-ext",
+        "ibm-plex-sans-latin",
+        "ibm-plex-sans-latin-ext",
+        "ibm-plex-sans-hebrew-400",
+        "ibm-plex-sans-hebrew-600",
+        "ibm-plex-mono-400-latin",
+        "ibm-plex-mono-500-latin",
     ):
         font_name = next(tmp_path.glob(f"{font_prefix}.*.woff2")).name
         assert f"/{font_name}" in chat_css
@@ -2380,12 +2389,57 @@ def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
             json={"provider": "google", "account": "friend@example.com"},
             headers=alice_headers,
         ).json()
+        assert added_body["already_approved"] is False
         assert "friend@example.com" not in json.dumps(added_body)
         pending = next(e for e in added_body["entries"] if e["id"] == added_body["id"])
         assert pending["provider"] == "google"
         assert pending["active"] is False
         assert pending["invited_at"] is not None
         assert pending["joined_at"] is None
+
+        # Re-approving the same account signals already_approved without duplicating rows.
+        duplicate = client.post(
+            "/api/access/allow",
+            json={"provider": "google", "account": "friend@example.com"},
+            headers=alice_headers,
+        ).json()
+        assert duplicate["already_approved"] is True
+
+        # Revoking an unknown email or Discord ID returns 404 instead of silent success.
+        assert (
+            client.post(
+                "/api/access/revoke",
+                json={"provider": "google", "id": "missing@example.com"},
+                headers=alice_headers,
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/access/revoke",
+                json={"provider": "discord", "id": "999999"},
+                headers=alice_headers,
+            ).status_code
+            == 404
+        )
+
+        # A secondary Google email linked to the owner's profile inherits owner protection.
+        owner_google = client.post(
+            "/api/access/allow",
+            json={"provider": "google", "account": "alice@example.com"},
+            headers=alice_headers,
+        ).json()
+        owner_google_row = next(e for e in owner_google["entries"] if e["id"] == owner_google["id"])
+        assert owner_google_row["owner"] is True
+        assert "discord" in owner_google_row["also_approved_via"]
+        assert (
+            client.post(
+                "/api/access/revoke",
+                json={"provider": "google", "id": owner_google["id"]},
+                headers=alice_headers,
+            ).status_code
+            == 400
+        )
 
         # Owner cannot revoke themselves or another owner from the browser.
         assert (

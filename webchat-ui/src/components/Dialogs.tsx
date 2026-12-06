@@ -4,16 +4,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Disc3,
   Download,
   ExternalLink,
   ListMusic,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Unlink2,
   UserMinus,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -166,7 +170,7 @@ export function ConnectionsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
         {loading ? (
           <ConnectionsSkeleton />
         ) : hasAny ? (
@@ -223,7 +227,7 @@ export function ConnectionsDialog({
                             size="sm"
                             disabled={linkingProvider !== null}
                             onClick={() => onLinkProvider(provider)}
-                            className="min-h-11 sm:min-h-9"
+                            className="hit-expand-sm min-h-9"
                           >
                             <span>
                               {linkingProvider === provider ? "Redirecting…" : `Link ${label}`}
@@ -325,7 +329,7 @@ export function ConnectionsDialog({
                       size="sm"
                       disabled={disconnecting}
                       onClick={onDisconnectSpotify}
-                      className="min-h-11 border-error-border text-error-text hover:border-error-text hover:bg-error-tint hover:text-error-text sm:min-h-9"
+                      className="hit-expand-sm min-h-9 border-error-border text-error-text hover:border-error-text hover:bg-error-tint hover:text-error-text"
                     >
                       <Unlink2 className="size-3.5" aria-hidden="true" />
                       <span>{disconnecting ? "Disconnecting…" : "Disconnect"}</span>
@@ -333,7 +337,7 @@ export function ConnectionsDialog({
                   ) : (
                     <a
                       href={`${API}/spotify/start`}
-                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover sm:min-h-9"
+                      className="inline-flex min-h-9.5 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover"
                     >
                       <span>Connect Spotify</span>
                       <ExternalLink className="size-3.5" aria-hidden="true" />
@@ -449,8 +453,8 @@ function SlidingSegmentGroup<T extends string>({
             )
           }
           className={cn(
-            "relative z-10 px-2 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-2.5",
-            compact ? "min-h-11 rounded-md md:min-h-8" : "min-h-11 rounded-lg md:min-h-9",
+            "hit-expand-sm relative z-10 px-2 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-2.5",
+            compact ? "min-h-8.5 rounded-md md:min-h-8" : "min-h-9 rounded-lg",
             value === opt.value
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground",
@@ -475,9 +479,12 @@ export function WhitelistDialog({
   onOpenChange,
   data,
   loading,
+  refreshing,
   recentLabels,
   statusText,
   statusTone,
+  onRefresh,
+  onDismissStatus,
   onAllow,
   onRevoke,
 }: {
@@ -485,19 +492,28 @@ export function WhitelistDialog({
   onOpenChange: (open: boolean) => void;
   data: AccessData | null;
   loading: boolean;
+  refreshing: boolean;
   recentLabels: Record<string, string>;
   statusText: string;
   statusTone: "" | "ok" | "warn" | "error";
+  onRefresh: () => void;
+  onDismissStatus: () => void;
   onAllow: (provider: "google" | "discord", account: string) => Promise<boolean>;
-  onRevoke: (provider: "google" | "discord", target: string) => Promise<boolean>;
+  onRevoke: (provider: "google" | "discord", target: string, displayLabel?: string) => Promise<boolean>;
 }) {
   const [provider, setProvider] = React.useState<"google" | "discord">("google");
   const [account, setAccount] = React.useState("");
+  const [formHint, setFormHint] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
   const [confirmKey, setConfirmKey] = React.useState<string | null>(null);
   const [revokingKey, setRevokingKey] = React.useState<string | null>(null);
   const [revokeEmail, setRevokeEmail] = React.useState("");
+  const [revokeHint, setRevokeHint] = React.useState("");
   const [revokingEmail, setRevokingEmail] = React.useState(false);
+  const [statusFilter, setStatusFilter] = React.useState<"all" | "active" | "pending">("all");
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [failedAvatars, setFailedAvatars] = React.useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
     if (!data) return;
@@ -512,27 +528,72 @@ export function WhitelistDialog({
     if (!open) {
       setConfirmKey(null);
       setAccount("");
+      setFormHint("");
       setRevokeEmail("");
+      setRevokeHint("");
+      setStatusFilter("all");
+      setSearchQuery("");
+      setCopiedId(null);
     }
   }, [open]);
 
+  const cleanDiscordInput = (raw: string) => {
+    const trimmed = raw.trim();
+    const mention = trimmed.match(/^<@!?([0-9]{1,32})>$/);
+    return mention ? mention[1] : trimmed;
+  };
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = account.trim();
-    if (!cleaned || submitting) return;
+    if (submitting) return;
+    setFormHint("");
+    const cleaned = provider === "discord" ? cleanDiscordInput(account) : account.trim();
+    if (!cleaned) {
+      setFormHint(
+        provider === "google" ? "Enter a Google email address." : "Enter a numeric Discord user ID.",
+      );
+      return;
+    }
+    if (provider === "google") {
+      if (/^[0-9]{6,32}$/.test(cleaned) && data?.providers.discord) {
+        setFormHint("That looks like a Discord user ID — switch to Discord ID above.");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+        setFormHint("Enter a valid Google email address (e.g. tester@example.com).");
+        return;
+      }
+    } else {
+      if (cleaned.includes("@") && data?.providers.google) {
+        setFormHint("That looks like an email — switch to Google email above.");
+        return;
+      }
+      if (!/^[0-9]{1,32}$/.test(cleaned)) {
+        setFormHint("Enter a numeric Discord user ID (digits only, or paste a <@id> mention).");
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       const ok = await onAllow(provider, cleaned);
-      if (ok) setAccount("");
+      if (ok) {
+        setAccount("");
+        setFormHint("");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleRevoke = async (entryProvider: "google" | "discord", target: string, key: string) => {
+  const handleRevoke = async (
+    entryProvider: "google" | "discord",
+    target: string,
+    key: string,
+    displayLabel: string,
+  ) => {
     setRevokingKey(key);
     try {
-      const ok = await onRevoke(entryProvider, target);
+      const ok = await onRevoke(entryProvider, target, displayLabel);
       if (ok) setConfirmKey(null);
     } finally {
       setRevokingKey(null);
@@ -541,29 +602,70 @@ export function WhitelistDialog({
 
   const handleRevokeByEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (revokingEmail) return;
+    setRevokeHint("");
     const cleaned = revokeEmail.trim();
-    if (!cleaned || revokingEmail) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      setRevokeHint("Enter the full Google email address to revoke.");
+      return;
+    }
     setRevokingEmail(true);
     try {
-      const ok = await onRevoke("google", cleaned);
-      if (ok) setRevokeEmail("");
+      const ok = await onRevoke("google", cleaned, cleaned.toLowerCase());
+      if (ok) {
+        setRevokeEmail("");
+        setRevokeHint("");
+      }
     } finally {
       setRevokingEmail(false);
     }
   };
 
+  const handleCopyId = async (id: string) => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === id ? null : cur));
+      }, 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
   const entries = data?.entries ?? [];
   const bothProviders = Boolean(data?.providers.google && data?.providers.discord);
+  const activeCount = entries.filter((e) => e.active).length;
+  const pendingCount = entries.length - activeCount;
+  const showFilterTabs = activeCount > 0 && pendingCount > 0;
+  const showSearch = entries.length > 3;
+
+  const filteredEntries = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (statusFilter === "active" && !entry.active) return false;
+      if (statusFilter === "pending" && entry.active) return false;
+      if (!q) return true;
+      const remembered = recentLabels[entry.id] || "";
+      return (
+        entry.label.toLowerCase().includes(q) ||
+        remembered.toLowerCase().includes(q) ||
+        entry.id.toLowerCase().includes(q) ||
+        entry.provider.includes(q)
+      );
+    });
+  }, [entries, statusFilter, searchQuery, recentLabels]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         closeLabel="Close whitelist"
-        className="flex max-h-[86dvh] flex-col overflow-hidden sm:max-h-[min(46rem,86dvh)] sm:w-[min(42rem,calc(100%-2rem))]"
+        className="flex max-h-[88dvh] flex-col overflow-hidden sm:max-h-[min(48rem,86dvh)] sm:w-[min(42rem,calc(100%-2rem))]"
       >
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-5 text-muted-foreground" aria-hidden="true" />
+            <ShieldCheck className="size-4.5 text-muted-foreground sm:size-5" aria-hidden="true" />
             <span>Whitelist & users</span>
           </DialogTitle>
           <DialogDescription>
@@ -571,15 +673,32 @@ export function WhitelistDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pb-1 pr-1">
+        {statusText ? (
+          <div className="mb-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border bg-subtle px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <StatusMessage text={statusText} tone={statusTone} />
+            </div>
+            <button
+              type="button"
+              onClick={onDismissStatus}
+              aria-label="Dismiss status message"
+              className="hit-expand inline-grid size-6.5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto overscroll-contain pb-1 pr-0.5">
           {loading ? (
             <WhitelistSkeleton />
           ) : data ? (
             <>
               {/* Add person form */}
               <form
+                noValidate
                 onSubmit={handleAdd}
-                className="grid gap-3 rounded-xl border border-border bg-subtle p-3.5"
+                className="grid gap-2.5 rounded-xl border border-border bg-subtle p-3"
               >
                 {bothProviders ? (
                   <SlidingSegmentGroup
@@ -595,9 +714,14 @@ export function WhitelistDialog({
                     onSelect={(next) => {
                       setProvider(next);
                       setAccount("");
+                      setFormHint("");
                     }}
                   />
-                ) : null}
+                ) : (
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    {provider === "google" ? "Approve Google email" : "Approve Discord user ID"}
+                  </span>
+                )}
 
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <label htmlFor="whitelist-account" className="sr-only">
@@ -609,26 +733,28 @@ export function WhitelistDialog({
                     inputMode={provider === "google" ? "email" : "numeric"}
                     autoComplete="off"
                     spellCheck={false}
-                    required
                     value={account}
-                    onChange={(e) => setAccount(e.target.value)}
+                    onChange={(e) => {
+                      setAccount(e.target.value);
+                      if (formHint) setFormHint("");
+                    }}
                     placeholder={
                       provider === "google"
                         ? "tester@example.com"
-                        : "Numeric Discord user ID (e.g. 123456789012345678)"
+                        : "Discord user ID (e.g. 123456789012345678)"
                     }
-                    className="text-field min-h-11 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-10"
+                    className="text-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
                   />
-                  <Button type="submit" disabled={submitting || !account.trim()} className="min-h-11 shrink-0 sm:min-h-10">
+                  <Button type="submit" disabled={submitting || !account.trim()} className="min-h-10 shrink-0">
                     <Plus className="size-4" aria-hidden="true" />
                     <span>{submitting ? "Adding…" : "Approve"}</span>
                   </Button>
                 </div>
 
-                {statusText ? (
-                  <div>
-                    <StatusMessage text={statusText} tone={statusTone} />
-                  </div>
+                {formHint ? (
+                  <p role="alert" className="text-xs text-error-text">
+                    {formHint}
+                  </p>
                 ) : null}
               </form>
 
@@ -637,29 +763,111 @@ export function WhitelistDialog({
                 aria-labelledby="whitelist-count-label"
                 className="overflow-hidden rounded-xl border border-border bg-subtle"
               >
-                <div className="flex flex-col items-start gap-0.5 border-b border-border bg-surface/60 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                  <h3
-                    id="whitelist-count-label"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Approved accounts · <span className="tabular-nums text-foreground">{entries.length}</span>
-                  </h3>
-                  <span className="text-xs text-muted-foreground">
-                    Google emails are stored hashed on disk
-                  </span>
+                <div className="flex flex-col gap-2 border-b border-border bg-surface/60 px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3
+                        id="whitelist-count-label"
+                        className="text-xs font-semibold text-foreground"
+                      >
+                        Approved accounts ·{" "}
+                        <span className="tabular-nums">{entries.length}</span>
+                      </h3>
+                      <p className="mt-0.5 text-[11.5px] tabular-nums text-muted-foreground">
+                        {activeCount} active
+                        {pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
+                        {data.providers.google ? " · Google emails hashed on disk" : ""}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={refreshing}
+                      onClick={onRefresh}
+                      aria-label="Refresh whitelist"
+                      title="Refresh whitelist"
+                      className="hit-expand size-8 shrink-0"
+                    >
+                      <RefreshCw
+                        className={cn("size-3.5", refreshing && "animate-spin")}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </div>
+
+                  {showFilterTabs || showSearch ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {showFilterTabs ? (
+                        <div
+                          role="group"
+                          aria-label="Filter accounts by status"
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-background/60 p-0.5"
+                        >
+                          {(
+                            [
+                              { value: "all", label: `All (${entries.length})` },
+                              { value: "active", label: `Active (${activeCount})` },
+                              { value: "pending", label: `Pending (${pendingCount})` },
+                            ] as const
+                          ).map((tab) => {
+                            const active = statusFilter === tab.value;
+                            return (
+                              <button
+                                key={tab.value}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setStatusFilter(tab.value)}
+                                className={cn(
+                                  "hit-expand-sm rounded-md px-2 py-1 text-[11.5px] font-medium tabular-nums transition-colors",
+                                  active
+                                    ? "bg-elevated font-semibold text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      {showSearch ? (
+                        <label className="composer-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border px-2.5 sm:max-w-56">
+                          <Search
+                            className="pointer-events-none size-3.5 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Filter name or ID…"
+                            aria-label="Filter approved accounts"
+                            className="search-input min-h-8 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-xs"
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
 
                 {entries.length === 0 ? (
                   <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                    No approved accounts found.
+                    No approved accounts yet. Add a Google email or Discord ID above to invite someone.
+                  </p>
+                ) : filteredEntries.length === 0 ? (
+                  <p className="px-4 py-5 text-center text-xs text-muted-foreground">
+                    No accounts match your filter.
                   </p>
                 ) : (
                   <ul className="m-0 divide-y divide-border list-none p-0">
-                    {entries.map((entry) => {
+                    {filteredEntries.map((entry) => {
                       const rowKey = `${entry.provider}:${entry.id}`;
                       const remembered = recentLabels[entry.id];
                       const displayName =
-                        entry.label || remembered || (entry.provider === "google" ? "Pending Google invite" : `Discord ${entry.id}`);
+                        entry.label ||
+                        remembered ||
+                        (entry.provider === "google" ? "Pending Google invite" : `Discord ${entry.id}`);
                       const shortId =
                         entry.provider === "google"
                           ? `sha256:${entry.id.slice(0, 8)}…${entry.id.slice(-4)}`
@@ -672,142 +880,188 @@ export function WhitelistDialog({
                       );
                       const lastSeen = formatRelativeEpoch(entry.last_seen_at, "Never");
                       const lastActTime = formatRelativeEpoch(entry.last_activity_at, "None yet");
-                      const lastActText = entry.last_activity
-                        ? `${entry.last_activity} · ${lastActTime.text}`
-                        : lastActTime.text;
+                      const linkedOthers = (entry.linked_providers ?? []).filter(
+                        (p) => p !== entry.provider,
+                      );
+                      const alsoApproved = entry.also_approved_via ?? [];
                       const isConfirming = confirmKey === rowKey;
                       const isRevoking = revokingKey === rowKey;
+                      const showAvatar = Boolean(entry.avatar && !failedAvatars[rowKey]);
 
                       return (
-                        <li key={rowKey} className="grid gap-2.5 px-4 py-3.5">
-                          <div className="flex flex-wrap items-start justify-between gap-2.5">
-                            <div className="flex min-w-0 items-center gap-2.5">
+                        <li key={rowKey} className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
                               <span
                                 aria-hidden="true"
-                                className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
+                                className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground sm:size-8.5"
                               >
-                                {entry.avatar ? (
+                                {showAvatar ? (
                                   <img
                                     src={entry.avatar}
                                     alt=""
                                     width={34}
                                     height={34}
+                                    onError={() =>
+                                      setFailedAvatars((prev) => ({ ...prev, [rowKey]: true }))
+                                    }
                                     className="size-full object-cover"
                                   />
                                 ) : (
                                   initial
                                 )}
                               </span>
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <strong className="truncate text-sm font-semibold text-foreground">
+                                  <strong className="min-w-0 truncate text-[0.875rem] font-semibold text-foreground">
                                     {displayName}
                                   </strong>
-                                  <Badge variant="default" className="py-0 text-xs">
+                                  <Badge variant="default" className="py-0 text-[11px]">
                                     {entry.provider === "google" ? "Google" : "Discord"}
                                   </Badge>
+                                  {linkedOthers.map((other) => (
+                                    <Badge key={other} variant="default" className="py-0 text-[11px] opacity-80">
+                                      + {other === "google" ? "Google" : "Discord"}
+                                    </Badge>
+                                  ))}
                                   {entry.owner ? (
-                                    <Badge variant="ok" className="py-0 text-xs">
+                                    <Badge variant="ok" className="py-0 text-[11px]">
                                       Owner
                                     </Badge>
                                   ) : !entry.active ? (
-                                    <Badge variant="warn" className="py-0 text-xs">
+                                    <Badge variant="warn" className="py-0 text-[11px]">
                                       Pending
                                     </Badge>
                                   ) : null}
                                 </div>
-                                <span className="block truncate font-mono text-xs tabular-nums text-muted-foreground">
-                                  {shortId}
-                                </span>
+                                <div className="mt-0.5 flex items-center gap-1">
+                                  <span className="min-w-0 truncate font-mono text-[11.5px] tabular-nums text-muted-foreground">
+                                    {shortId}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyId(entry.id)}
+                                    aria-label={`Copy ID for ${displayName}`}
+                                    title="Copy ID"
+                                    className="hit-expand inline-grid size-5 shrink-0 place-items-center rounded text-muted-foreground/75 transition-colors hover:bg-hover hover:text-foreground"
+                                  >
+                                    {copiedId === entry.id ? (
+                                      <Check className="size-3 text-ok" aria-hidden="true" />
+                                    ) : (
+                                      <Copy className="size-3" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                </div>
                               </div>
                             </div>
 
-                            {!entry.owner ? (
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                {isConfirming ? (
-                                  <>
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      disabled={isRevoking}
-                                      onClick={() => setConfirmKey(null)}
-                                      className="min-h-10 px-3 sm:min-h-7 sm:px-2"
-                                    >
-                                      Cancel
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="xs"
-                                      disabled={isRevoking}
-                                      onClick={() => handleRevoke(entry.provider, entry.id, rowKey)}
-                                      className="min-h-10 px-3 sm:min-h-7 sm:px-2"
-                                    >
-                                      {isRevoking ? "Revoking…" : "Confirm revoke"}
-                                    </Button>
-                                  </>
-                                ) : (
-                                  <Button
-                                    variant="outline"
-                                    size="xs"
-                                    onClick={() => setConfirmKey(rowKey)}
-                                    className="min-h-10 px-3 hover:border-error-border hover:bg-error-tint hover:text-error-text sm:min-h-7 sm:px-2"
-                                  >
-                                    <UserMinus className="size-3.5" aria-hidden="true" />
-                                    <span>Revoke</span>
-                                  </Button>
-                                )}
-                              </div>
+                            {!entry.owner && !isConfirming ? (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() => setConfirmKey(rowKey)}
+                                className="hit-expand-sm min-h-8 shrink-0 px-2.5 hover:border-error-border hover:bg-error-tint hover:text-error-text sm:min-h-7 sm:px-2"
+                              >
+                                <UserMinus className="size-3.5" aria-hidden="true" />
+                                <span>Revoke</span>
+                              </Button>
                             ) : null}
                           </div>
 
-                          {/* 4-metric activity grid */}
-                          <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-border/80 bg-surface/65 px-3 py-2 text-xs tabular-nums sm:grid-cols-[1.45fr_0.85fr_0.9fr_0.9fr]">
-                            <div className="min-w-0">
-                              <dt className="text-xs font-medium text-muted-foreground">
-                                Last activity
-                              </dt>
-                              <dd
-                                title={lastActTime.title}
-                                className="m-0 mt-0.5 truncate font-medium text-foreground"
-                              >
-                                {lastActText}
-                              </dd>
+                          {isConfirming ? (
+                            <div className="flex flex-col gap-2 rounded-lg border border-error-border bg-error-tint px-3 py-2.5">
+                              <p className="text-xs leading-snug text-foreground">
+                                Revoke access for <strong>{displayName}</strong>? Active sessions end
+                                immediately.
+                                {alsoApproved.length > 0 ? (
+                                  <span className="mt-1 block text-muted-foreground">
+                                    This profile is also approved via{" "}
+                                    {alsoApproved
+                                      .map((p) => (p === "google" ? "Google" : "Discord"))
+                                      .join(", ")}
+                                    ; revoke that entry too to remove all access.
+                                  </span>
+                                ) : null}
+                              </p>
+                              <div className="flex items-center justify-end gap-2">
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  disabled={isRevoking}
+                                  onClick={() => setConfirmKey(null)}
+                                  className="min-h-8 px-3 sm:min-h-7"
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  variant="destructive"
+                                  size="xs"
+                                  disabled={isRevoking}
+                                  onClick={() =>
+                                    void handleRevoke(entry.provider, entry.id, rowKey, displayName)
+                                  }
+                                  className="min-h-8 px-3 sm:min-h-7"
+                                >
+                                  {isRevoking ? "Revoking…" : "Revoke access"}
+                                </Button>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <dt className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                                <Clock className="size-3 shrink-0" aria-hidden="true" />
-                                <span>Last seen</span>
-                              </dt>
-                              <dd
-                                title={lastSeen.title}
-                                className="m-0 mt-0.5 truncate font-medium text-foreground"
-                              >
-                                {lastSeen.text}
-                              </dd>
+                          ) : null}
+
+                          {entry.active ? (
+                            <div className="grid gap-1.5 rounded-lg border border-border/80 bg-surface/65 px-3 py-2 text-xs tabular-nums">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                                <span className="font-medium text-foreground">
+                                  {entry.last_activity || "Signed in"}
+                                </span>
+                                <span
+                                  title={lastActTime.title}
+                                  className="text-[11.5px] text-muted-foreground"
+                                >
+                                  {lastActTime.text}
+                                </span>
+                              </div>
+                              <dl className="m-0 grid grid-cols-3 gap-x-2 border-t border-border/60 pt-1.5 text-[11.5px]">
+                                <div className="min-w-0">
+                                  <dt className="flex items-center gap-1 text-muted-foreground">
+                                    <Clock className="size-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">Seen</span>
+                                  </dt>
+                                  <dd
+                                    title={lastSeen.title}
+                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
+                                  >
+                                    {lastSeen.text}
+                                  </dd>
+                                </div>
+                                <div className="min-w-0">
+                                  <dt className="truncate text-muted-foreground">Joined</dt>
+                                  <dd
+                                    title={joined.title}
+                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
+                                  >
+                                    {joined.text}
+                                  </dd>
+                                </div>
+                                <div className="min-w-0">
+                                  <dt className="truncate text-muted-foreground">Invited</dt>
+                                  <dd
+                                    title={invited.title}
+                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
+                                  >
+                                    {invited.text}
+                                  </dd>
+                                </div>
+                              </dl>
                             </div>
-                            <div className="min-w-0">
-                              <dt className="text-xs font-medium text-muted-foreground">
-                                Joined
-                              </dt>
-                              <dd
-                                title={joined.title}
-                                className="m-0 mt-0.5 truncate font-medium text-foreground"
-                              >
-                                {joined.text}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="text-xs font-medium text-muted-foreground">
-                                Invited
-                              </dt>
-                              <dd
-                                title={invited.title}
-                                className="m-0 mt-0.5 truncate font-medium text-foreground"
-                              >
-                                {invited.text}
-                              </dd>
-                            </div>
-                          </dl>
+                          ) : (
+                            <p
+                              title={invited.title}
+                              className="rounded-lg border border-border/60 bg-surface/40 px-3 py-1.5 text-[11.5px] tabular-nums text-muted-foreground"
+                            >
+                              Invited {invited.text} · Waiting for first sign-in
+                            </p>
+                          )}
                         </li>
                       );
                     })}
@@ -817,40 +1071,55 @@ export function WhitelistDialog({
 
               {data.providers.google ? (
                 <details className="rounded-xl border border-border bg-subtle px-3.5 py-2.5 text-xs">
-                  <summary className="flex min-h-10 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-0">
+                  <summary className="flex min-h-9 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-0">
                     Revoke a pending Google invite by email address
                   </summary>
-                  <form onSubmit={handleRevokeByEmail} className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-                    <label htmlFor="revoke-google-email" className="sr-only">
-                      Google email to revoke
-                    </label>
-                    <input
-                      id="revoke-google-email"
-                      type="email"
-                      autoComplete="off"
-                      required
-                      value={revokeEmail}
-                      onChange={(e) => setRevokeEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="text-field min-h-11 flex-1 rounded-lg border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
-                    />
-                    <Button
-                      type="submit"
-                      variant="destructive-outline"
-                      size="sm"
-                      disabled={revokingEmail || !revokeEmail.trim()}
-                      className="min-h-11 sm:min-h-8"
-                    >
-                      {revokingEmail ? "Revoking…" : "Revoke email"}
-                    </Button>
+                  <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <label htmlFor="revoke-google-email" className="sr-only">
+                        Google email to revoke
+                      </label>
+                      <input
+                        id="revoke-google-email"
+                        type="email"
+                        autoComplete="off"
+                        value={revokeEmail}
+                        onChange={(e) => {
+                          setRevokeEmail(e.target.value);
+                          if (revokeHint) setRevokeHint("");
+                        }}
+                        placeholder="name@example.com"
+                        className="text-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
+                      />
+                      <Button
+                        type="submit"
+                        variant="destructive-outline"
+                        size="sm"
+                        disabled={revokingEmail || !revokeEmail.trim()}
+                        className="min-h-9.5 sm:min-h-9"
+                      >
+                        {revokingEmail ? "Revoking…" : "Revoke email"}
+                      </Button>
+                    </div>
+                    {revokeHint ? (
+                      <p role="alert" className="text-xs text-error-text">
+                        {revokeHint}
+                      </p>
+                    ) : null}
                   </form>
                 </details>
               ) : null}
             </>
           ) : (
-            <p role="alert" className="text-sm text-error-text">
-              {statusText || "Could not load the whitelist."}
-            </p>
+            <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-subtle p-4">
+              <p role="alert" className="text-sm text-error-text">
+                {statusText || "Could not load the whitelist."}
+              </p>
+              <Button variant="outline" size="sm" disabled={refreshing} onClick={onRefresh}>
+                <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
+                <span>Try again</span>
+              </Button>
+            </div>
           )}
         </div>
       </DialogContent>
@@ -937,7 +1206,7 @@ export function AccessibilityDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-4">
           <div className="grid gap-1.5">
             <span id="a11y-theme-label" className="text-xs font-semibold text-muted-foreground">
@@ -997,7 +1266,7 @@ export function AccessibilityDialog({
             </p>
           </div>
 
-          <div className="grid gap-2">
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-subtle">
             {[
               {
                 id: "sw-contrast",
@@ -1051,14 +1320,14 @@ export function AccessibilityDialog({
                 key={row.id}
                 htmlFor={row.id}
                 className={cn(
-                  "flex min-h-13 items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5 transition-colors",
+                  "flex min-h-12 items-center justify-between gap-3 px-3.5 py-2.5 transition-colors",
                   row.disabled
                     ? "cursor-not-allowed opacity-60"
-                    : "cursor-pointer hover:border-border-strong hover:bg-hover",
+                    : "cursor-pointer hover:bg-hover/60",
                 )}
               >
                 <span className="grid gap-0.5">
-                  <strong className="text-sm font-semibold text-foreground">{row.title}</strong>
+                  <strong className="text-[0.875rem] font-semibold text-foreground">{row.title}</strong>
                   <small className="text-xs leading-snug text-muted-foreground">{row.desc}</small>
                 </span>
                 <Switch
@@ -1072,7 +1341,7 @@ export function AccessibilityDialog({
           </div>
 
           <div className="flex justify-end border-t border-border pt-2">
-            <Button variant="ghost" size="sm" onClick={() => onChange({ ...DEFAULT_PREFS })} className="min-h-11 sm:min-h-8">
+            <Button variant="ghost" size="sm" onClick={() => onChange({ ...DEFAULT_PREFS })} className="hit-expand-sm min-h-8.5">
               <RotateCcw className="size-3.5" aria-hidden="true" />
               <span>Reset to defaults</span>
             </Button>
@@ -1172,7 +1441,7 @@ export function ProfileSettingsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
           {!data ? (
             <ProfileFormSkeleton />
           ) : (
@@ -1202,7 +1471,7 @@ export function ProfileSettingsDialog({
                     if (status.tone === "ok") setStatus({ text: "", tone: "" });
                   }}
                   dir="auto"
-                  className="text-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-sm text-foreground focus:outline-none focus-visible:outline-none"
+                  className="text-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
                 />
               </div>
 
@@ -1225,14 +1494,14 @@ export function ProfileSettingsDialog({
                   variant="outline"
                   size="sm"
                   onClick={onOpenVoices}
-                  className="min-h-11 sm:min-h-9"
+                  className="hit-expand-sm min-h-9"
                 >
                   Open voice catalogue
                 </Button>
               </div>
 
               <div className="mt-1 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-                <Button type="submit" disabled={!data || saving} className="min-h-11 sm:min-h-10">
+                <Button type="submit" disabled={!data || saving} className="min-h-10">
                   {savedFlash ? (
                     <>
                       <Check className="size-4" aria-hidden="true" />
@@ -1341,7 +1610,7 @@ export function DiagnosticsDialog({
           <div
             tabIndex={0}
             aria-label="Diagnostic details"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 focus-visible:-outline-offset-2"
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-1 focus-visible:-outline-offset-2"
           >
             {data ? (
               <dl className="m-0 border-t border-border pb-6">
@@ -1598,90 +1867,69 @@ export function MobileOptionsDialog({
           <DialogDescription>Configure reply modes, delivery style, and context usage.</DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
-        <div className="grid gap-2.5">
-          {profile.speech ? (
-            <label
-              htmlFor="sheet-sw-speak"
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5"
-            >
-              <span className="grid gap-0.5">
-                <strong className="text-sm font-semibold text-foreground">Speak replies</strong>
-                <small className="text-xs text-muted-foreground">
-                  Read new Jarvis replies aloud automatically
-                </small>
-              </span>
-              <Switch id="sheet-sw-speak" checked={speakReplies} onCheckedChange={onToggleSpeak} />
-            </label>
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
+        <div className="grid gap-3">
+          {profile.speech || profile.sandbox ? (
+            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-subtle">
+              {profile.speech ? (
+                <label
+                  htmlFor="sheet-sw-speak"
+                  className="flex min-h-13 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/60"
+                >
+                  <span className="grid gap-0.5">
+                    <strong className="text-[0.875rem] font-semibold text-foreground">Speak replies</strong>
+                    <small className="text-xs text-muted-foreground">
+                      Read new Jarvis replies aloud automatically
+                    </small>
+                  </span>
+                  <Switch id="sheet-sw-speak" checked={speakReplies} onCheckedChange={onToggleSpeak} />
+                </label>
+              ) : null}
+
+              {profile.sandbox ? (
+                <label
+                  htmlFor="sheet-sw-coding"
+                  className="flex min-h-13 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/60"
+                >
+                  <span className="grid gap-0.5">
+                    <strong className="text-[0.875rem] font-semibold text-foreground">Coding mode</strong>
+                    <small className="text-xs text-muted-foreground">
+                      Sandboxed shell and workspace editing tools
+                    </small>
+                  </span>
+                  <Switch
+                    id="sheet-sw-coding"
+                    checked={coding}
+                    disabled={busy}
+                    onCheckedChange={onToggleCoding}
+                  />
+                </label>
+              ) : null}
+            </div>
           ) : null}
 
-          {profile.sandbox ? (
-            <label
-              htmlFor="sheet-sw-coding"
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5"
-            >
-              <span className="grid gap-0.5">
-                <strong className="text-sm font-semibold text-foreground">Coding mode</strong>
-                <small className="text-xs text-muted-foreground">
-                  Sandboxed shell and workspace editing tools
-                </small>
-              </span>
-              <Switch
-                id="sheet-sw-coding"
-                checked={coding}
-                disabled={busy}
-                onCheckedChange={onToggleCoding}
-              />
-            </label>
-          ) : null}
-
-          <div className="grid gap-1.5 rounded-xl border border-border bg-subtle px-3.5 py-2.5">
+          <div className="grid gap-1.5">
             <span id="sheet-resp-label" className="text-xs font-semibold text-muted-foreground">
               Response delivery
             </span>
-            <div
-              role="radiogroup"
-              aria-labelledby="sheet-resp-label"
-              className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-background/40 p-1"
-            >
-              {(
+            <SlidingSegmentGroup
+              compact
+              ariaLabelledBy="sheet-resp-label"
+              value={responseMode}
+              options={
                 [
                   { value: "streamed", label: "Streamed" },
                   { value: "blocks", label: "Blocks" },
                 ] as const
-              ).map((c, idx, arr) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="radio"
-                  tabIndex={responseMode === c.value ? 0 : -1}
-                  aria-checked={responseMode === c.value}
-                  onClick={() => onChangeResponseMode(c.value)}
-                  onKeyDown={(e) =>
-                    handleRadioKeyDown(
-                      e,
-                      arr.map((o) => o.value),
-                      idx,
-                      onChangeResponseMode,
-                    )
-                  }
-                  className={cn(
-                    "min-h-11 rounded-md border px-2 text-xs font-semibold transition-colors md:min-h-8.5",
-                    responseMode === c.value
-                      ? "border-border bg-elevated text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+              }
+              onSelect={onChangeResponseMode}
+            />
           </div>
 
           {contextState?.window ? (
-            <div className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5">
+            <div className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5">
               <div className="grid gap-0.5">
-                <strong className="text-sm font-semibold text-foreground">Context window</strong>
+                <strong className="text-[0.875rem] font-semibold text-foreground">Context window</strong>
                 <small className="text-xs tabular-nums text-muted-foreground">
                   {contextState.estimated && contextState.used > 0 ? "~" : ""}
                   {numberFormat.format(contextState.used)} / {numberFormat.format(contextState.window)}{" "}
@@ -1700,14 +1948,14 @@ export function MobileOptionsDialog({
             </div>
           ) : null}
 
-          <div className="mt-1 grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Button
               variant="secondary"
               onClick={() => {
                 onOpenChange(false);
                 onOpenAccessibility();
               }}
-              className="min-h-11"
+              className="min-h-9.5 text-xs"
             >
               Accessibility
             </Button>
@@ -1717,7 +1965,7 @@ export function MobileOptionsDialog({
                 onOpenChange(false);
                 onOpenDiagnostics();
               }}
-              className="min-h-11"
+              className="min-h-9.5 text-xs"
             >
               Diagnostics
             </Button>
@@ -1763,10 +2011,10 @@ export function ConfirmDialog({
           </p>
         ) : null}
         <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-          <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-11 sm:min-h-10">
+          <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-10">
             Cancel
           </Button>
-          <Button variant="destructive" disabled={busy} onClick={onConfirm} className="min-h-11 sm:min-h-10">
+          <Button variant="destructive" disabled={busy} onClick={onConfirm} className="min-h-10">
             {busy ? "Working…" : confirmLabel}
           </Button>
         </div>
@@ -1831,7 +2079,7 @@ export function RenameFileDialog({
               spellCheck={false}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              className="text-field min-h-11 w-full rounded-lg border px-3 font-mono text-sm text-foreground focus:outline-none focus-visible:outline-none"
+              className="text-field min-h-10 w-full rounded-lg border px-3 font-mono text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
             />
           </div>
           {errorText ? (
@@ -1840,10 +2088,10 @@ export function RenameFileDialog({
             </p>
           ) : null}
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-            <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-11 sm:min-h-10">
+            <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)} className="min-h-10">
               Cancel
             </Button>
-            <Button type="submit" disabled={busy} className="min-h-11 sm:min-h-10">
+            <Button type="submit" disabled={busy} className="min-h-10">
               {busy ? "Renaming…" : "Rename"}
             </Button>
           </div>
@@ -1941,7 +2189,7 @@ export function ImageLightboxDialog({
                       aria-label="Previous image"
                       title="Previous image (Left arrow)"
                       onClick={() => onChangeIndex((index - 1 + items.length) % items.length)}
-                      className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronLeft className="size-4" aria-hidden="true" />
                     </button>
@@ -1950,7 +2198,7 @@ export function ImageLightboxDialog({
                       aria-label="Next image"
                       title="Next image (Right arrow)"
                       onClick={() => onChangeIndex((index + 1) % items.length)}
-                      className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronRight className="size-4" aria-hidden="true" />
                     </button>
@@ -1962,7 +2210,7 @@ export function ImageLightboxDialog({
                   aria-label={zoomed ? "Fit to screen" : "Zoom in"}
                   title={zoomed ? "Fit to screen" : "Zoom in"}
                   onClick={() => setZoomed((z) => !z)}
-                  className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   {zoomed ? (
                     <ZoomOut className="size-4" aria-hidden="true" />
@@ -1975,7 +2223,7 @@ export function ImageLightboxDialog({
                   aria-label="Download image"
                   title="Download"
                   onClick={handleDownload}
-                  className="inline-grid size-11 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   <Download className="size-4" aria-hidden="true" />
                 </button>

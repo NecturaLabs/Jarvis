@@ -67,35 +67,35 @@ export function GateView({
 
   return (
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)] bg-background text-foreground">
-      <header className="flex min-h-14 items-center justify-between gap-3 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-5">
+      <header className="flex min-h-12 items-center justify-between gap-3 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 sm:min-h-14 sm:px-5 sm:py-2">
         <a
           href="/"
-          className="inline-flex min-h-11 items-center gap-2.5 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline md:min-h-9"
+          className="inline-flex min-h-9 items-center gap-2 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
         >
-          <img src="/mark.svg" alt="" width={30} height={30} className="block shrink-0" />
+          <img src="/mark.svg" alt="" width={26} height={26} className="block shrink-0" />
           <span translate="no">Jarvis</span>
         </a>
         <div className="flex items-center gap-1">
           {isLocal ? <Badge variant="accent">Local preview</Badge> : null}
           <Button
             variant="ghost"
-            size="icon-touch"
+            size="icon"
             onClick={onOpenAccessibility}
             aria-label="Accessibility options"
             title="Accessibility options"
-            className="md:size-9"
+            className="hit-expand"
           >
-            <Accessibility className="size-4.5 md:size-4" aria-hidden="true" />
+            <Accessibility className="size-4" aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
-            size="icon-touch"
+            size="icon"
             onClick={onCycleTheme}
             aria-label={THEME_LABEL[theme]}
             title={THEME_LABEL[theme]}
-            className="md:size-9"
+            className="hit-expand"
           >
-            <ThemeIcon className="size-4.5 md:size-4" aria-hidden="true" />
+            <ThemeIcon className="size-4" aria-hidden="true" />
           </Button>
         </div>
       </header>
@@ -105,12 +105,12 @@ export function GateView({
         tabIndex={-1}
         className="flex min-h-0 flex-col overflow-y-auto overscroll-contain border-border bg-surface pb-[env(safe-area-inset-bottom)] sm:mx-2.5 sm:mb-2.5 sm:rounded-2xl sm:border"
       >
-        <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3.5 px-5 py-8 text-center sm:py-10">
-          <img src="/mark.svg" alt="" width={56} height={56} className="gate-mark block shrink-0" />
-          <h1 className="font-display text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+        <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3 px-5 py-6 text-center sm:gap-3.5 sm:py-10">
+          <img src="/mark.svg" alt="" width={48} height={48} className="gate-mark block shrink-0 sm:size-14" />
+          <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             {title}
           </h1>
-          <p className="max-w-[44ch] text-[0.975rem] text-muted-foreground">{copy}</p>
+          <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{copy}</p>
 
           <p
             role="status"

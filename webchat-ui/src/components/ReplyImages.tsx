@@ -61,7 +61,7 @@ function ReplyImageCard({
           <button
             type="button"
             onClick={onRetry}
-            className="min-h-10 shrink-0 rounded-md border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover sm:min-h-7 sm:px-2 sm:py-0.5"
+            className="hit-expand-sm min-h-7 shrink-0 rounded-md border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover"
           >
             Retry
           </button>

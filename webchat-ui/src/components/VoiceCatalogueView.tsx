@@ -275,21 +275,19 @@ export function VoiceCatalogueView({
         title={isPlaying ? "Stop preview" : `Preview ${v.name}`}
         onClick={() => onTogglePreview(v.id)}
         className={cn(
-          "inline-grid shrink-0 cursor-pointer place-items-center border transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
-          variant === "mobile-row"
-            ? "size-11 rounded-full"
-            : "size-11 rounded-xl md:size-9 md:rounded-lg",
+          "hit-expand inline-grid shrink-0 cursor-pointer place-items-center rounded-full border transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
+          variant === "mobile-row" ? "size-9" : "size-9",
           isPlaying
             ? "border-accent-border bg-primary text-primary-foreground shadow-xs"
             : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
         )}
       >
         {isLoading ? (
-          <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+          <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
         ) : isPlaying ? (
-          <Square className="size-3.5 fill-current" aria-hidden="true" />
+          <Square className="size-3 fill-current" aria-hidden="true" />
         ) : (
-          <Play className="size-3.5 translate-x-[0.5px] fill-current" aria-hidden="true" />
+          <Play className="size-3 translate-x-[0.5px] fill-current" aria-hidden="true" />
         )}
       </button>
     );
@@ -312,7 +310,7 @@ export function VoiceCatalogueView({
           {/* Header (desktop shows full header + Save action; mobile uses Header bar title to save vertical space) */}
           <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
             <div className="min-w-0">
-              <h2 className="sr-only m-0 text-xl font-semibold tracking-tight text-foreground md:not-sr-only">
+              <h2 className="sr-only m-0 font-display text-xl font-semibold tracking-[-0.02em] text-foreground md:not-sr-only">
                 Voice catalogue
               </h2>
               <p className="m-0 text-xs leading-relaxed text-muted-foreground sm:mt-1 sm:text-sm">
@@ -378,7 +376,7 @@ export function VoiceCatalogueView({
                 type="button"
                 aria-pressed={slot === "primary"}
                 onClick={() => setSlot("primary")}
-                className="flex min-h-16 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:px-4 sm:py-3"
+                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold text-muted-foreground">Primary voice</span>
@@ -411,7 +409,7 @@ export function VoiceCatalogueView({
                 type="button"
                 aria-pressed={slot === "fallback"}
                 onClick={() => setSlot("fallback")}
-                className="flex min-h-16 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:px-4 sm:py-3"
+                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold text-muted-foreground">Fallback voice</span>
@@ -442,9 +440,9 @@ export function VoiceCatalogueView({
                       setFallback("");
                       setErrorText("");
                     }}
-                    className="inline-grid size-11 cursor-pointer place-items-center rounded-xl border border-border bg-surface text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:size-9 md:rounded-lg"
+                    className="hit-expand inline-grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-surface text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
                   >
-                    <RotateCcw className="size-4 md:size-3.5" aria-hidden="true" />
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
                   </button>
                   {renderPreviewButton(fallbackObj, "card")}
                 </div>
@@ -452,14 +450,14 @@ export function VoiceCatalogueView({
             </div>
           </div>
 
-          {/* Filter Toolbar (mobile: horizontal scrollable pill rows; desktop: single clean bar) */}
-          <div className="flex flex-col gap-2.5 border-b border-border pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          {/* Filter Toolbar (mobile: compact iOS-proportioned segmented rows; desktop: single clean bar) */}
+          <div className="flex flex-col gap-2 border-b border-border pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pb-3">
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
               <div className="no-scrollbar -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:overflow-visible sm:px-0">
                 <div
                   role="group"
                   aria-label="Filter voices by model"
-                  className="inline-flex w-max rounded-xl border border-border bg-field p-0.5 text-xs sm:rounded-lg"
+                  className="inline-flex w-max rounded-lg border border-border bg-field p-0.5 text-xs"
                 >
                   {(
                     [
@@ -476,7 +474,7 @@ export function VoiceCatalogueView({
                       aria-pressed={engineFilter === key}
                       onClick={() => setEngineFilter(key)}
                       className={cn(
-                        "min-h-10 min-w-10 cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition-colors md:min-h-8 md:min-w-0 md:rounded-md",
+                        "hit-expand-sm min-h-8 min-w-9 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors md:min-w-0",
                         engineFilter === key
                           ? "bg-elevated text-foreground shadow-xs"
                           : "text-muted-foreground hover:text-foreground",
@@ -493,7 +491,7 @@ export function VoiceCatalogueView({
                 <div
                   role="group"
                   aria-label="Filter voices by gender"
-                  className="inline-flex rounded-xl border border-border bg-field p-0.5 text-xs sm:rounded-lg"
+                  className="inline-flex rounded-lg border border-border bg-field p-0.5 text-xs"
                 >
                   {(
                     [
@@ -508,7 +506,7 @@ export function VoiceCatalogueView({
                       aria-pressed={genderFilter === key}
                       onClick={() => setGenderFilter(key)}
                       className={cn(
-                        "min-h-10 min-w-10 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 font-medium transition-colors md:min-h-8 md:min-w-0 md:rounded-md md:px-2.5",
+                        "hit-expand-sm min-h-8 min-w-9 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors md:min-w-0",
                         genderFilter === key
                           ? "bg-elevated text-foreground shadow-xs"
                           : "text-muted-foreground hover:text-foreground",
@@ -585,7 +583,7 @@ export function VoiceCatalogueView({
               {filteredSections.map((section) => (
                 <div key={section.key} className="grid gap-2.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-1 sm:px-0.5">
-                    <h3 className="m-0 text-sm font-semibold text-foreground">{section.title}</h3>
+                    <h3 className="m-0 font-display text-[0.875rem] font-semibold tracking-[-0.01em] text-foreground">{section.title}</h3>
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {section.subtitle} · {section.voices.length}
                     </span>
@@ -627,11 +625,11 @@ export function VoiceCatalogueView({
                                 : `Set ${v.name} as ${slot} voice`
                             }
                             onClick={() => assignVoice(v.id)}
-                            className="flex min-h-16 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 py-3 pr-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring disabled:cursor-default disabled:opacity-75"
+                            className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 py-2.5 pr-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring disabled:cursor-default disabled:opacity-75"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <strong className="text-[0.94rem] font-semibold text-foreground">
+                                <strong className="text-[0.9rem] font-semibold text-foreground">
                                   {v.name}
                                 </strong>
                                 {isPrimary ? (
@@ -796,7 +794,7 @@ export function VoiceCatalogueView({
                 variant="ghost"
                 disabled={saving}
                 onClick={handleDiscard}
-                className="min-h-11 sm:min-h-9"
+                className="min-h-9"
               >
                 Discard
               </Button>
@@ -804,7 +802,7 @@ export function VoiceCatalogueView({
                 type="button"
                 disabled={!data || !dirty || saving}
                 onClick={() => void handleSave()}
-                className="min-h-11 sm:min-h-9"
+                className="min-h-9"
               >
                 {saving ? "Saving…" : "Save voices"}
               </Button>

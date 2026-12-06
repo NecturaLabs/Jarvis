@@ -253,6 +253,8 @@ export interface AccessEntry {
   last_seen_at: number | null;
   last_activity_at: number | null;
   last_activity: string;
+  linked_providers?: ("google" | "discord")[];
+  also_approved_via?: ("google" | "discord")[];
 }
 
 export interface AccessData {

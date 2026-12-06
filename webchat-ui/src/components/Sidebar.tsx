@@ -72,6 +72,7 @@ export function Sidebar({
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const restoreFocusRef = React.useRef<HTMLElement | null>(null);
+  const swipeStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
   React.useEffect(() => {
     if (!drawerOpen) return;
@@ -156,6 +157,8 @@ export function Sidebar({
     profile.sandbox && (profile.spotify !== false || hasLoginProviders),
   );
   const showWhitelist = Boolean(profile.owner && !profile.local);
+  const mobileUtilityOdd =
+    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showWhitelist ? 1 : 0) + 2) % 2 === 1;
 
   return (
     <>
@@ -172,40 +175,64 @@ export function Sidebar({
         role={drawerOpen ? "dialog" : undefined}
         aria-modal={drawerOpen ? true : undefined}
         aria-label="Navigation and chat history"
+        onTouchStart={(e) => {
+          if (!drawerOpen || e.touches.length !== 1) return;
+          swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStartRef.current;
+          swipeStartRef.current = null;
+          if (!drawerOpen || !start || !e.changedTouches.length) return;
+          const dx = e.changedTouches[0].clientX - start.x;
+          const dy = e.changedTouches[0].clientY - start.y;
+          if (dx < -56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            onCloseDrawer();
+          }
+        }}
         className={cn(
-          "flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-background px-3 py-3 pb-[max(0.8rem,env(safe-area-inset-bottom))] lg:overflow-hidden",
-          // Mobile & tablet off-canvas drawer
-          "fixed inset-y-0 left-0 z-40 w-[min(19.5rem,86vw)] max-h-dvh border-r border-border transition-transform duration-200 ease-out",
+          "flex min-h-0 flex-col gap-2 overflow-hidden bg-background px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:gap-2.5 lg:py-3",
+          // Mobile & tablet off-canvas drawer (svh avoids jump when mobile Safari address bar resizes)
+          "fixed inset-y-0 left-0 z-40 h-svh max-h-dvh w-[min(18.5rem,84dvw)] border-r border-border transition-transform duration-200 ease-out",
           drawerOpen
             ? "translate-x-0 max-lg:shadow-dialog"
             : "-translate-x-full pointer-events-none invisible",
           // Desktop persistent rail (explicitly flat, zero shadow)
-          "lg:static lg:z-auto lg:w-auto lg:translate-x-0 lg:border-r-0 lg:shadow-none lg:pointer-events-auto lg:visible",
+          "lg:static lg:z-auto lg:h-auto lg:max-h-none lg:w-auto lg:translate-x-0 lg:border-r-0 lg:shadow-none lg:pointer-events-auto lg:visible",
         )}
       >
-        <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 px-1 lg:min-h-10">
+        <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 px-1">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               onNewChat();
             }}
-            className="inline-flex min-h-11 items-center gap-2 font-display text-base font-semibold tracking-[-0.02em] text-foreground no-underline lg:min-h-9"
+            className="inline-flex min-h-9 items-center gap-2 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
           >
-            <img src="/mark.svg" alt="" width={28} height={28} className="block shrink-0" />
+            <img src="/mark.svg" alt="" width={24} height={24} className="block shrink-0" />
             <span translate="no">Jarvis</span>
           </a>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {profile.local ? <Badge variant="accent">Local</Badge> : null}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onCycleTheme}
+              aria-label={THEME_LABEL[theme]}
+              title={THEME_LABEL[theme]}
+              className="hit-expand lg:hidden"
+            >
+              <ThemeIcon className="size-4" aria-hidden="true" />
+            </Button>
             <Button
               ref={closeBtnRef}
               variant="ghost"
-              size="icon-touch"
+              size="icon"
               onClick={onCloseDrawer}
               aria-label="Close menu"
-              className="lg:hidden"
+              className="hit-expand lg:hidden"
             >
-              <X className="size-4.5" aria-hidden="true" />
+              <X className="size-4" aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -213,15 +240,15 @@ export function Sidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="flex min-h-11 w-full shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-hover active:bg-active lg:min-h-10"
+          className="flex min-h-9.5 w-full shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-[0.84rem] font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-hover active:bg-active"
         >
           <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
           <span>New chat</span>
         </button>
 
-        <div className="flex min-h-28 flex-1 flex-col gap-1 lg:min-h-0">
-          <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
-            <h2 id="history-label" className="text-xs font-semibold text-muted-foreground">
+        <div className="flex min-h-0 flex-1 flex-col gap-1">
+          <div className="flex min-h-7 items-center justify-between gap-2 px-1">
+            <h2 id="history-label" className="text-[0.72rem] font-semibold tracking-[0.01em] text-muted-foreground">
               Recent chats
             </h2>
             {chats.length > 0 ? (
@@ -233,7 +260,7 @@ export function Sidebar({
                   setSelectedIds(new Set());
                 }}
                 className={cn(
-                  "min-h-11 rounded-md px-2.5 text-xs font-semibold transition-colors hover:bg-hover lg:min-h-7 lg:px-2",
+                  "hit-expand-sm min-h-7 rounded-md px-2 text-xs font-semibold transition-colors hover:bg-hover",
                   selecting ? "text-accent-text" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -244,7 +271,7 @@ export function Sidebar({
 
           <nav
             aria-labelledby="history-label"
-            className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5"
+            className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5"
           >
             {chats.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">
@@ -259,7 +286,7 @@ export function Sidebar({
                   <div
                     key={chat.id}
                     className={cn(
-                      "group flex min-w-0 items-center gap-1 rounded-lg transition-colors",
+                      "group flex min-w-0 items-center gap-0.5 rounded-lg transition-colors",
                       isChecked
                         ? "bg-accent-tint"
                         : isActive
@@ -291,7 +318,7 @@ export function Sidebar({
                         onOpenChat(chat.id);
                       }}
                       className={cn(
-                        "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[0.85rem] no-underline transition-colors lg:min-h-9",
+                        "flex min-h-9.5 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1 text-[0.84rem] no-underline transition-colors lg:min-h-8.5",
                         isActive
                           ? "font-semibold text-foreground"
                           : "text-muted-foreground group-hover:text-foreground",
@@ -314,7 +341,7 @@ export function Sidebar({
                         title="Delete chat"
                         aria-label={`Delete chat “${chat.title}”`}
                         onClick={() => onRequestDeleteChats([chat.id], chat.title)}
-                        className="mr-0.5 inline-grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-opacity hover:bg-active hover:text-error-text focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:mr-1 lg:size-7.5 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                        className="hit-expand mr-0.5 inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground/75 transition-opacity hover:bg-active hover:text-error-text focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:mr-1 lg:size-7 lg:text-muted-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />
                       </button>
@@ -333,7 +360,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={toggleAll}
-                className="rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-hover hover:text-foreground"
+                className="hit-expand-sm rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-hover hover:text-foreground"
               >
                 {selectedIds.size === chats.length ? "Clear" : "Select all"}
               </button>
@@ -347,7 +374,7 @@ export function Sidebar({
                     ids.length === 1 ? chats.find((c) => c.id === ids[0])?.title : undefined;
                   onRequestDeleteChats(ids, singleTitle);
                 }}
-                className="col-span-2 w-full"
+                className="col-span-2 min-h-9 w-full"
               >
                 Delete
               </Button>
@@ -356,15 +383,16 @@ export function Sidebar({
         </div>
 
         <div className="mt-auto grid shrink-0 gap-1.5 border-t border-border pt-2">
-          <div className="grid gap-0.5">
+          <div className="grid grid-cols-2 gap-1 lg:grid-cols-1 lg:gap-0.5">
             {profile.sandbox ? (
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
               >
-                <Settings className="size-4 shrink-0" aria-hidden="true" />
-                <span>Profile settings</span>
+                <Settings className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+                <span className="truncate lg:hidden">Profile</span>
+                <span className="hidden truncate lg:inline">Profile settings</span>
               </button>
             ) : null}
 
@@ -372,10 +400,10 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenConnections}
-                className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
               >
-                <Link2 className="size-4 shrink-0" aria-hidden="true" />
-                <span>Connections</span>
+                <Link2 className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+                <span className="truncate">Connections</span>
               </button>
             ) : null}
 
@@ -383,52 +411,56 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenWhitelist}
-                className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
               >
-                <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-                <span>Whitelist</span>
+                <ShieldCheck className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+                <span className="truncate">Whitelist</span>
               </button>
             ) : null}
 
             <button
               type="button"
               onClick={onOpenAccessibility}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+              className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
             >
-              <Accessibility className="size-4 shrink-0" aria-hidden="true" />
-              <span>Accessibility</span>
+              <Accessibility className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+              <span className="truncate lg:hidden">Display</span>
+              <span className="hidden truncate lg:inline">Accessibility</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenDiagnostics}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+              className={cn(
+                "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]",
+                mobileUtilityOdd && "col-span-2 lg:col-span-1",
+              )}
             >
-              <Activity className="size-4 shrink-0" aria-hidden="true" />
-              <span>Diagnostics</span>
+              <Activity className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+              <span className="truncate">Diagnostics</span>
             </button>
 
             <button
               type="button"
               onClick={onCycleTheme}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.84rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-9"
+              className="hidden min-h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.83rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:flex"
             >
               <ThemeIcon className="size-4 shrink-0" aria-hidden="true" />
               <span>{THEME_LABEL[theme]}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5 border-t border-border px-1 pt-2.5">
+          <div className="flex items-center gap-2 border-t border-border px-1 pt-2">
             <span
               aria-hidden="true"
-              className="grid size-8.5 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
+              className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
             >
               {profile.avatar && !avatarFailed ? (
                 <img
                   src={profile.avatar}
                   alt=""
-                  width={34}
-                  height={34}
+                  width={32}
+                  height={32}
                   onError={() => setAvatarFailed(true)}
                   className="size-full object-cover"
                 />
@@ -440,7 +472,7 @@ export function Sidebar({
               <strong className="block truncate text-xs font-semibold text-foreground">
                 {profile.name}
               </strong>
-              <small className="block truncate text-xs text-muted-foreground">
+              <small className="block truncate text-[11px] text-muted-foreground">
                 {roleLabel}
               </small>
             </div>
@@ -450,7 +482,7 @@ export function Sidebar({
                 size="sm"
                 onClick={onLogout}
                 title="Sign out"
-                className="min-h-11 px-2.5 lg:min-h-8 lg:px-2"
+                className="hit-expand min-h-8 px-2"
               >
                 <LogOut className="size-3.5 lg:hidden" aria-hidden="true" />
                 <span>Sign out</span>

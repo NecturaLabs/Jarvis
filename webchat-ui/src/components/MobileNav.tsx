@@ -19,7 +19,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
   return (
     <nav
       aria-label="Workspace navigation"
-      className="mobile-nav-bar grid auto-cols-fr grid-flow-col gap-0.5 border-t border-border bg-surface/95 px-1.5 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
+      className="mobile-nav-bar grid auto-cols-fr grid-flow-col gap-0.5 border-t border-border bg-surface/95 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
     >
       {items.map(({ id, label, Icon }) => {
         const active = activeView === id;
@@ -30,7 +30,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
             className={cn(
-              "mobile-nav-btn group flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] leading-none transition-colors active:scale-[0.97]",
+              "mobile-nav-btn group flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-0.5 text-[10.5px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
               active
                 ? "font-semibold text-foreground"
                 : "font-medium text-muted-foreground hover:text-foreground",
@@ -38,14 +38,14 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
           >
             <span
               className={cn(
-                "mobile-nav-pill inline-flex h-7 w-12 items-center justify-center rounded-full transition-colors",
+                "mobile-nav-pill inline-flex h-6 w-11 items-center justify-center rounded-full transition-colors",
                 active
                   ? "bg-accent-tint text-accent-text"
                   : "bg-transparent group-hover:bg-hover",
               )}
             >
               <Icon
-                className={cn("size-4.5 transition-transform", active && "stroke-[2.25]")}
+                className={cn("size-[17px] transition-transform", active && "stroke-[2.2]")}
                 aria-hidden="true"
               />
             </span>

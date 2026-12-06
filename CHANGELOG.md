@@ -18,6 +18,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Browser chat typography and full-site mobile ergonomics overhaul: replaces Inter and JetBrains
+  Mono with self-hosted variable **Schibsted Grotesk** (display/headings), **IBM Plex Sans** plus
+  on-demand **IBM Plex Sans Hebrew** (UI/prose), and **IBM Plex Mono** (code/data); tightens
+  mobile header (`48px`), bottom tab bar (`55px`), and touch hit-area expansion (`.hit-expand`)
+  across Chat, Files, Memory, Voices, and dialogs; moves active **Coding** / **Speak** pills into
+  the thumb zone above the composer with one-tap dismissal; compacts the mobile side drawer with
+  swipe-left dismissal, top-bar theme toggle, and a balanced two-column utility grid; prevents
+  iOS Safari focus auto-zoom with `16px` mobile inputs across the site; and overhauls the owner
+  **Whitelist** dialog and `/api/access` endpoints with pinned status feedback, refresh, status
+  filters and search, linked-provider / cross-provider owner protection, inline destructive
+  confirmation, duplicate-approval detection, and HTTP 404 responses on unknown revocations.
 - Browser chat responsive and mobile UI redesign across phones (320px portrait and short landscape
   viewports), tablets (`768px`–`1023px`), and desktops (`1024px+`): moves the persistent sidebar
   breakpoint to `1024px` (`lg:`) with a slide-over drawer on tablets, fixes mobile header titles

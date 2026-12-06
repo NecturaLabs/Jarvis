@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Code2,
   Copy,
   ImagePlus,
   Lightbulb,
@@ -12,6 +13,7 @@ import {
   Play,
   Plus,
   Square,
+  Volume2,
   X,
 } from "lucide-react";
 import { ReplyContent } from "@/components/ReplyContent";
@@ -68,6 +70,8 @@ interface ChatViewProps {
   busySendMode: BusySendMode;
   queuedMessage: string | null;
   reduceMotion: boolean;
+  coding: boolean;
+  speakReplies: boolean;
   onInputChange: (val: string) => void;
   onSubmit: () => void;
   onStop: () => void;
@@ -77,6 +81,9 @@ interface ChatViewProps {
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
   onToggleMic: () => void;
+  onToggleCoding: () => void;
+  onToggleSpeak: () => void;
+  onOpenMobileOptions: () => void;
   onTogglePlayTurn: (turn: number) => void;
   onDismissSystemNote: (id: string) => void;
   onRunSlashCommand: (raw: string) => void;
@@ -173,7 +180,7 @@ const MessageRow = React.memo(function MessageRow({
             type="button"
             onClick={() => onDismissNote(msg.id)}
             aria-label={`Dismiss ${msg.systemTitle || "notice"}`}
-            className="inline-grid size-10 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-7"
+            className="hit-expand inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             <X className="size-3.5" aria-hidden="true" />
           </button>
@@ -264,11 +271,11 @@ const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {!msg.streaming && msg.turn !== undefined ? (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground md:min-h-8 md:px-2.5"
+            className="hit-expand-sm inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
           >
             {copied ? (
               <Check className="size-3.5 text-ok" aria-hidden="true" />
@@ -285,7 +292,7 @@ const MessageRow = React.memo(function MessageRow({
               data-playing={String(isPlaying)}
               onClick={() => onTogglePlay(msg.turn!)}
               className={cn(
-                "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors md:min-h-8 md:px-2.5",
+                "hit-expand-sm inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
                 isPlaying
                   ? "border-accent-border bg-accent-tint text-accent-text"
                   : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
@@ -334,6 +341,8 @@ export function ChatView({
   busySendMode,
   queuedMessage,
   reduceMotion,
+  coding,
+  speakReplies,
   onInputChange,
   onSubmit,
   onStop,
@@ -343,6 +352,9 @@ export function ChatView({
   onAttachFiles,
   onRemoveImage,
   onToggleMic,
+  onToggleCoding,
+  onToggleSpeak,
+  onOpenMobileOptions,
   onTogglePlayTurn,
   onDismissSystemNote,
   onRunSlashCommand,
@@ -584,18 +596,72 @@ export function ChatView({
   const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
+  const hasActiveMobileMode =
+    (Boolean(profile.sandbox) && coding) || (Boolean(profile.speech) && speakReplies);
 
   const composerSection = (
     <div
       className={cn(
         "mx-auto w-full max-w-[48rem]",
-        isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2.5 md:px-6 md:pb-3.5",
+        isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2 md:px-6 md:pb-3.5",
       )}
     >
       {errorText ? (
         <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
           {errorText}
         </p>
+      ) : null}
+
+      {/* Compact thumb-zone active mode pills on phones (direct 1-tap toggle off or tap label for options) */}
+      {hasActiveMobileMode ? (
+        <div
+          aria-label="Active chat modes"
+          className="mb-1.5 flex flex-wrap items-center gap-1.5 md:hidden"
+        >
+          {profile.sandbox && coding ? (
+            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
+              <button
+                type="button"
+                onClick={onOpenMobileOptions}
+                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Code2 className="size-3 text-accent-text" aria-hidden="true" />
+                <span>Coding</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="Turn off coding mode"
+                title="Turn off coding mode"
+                onClick={onToggleCoding}
+                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+          {profile.speech && speakReplies ? (
+            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
+              <button
+                type="button"
+                onClick={onOpenMobileOptions}
+                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Volume2 className="size-3 text-accent-text" aria-hidden="true" />
+                <span>Speak</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Turn off spoken replies"
+                title="Turn off spoken replies"
+                onClick={onToggleSpeak}
+                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="relative">
@@ -622,13 +688,13 @@ export function ChatView({
                   applySlash(item, item.execute);
                 }}
                 className={cn(
-                  "flex min-h-11 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-lg border px-3 py-1.5 text-sm sm:min-h-9 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3",
+                  "flex min-h-9.5 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-lg border px-2.5 py-1.5 text-sm sm:min-h-9 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3 sm:px-3",
                   idx === slashIndex
                     ? "border-accent-border bg-accent-tint"
                     : "border-transparent hover:bg-hover",
                 )}
               >
-                <span className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text">
+                <span className="whitespace-nowrap font-mono text-xs font-medium text-accent-text">
                   {item.name}
                   {item.hint ? (
                     <span className="ml-1.5 font-normal text-muted-foreground">{item.hint}</span>
@@ -651,7 +717,7 @@ export function ChatView({
             <button
               type="button"
               onClick={onPromoteQueued}
-              className="min-h-10 shrink-0 rounded-md px-2.5 font-semibold text-accent-text transition-colors hover:bg-hover sm:min-h-7 sm:px-2"
+              className="hit-expand-sm min-h-7 shrink-0 rounded-md px-2 font-semibold text-accent-text transition-colors hover:bg-hover"
             >
               Steer now
             </button>
@@ -659,7 +725,7 @@ export function ChatView({
               type="button"
               aria-label="Cancel queued message"
               onClick={onCancelQueued}
-              className="inline-grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-6"
+              className="hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -724,7 +790,7 @@ export function ChatView({
                       type="button"
                       aria-label={`Remove ${img.name}`}
                       onClick={() => onRemoveImage(img.localId)}
-                      className="inline-grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-6.5"
+                      className="hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </button>
@@ -733,7 +799,7 @@ export function ChatView({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-2">
               <label htmlFor="message" className="sr-only">
                 Message {assistantName}
               </label>
@@ -760,7 +826,7 @@ export function ChatView({
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
-                className="composer-textarea max-h-[26dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-[0.96rem] leading-normal text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="composer-textarea max-h-[24dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-base leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none md:text-[0.95rem] md:leading-normal"
               />
 
               <input
@@ -777,7 +843,7 @@ export function ChatView({
                 }}
               />
 
-              <div className={cn("flex items-center justify-between gap-2 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
+              <div className={cn("flex items-center justify-between gap-1.5 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
                 {profile.vision || canMic ? (
                   <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                     {profile.vision ? (
@@ -787,9 +853,9 @@ export function ChatView({
                         title="Attach image"
                         aria-label="Attach image"
                         onClick={() => fileInputRef.current?.click()}
-                        className="composer-control inline-grid size-11 shrink-0 place-items-center rounded-xl border motion-safe:active:scale-[0.97] md:size-10"
+                        className="hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl"
                       >
-                        <ImagePlus className="size-4.5" aria-hidden="true" />
+                        <ImagePlus className="size-4" aria-hidden="true" />
                       </button>
                     ) : null}
 
@@ -801,13 +867,13 @@ export function ChatView({
                         aria-label={recording ? "Finish speaking" : "Speak your message"}
                         onClick={onToggleMic}
                         className={cn(
-                          "inline-grid size-11 shrink-0 place-items-center rounded-xl border motion-safe:active:scale-[0.97] md:size-10",
+                          "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
                           recording
                             ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
                             : "composer-control",
                         )}
                       >
-                        <Mic className="size-4.5" aria-hidden="true" />
+                        <Mic className="size-4" aria-hidden="true" />
                       </button>
                     ) : null}
                   </div>
@@ -821,14 +887,14 @@ export function ChatView({
                           type="submit"
                           dir="ltr"
                           aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-10 md:min-w-10"
+                          className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
                         >
                           <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                          <ArrowUp className="size-4" aria-hidden="true" />
+                          <ArrowUp className="size-3.5 sm:size-4" aria-hidden="true" />
                         </button>
                       ) : null}
-                      <Button variant="destructive" dir="ltr" onClick={onStop} className="min-h-11 rounded-xl px-3.5 md:min-h-10">
-                        <Square className="size-3.5 fill-current" aria-hidden="true" />
+                      <Button variant="destructive" dir="ltr" onClick={onStop} className="hit-expand min-h-9 rounded-full px-3 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm">
+                        <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
                         <span>Stop</span>
                       </Button>
                     </>
@@ -839,13 +905,13 @@ export function ChatView({
                       disabled={sendLooksEmpty}
                       aria-label="Send message"
                       className={cn(
-                        "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-10 md:min-w-10",
+                        "hit-expand inline-flex size-9 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
                         sendLooksEmpty
                           ? "composer-control border"
-                          : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98]",
+                          : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.97]",
                       )}
                     >
-                      <span>Send</span>
+                      <span className="hidden sm:inline">Send</span>
                       <ArrowUp className="size-4" aria-hidden="true" />
                     </button>
                   )}
@@ -1054,19 +1120,19 @@ export function ChatView({
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-6 px-3.5 pt-8 pb-3">
-            <div className="my-auto flex flex-col items-center gap-2 text-center">
+          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-5 px-3.5 pt-6 pb-2.5">
+            <div className="my-auto flex flex-col items-center gap-1.5 text-center">
               <img
                 src="/mark.svg"
                 alt=""
-                width={40}
-                height={40}
+                width={36}
+                height={36}
                 className="empty-chat-mark block shrink-0 rounded-xl"
               />
-              <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground">
+              <h2 className="font-display text-[1.4rem] font-semibold tracking-[-0.025em] text-foreground">
                 How can I help?
               </h2>
-              <p className="max-w-[34ch] text-xs leading-relaxed text-muted-foreground">
+              <p className="max-w-[32ch] text-[0.8125rem] leading-relaxed text-muted-foreground">
                 Ask anything, attach an image, or tap the mic to speak.
               </p>
             </div>
@@ -1083,16 +1149,16 @@ export function ChatView({
                     onInputChange(prompt);
                     inputRef.current?.focus();
                   }}
-                  className="empty-chat-starter-card group flex min-h-14 flex-col items-start justify-between gap-1.5 rounded-2xl border border-border bg-subtle px-3.5 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover active:bg-active motion-safe:active:scale-[0.985] min-[360px]:last:odd:col-span-2"
+                  className="empty-chat-starter-card group flex min-h-12 flex-col items-start justify-between gap-1 rounded-xl border border-border bg-subtle px-3 py-2 text-left transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover active:bg-active motion-safe:active:scale-[0.985] min-[360px]:last:odd:col-span-2"
                 >
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <span className="inline-flex items-center gap-1.5 text-[0.8rem] font-semibold text-foreground">
                     <Icon
                       className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
                       aria-hidden="true"
                     />
                     <span>{label}</span>
                   </span>
-                  <span className="empty-chat-starter-desc line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
+                  <span className="empty-chat-starter-desc line-clamp-2 text-[0.72rem] leading-snug text-muted-foreground">
                     {prompt}
                   </span>
                 </button>
@@ -1196,11 +1262,11 @@ export function ChatView({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center lg:justify-end lg:pr-7">
+            <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center lg:justify-end lg:pr-7">
               <button
                 type="button"
                 onClick={scrollToBottom}
-                className="animate-popover-enter pointer-events-auto inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-4 text-xs font-semibold text-foreground shadow-float transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98] md:min-h-9 md:px-3.5"
+                className="hit-expand-sm animate-popover-enter pointer-events-auto inline-flex min-h-8.5 items-center gap-1.5 rounded-full border border-border-strong bg-elevated/95 px-3.5 text-xs font-semibold text-foreground shadow-float backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98]"
               >
                 <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>{isStreaming ? "Resume scrolling" : "Jump to bottom"}</span>

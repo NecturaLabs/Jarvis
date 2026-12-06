@@ -265,7 +265,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           {showClose ? (
             <DialogClose
               aria-label={closeLabel}
-              className="absolute right-2.5 top-2.5 inline-grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4 sm:size-9"
+              className="hit-expand absolute right-3 top-3 inline-grid size-8.5 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4 sm:size-9"
             >
               <X className="size-4" aria-hidden="true" />
             </DialogClose>
@@ -278,7 +278,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 DialogContent.displayName = "DialogContent";
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("mb-3.5 flex shrink-0 flex-col gap-1 pr-11", className)} {...props} />;
+  return <div className={cn("mb-3 flex shrink-0 flex-col gap-0.5 pr-10 sm:mb-3.5 sm:gap-1 sm:pr-11", className)} {...props} />;
 }
 
 export const DialogTitle = React.forwardRef<
@@ -290,7 +290,7 @@ export const DialogTitle = React.forwardRef<
     <h2
       ref={ref}
       id={titleId}
-      className={cn("font-display text-lg font-semibold tracking-[-0.02em] text-foreground", className)}
+      className={cn("font-display text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground sm:text-lg", className)}
       {...props}
     />
   );
@@ -306,7 +306,7 @@ export const DialogDescription = React.forwardRef<
     <p
       ref={ref}
       id={descriptionId}
-      className={cn("text-sm leading-relaxed text-muted-foreground", className)}
+      className={cn("text-[0.8125rem] leading-relaxed text-muted-foreground sm:text-sm", className)}
       {...props}
     />
   );

@@ -81,9 +81,11 @@ where you started. Any chats and files from a separate profile stay separate.
 ### Owner whitelist management
 
 Signed-in owners see a **Whitelist** item in the sidebar (also `/whitelist`) to approve Google
-emails or Discord user IDs, inspect each account's invitation date, join date (first login),
-last seen time, and last activity, and revoke tester access immediately. Owner accounts can
-only be changed from the server CLI, and Google emails remain hashed on disk.
+emails or Discord user IDs, filter active and pending accounts, inspect each account's linked
+sign-in methods, invitation date, join date (first login), last seen time, and last activity,
+and revoke tester access immediately (with HTTP 404 feedback when an email or ID does not match).
+Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
+the server CLI, and Google emails remain hashed on disk.
 
 The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
 

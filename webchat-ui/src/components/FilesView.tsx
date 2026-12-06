@@ -363,20 +363,20 @@ export function FilesView({
     <section aria-label="Workspace files" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
         className={cn(
-          "flex items-center justify-between gap-2 border-b border-border bg-subtle px-2 py-1.5 sm:px-3 md:flex md:px-5 md:py-2",
+          "flex items-center justify-between gap-2 border-b border-border bg-subtle px-2.5 py-1 sm:px-3 md:flex md:px-5 md:py-2",
           mobileDetailOpen && "hidden",
         )}
       >
         <nav
           aria-label="Workspace path"
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs [scrollbar-width:none]"
+          className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs"
         >
           <button
             type="button"
             aria-current={parts.length === 0 ? "location" : undefined}
             onClick={() => guardUnsaved(() => onLoadDir(""))}
             className={cn(
-              "min-h-11 shrink-0 rounded-md px-2.5 py-1 transition-colors hover:bg-hover hover:text-foreground md:min-h-7.5 md:px-2",
+              "hit-expand-sm min-h-8 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
               parts.length === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
             )}
           >
@@ -396,7 +396,7 @@ export function FilesView({
                   aria-current={isLast ? "location" : undefined}
                   onClick={() => guardUnsaved(() => onLoadDir(target))}
                   className={cn(
-                    "min-h-11 shrink-0 rounded-md px-2.5 py-1 transition-colors hover:bg-hover hover:text-foreground md:min-h-7.5 md:px-2",
+                    "hit-expand-sm min-h-8 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
                     isLast ? "font-semibold text-foreground" : "text-muted-foreground",
                   )}
                 >
@@ -428,9 +428,9 @@ export function FilesView({
               const folder = currentPath ? currentPath.split("/").pop() || "workspace" : "workspace";
               onDownload(currentPath, "zip", `${folder}.zip`);
             }}
-            className="min-h-11 min-w-11 px-2.5 sm:min-h-8 sm:min-w-0"
+            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
           >
-            <Download className="size-4 sm:size-3.5" aria-hidden="true" />
+            <Download className="size-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Download zip</span>
           </Button>
           <Button
@@ -445,10 +445,10 @@ export function FilesView({
                 if (selectedFile?.path) onOpenFile(selectedFile.path);
               })
             }
-            className="min-h-11 min-w-11 px-2.5 sm:min-h-8 sm:min-w-0"
+            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
           >
             <RotateCw
-              className={cn("size-4 sm:size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
+              className={cn("size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
               aria-hidden="true"
             />
             <span className="hidden sm:inline">Reload</span>
@@ -457,10 +457,10 @@ export function FilesView({
       </div>
 
       {usagePct !== null && typeof used === "number" && typeof total === "number" && !mobileDetailOpen ? (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-1 text-xs tabular-nums text-muted-foreground sm:hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-1 text-[11px] tabular-nums text-muted-foreground sm:hidden">
           <span>Storage</span>
           <span className="inline-flex items-center gap-2">
-            <span className="h-1.5 w-14 overflow-hidden rounded-full bg-track" aria-hidden="true">
+            <span className="h-1 w-14 overflow-hidden rounded-full bg-track" aria-hidden="true">
               <span className="block h-full rounded-full bg-primary" style={{ width: `${usagePct}%` }} />
             </span>
             <span>
@@ -500,7 +500,7 @@ export function FilesView({
                         : "";
                       guardUnsaved(() => onLoadDir(parent));
                     }}
-                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover md:min-h-9"
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover md:min-h-9"
                   >
                     <ArrowUp className="size-4 text-accent-text" aria-hidden="true" />
                     <span>..</span>
@@ -526,7 +526,7 @@ export function FilesView({
                         }
                       }}
                       className={cn(
-                        "flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg border px-2.5 text-left transition-colors md:min-h-9",
+                        "flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg border px-2.5 text-left transition-colors md:min-h-9",
                         isSelected
                           ? "border-accent-border bg-accent-tint font-semibold text-accent-text"
                           : "border-transparent text-foreground hover:bg-hover",
@@ -563,7 +563,7 @@ export function FilesView({
                           isDir ? `${entry.name}.zip` : entry.name,
                         )
                       }
-                      className="inline-grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-8"
+                      className="hit-expand inline-grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-8"
                     >
                       <Download className="size-3.5" aria-hidden="true" />
                     </button>
@@ -596,23 +596,23 @@ export function FilesView({
                 <div className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 md:flex-1 md:p-0">
                   <Button
                     variant="ghost"
-                    size="icon-touch"
+                    size="icon"
                     onClick={handleBack}
                     aria-label="Back to files"
                     title="Back to files"
-                    className="shrink-0 text-accent-text md:hidden"
+                    className="hit-expand shrink-0 text-accent-text md:hidden"
                   >
-                    <ArrowLeft className="size-4.5" aria-hidden="true" />
+                    <ArrowLeft className="size-4" aria-hidden="true" />
                   </Button>
                   <div className="min-w-0 flex-1 pr-2 md:pr-0">
                     <strong
                       translate="no"
                       title={selectedFile.path}
-                      className="block truncate font-mono text-sm font-semibold text-foreground"
+                      className="block truncate font-mono text-[0.84rem] font-medium text-foreground"
                     >
                       {selectedFile.path}
                     </strong>
-                    <small className="block truncate text-xs tabular-nums text-muted-foreground">
+                    <small className="block truncate text-[11px] tabular-nums text-muted-foreground">
                       {editing
                         ? isDirty
                           ? `Unsaved changes · ${formatBytes(new TextEncoder().encode(draft).length)}`
@@ -626,7 +626,7 @@ export function FilesView({
                   </div>
                 </div>
 
-                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain border-t border-border bg-subtle/60 px-3 py-1.5 [scrollbar-width:none] md:flex-wrap md:overflow-visible md:border-t-0 md:bg-transparent md:p-0">
+                <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain border-t border-border bg-subtle/60 px-2.5 py-1.5 md:flex-wrap md:gap-1.5 md:overflow-visible md:border-t-0 md:bg-transparent md:p-0">
                   {isMarkdown && !selectedFile.binary ? (
                     <div
                       role="radiogroup"
@@ -647,11 +647,11 @@ export function FilesView({
                         aria-checked={!mdPreview}
                         onClick={() => setMdPreview(false)}
                         className={cn(
-                          "relative z-10 inline-flex min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors md:min-h-7",
+                          "hit-expand-sm relative z-10 inline-flex min-h-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           !mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        <Code2 className="size-3 shrink-0" aria-hidden="true" />
                         <span>Source</span>
                       </button>
                       <button
@@ -660,11 +660,11 @@ export function FilesView({
                         aria-checked={mdPreview}
                         onClick={() => setMdPreview(true)}
                         className={cn(
-                          "relative z-10 inline-flex min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors md:min-h-7",
+                          "hit-expand-sm relative z-10 inline-flex min-h-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <Eye className="size-3.5 shrink-0" aria-hidden="true" />
+                        <Eye className="size-3 shrink-0" aria-hidden="true" />
                         <span>Preview</span>
                       </button>
                     </div>
@@ -678,7 +678,7 @@ export function FilesView({
                           aria-pressed={wrapped}
                           onClick={() => setWrapped((w) => !w)}
                           className={cn(
-                            "min-h-11 shrink-0 md:min-h-8",
+                            "hit-expand-sm min-h-8 shrink-0",
                             wrapped && "border-accent-border bg-accent-tint text-accent-text",
                           )}
                         >
@@ -691,7 +691,7 @@ export function FilesView({
                         size="sm"
                         disabled={saving}
                         onClick={cancelEditing}
-                        className="min-h-11 shrink-0 md:min-h-8"
+                        className="hit-expand-sm min-h-8 shrink-0"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                         <span>Cancel</span>
@@ -701,7 +701,7 @@ export function FilesView({
                         size="sm"
                         disabled={saving || !isDirty}
                         onClick={() => void handleSave()}
-                        className="min-h-11 shrink-0 md:min-h-8"
+                        className="hit-expand-sm min-h-8 shrink-0"
                       >
                         <Save className="size-3.5" aria-hidden="true" />
                         <span>{saving ? "Saving…" : "Save"}</span>
@@ -710,7 +710,7 @@ export function FilesView({
                   ) : (
                     <>
                       {isEditable ? (
-                        <Button variant="ghost" size="sm" onClick={startEditing} className="min-h-11 shrink-0 md:min-h-8">
+                        <Button variant="ghost" size="sm" onClick={startEditing} className="hit-expand-sm min-h-8 shrink-0">
                           <SquarePen className="size-3.5" aria-hidden="true" />
                           <span>Edit</span>
                         </Button>
@@ -720,7 +720,7 @@ export function FilesView({
                           variant="ghost"
                           size="sm"
                           onClick={() => onRequestRename(selectedFile)}
-                          className="min-h-11 shrink-0 md:min-h-8"
+                          className="hit-expand-sm min-h-8 shrink-0"
                         >
                           <Pencil className="size-3.5" aria-hidden="true" />
                           <span>Rename</span>
@@ -735,7 +735,7 @@ export function FilesView({
                               aria-pressed={wrapped}
                               onClick={() => setWrapped((w) => !w)}
                               className={cn(
-                                "min-h-11 shrink-0 md:min-h-8",
+                                "hit-expand-sm min-h-8 shrink-0",
                                 wrapped && "border-accent-border bg-accent-tint text-accent-text",
                               )}
                             >
@@ -743,7 +743,7 @@ export function FilesView({
                               <span>Wrap</span>
                             </Button>
                           ) : null}
-                          <Button variant="ghost" size="sm" onClick={handleCopy} className="min-h-11 shrink-0 md:min-h-8">
+                          <Button variant="ghost" size="sm" onClick={handleCopy} className="hit-expand-sm min-h-8 shrink-0">
                             {copied ? (
                               <Check className="size-3.5 text-ok" aria-hidden="true" />
                             ) : (
@@ -759,7 +759,7 @@ export function FilesView({
                         onClick={() =>
                           onDownload(selectedFile.path, "raw", selectedFile.name || "file")
                         }
-                        className="min-h-11 shrink-0 md:min-h-8"
+                        className="hit-expand-sm min-h-8 shrink-0"
                       >
                         <Download className="size-3.5" aria-hidden="true" />
                         <span>Download</span>
@@ -768,7 +768,7 @@ export function FilesView({
                         variant="secondary"
                         size="sm"
                         onClick={() => onAskJarvis(selectedFile.path)}
-                        className="min-h-11 shrink-0 md:min-h-8"
+                        className="hit-expand-sm min-h-8 shrink-0"
                       >
                         <MessageSquarePlus className="size-3.5 text-accent-text" aria-hidden="true" />
                         <span>Ask Jarvis</span>
@@ -864,7 +864,7 @@ export function FilesView({
                     {!wrapped ? (
                       <div
                         aria-hidden="true"
-                        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-code-bg px-3 py-4 text-right font-mono text-[0.82rem] leading-[1.6] tabular-nums"
+                        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-code-bg px-3 py-4 text-right font-mono text-base leading-[1.6] tabular-nums md:text-[0.82rem]"
                       >
                         {highlighted.map((_, idx) => (
                           <div
@@ -886,7 +886,7 @@ export function FilesView({
                       <pre
                         aria-hidden="true"
                         className={cn(
-                          "pointer-events-none col-start-1 row-start-1 m-0 px-4 py-4 font-mono text-[0.82rem] leading-[1.6] [tab-size:4]",
+                          "pointer-events-none col-start-1 row-start-1 m-0 px-4 py-4 font-mono text-base leading-[1.6] [tab-size:4] md:text-[0.82rem]",
                           wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                         )}
                       >
@@ -927,7 +927,7 @@ export function FilesView({
                         onClick={(e) => updateCursorFromElement(e.currentTarget)}
                         onKeyDown={handleEditorKeyDown}
                         className={cn(
-                          "file-editor-input col-start-1 row-start-1 min-h-full w-full resize-none overflow-hidden border-0 bg-transparent px-4 py-4 font-mono text-[0.82rem] leading-[1.6] text-transparent caret-foreground [tab-size:4] focus:outline-none",
+                          "file-editor-input col-start-1 row-start-1 min-h-full w-full resize-none overflow-hidden border-0 bg-transparent px-4 py-4 font-mono text-base leading-[1.6] text-transparent caret-foreground [tab-size:4] focus:outline-none md:text-[0.82rem]",
                           wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                         )}
                       />
@@ -997,7 +997,7 @@ export function FilesView({
           ) : loadingFile ? (
             <>
               <div className="flex items-center border-b border-border bg-subtle px-2 py-1 md:hidden">
-                <Button variant="ghost" onClick={handleBack} className="min-h-11 gap-1.5 text-accent-text">
+                <Button variant="ghost" onClick={handleBack} className="hit-expand-sm min-h-9 gap-1.5 text-accent-text">
                   <ArrowLeft className="size-4" aria-hidden="true" />
                   <span>Back to files</span>
                 </Button>
@@ -1008,7 +1008,7 @@ export function FilesView({
             <>
               {mobileDetailOpen ? (
                 <div className="flex items-center border-b border-border bg-subtle px-2 py-1 md:hidden">
-                  <Button variant="ghost" onClick={handleBack} className="min-h-11 gap-1.5 text-accent-text">
+                  <Button variant="ghost" onClick={handleBack} className="hit-expand-sm min-h-9 gap-1.5 text-accent-text">
                     <ArrowLeft className="size-4" aria-hidden="true" />
                     <span>Back to files</span>
                   </Button>
