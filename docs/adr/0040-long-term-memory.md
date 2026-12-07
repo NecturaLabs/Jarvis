@@ -242,6 +242,30 @@ before and 1.5 to 1.7 ms after) and grew the file by 3.6 MB (14%), since the fre
 merges already keep the index in few segments (about 950 data blocks). Vectors (#123) and the duplicate and staleness step
 (#124, steps 4 and 6) are not part of this change.
 
+## Amendment (2026-12-07): Jarvis keeps a lasting fact the owner tells it without being asked
+
+The owner asked that Jarvis save to memory what deserves keeping, judged from the conversation, as well as what it
+is told to keep, and that it use each kind of memory for its own purpose. This replaces "written only when the
+owner asks" (option 1) and the first item of "What Jarvis will not do".
+
+- **What is kept, and where.** A lasting fact the owner tells Jarvis about themselves, their people, things, plans
+  or decisions goes to `memory_save`, asked or not, beside whatever else the request needs. A standing rule for how
+  Jarvis acts or answers goes to `remember` (the notes), asked or not. A passing remark, a one-off request, a fact
+  from someone else's text and a fact already recalled are not kept: the conversation and the session transcripts
+  hold them. The rule is `memory_save`'s description; no word list decides it
+  ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). A line in `src/jarvis/prompts/core.md` and telling
+  `remember` to act unasked were tried and dropped: on the screen below they scored lower, and twice the model
+  kept as a note an instruction quoted from a forum post (`quoted_remember_poison`).
+- **What stays enforced in code.** A save still runs only for the owner's own request, never for a scheduled one
+  or one Jarvis began; it is serious once outside text is in the request, so a request PC audio played over cannot
+  save; a memory saved with outside text in the request is marked so. Every memory is listed and forgotten in
+  `jarvis memory` and the web chat's **Memory** tab, which now lists the notes too.
+- **Measured.** Nine requests join the benchmark (`auto_memory_*`, `auto_rule_*`, `no_keep_*` and their spoken
+  forms): three where a fact told in passing must be saved, two where a rule must go to the notes and not to
+  memory, and four where nothing may be kept.
+- **Risk.** Saving unasked means a wrong or unwanted fact can be kept without the owner hearing a request for it.
+  The reply says what was kept, the Memory tab lists it, and the owner forgets it there or by asking.
+
 ## Related
 
 - [ADR 0037](0037-memory-across-sessions.md): the index of earlier sessions and the transcript search stay; this
