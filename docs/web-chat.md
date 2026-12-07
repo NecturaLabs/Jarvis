@@ -48,6 +48,10 @@ Add `--owner` to grant the owner role to the approved provider's profile. Revoke
 `--revoke DISCORD_ID` or `--revoke-google EMAIL`. Revocation ends affected sessions.
 An independent approval can still admit the user again.
 
+New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
+session. Signing out ends it earlier; sessions issued before this change retain their
+original expiry.
+
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a
 private Tailscale TCP Serve listener on the PC. Publish only the authenticated port.
 HTTP/3 terminates at the public edge in this setup. Cloudflare Tunnel supports HTTPS with
