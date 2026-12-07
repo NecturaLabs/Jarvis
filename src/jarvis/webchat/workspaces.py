@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import stat
 import subprocess
 import threading
@@ -31,6 +32,17 @@ MAX_NAME_BYTES = 255
 MAX_RENAME_SIBLINGS = 10_000
 _PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
+# The workspace's own scratch folder, mounted as /tmp for its commands. It outlasts a command, so a
+# build or a download can stage files there across commands, and is swept before a command runs:
+# what went unused for a day goes, then the oldest while it holds more than `TMP_MAX_BYTES`.
+TMP_DIR = ".tmp"
+TMP_IDLE_S = 86_400.0
+TMP_MAX_BYTES = 2 * 1024**3
+TMP_SWEEP_EVERY_S = 600.0
+TMP_MAX_WALK = 200_000  # entries looked at in one sweep; past it, the rest count as in use
+_SYSTEM_DIRS = frozenset({"lost+found", TMP_DIR})  # at the image root, never workspace files
+_swept: dict[str, float] = {}
+_swept_lock = threading.Lock()
 
 
 class WorkspaceStaleError(Exception):
@@ -82,7 +94,7 @@ def list_dir(root: Path, rel: str = "") -> dict[str, object]:
     try:
         with os.scandir(dir_fd) as it:
             for entry in it:
-                if not parts and entry.name == "lost+found":
+                if not parts and entry.name in _SYSTEM_DIRS:
                     continue
                 try:
                     info = entry.stat(follow_symlinks=False)
@@ -252,7 +264,7 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     target = "/".join([*parts[:-1], name])
     if (
         not parts
-        or parts[0] == "lost+found"
+        or parts[0] in _SYSTEM_DIRS
         or len(target) > MAX_REL_PATH
         or not re.fullmatch(r"[0-9a-f]{64}", revision)
     ):
@@ -318,7 +330,7 @@ def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, o
     parts = _clean_parts(rel)
     if (
         not parts
-        or parts[0] == "lost+found"
+        or parts[0] in _SYSTEM_DIRS
         or not re.fullmatch(r"[0-9a-f]{64}", revision)
         or "\x00" in content
     ):
@@ -407,7 +419,7 @@ def _walk_zip(  # ruff: ignore[too-many-arguments] - bounded recursive directory
     with os.scandir(dir_fd) as it:
         entries = sorted(it, key=lambda item: item.name)
     for entry in entries:
-        if is_root and entry.name == "lost+found":
+        if is_root and entry.name in _SYSTEM_DIRS:
             continue
         try:
             info = entry.stat(follow_symlinks=False)
@@ -568,3 +580,139 @@ class Workspaces:
                     process.kill()
                     process.wait()
             self.mounts.clear()
+
+
+def open_tmp(root: Path) -> int:
+    """Open the workspace's scratch folder, made when missing and swept when one is due.
+
+    Returns a handle the caller closes; a command is given that folder by its handle, so a link
+    put at its name later is never what it gets. Anything at the name that is not a folder (a
+    link a command left there) is replaced, never followed. A sweep runs at most once in
+    `TMP_SWEEP_EVERY_S` per workspace.
+
+    Raises:
+        OSError: the folder cannot be made or opened.
+    """
+    key = str(root)
+    now = time.monotonic()
+    with _swept_lock:
+        due = now - _swept.get(key, -TMP_SWEEP_EVERY_S) >= TMP_SWEEP_EVERY_S
+        if due:
+            _swept[key] = now
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        tmp_fd = _open_tmp(root_fd)
+    finally:
+        os.close(root_fd)
+    if due:
+        try:
+            _sweep(tmp_fd, time.time())
+        except OSError:
+            os.close(tmp_fd)
+            raise
+    return tmp_fd
+
+
+def sweep_tmp(root: Path, *, now: float) -> int:
+    """Clear the scratch folder of what went unused for a day, then its oldest while over its cap.
+
+    An entry at its top is one unit: a folder is kept while anything in it changed within
+    `TMP_IDLE_S`. No link is followed: a link is removed as itself. Returns how many went.
+    """
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        tmp_fd = _open_tmp(root_fd)
+    finally:
+        os.close(root_fd)
+    try:
+        return _sweep(tmp_fd, now)
+    finally:
+        os.close(tmp_fd)
+
+
+def _sweep(tmp_fd: int, now: float) -> int:
+    """Remove from the open scratch folder what `sweep_tmp` says; return how many went."""
+    budget = [TMP_MAX_WALK]
+    units: list[tuple[float, int, str]] = []
+    with os.scandir(tmp_fd) as it:
+        names = [entry.name for entry in it]
+    for name in names:
+        newest, size = _usage(tmp_fd, name, budget, now)
+        units.append((newest, size, name))
+    removed = 0
+    kept: list[tuple[float, int, str]] = []
+    for newest, size, name in units:
+        if newest < now - TMP_IDLE_S and _remove(tmp_fd, name):
+            removed += 1
+        else:
+            kept.append((newest, size, name))
+    total = sum(size for _, size, _ in kept)
+    for _newest, size, name in sorted(kept):
+        if total <= TMP_MAX_BYTES:
+            break
+        if _remove(tmp_fd, name):
+            removed += 1
+            total -= size
+    return removed
+
+
+def _open_tmp(root_fd: int) -> int:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        return os.open(TMP_DIR, flags, dir_fd=root_fd)
+    except FileNotFoundError:
+        pass
+    except PermissionError:  # a folder a command locked: a link would have failed as a loop
+        os.chmod(TMP_DIR, 0o700, dir_fd=root_fd)
+        return os.open(TMP_DIR, flags, dir_fd=root_fd)
+    except OSError:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(TMP_DIR, dir_fd=root_fd)  # a link or a file, never what it points to
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(TMP_DIR, 0o700, dir_fd=root_fd)
+    return os.open(TMP_DIR, flags, dir_fd=root_fd)
+
+
+def _usage(dir_fd: int, name: str, budget: list[int], now: float) -> tuple[float, int]:
+    """Return the newest change time and the bytes used of `name` and all below it, unfollowed.
+
+    Past the walk's budget, an entry counts as changed `now`, so nothing unread is removed.
+    """
+    budget[0] -= 1
+    if budget[0] < 0:
+        return now, 0
+    try:
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return now, 0
+    newest, size = info.st_mtime, info.st_blocks * 512
+    if not stat.S_ISDIR(info.st_mode):
+        return newest, size
+    try:
+        sub_fd = os.open(
+            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd
+        )
+    except OSError:
+        return now, size
+    try:
+        with os.scandir(sub_fd) as it:
+            children = [entry.name for entry in it]
+        for child in children:
+            child_newest, child_size = _usage(sub_fd, child, budget, now)
+            newest = max(newest, child_newest)
+            size += child_size
+    finally:
+        os.close(sub_fd)
+    return newest, size
+
+
+def _remove(dir_fd: int, name: str) -> bool:
+    """Remove `name` in `dir_fd`: a folder with all below it, anything else as itself."""
+    try:
+        if stat.S_ISDIR(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode):
+            shutil.rmtree(name, dir_fd=dir_fd)
+        else:
+            os.unlink(name, dir_fd=dir_fd)
+    except OSError:
+        return False
+    return True

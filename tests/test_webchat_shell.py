@@ -2,16 +2,20 @@
 
 import contextlib
 import io
+import itertools
+import os
 import socket
 import threading
+import time
+import zipfile
 from pathlib import Path
-from typing import Self, override
+from typing import Self, cast, override
 
 import pytest
 
 from jarvis.operations import request_scope
 from jarvis.web.proxy import EgressProxy
-from jarvis.webchat import shell
+from jarvis.webchat import shell, workspaces
 
 
 class _Pipe(io.BytesIO):
@@ -58,6 +62,8 @@ def _argv(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return _Process(argv, **kwargs)
 
     monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
+    monkeypatch.setattr(shell, "open_tmp", lambda _root: 99)
+    monkeypatch.setattr(shell.os, "close", lambda _fd: None)
     monkeypatch.setattr(shell.subprocess, "Popen", popen)
     monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
     monkeypatch.setattr(shell.os, "read", lambda _fd, _n: b"")
@@ -127,6 +133,98 @@ def test_shell_uses_30s_limit_512_fds_and_non_interactive_env(
     assert ("--setenv", "DOTNET_CLI_HOME", "/workspace") in pairs
     assert ("--setenv", "DOTNET_CLI_TELEMETRY_OPTOUT", "1") in pairs
     assert ("--setenv", "MSBUILDDISABLENODEREUSE", "1") in pairs
+
+
+def test_a_command_uses_its_workspaces_own_tmp(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each command had a fresh 64 MiB tmpfs: builds ran out of room, nothing lasted to the next
+    # command, and scratch files were left in the workspace itself.
+    argv = _argv(monkeypatch)
+
+    bwrap = argv[argv.index(shell.BWRAP) : argv.index("/usr/bin/python3")]
+    pairs = list(zip(bwrap, bwrap[1:], bwrap[2:], strict=False))
+    assert ("--bind-fd", "99", "/tmp") in pairs  # ruff: ignore[hardcoded-temp-file]
+    assert ("--setenv", "TMPDIR", "/tmp") in pairs  # ruff: ignore[hardcoded-temp-file]
+    assert ("--tmpfs", "/tmp") not in list(itertools.pairwise(bwrap))  # ruff: ignore[hardcoded-temp-file]
+
+
+def _tmp(root: Path) -> Path:
+    os.close(workspaces.open_tmp(root))
+    return root / workspaces.TMP_DIR
+
+
+def _aged(path: Path, seconds: float) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then), follow_symlinks=False)
+
+
+def test_the_tmp_sweep_clears_only_what_went_unused_for_a_day(tmp_path: Path) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "stale.txt").write_text("old")
+    _aged(tmp / "stale.txt", 2 * 86_400)
+    (tmp / "stale-build" / "out").mkdir(parents=True)
+    (tmp / "stale-build" / "out" / "a.o").write_text("old")
+    _aged(tmp / "stale-build" / "out" / "a.o", 2 * 86_400)
+    _aged(tmp / "stale-build" / "out", 2 * 86_400)
+    _aged(tmp / "stale-build", 2 * 86_400)
+    (tmp / "busy-build").mkdir()
+    (tmp / "busy-build" / "fresh.txt").write_text("new")
+    _aged(tmp / "busy-build", 2 * 86_400)
+    (tmp / "fresh.txt").write_text("new")
+
+    workspaces.sweep_tmp(tmp_path, now=time.time())
+
+    assert sorted(p.name for p in tmp.iterdir()) == ["busy-build", "fresh.txt"]
+
+
+def test_tmp_over_its_cap_loses_its_oldest_entries_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(workspaces, "TMP_MAX_BYTES", 3 * 4096)
+    tmp = _tmp(tmp_path)
+    for age, name in ((300, "oldest"), (200, "older"), (100, "newer"), (0, "newest")):
+        (tmp / name).write_bytes(b"x" * 4096)
+        _aged(tmp / name, age)
+
+    workspaces.sweep_tmp(tmp_path, now=time.time())
+
+    assert sorted(p.name for p in tmp.iterdir()) == ["newer", "newest", "older"]
+
+
+def test_the_tmp_sweep_never_follows_a_link(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("the tester's")
+    _aged(outside / "keep.txt", 2 * 86_400)
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / workspaces.TMP_DIR).symlink_to(outside)
+
+    tmp = _tmp(root)
+    assert not tmp.is_symlink()
+    assert tmp.is_dir()
+    (tmp / "link").symlink_to(outside)
+    _aged(tmp / "link", 2 * 86_400)
+    workspaces.sweep_tmp(root, now=time.time())
+
+    assert not (tmp / "link").is_symlink()
+    assert (outside / "keep.txt").read_text() == "the tester's"
+
+
+def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
+    tmp_path: Path,
+) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "scratch.txt").write_text("scratch")
+    (tmp_path / "notes.txt").write_text("notes")
+
+    listed = cast("list[dict[str, object]]", workspaces.list_dir(tmp_path)["entries"])
+    names = [entry["name"] for entry in listed]
+    _name, data = workspaces.download_zip(tmp_path, "")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archived = archive.namelist()
+
+    assert names == ["notes.txt"]
+    assert archived == ["notes.txt"]
 
 
 @pytest.mark.local
@@ -221,3 +319,12 @@ def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
     assert "403" in blocked_proxy.text
     assert not blocked_direct.ok
     assert private_hits == []
+
+
+def test_a_tmp_a_command_locked_is_opened_again(tmp_path: Path) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "kept.txt").write_text("kept")
+    tmp.chmod(0)
+
+    assert _tmp(tmp_path) == tmp
+    assert (tmp / "kept.txt").read_text() == "kept"

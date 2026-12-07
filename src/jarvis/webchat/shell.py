@@ -10,11 +10,12 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import Operation, OperationError, Request, Result, current_request
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.web.proxy import EgressProxy
 from jarvis.webchat.usrview import no_hardware
+from jarvis.webchat.workspaces import open_tmp
 
 if TYPE_CHECKING:
     from typing import Any
@@ -175,6 +176,8 @@ def operation() -> Operation:
         "run_command",
         f"Run Bash in the profile's /workspace for up to {LIMIT} seconds. "
         "The command can read and write this workspace and use installed programs. "
+        "/tmp is this workspace's scratch folder: it lasts from one command to the next, and "  # ruff: ignore[hardcoded-temp-file] - tells the model where the sandbox's /tmp is
+        "what goes unused for a day is cleared. Put temporary files there, not in the workspace. "
         "Commands such as curl can reach public HTTP/HTTPS addresses (ports 80 and 443) "
         "through the egress proxy; loopback, LAN and private addresses stay blocked, and "
         "the command exits with its child processes.",
@@ -192,7 +195,9 @@ def operation() -> Operation:
     )
 
 
-def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: Path) -> list[str]:
+def _command_line(
+    command: str, sock_path: Path, auth_path: Path, bridge_path: Path, tmp_fd: int
+) -> list[str]:
     return [
         "/usr/bin/prlimit",
         f"--cpu={LIMIT}",
@@ -213,10 +218,9 @@ def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: P
         *no_hardware(),
         "--dev",
         "/dev",
-        "--size",
-        "67108864",
-        "--tmpfs",
-        "/tmp",  # ruff: ignore[hardcoded-temp-file]
+        "--bind-fd",
+        str(tmp_fd),
+        "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own scratch folder
         "--tmpfs",
         "/run",
         "--bind",
@@ -242,6 +246,9 @@ def _command_line(command: str, sock_path: Path, auth_path: Path, bridge_path: P
         "--setenv",
         "LANG",
         "C.UTF-8",
+        "--setenv",
+        "TMPDIR",
+        "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own scratch folder
         "--setenv",
         "TERM",
         "dumb",
@@ -296,6 +303,23 @@ def _run(args: dict[str, Any]) -> Result:
     if not os.path.ismount(WORKSPACE):
         msg = "This profile's workspace is unavailable."
         raise OperationError(msg)
+    try:
+        tmp_fd = open_tmp(Path(WORKSPACE))
+    except OSError as exc:
+        msg = "This workspace's /tmp folder could not be prepared."
+        raise OperationError(msg) from exc
+    try:
+        return _run_in(str(args["command"]), request, tmp_fd)
+    finally:
+        os.close(tmp_fd)
+
+
+def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
+    """Run `command` in the sandbox, with the workspace's open scratch folder as its /tmp.
+
+    Raises:
+        OperationError: the command's output pipe could not be opened.
+    """
     egress_dir = _egress_tempdir()
     sock_path = egress_dir / "p.sock"
     auth_path = egress_dir / "auth"
@@ -305,9 +329,10 @@ def _run(args: dict[str, Any]) -> Result:
         proxy.start()
         _write_private(auth_path, proxy.credential + "\n", 0o600)
         _write_private(bridge_path, _EGRESS_BRIDGE, 0o500)
-        line = _command_line(str(args["command"]), sock_path, auth_path, bridge_path)
+        line = _command_line(command, sock_path, auth_path, bridge_path, tmp_fd)
         with subprocess.Popen(
             line,
+            pass_fds=(tmp_fd,),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

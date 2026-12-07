@@ -115,7 +115,10 @@ Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, lang
 and linters, jq and curl, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot
 read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
-the chosen drive.
+the chosen drive. Its hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`): files there
+last from one command to the next, and before a command runs, at most every 10 minutes, Jarvis
+clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The
+Files tab, edits and downloads leave it out.
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
 When agent-browser and Chromium are installed, each request can use a headless browser with a
 fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's

@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
+  instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one
+  command to the next; what goes unused for a day is cleared, then the oldest while it holds more
+  than 2 GiB. The Files tab, edits and downloads leave it out.
+
 - Web chat shows each step of a reply as a coding agent's log does: one line per call with the
   tool, its argument, the time it took and its result, and the model's thinking with how long it
   took. Each step opens to its full arguments and result, scrolling when long, and is saved with
