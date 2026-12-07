@@ -271,7 +271,10 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
 def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply."""
     request = json.loads(sys.stdin.read())
-    model = StrataModel(config.ModelConfig.model_validate(request["model"]), request["key"])
+    # A web chat has many conversations: no pinned prefix, so Strata can evict the idle ones
+    model = StrataModel(
+        config.ModelConfig.model_validate(request["model"]), request["key"], pin_prefix=False
+    )
     stats: dict[str, object] = {}
     found = restore_web_state(request.get("web_state", ""))
     reply = answer(

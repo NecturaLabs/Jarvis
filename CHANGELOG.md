@@ -34,6 +34,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A long web chat stays quick turn after turn: Strata now keeps each chat's whole conversation
+  between turns, where before it read the chat's history again on every turn. The web chat no longer
+  marks Strata's pinned prefix, which Strata never drops; idle chats are evicted first, and a new
+  chat's first turn reads the prompt once (about 2 to 4 s).
 - Replies in the chat window no longer slow down after a while of switching between it and the voice.
   Strata never drops a prompt that holds Jarvis's pinned prefix, and with its default 4 slots it soon
   stopped keeping any new one, so each switch read the whole prompt again (4 to 6 s). New

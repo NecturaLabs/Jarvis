@@ -277,6 +277,17 @@ def test_no_shared_prefix_is_marked_when_it_is_not_the_usual_one(
     assert "strata_prefix" not in _sent(messages, tools)
 
 
+def test_a_client_with_many_conversations_marks_no_shared_prefix() -> None:
+    seen: list[httpx.Request] = []
+    model = replace(
+        _model(_answering({"role": "assistant", "content": "hi"}, seen)), pin_prefix=False
+    )
+
+    model.chat([SYSTEM, *MESSAGES], TOOLS)
+
+    assert "strata_prefix" not in json.loads(seen[0].content)
+
+
 def test_a_retry_after_waiting_for_the_server_gets_only_the_time_left() -> None:
     now = [0.0]
     posts: list[httpx.Request] = []

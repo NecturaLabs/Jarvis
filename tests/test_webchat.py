@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import threading
 import time
@@ -464,3 +465,25 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
     assert "(never ~/)" in str(list_dir)
     coding_system = cast("list[dict[str, str]]", coding["messages"])[0]["content"]
     assert "Before finalizing, run the project's check" in coding_system
+
+
+def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jarvis.webchat import worker  # ruff: ignore[import-outside-top-level]
+
+    used: list[StrataModel] = []
+
+    def fake_answer(model: StrataModel, *_args: object, **_kwargs: object) -> str:
+        used.append(model)
+        return "hello"
+
+    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
+    request |= {"history": [], "words": "hi", "shell": False}
+    monkeypatch.setattr(worker, "answer", fake_answer)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
+
+    worker.main()
+
+    assert [model.pin_prefix for model in used] == [False]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"done": "hello"}

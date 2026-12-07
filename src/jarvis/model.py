@@ -473,6 +473,10 @@ class StrataModel:
     remote: bool = False
     tls_ca: Path | None = None
     resolve: Callable[[str], list[str]] | None = None  # tests answer name lookups in place of DNS
+    # Mark the system prompt and tools as Strata's pinned prefix (`strata_prefix`). Strata never
+    # evicts a parked conversation that holds one, so a client with many conversations (the web
+    # chat) leaves it off and its conversations stay evictable, least recently used first.
+    pin_prefix: bool = True
     _loads: _Loads = field(default_factory=_Loads, init=False, repr=False, compare=False)
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
@@ -741,7 +745,7 @@ class StrataModel:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = _tool_choice(require_tool=require_tool)
-            if len(messages) > 1 and messages[0].get("role") == "system":
+            if self.pin_prefix and len(messages) > 1 and messages[0].get("role") == "system":
                 # Strata keeps the system prompt and tools read once, pinned, so a request reads
                 # only its own words (an engine without pin support ignores the mark).
                 body["strata_prefix"] = _pinned(messages[0])

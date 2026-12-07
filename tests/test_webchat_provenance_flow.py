@@ -86,7 +86,7 @@ def _run_worker(
         "shell": False,
         "web_state": web_turn.previous,
     }
-    monkeypatch.setattr(worker, "StrataModel", lambda *_a: model)
+    monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
     worker.main()
     events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)

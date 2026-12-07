@@ -654,6 +654,16 @@ reused), where without the mark it came back in 0.1 s. Without the mark, though,
 system prompt reused nothing (1.8 s against 0.2 s), so Jarvis keeps it and gives the cache room instead:
 `strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` ([configuration](configuration.md)).
 
+The web chat sends no mark. A turn that starts from the pinned prefix is never parked, so a pinned chat
+read its whole history again on every turn, and each prompt it pinned stayed in the cache for good.
+Unpinned, a chat is parked whole after each turn and comes back whole, and Strata evicts the least
+recently used chat first. Measured 2026-12-08 with six chats taking turns beside the voice: later turns
+reused 96% of their prompt (90% pinned, with short histories; the gap grows with the history), six chats
+stayed parked (2.1 GiB) where pinned none did, and a new chat's first turn read the whole prompt (2.1 s
+against 0.6 s pinned). Strata cannot be told to drop one conversation or to expire an idle one (its
+[issue #7749](https://github.com/Niko1221/Strata/issues/7749)), so a per-chat time limit or a cap per user
+is not possible yet: the budget and the slots bound the whole cache.
+
 A request with a picture reuses nothing: the q4_lite engine reads its whole prompt (Strata logs
 `strata_prefix ignored: the request has images`), and the first text request after it starts from an empty
 context unless a parked copy comes back. A turn with a picture pays the whole prompt on each of its model
