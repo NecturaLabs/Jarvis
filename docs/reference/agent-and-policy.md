@@ -192,6 +192,12 @@ admitting another batch, so several calls in one message still respect the reque
 
 **Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
 
+### `pluginchange.py`
+
+**Owns.** The CLI line and audit fields for each result of `jarvis plugins update`.
+
+**Must not.** Download a plugin, decide which commit to use, or write to the audit log.
+
 ### `pluginheads.py`
 
 **Owns.** The record of when each plugin repository's newest commit was first seen and which the owner accepted (`<data_dir>/plugins/.seen.json`, the owner's alone, written whole under the update lock; a damaged one counts as empty), and which commit an update may move to.
