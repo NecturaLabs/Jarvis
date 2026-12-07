@@ -112,6 +112,12 @@ What the 2026-12-07 rounds showed, at the deployed models' false-wake rate:
 - Fine-tuning with the deployed model as a frozen teacher (`qfk`) kept what it knew and added the new
   negatives. "Hey jarvis" gained 2 points of real-speaker recall and 1-6 points in every noise and
   barge-in condition, with no more media or similar-phrase wakes. Start a new round from this step.
+- A fine-tuned model's scores can sit higher than the old model's. That changes its false-wake rate at
+  the thresholds already in use, including the fixed 0.5 while Jarvis speaks. Find the shift `b` in
+  logit that brings the new model's threshold at the old false-wake rate down to the old threshold.
+  Re-export the `.pt` with `calibrate(det, c + 2 * b)` (`c` is the calibration logit in
+  `summary.json`; the exporter divides by a temperature of 2). Rankings do not change, and the model
+  is a drop-in at the old thresholds.
 
 ## Benchmark before deploying
 

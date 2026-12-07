@@ -1021,6 +1021,28 @@ pin. Run it again to continue an interrupted download, or check the installed fi
   false wakes an hour for the pinned `hey_jarvis`, 1.333 for the retrained one and 4.458 for `yo_jarvis` at
   0.5, and 0.083 for the bare `jarvis` at 0.85. These are synthetic voices and recorded media, not your room: the playbook's desk
   test comes before a default changes.
+- **`hey_jarvis_v3` (2026-12-07):** the round-3 `hey_jarvis_v2` model, fine-tuned for 2,000 steps
+  with a frozen copy of itself as teacher (`tools/wake_l4_train.py <dir> qfk-hey`). The fine-tune
+  used its own training sets. Its noise pool adds solo singing (VocalSet's 15 training singers,
+  CC BY 4.0) and Jarvis's Kokoro reply voice. It also learnt from 271 windows of singing and speech
+  that the old model scored 0.18 or more. Its scores are then shifted down by 0.53 in logit, so a
+  threshold gives it the same false-wake rate as `hey_jarvis_v2`.
+  Measured with `tools/wake_bench.py` (4,425 clips from 85 voices; 26.4 h of media; VocalSet's five
+  test singers), `hey_jarvis_v2` against `hey_jarvis_v3`, both at 0.58:
+
+  | Model | Media false wakes/h | Real speakers | Clean | 0 dB SNR | Far | Over Kokoro, 0 / -3 dB | Over BlueTTS, 0 / -3 dB |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `hey_jarvis_v2` | 0.27 (7 in 26 h) | 90.4 % | 95.6 % | 68.8 % | 94.8 % | 52.4 / 43.2 % | 50.5 / 34.6 % |
+  | `hey_jarvis_v3` | 0.23 (6 in 26 h) | 92.2 % | 96.7 % | 72.4 % | 95.9 % | 53.9 / 44.7 % | 54.5 / 38.2 % |
+
+  Similar phrases woke both on 0.8 % of voices. At the thresholds picked for at most 0.2 false wakes
+  an hour, `hey_jarvis_v3` heard more of the same clips in every condition (McNemar p < 0.05), with
+  no added delay (median 0.43 s before the phrase ends). At 0.5, the threshold while Jarvis speaks,
+  both woke 0.83 times an hour on the media (22 each), and v3 heard more (real speakers 93.8 to
+  94.3 %). Neither woke on Jarvis's own replies. Plain fine-tunes and models trained from the
+  pretrained encoder on the same data lost 3 to 8 points of real-speaker recall.
+  The same recipe for `yo_jarvis` woke on more similar phrases (1.9 to 3.0 % of voices), so
+  `yo_jarvis` stays.
 - **Azure wake word (optional, `audio.wake_engine = "azure"`):** your own Azure custom keyword `.table`
   model, heard by `src/jarvis/azure_wake_helper.py` (MIT) with Microsoft's Speech SDK
   (`azure-cognitiveservices-speech` 1.53.1, Microsoft Software License Terms: closed source, not
