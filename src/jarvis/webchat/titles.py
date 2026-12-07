@@ -1,16 +1,22 @@
-"""Short, plain-text titles inferred from a completed first exchange."""
+"""Short, plain-text chat titles inferred from the first exchange or set by the user."""
 
 import json
+import logging
+import sqlite3
 import unicodedata
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from jarvis.redact import MARK, redact
+from jarvis.webchat.store import chat_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.model import StrataModel
+    from jarvis.webchat.store import Chats
 
+LOG = logging.getLogger(__name__)
 MAX_TITLE = 72
 TITLE_WAIT_S = 18
 TITLE_TIMEOUT_S = 5
@@ -85,3 +91,23 @@ def infer_title(
         cut = text[: MAX_TITLE + 1].rsplit(" ", 1)[0]
         text = cut if len(cut) >= MAX_TITLE // 2 else text[:MAX_TITLE]
     return text.rstrip() or None
+
+
+def rename_chat(history: Chats, body: dict[str, object]) -> tuple[dict[str, str], HTTPStatus]:
+    """Build the rename response using only the authenticated profile's history."""
+    try:
+        key = chat_id(body.get("chat"))
+    except ValueError, TypeError:
+        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+    try:
+        title = chat_title(body.get("title"))
+    except ValueError:
+        return {"error": f"Use a title of 1 to {MAX_TITLE} characters."}, HTTPStatus.BAD_REQUEST
+    try:
+        found = history.rename(key, title)
+    except sqlite3.Error:
+        LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+        return {"error": "Jarvis couldn't rename that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
+    if not found:
+        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+    return {"chat": key, "title": title}, HTTPStatus.OK
