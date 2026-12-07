@@ -1784,7 +1784,9 @@ export function App() {
     const sessionEpoch = sessionEpochRef.current;
     const subject = activeSubjectRef.current;
     const priorAssistantCount = messagesRef.current.filter((m) => m.role === "assistant").length;
-    const isSameView = () => chatViewTokenRef.current === viewToken;
+    const sameSession = () =>
+      sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
+    const isSameView = () => sameSession() && chatViewTokenRef.current === viewToken;
 
     setMessages((prev) => [
       ...prev,
@@ -1792,8 +1794,6 @@ export function App() {
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
 
-    const sameSession = () =>
-      sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
     let startedChat = priorChat;
     let firstTurnPersisted = false;
     let startedTitle = activeChatTitle;
@@ -1908,6 +1908,7 @@ export function App() {
       });
 
       await readReplyStream(res, (event) => {
+        if (!sameSession()) return;
         if (event.type === "queued") {
           const ahead = (event.place || 1) - 1;
           setStatusText(
@@ -2074,7 +2075,7 @@ export function App() {
     } catch (err) {
       stopPacer();
       streamPlayer?.stop();
-      if (!(err instanceof SessionEndedError)) {
+      if (sameSession() && !(err instanceof SessionEndedError)) {
         const errMsg = err instanceof Error ? err.message : "Could not send message.";
         setErrorText(errMsg);
         notifyBackground(`${assistantName} couldn’t finish`, errMsg);
@@ -2086,8 +2087,8 @@ export function App() {
       setLiveChatId(undefined);
       setStatusText(outcome);
 
-      const nextSteer = steerDraftRef.current;
-      const nextQueued = !nextSteer ? queuedRef.current : null;
+      const nextSteer = sameSession() ? steerDraftRef.current : null;
+      const nextQueued = sameSession() && !nextSteer ? queuedRef.current : null;
       const hasFollowUp = Boolean(nextSteer || (outcome === "Reply ready." && nextQueued));
 
       if (outcome === "Reply ready.") {
