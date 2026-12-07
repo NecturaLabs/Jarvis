@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { OperationActivity } from "../src/components/OperationActivity";
 import type { StepItem } from "../src/types";
 
-test("finished activity is collapsed with issues visible and live activity is expanded", () => {
+test("activity keeps issues visible without automatically opening details", () => {
   const rows: StepItem[] = [
     { step_id: 1, label: "Reading a web page", action: "page", status: "done", detail: "docs.example.org" },
     { step_id: 2, label: "Reading a web page", action: "page", status: "failed", detail: "release.example.org" },
@@ -14,7 +14,7 @@ test("finished activity is collapsed with issues visible and live activity is ex
   expect(finished).toContain("1 issue");
   expect(finished).not.toContain("release.example.org");
   const live = renderToStaticMarkup(<OperationActivity steps={rows} live />);
-  expect(live).toContain('aria-expanded="true"');
-  expect(live).toContain("release.example.org");
-  expect(live).toContain("Didn’t finish");
+  expect(live).toContain('aria-expanded="false"');
+  expect(live).not.toContain("release.example.org");
+  expect(live).toContain("1 issue");
 });

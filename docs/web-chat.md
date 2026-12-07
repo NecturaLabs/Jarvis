@@ -212,13 +212,16 @@ list, or code block to finish. Both modes handle a response delivered in one net
 
 ### What Jarvis did
 
-The Activity panel shows operations as they run. When the reply ends, it shows a
-short summary of completed work and flags anything that did not finish. It collapses by default
-unless you chose to keep it open. Expand it to see the order,
-outcomes and, when available, the workspace file name or page host. A missing result never counts
-as a success. Completed conversations keep this short activity history when reopened; older replies
-without saved activity still open normally. The panel does not show raw commands, tool output, or
-private model reasoning.
+**Thinking** shows the phase currently observed: considering the request, running a tool, reviewing
+a tool result or writing the reply. It shows only phases the browser observed and closes when the
+reply ends. The summary stays available for that reply in the current view. It does not show
+the model’s private reasoning.
+
+**Activity** sits below it and lists the actual operations and their outcomes. It starts collapsed.
+Expand it for the order and, when available, the workspace file name or page host. Incomplete
+operations are flagged even while collapsed, and a missing result never counts as a success.
+Reopening a chat restores the saved Activity details for completed turns. Older replies without
+saved activity still open normally. Activity does not show raw commands or tool output.
 
 ### Image result links, charts, diagrams and math
 

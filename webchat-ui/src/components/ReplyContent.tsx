@@ -22,6 +22,7 @@ import { ChartCard, parseChartSpec } from "@/components/ChartCard";
 import { MermaidDiagramCard, parseMermaid } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OperationActivity } from "@/components/OperationActivity";
+import { ThinkingProgress } from "@/components/ThinkingProgress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   highlightLines,
@@ -1150,19 +1151,10 @@ export const ReplyContent = React.memo(function ReplyContent({
 
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      {steps?.length ? <OperationActivity steps={steps} live={streaming} /> : null}
-      {!content && !steps?.length && streaming ? (
-        <div className="grid gap-2.5 py-1">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-            <span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" aria-hidden="true" />
-            <span className="font-medium text-foreground/90">{progress?.label || "Thinking"}…</span>
-          </div>
-          <div className="grid max-w-md gap-2" aria-hidden="true">
-            <Skeleton className="h-3.5 w-11/12" />
-            <Skeleton className="h-3.5 w-3/4" />
-          </div>
-        </div>
-      ) : null}
+      <div className="grid min-w-0 max-w-2xl gap-1 empty:hidden">
+        <ThinkingProgress live={streaming} hasReply={Boolean(content)} steps={steps ?? []} progress={progress} />
+        {steps?.length ? <OperationActivity steps={steps} live={streaming} /> : null}
+      </div>
       {visibleBlocks.length > 0 ? (
         <BlockList
           blocks={visibleBlocks}
