@@ -647,6 +647,36 @@ def test_coding_mode_keeps_the_conversation_cache_budget(tmp_path: Path) -> None
     assert args[args.index("--conversation-cache-mib") + 1] == "3072"
 
 
+def test_strata_keeps_its_own_cache_slots_and_shortest_prompt_unless_set(tmp_path: Path) -> None:
+    args = _args(services.strata_profile(_config(tmp_path)))
+
+    assert "--conversation-cache-slots" not in args
+    assert "--conversation-cache-min-tokens" not in args
+
+
+def test_cache_slots_and_shortest_prompt_are_passed_to_strata(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, conversation_cache_slots=16, conversation_cache_min_tokens=2048)
+
+    for profile in (cfg, modes.effective(cfg, "coding")):
+        args = _args(services.strata_profile(profile))
+        assert args[args.index("--conversation-cache-slots") + 1] == "16"
+        assert args[args.index("--conversation-cache-min-tokens") + 1] == "2048"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("conversation_cache_slots", -1),
+        ("conversation_cache_slots", 65),
+        ("conversation_cache_min_tokens", -1),
+        ("conversation_cache_min_tokens", 262145),
+    ],
+)
+def test_cache_slots_or_shortest_prompt_out_of_range_is_refused(key: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        StrataConfig.model_validate({key: value})
+
+
 @pytest.mark.parametrize("mib", [-1, 65537])
 def test_a_conversation_cache_budget_out_of_range_is_refused(tmp_path: Path, mib: int) -> None:
     with pytest.raises(ValidationError):

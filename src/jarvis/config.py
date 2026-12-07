@@ -372,6 +372,13 @@ class StrataConfig(_Section):
     # prompt that comes back (the chat window's after a spoken request) is not read again from
     # the start. 0 passes nothing: Strata sizes it, or leaves it off, by its engine.
     conversation_cache_mib: int = Field(default=0, ge=0, le=65536)
+    # How many prompts Strata may park (`--conversation-cache-slots`). A parked prompt that holds a
+    # pinned prefix (`strata_prefix`) is never evicted, so once every slot holds one, Strata parks
+    # nothing more until it restarts. 0 passes nothing: the engine's own (4 in Control 0.1.76).
+    conversation_cache_slots: int = Field(default=0, ge=0, le=64)
+    # Park only prompts of at least this many tokens (`--conversation-cache-min-tokens`), so short
+    # side requests do not take a slot. 0 passes nothing: the engine parks every prompt.
+    conversation_cache_min_tokens: int = Field(default=0, ge=0, le=262144)
     # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
     # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
     # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
