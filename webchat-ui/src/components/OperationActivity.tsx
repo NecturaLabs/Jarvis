@@ -1,6 +1,6 @@
 import {
   AlertTriangle, Check, ChevronRight, Circle, Clock, CloudSun, FileCode2, FilePenLine,
-  FileSearch2, FolderOpen, Globe2, List, Minus, Terminal, Wrench,
+  FileSearch2, FolderOpen, Globe2, List, Minus, Terminal, Wrench, X,
 } from "lucide-react";
 import { useId, useState } from "react";
 import { STEP_RESULT, summarizeOperations } from "@/lib/operationActivity";
@@ -32,13 +32,26 @@ export function ActivityRows({ steps }: { steps: StepItem[] }) {
         const Icon = categoryIcon(step.action);
         const issue = step.status === "failed" || step.status === "unconfirmed";
         return (
-          <li key={step.step_id ?? i} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 py-1.5">
+          <li key={step.step_id ?? i} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 py-1.5">
             <span className="inline-grid size-6 place-items-center text-foreground">
               <Icon aria-hidden="true" className="size-5" />
             </span>
             <div className="min-w-0">
-              <div className="text-[0.8125rem] font-medium leading-6 text-foreground">
-                {step.status === "done" ? completedLabel(step.label) : step.label}
+              <div className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                <span className="min-w-0 break-words text-[0.8125rem] font-medium leading-5 text-foreground">
+                  {step.status === "done" ? completedLabel(step.label) : step.label}
+                </span>
+                <span className={cn(
+                  "inline-flex items-center gap-1 whitespace-nowrap text-xs leading-4",
+                  issue ? "text-warn" : "text-muted-foreground",
+                )}>
+                  {step.status === "done" ? <Check className="size-3.5 text-ok" aria-hidden="true" /> :
+                    step.status === "failed" ? <X className="size-3.5" aria-hidden="true" /> :
+                    step.status === "unconfirmed" ? <AlertTriangle className="size-3.5" aria-hidden="true" /> :
+                    step.status === "running" ? <Circle className="size-3.5 text-primary motion-safe:animate-pulse" aria-hidden="true" /> :
+                    <Minus className="size-3.5" aria-hidden="true" />}
+                  {STEP_RESULT[step.status]}
+                </span>
               </div>
               {step.detail ? (
                 <p dir="auto" className="m-0 break-words font-mono text-xs leading-5 text-muted-foreground">
@@ -46,17 +59,6 @@ export function ActivityRows({ steps }: { steps: StepItem[] }) {
                 </p>
               ) : null}
             </div>
-            <span className={cn(
-              "inline-flex min-h-6 items-center gap-1.5 text-xs leading-4",
-              issue ? "text-warn" : "text-muted-foreground",
-            )}>
-              {step.status === "blocked" || step.status === "stopped" ?
-                <Minus className="size-3.5 shrink-0" aria-hidden="true" /> :
-                issue ? <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" /> :
-                step.status === "done" ? <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" /> :
-                  <Circle className="size-3.5 shrink-0 text-primary motion-safe:animate-pulse" aria-hidden="true" />}
-              {STEP_RESULT[step.status]}
-            </span>
           </li>
         );
       })}
@@ -67,9 +69,9 @@ export function ActivityRows({ steps }: { steps: StepItem[] }) {
 export function OperationActivity({ steps, live }: { steps: StepItem[]; live: boolean }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const { parts, issues } = summarizeOperations(steps);
+  const { parts } = summarizeOperations(steps);
   const active = live ? steps.findLast((row) => row.status === "running") : undefined;
-  const text = active ? active.label : parts.join(" · ") || (live && !issues ? "In progress" : "");
+  const text = active?.label ?? parts.join(" · ");
   return (
     <section className="min-w-0 text-start">
       <button
@@ -77,18 +79,12 @@ export function OperationActivity({ steps, live }: { steps: StepItem[]; live: bo
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-controls={panelId}
-        aria-label={`Activity${text ? `: ${text}` : ""}${issues ? `, ${issues} ${issues === 1 ? "issue" : "issues"}` : ""}`}
+        aria-label={`Activity${text ? `: ${text}` : ""}`}
         className="reply-disclosure flex min-h-10 w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md py-1 text-start text-sm hover:text-foreground"
       >
         <List className="size-5 shrink-0 text-foreground" aria-hidden="true" />
         <span className="font-semibold text-foreground">Activity</span>
-        <span className="min-w-0 break-words text-muted-foreground">{text}</span>
-        {issues ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-warn">
-            <AlertTriangle className="size-3.5" aria-hidden="true" />
-            {issues} {issues === 1 ? "issue" : "issues"}
-          </span>
-        ) : null}
+        {text ? <span className="min-w-0 break-words text-muted-foreground">{text}</span> : null}
         <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-90")} aria-hidden="true" />
       </button>
       <div id={panelId} hidden={!open} className="ms-2.5 border-s border-border-strong">

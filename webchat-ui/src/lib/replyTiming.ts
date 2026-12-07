@@ -5,10 +5,8 @@ export function formatReplyTiming(elapsed: number | undefined, tps?: number): st
 
   const minutes = Math.floor(total / 6000);
   const seconds = (total % 6000) / 100;
-  const parts: string[] = [];
-  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? "min" : "mins"}`);
-  if (!minutes || seconds > 0) parts.push(`${seconds} ${seconds === 1 ? "second" : "seconds"}`);
-  const duration = `Finished in ${parts.join(" and ")}`;
+  const compact = minutes ? `${minutes}m${seconds < 10 ? "0" : ""}${seconds}s` : `${seconds}s`;
+  const duration = `Done in ${compact}`;
   if (tps === undefined || !Number.isFinite(tps) || tps <= 0) return duration;
   return `${duration} · ${tps >= 100 ? Math.round(tps) : tps.toFixed(1)}\u00a0TPS`;
 }

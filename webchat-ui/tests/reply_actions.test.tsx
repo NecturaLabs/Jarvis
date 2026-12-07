@@ -40,13 +40,13 @@ test("the header and the labeled timing row get controls, not the response text"
   const output = render();
   const top = output.indexOf("Reply header actions");
   const answer = output.indexOf("Opening line.");
-  const time = output.indexOf("Finished in ");
+  const time = output.indexOf("Done in ");
   const bottom = output.indexOf("Reply timing actions");
   expect(top).toBeGreaterThan(output.indexOf("Jarvis"));
   expect(top).toBeLessThan(answer);
   expect(answer).toBeLessThan(time);
   expect(time).toBeLessThan(bottom);
-  expect(output).toContain("Finished in 2.4 seconds · 91.2\u00a0TPS");
+  expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
   expect(output.match(/aria-label="Copy reply"/g)).toHaveLength(2);
   expect(output.match(/role="status"/g)).toHaveLength(1);
   expect(render({ timings: undefined })).not.toContain("Reply timing actions");

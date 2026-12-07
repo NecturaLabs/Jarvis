@@ -25,7 +25,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - Copy and playback are icon buttons beside the Jarvis name and at the right of the timing line.
-  The timing line shows minutes and seconds after “Finished in”, followed by generation speed in TPS.
+  The timing line shows a compact time like “Done in 4m20s”, followed by generation speed in TPS.
 
 ### Fixed
 

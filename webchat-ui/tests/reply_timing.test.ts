@@ -1,16 +1,17 @@
 import { expect, test } from "bun:test";
 import { formatReplyTiming } from "../src/lib/replyTiming";
 
-test("reports minutes and hundredths of seconds with a TPS label", () => {
-  expect(formatReplyTiming(130.34, 91.2)).toBe("Finished in 2 mins and 10.34 seconds · 91.2\u00a0TPS");
-  expect(formatReplyTiming(61)).toBe("Finished in 1 min and 1 second");
-  expect(formatReplyTiming(59.999)).toBe("Finished in 1 min");
-  expect(formatReplyTiming(0)).toBe("Finished in 0 seconds");
+test("reports compact minutes and seconds with a TPS label", () => {
+  expect(formatReplyTiming(130.34, 91.2)).toBe("Done in 2m10.34s · 91.2\u00a0TPS");
+  expect(formatReplyTiming(260)).toBe("Done in 4m20s");
+  expect(formatReplyTiming(61)).toBe("Done in 1m01s");
+  expect(formatReplyTiming(59.999)).toBe("Done in 1m00s");
+  expect(formatReplyTiming(0)).toBe("Done in 0s");
 });
 
 test("omits unavailable timing or rate instead of displaying a misleading value", () => {
-  expect(formatReplyTiming(2.4, Number.POSITIVE_INFINITY)).toBe("Finished in 2.4 seconds");
-  expect(formatReplyTiming(2.4, 0)).toBe("Finished in 2.4 seconds");
+  expect(formatReplyTiming(2.4, Number.POSITIVE_INFINITY)).toBe("Done in 2.4s");
+  expect(formatReplyTiming(2.4, 0)).toBe("Done in 2.4s");
   expect(formatReplyTiming(-2, 90)).toBe("");
   expect(formatReplyTiming(Number.NaN, 90)).toBe("");
   expect(formatReplyTiming(undefined, 90)).toBe("");
