@@ -350,3 +350,117 @@ def test_the_report_refuses_a_model_it_has_no_scores_for(tmp_path: Path) -> None
     out, clip_dir = _write_results(tmp_path)
 
     assert wake_bench.main(["report", str(out), str(clip_dir), "yo=yo_jarvis:0.5"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("voice", "group"),
+    [
+        ("bluetts:adam", "bluetts_en"),
+        ("bluetts_he:adam", "bluetts_he"),
+    ],
+)
+def test_bluetts_voices_map_to_english_and_hebrew_accented_groups(voice: str, group: str) -> None:
+    assert wake_bench.voice_group(voice) == group
+
+
+@pytest.mark.parametrize(("cond", "snr_db"), [("barge_kokoro_0dB", 0), ("barge_blue_-3dB", -3)])
+def test_barge_in_mixing_applies_requested_snr(cond: str, snr_db: int) -> None:
+    speech = _speech_with_a_pause()
+
+    out = wake_bench.mix(speech, cond, 5, _noise())
+
+    lead = int(wake_bench.LEAD_S * wake_bench.RATE)
+    added = (out[lead : lead + speech.size] - speech).astype(np.float64)
+    active = np.concatenate([speech[:4000], speech[10000:]]).astype(np.float64)
+    measured = 10 * math.log10(float(np.mean(active**2)) / float(np.mean(added**2)))
+    assert measured == pytest.approx(snr_db, abs=0.5)
+
+
+class _AdapterStub:
+    def __init__(self, scores: list[float]) -> None:
+        super().__init__()
+        self._scores = scores
+        self._at = 0
+
+    def reset(self) -> None:
+        self._at = 0
+
+    def predict_score(self, _frame: np.ndarray) -> float:
+        val = self._scores[self._at] if self._at < len(self._scores) else 0.0
+        self._at += 1
+        return val
+
+
+def test_detector_adapter_works_in_frame_scores_and_replay() -> None:
+    adapter = _AdapterStub([0.1, 0.72, 0.2])
+    audio = np.zeros(3 * wake_bench.FRAME, np.float32)
+
+    scores = wake_bench.frame_scores(adapter, audio)
+    wakes = wake_bench.replay_clip({"hey": adapter}, {"hey": 0.5}, audio, 2)
+
+    np.testing.assert_allclose(scores, [0.1, 0.72, 0.2], rtol=1e-5)
+    assert wakes == [(1, {"hey": pytest.approx(0.72)})]
+
+
+def test_cascade_adapter_fast_accepts_and_verifies_gray_zone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class _FakeInput:
+        name = "audio"
+
+    class _FakeSession:
+        def __init__(self, *_a: object, **_kw: object) -> None:
+            super().__init__()
+            self.calls = 0
+
+        @staticmethod
+        def get_inputs() -> list[_FakeInput]:
+            return [_FakeInput()]
+
+        def run(self, _out: object, feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+            assert feed["audio"].shape == (1, wake_bench.VERIFIER_SAMPLES)
+            self.calls += 1
+            # First gray-zone call rejects (0.1), second accepts (0.82).
+            return [np.array([[0.1 if self.calls == 1 else 0.82, 0.05, 0.8]], np.float32)]
+
+    monkeypatch.setattr(wake_bench.ort, "InferenceSession", _FakeSession)
+    stage1 = _AdapterStub([0.15, 0.45, 0.52, 0.91])
+    cfg = wake_bench.CascadeConfig(phrase_index=0, t_low=0.30, t_instant=0.85, s2_threshold=0.50)
+    cascade = wake_bench.CascadeAdapter(stage1, tmp_path / "verifier.onnx", cfg)
+    frame = np.zeros(wake_bench.FRAME, np.float32)
+
+    got = [cascade.predict_score(frame) for _ in range(4)]
+
+    assert got == [pytest.approx(0.15), 0.0, pytest.approx(0.82), pytest.approx(0.91)]
+    assert cascade.stage2_calls == 2
+    assert cascade.stage2_rejects == 1
+    assert cascade.fast_accepts == 1
+
+
+def test_report_renders_category_fpph_real_and_latency_sections(tmp_path: Path) -> None:
+    out, clip_dir = _write_results(tmp_path)
+    results = wake_bench.load_results(out, clip_dir)
+    real = {"picovoice": {"jarvis|hey": [0.1, 0.2], "jarvis|yo": [0.1], "jarvis|bare": [0.9, 0.2]}}
+    lat = {
+        "stage1": {
+            "jarvis": {
+                "mean_ms": 0.5,
+                "p50_ms": 0.49,
+                "p95_ms": 0.55,
+                "rtf": 0.00625,
+                "core_pct": 0.625,
+            }
+        },
+        "stage2": {"mean_ms": 18.2, "p50_ms": 17.9, "p95_ms": 21.4, "max_ms": 24.0},
+    }
+
+    text = wake_bench.report(
+        results, [Model("jarvis", "jarvis", 0.85)], real_data=real, latency_data=lat
+    )
+
+    assert "## False wakes an hour by media category at each model's threshold" in text
+    assert "## Real-speaker set (Picovoice prefixed hey/yo + bare jarvis cross-fire)" in text
+    assert "## CPU compute latency (Stage-1 per 80 ms frame, 1 thread)" in text
+    assert "## Stage-2 verifier CPU latency (2.0 s window, 1 thread)" in text
+    assert "0.62%" in text or "0.63%" in text
+    assert "21.40" in text

@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Wake word benchmark and training tools for `hey_jarvis` and `yo_jarvis`:
+  - `tools/wake_bench.py` scores any detector through one interface (LiveKit, `sherpa-onnx`
+    keyword spotting, or LiveKit followed by the Stage-2 verifier), and adds BlueTTS English and
+    Hebrew-accented voices, barge-in over Jarvis's Kokoro and BlueTTS replies at 0 and -3 dB,
+    false wakes an hour per media type including solo singing, real speakers and CPU time per frame.
+  - `tools/wake_l4_train.py` retrains both phrases on a rented GPU with singing and Jarvis's reply
+    voice in the noise mix, a hard-negative round, and the Stage-2 verifier. It uses no owner audio.
+  - `tools/wake_label.py` labels your own wake clips and splits them by day, and
+    `tools/wake_personalize.py` fine-tunes a personal model from them, both only on this PC.
 - Local Hebrew and multilingual speech via BlueTTS v3 ONNX (`bluetts:<name>` voices in
   `src/jarvis/bluetts.py`, `src/jarvis/voices.py`, `src/jarvis/audio/speaker.py`, `jarvis doctor`,
   `src/jarvis/models.py` and `src/jarvis/webchat/`) with lazy-loaded RenikudPlus int8 Hebrew G2P

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: file-ignore[ambiguous-unicode-character-string] - Hebrew wake phrases and BPE marker
 """Benchmark LiveKit wake word models on voices they were not trained with and on hours of media.
 
 The trainer's own test set (`livekit-wakeword eval`) speaks with the same speech service the new
@@ -47,11 +48,13 @@ import io
 import json
 import math
 import sys
+import time
 import zlib
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -67,6 +70,13 @@ LEAD_S = 1.0  # silence (or noise) before each clip's speech
 TAIL_S = 1.0  # after it: a wake may come just after the word
 DEAF_S = 4.0  # Jarvis's no-speech wait after a wake: the shortest time it is not listening
 CONDITIONS = ("clean", "quiet", "snr10", "snr5", "snr0", "reverb", "far")
+BARGE_CONDITIONS = (
+    "barge_kokoro_0dB",
+    "barge_kokoro_-3dB",
+    "barge_blue_0dB",
+    "barge_blue_-3dB",
+)
+ALL_CONDITIONS = (*CONDITIONS, *BARGE_CONDITIONS)
 QUIET_GAIN = 0.1  # -20 dB
 NOISE_KINDS = ("tv_youtube", "music")
 NOISE_S_PER_KIND = 900  # background audio kept for mixing, per kind
@@ -79,6 +89,8 @@ TARGETS = (0.5, 0.2, 0.1)
 SPEEDS = (0.8, 1.0, 1.2)
 BOOTSTRAP = 2000
 TOP_WAKES = 15
+VERIFIER_SAMPLES = 32000  # 2.0 s at 16 kHz for Stage-2 verifier
+AUDIO_SUFFIXES = frozenset({".wav", ".flac", ".ogg", ".mp3"})
 PHRASES: dict[str, tuple[str, ...]] = {
     "hey_jarvis": (
         "Hey Jarvis.",
@@ -94,7 +106,32 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "Yo Jarvis next song",
     ),
 }
-BARE = frozenset({"Hey Jarvis.", "Hey, Jarvis!", "Jarvis.", "Jarvis!", "Yo Jarvis.", "Yo, Jarvis!"})
+BLUETTS_HE_PHRASES: dict[str, tuple[str, ...]] = {
+    "hey_jarvis": (
+        "היי ג׳ארוויס.",
+        "היי ג׳ארוויס, מה השעה?",
+        "היי, ג׳ארוויס!",
+    ),
+    "yo_jarvis": (
+        "יו ג׳ארוויס.",
+        "יו ג׳ארוויס, מה מזג האוויר?",
+        "יו, ג׳ארוויס!",
+    ),
+}
+BARE = frozenset(
+    {
+        "Hey Jarvis.",
+        "Hey, Jarvis!",
+        "Jarvis.",
+        "Jarvis!",
+        "Yo Jarvis.",
+        "Yo, Jarvis!",
+        "היי ג׳ארוויס.",
+        "היי, ג׳ארוויס!",
+        "יו ג׳ארוויס.",
+        "יו, ג׳ארוויס!",
+    }
+)
 # Near-homophones of the name: waking on them may be acceptable, so they are reported apart.
 HOMOPHONES = ("Jervis.", "Jarvik.", "Marvis.")
 SIMILAR = (
@@ -151,9 +188,11 @@ REPLIES = (
 )
 SIMILAR_KIND = "similar"
 REPLY_KIND = "reply"
+REPLY_BLUE_KIND = "reply_blue"
 PIPER_VOICE = "en_GB-alan-medium"
 ENGLISH_PREFIXES = {"af": "us", "am": "us", "bf": "gb", "bm": "gb"}
-VOICE_GROUPS = ("us", "gb", "accented", "piper")
+BASE_VOICE_GROUPS = ("us", "gb", "accented", "piper")
+VOICE_GROUPS = (*BASE_VOICE_GROUPS, "bluetts_en", "bluetts_he")
 HEADROOM = 0.9  # synthesized clips are scaled under this peak instead of clipped
 
 type Audio = NDArray[np.float32]
@@ -257,10 +296,15 @@ def clustered_difference(
 
 
 def voice_group(voice: str) -> str:
-    """Name a voice's group: American or British Kokoro English, accented Kokoro, or Piper.
+    """Name a voice's group: Kokoro US/GB/accented, Piper, or BlueTTS English/Hebrew-accented.
 
-    The accented voices speak from the same English phonemes; only the voice differs.
+    The accented Kokoro voices speak from English phonemes; `bluetts_he:` uses Hebrew phonemes
+    (RenikudPlus) to capture Israeli/Hebrew-accented pronunciation.
     """
+    if voice.startswith("bluetts_he:"):
+        return "bluetts_he"
+    if voice.startswith("bluetts:"):
+        return "bluetts_en"
     if not voice.startswith("kokoro:"):
         return "piper"
     return ENGLISH_PREFIXES.get(voice.removeprefix("kokoro:")[:2], "accented")
@@ -307,30 +351,39 @@ def room(rng: np.random.Generator) -> Audio:
     return response.astype(np.float32)
 
 
+def _barge_snr_db(condition: str) -> float | None:
+    """Parse SNR in dB from `barge_<engine>_<snr>dB`, or return None."""
+    if not condition.startswith("barge_") or not condition.endswith("dB"):
+        return None
+    return float(condition.rsplit("_", 1)[1].removesuffix("dB"))
+
+
 def mix(audio: Audio, condition: str, seed: int, noise: Audio | None) -> Audio:
     """Pad a clip with LEAD_S before and TAIL_S after, then apply `condition`.
 
-    `snrN` adds background audio at N dB below the speech's active power; the excerpt depends
-    on `seed` only, so one clip hears the same excerpt at every level. `reverb` convolves a room
-    response; `far` is that with quiet speech; `quiet` lowers the speech by 20 dB.
+    `snrN` and `barge_<engine>_<snr>dB` add background audio at N dB below the speech's active
+    power; the excerpt depends on `seed` only, so one clip hears the same excerpt at every level.
+    `reverb` convolves a room response; `far` is that with quiet speech; `quiet` lowers the
+    speech by 20 dB.
 
     Raises:
-        BenchError: a noise condition without enough background audio.
+        BenchError: a noise or barge-in condition without enough background audio.
     """
     speech = audio * QUIET_GAIN if condition in {"quiet", "far"} else audio
     lead, tail = int(LEAD_S * RATE), int(TAIL_S * RATE)
     out = np.concatenate([np.zeros(lead, np.float32), speech, np.zeros(tail, np.float32)]).astype(
         np.float64
     )
+    barge_snr = _barge_snr_db(condition)
     if condition in {"reverb", "far"}:
         out = np.convolve(out, room(np.random.default_rng(seed)))[: out.size]
-    elif condition.startswith("snr"):
+    elif condition.startswith("snr") or barge_snr is not None:
         if noise is None or noise.size <= out.size:
             msg = f"{condition} needs more background audio"
             raise BenchError(msg)
         start = int(np.random.default_rng(seed).integers(0, noise.size - out.size))
         part = noise[start : start + out.size].astype(np.float64)
-        snr_db = float(condition.removeprefix("snr"))
+        snr_db = barge_snr if barge_snr is not None else float(condition.removeprefix("snr"))
         noise_power = (float(np.mean(part**2)) + 1e-12) * 10 ** (snr_db / 10)
         out += part * math.sqrt(speech_power(speech) / noise_power)
     peak = float(np.abs(out).max(initial=0.0))
@@ -382,9 +435,29 @@ def _write_npz(path: Path, arrays: Mapping[str, NDArray[Any]]) -> None:
     write_atomic(path, buffer.getvalue())
 
 
-def _spec(spec: str) -> tuple[str, Path]:
-    name, path = spec.split("=", 1)
-    return name, Path(path)
+def _spec(spec: str) -> tuple[str, str]:
+    name, target = spec.split("=", 1)
+    return name, target
+
+
+def _spec_hash(target: str) -> str:
+    """Return a stable SHA-256 fingerprint for a detector spec (file path, sherpa, or cascade)."""
+    if target.startswith("cascade:"):
+        parts = target.removeprefix("cascade:").split("|")
+        s1_hash = _spec_hash(parts[0])
+        s2_hash = sha256(Path(parts[1])) if len(parts) > 1 and Path(parts[1]).is_file() else ""
+        tail = "|".join(parts[2:])
+        return hashlib.sha256(f"cascade:{s1_hash}:{s2_hash}:{tail}".encode()).hexdigest()
+    if target.startswith("sherpa:"):
+        parts = target.removeprefix("sherpa:").split("|")
+        model_dir = Path(parts[0])
+        h = hashlib.sha256(target.encode())
+        if model_dir.is_dir():
+            for f in sorted(model_dir.glob("*.onnx")):
+                h.update(f.name.encode())
+                h.update(sha256(f).encode())
+        return h.hexdigest()
+    return sha256(Path(target))
 
 
 # --- synth ----------------------------------------------------------------------------------------
@@ -397,6 +470,24 @@ def clip_plan(*, own_voice: bool) -> list[tuple[str, str, float]]:
     ]
     plan += [(SIMILAR_KIND, text, 1.0) for text in SIMILAR]
     return plan + ([(REPLY_KIND, text, 1.0) for text in REPLIES] if own_voice else [])
+
+
+def bluetts_he_plan() -> list[tuple[str, str, float]]:
+    """Every (kind, text, speed) for Hebrew-accented BlueTTS v3 (RenikudPlus) evaluation."""
+    return [
+        (kind, text, speed)
+        for kind, texts in BLUETTS_HE_PHRASES.items()
+        for text in texts
+        for speed in SPEEDS
+    ]
+
+
+def bluetts_voices(data_dir: Path) -> list[str]:
+    """Return every BlueTTS v3 voice name installed under `<data_dir>/voices/bluetts/voices/`."""
+    folder = data_dir / "voices" / "bluetts" / "voices"
+    if not folder.is_dir():
+        return []
+    return sorted(p.stem for p in folder.glob("*.json"))
 
 
 def to_int16(audio: Audio) -> NDArray[np.int16]:
@@ -424,6 +515,39 @@ def _voice_clips(job: tuple[Path, str, bool]) -> list[tuple[Clip, NDArray[np.int
     return out
 
 
+def _bluetts_voice_clips(job: tuple[Path, str, bool]) -> list[tuple[Clip, NDArray[np.int16]]]:
+    from livekit.wakeword._resample import Resampler  # ruff: ignore[import-private-name] - the library's own resampler
+
+    from jarvis.bluetts import SAMPLE_RATE as BLUE_RATE
+    from jarvis.bluetts import BlueTTS
+
+    data_dir, voice_name, include_replies = job
+    blue_dir = data_dir / "voices" / "bluetts"
+    synths = {speed: BlueTTS(blue_dir, voice_name, speed=speed) for speed in SPEEDS}
+    resampler = Resampler(BLUE_RATE)
+    out: list[tuple[Clip, NDArray[np.int16]]] = []
+    en_voice = f"bluetts:{voice_name}"
+    he_voice = f"bluetts_he:{voice_name}"
+    for kind, text, speed in clip_plan(own_voice=False):
+        if kind == SIMILAR_KIND:
+            continue  # English BlueTTS covers target phrases + cross-phrase; replies below
+        pcm = synths[speed].synthesize(text)
+        audio = resampler(pcm.astype(np.float32) / 32768.0)
+        out.append((Clip(kind, text, speed, en_voice, int(audio.size)), to_int16(audio)))
+    for kind, text, speed in bluetts_he_plan():
+        pcm = synths[speed].synthesize(text)
+        audio = resampler(pcm.astype(np.float32) / 32768.0)
+        out.append((Clip(kind, text, speed, he_voice, int(audio.size)), to_int16(audio)))
+    if include_replies:
+        for text in REPLIES:
+            pcm = synths[1.0].synthesize(text)
+            audio = resampler(pcm.astype(np.float32) / 32768.0)
+            out.append(
+                (Clip(REPLY_BLUE_KIND, text, 1.0, en_voice, int(audio.size)), to_int16(audio))
+            )
+    return out
+
+
 def voices(data_dir: Path) -> list[str]:
     """Every Kokoro voice in the voice pack, and the Piper voice if its file is there."""
     with np.load(data_dir / "voices" / "kokoro" / "voices-v1.0.bin") as pack:
@@ -433,17 +557,56 @@ def voices(data_dir: Path) -> list[str]:
     return names
 
 
-def synth(data_dir: Path, own_voice: str, out: Path, workers: int) -> int:
-    """Write `clips.npz` and `clips.json` to `out`; return the number of clips."""
+@dataclass(frozen=True)
+class SynthOptions:
+    """Optional BlueTTS / base-clips settings for `synth`."""
+
+    include_bluetts: bool = False
+    base_clips: Path | None = None
+
+
+def synth(
+    data_dir: Path,
+    own_voice: str,
+    out: Path,
+    workers: int,
+    options: SynthOptions | None = None,
+) -> int:
+    """Write `clips.npz` and `clips.json` to `out`; return the number of clips.
+
+    When `options.base_clips` is given, its existing clips are copied in first (skipping
+    Kokoro/Piper synthesis), and only BlueTTS voices are appended when `options.include_bluetts`
+    is set.
+    """
+    opts = options or SynthOptions()
     clips: list[dict[str, object]] = []
     audio: dict[str, NDArray[np.int16]] = {}
-    jobs = [(data_dir, voice, voice == own_voice) for voice in voices(data_dir)]
-    with ProcessPoolExecutor(workers) as pool:
-        for n, rows in enumerate(pool.map(_voice_clips, jobs), 1):
-            for clip, pcm in rows:
-                audio[f"arr_{len(clips)}"] = pcm
-                clips.append(asdict(clip))
-            print(f"voice {n}/{len(jobs)} done", flush=True)
+    if opts.base_clips is not None:
+        raw: Any = json.loads((opts.base_clips / "clips.json").read_text(encoding="utf-8"))
+        base_rows = cast("list[dict[str, Any]]", raw["clips"] if isinstance(raw, dict) else raw)
+        with np.load(opts.base_clips / "clips.npz") as data:
+            for i, row in enumerate(base_rows):
+                audio[f"arr_{len(clips)}"] = np.asarray(data[f"arr_{i}"], dtype=np.int16)
+                clips.append(dict(row))
+        print(f"loaded {len(clips)} base clips from {opts.base_clips}", flush=True)
+    else:
+        jobs = [(data_dir, voice, voice == own_voice) for voice in voices(data_dir)]
+        with ProcessPoolExecutor(workers) as pool:
+            for n, rows in enumerate(pool.map(_voice_clips, jobs), 1):
+                for clip, pcm in rows:
+                    audio[f"arr_{len(clips)}"] = pcm
+                    clips.append(asdict(clip))
+                print(f"voice {n}/{len(jobs)} done", flush=True)
+    if opts.include_bluetts:
+        b_names = bluetts_voices(data_dir)
+        reply_voice = "adam" if "adam" in b_names else (b_names[0] if b_names else "")
+        b_jobs = [(data_dir, name, name == reply_voice) for name in b_names]
+        with ProcessPoolExecutor(workers) as pool:
+            for n, rows in enumerate(pool.map(_bluetts_voice_clips, b_jobs), 1):
+                for clip, pcm in rows:
+                    audio[f"arr_{len(clips)}"] = pcm
+                    clips.append(asdict(clip))
+                print(f"bluetts voice {n}/{len(b_jobs)} done", flush=True)
     _write_npz(out / "clips.npz", audio)
     _write_json(out / "clips.json", {"own_voice": own_voice, "clips": clips})
     return len(clips)
@@ -578,30 +741,268 @@ def _session_options() -> ort.SessionOptions:
     return options
 
 
-def _detectors(specs: Sequence[str]) -> dict[str, Any]:
-    from livekit.wakeword import WakeWordModel
+class DetectorAdapter(Protocol):
+    """Pluggable wake-word detector interface for LiveKit, sherpa-onnx, and Stage-1+2 cascades."""
 
-    out: dict[str, Any] = {}
+    def reset(self) -> None:
+        """Reset streaming state for a new clip or after a wake."""
+        ...
+
+    def predict_score(self, frame: Audio, /) -> float:
+        """Consume one 80 ms float32 frame at 16 kHz and return its wake score in [0, 1]."""
+        ...
+
+
+class LiveKitAdapter:
+    """Adapter for a LiveKit v2 streaming ONNX model."""
+
+    def __init__(self, path: Path) -> None:
+        """Load one LiveKit streaming ONNX model from `path` with single-threaded ORT."""
+        super().__init__()
+        from livekit.wakeword import WakeWordModel
+
+        self._model = WakeWordModel()
+        self._model.load_model(path, model_name="m", sess_options=_session_options())
+
+    def reset(self) -> None:
+        """Reset LiveKit's internal streaming caches."""
+        self._model.reset()
+
+    def predict_score(self, frame: Audio, /) -> float:
+        """Return LiveKit's frame wake probability."""
+        return float(self._model.predict(frame)["m"])
+
+
+class SherpaKwsAdapter:
+    """Adapter for `sherpa-onnx` streaming KeywordSpotter (`#73` head-to-head)."""
+
+    def __init__(
+        self,
+        model_dir: Path,
+        keyword: str,
+        *,
+        keywords_score: float = 1.5,
+        keywords_threshold: float = 0.25,
+    ) -> None:
+        """Load a `sherpa-onnx` KWS model directory configured to spot `keyword`."""
+        super().__init__()
+        sherpa = _module("sherpa_onnx")
+        self._sherpa = sherpa
+        self._keyword = keyword.strip().upper()
+        encoder = _pick_single(model_dir, "encoder-*int8*.onnx", "encoder-*.onnx")
+        decoder = _pick_single(model_dir, "decoder-*.onnx", "decoder-*int8*.onnx")
+        joiner = _pick_single(model_dir, "joiner-*int8*.onnx", "joiner-*.onnx")
+        tokens = model_dir / "tokens.txt"
+        bpe = model_dir / "bpe.model"
+        kw_text = self._format_keyword(bpe, self._keyword)
+        kw_file = model_dir / f".bench_kw_{zlib.crc32(kw_text.encode()):08x}.txt"
+        if not kw_file.is_file():
+            kw_file.write_text(kw_text + "\n", encoding="utf-8")
+        self._kws = sherpa.KeywordSpotter(
+            tokens=str(tokens),
+            encoder=str(encoder),
+            decoder=str(decoder),
+            joiner=str(joiner),
+            num_threads=1,
+            provider="cpu",
+            keywords_file=str(kw_file),
+            keywords_score=keywords_score,
+            keywords_threshold=keywords_threshold,
+        )
+        self._stream = self._kws.create_stream()
+
+    @staticmethod
+    def _format_keyword(bpe: Path, keyword: str) -> str:
+        if bpe.is_file():
+            try:
+                spm = _module("sentencepiece")
+                proc = spm.SentencePieceProcessor(model_file=str(bpe))
+                return " ".join(proc.encode(keyword, out_type=str))
+            except ImportError:
+                pass
+        return " ".join(f"\u2581{w}" for w in keyword.split())
+
+    def reset(self) -> None:
+        """Create a fresh streaming decoder state."""
+        self._stream = self._kws.create_stream()
+
+    def predict_score(self, frame: Audio, /) -> float:
+        """Feed one 80 ms frame; return 1.0 when the keyword fires, else 0.0."""
+        self._stream.accept_waveform(RATE, frame.tolist())
+        while self._kws.is_ready(self._stream):
+            self._kws.decode_stream(self._stream)
+        hit = self._kws.get_result(self._stream)
+        if hit:
+            self._kws.reset_stream(self._stream)
+            return 1.0
+        return 0.0
+
+
+@dataclass(frozen=True)
+class CascadeConfig:
+    """Threshold and lookahead parameters for a Stage-1 + Stage-2 cascade."""
+
+    phrase_index: int = 0
+    t_low: float = 0.30
+    t_instant: float = 0.85
+    s2_threshold: float = 0.50
+    post_frames: int = 0
+
+
+class CascadeAdapter:
+    """Two-stage cascade: Stage-1 streaming detector gated by Stage-2 ONNX verifier.
+
+    Stage-2 ONNX contract (`jarvis-wake-verifier-v1`):
+    - Input `audio`: float32 `[1, 32000]` (2.0 s @ 16 kHz in [-1, 1])
+    - Output `probs`: float32 `[1, 3]` = `[P(hey_jarvis), P(yo_jarvis), P(singing_or_music)]`
+    """
+
+    def __init__(
+        self,
+        stage1: DetectorAdapter,
+        verifier_path: Path,
+        config: CascadeConfig | None = None,
+    ) -> None:
+        """Wrap `stage1` with the Stage-2 ONNX verifier at `verifier_path`."""
+        super().__init__()
+        cfg = config or CascadeConfig()
+        self._stage1 = stage1
+        self._verifier = ort.InferenceSession(
+            str(verifier_path), sess_options=_session_options(), providers=["CPUExecutionProvider"]
+        )
+        self._input_name = self._verifier.get_inputs()[0].name
+        self._phrase_index = cfg.phrase_index
+        self._t_low = cfg.t_low
+        self._t_instant = cfg.t_instant
+        self._s2_threshold = cfg.s2_threshold
+        self._post_frames = max(0, cfg.post_frames)
+        self._ring: deque[Audio] = deque(maxlen=math.ceil(VERIFIER_SAMPLES / FRAME))
+        self._pending: int | None = None
+        self.stage2_latencies_ms: list[float] = []
+        self.stage2_calls = 0
+        self.stage2_rejects = 0
+        self.fast_accepts = 0
+
+    def reset(self) -> None:
+        """Reset Stage-1 and clear the Stage-2 audio ring buffer."""
+        self._stage1.reset()
+        self._ring.clear()
+        self._pending = None
+
+    def _run_verifier(self) -> float:
+        audio = np.concatenate(list(self._ring)) if self._ring else np.zeros(0, np.float32)
+        if audio.size < VERIFIER_SAMPLES:
+            window_audio = np.zeros(VERIFIER_SAMPLES, np.float32)
+            window_audio[VERIFIER_SAMPLES - audio.size :] = audio
+        else:
+            window_audio = audio[-VERIFIER_SAMPLES:]
+        t0 = time.perf_counter()
+        probs = np.asarray(
+            self._verifier.run(None, {self._input_name: window_audio[np.newaxis, :]})[0],
+            dtype=np.float32,
+        )
+        self.stage2_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        self.stage2_calls += 1
+        prob = float(probs[0, self._phrase_index])
+        if prob < self._s2_threshold:
+            self.stage2_rejects += 1
+            return 0.0
+        return prob
+
+    def predict_score(self, frame: Audio, /) -> float:
+        """Run Stage-1, fast-path above `t_instant`, or verify gray-zone hits with Stage-2."""
+        self._ring.append(frame)
+        if self._pending is not None:
+            self._pending -= 1
+            if self._pending <= 0:
+                self._pending = None
+                return self._run_verifier()
+            return 0.0
+        score = self._stage1.predict_score(frame)
+        if score < self._t_low:
+            return score
+        if score >= self._t_instant:
+            self.fast_accepts += 1
+            return score
+        if self._post_frames == 0:
+            return self._run_verifier()
+        self._pending = self._post_frames
+        return 0.0
+
+
+def _pick_single(folder: Path, preferred: str, fallback: str) -> Path:
+    matches = sorted(folder.glob(preferred)) or sorted(folder.glob(fallback))
+    if not matches:
+        msg = f"{folder}: no file matching {preferred} or {fallback}"
+        raise BenchError(msg)
+    return matches[0]
+
+
+_SHERPA_PARAM_PARTS = 3
+_CASCADE_MIN_PARTS = 3
+_CASCADE_POST_IDX = 4
+
+
+def make_adapter(target: str) -> DetectorAdapter:
+    """Instantiate a detector adapter from a path, `sherpa:...`, or `cascade:...` spec.
+
+    Raises:
+        BenchError: a `cascade:` spec is malformed or a model file is missing.
+    """
+    if target.startswith("sherpa:"):
+        parts = target.removeprefix("sherpa:").split("|")
+        model_dir = Path(parts[0])
+        keyword = parts[1] if len(parts) > 1 else "HEY JARVIS"
+        kw_score, kw_thresh = 1.5, 0.25
+        if len(parts) >= _SHERPA_PARAM_PARTS and ":" in parts[2]:
+            s_str, t_str = parts[2].split(":", 1)
+            kw_score, kw_thresh = float(s_str), float(t_str)
+        return SherpaKwsAdapter(
+            model_dir, keyword, keywords_score=kw_score, keywords_threshold=kw_thresh
+        )
+    if target.startswith("cascade:"):
+        parts = target.removeprefix("cascade:").split("|")
+        if len(parts) < _CASCADE_MIN_PARTS:
+            msg = f"cascade spec needs stage1|verifier|idx:t_low:t_instant:s2_thresh: {target}"
+            raise BenchError(msg)
+        nums = parts[2].split(":")
+        cfg = CascadeConfig(
+            phrase_index=int(nums[0]),
+            t_low=float(nums[1]),
+            t_instant=float(nums[2]),
+            s2_threshold=float(nums[3]),
+            post_frames=int(nums[_CASCADE_POST_IDX]) if len(nums) > _CASCADE_POST_IDX else 0,
+        )
+        return CascadeAdapter(make_adapter(parts[0]), Path(parts[1]), cfg)
+    return LiveKitAdapter(Path(target))
+
+
+def _score_frame(detector: Any, frame: Audio) -> float:  # ruff: ignore[any-type] - adapter or legacy mock
+    if hasattr(detector, "predict_score"):
+        return float(detector.predict_score(frame))
+    return float(detector.predict(frame)["m"])
+
+
+def _detectors(specs: Sequence[str]) -> dict[str, DetectorAdapter]:
+    out: dict[str, DetectorAdapter] = {}
     for spec in specs:
-        name, path = _spec(spec)
-        model = WakeWordModel()
-        model.load_model(path, model_name="m", sess_options=_session_options())
-        out[name] = model
+        name, target = _spec(spec)
+        out[name] = make_adapter(target)
     return out
 
 
 def model_hashes(specs: Sequence[str]) -> dict[str, str]:
     """Return each model's SHA-256 by name, so results from different files cannot mix."""
-    return {name: sha256(path) for name, path in map(_spec, specs)}
+    return {name: _spec_hash(target) for name, target in map(_spec, specs)}
 
 
-def frame_scores(detector: Any, audio: Audio) -> Scores:  # ruff: ignore[any-type] - LiveKit's model
+def frame_scores(detector: Any, audio: Audio) -> Scores:  # ruff: ignore[any-type] - adapter or legacy model
     """Score every 80 ms frame of `audio` from a fresh start."""
     detector.reset()
     frames = audio.size // FRAME
     out = np.zeros(frames, np.float32)
     for j in range(frames):
-        out[j] = detector.predict(audio[j * FRAME : (j + 1) * FRAME])["m"]
+        out[j] = _score_frame(detector, audio[j * FRAME : (j + 1) * FRAME])
     return out
 
 
@@ -615,9 +1016,40 @@ def window(clip: Clip) -> tuple[int, int]:
     return first, last
 
 
+def _reply_pool(clips_dir: Path, kind: str) -> Audio:
+    """Build a continuous barge-in background pool from synthesized replies of `kind`.
+
+    Raises:
+        BenchError: no reply clips of `kind` are present in `clips_dir`.
+    """
+    meta = load_clips(clips_dir)
+    idxs = [i for i, c in enumerate(meta) if c.kind == kind]
+    if not idxs:
+        msg = f"{clips_dir}: no reply clips of kind {kind!r} for barge-in mixing"
+        raise BenchError(msg)
+    with np.load(clips_dir / "clips.npz") as data:
+        parts = [data[f"arr_{i}"].astype(np.float32) / 32768.0 for i in idxs]
+    joined = np.concatenate(parts).astype(np.float32)
+    min_samples = 30 * RATE
+    if joined.size < min_samples:
+        reps = math.ceil(min_samples / max(1, joined.size))
+        joined = np.tile(joined, reps)
+    return joined
+
+
+def _condition_noise(condition: str, clips_dir: Path, media: Path) -> Audio | None:
+    if condition.startswith("snr"):
+        return background(media)[0]
+    if condition.startswith("barge_kokoro_"):
+        return _reply_pool(clips_dir, REPLY_KIND)
+    if condition.startswith("barge_blue_"):
+        return _reply_pool(clips_dir, REPLY_BLUE_KIND)
+    return None
+
+
 def _score_clips(job: tuple[Path, Path, str, tuple[str, ...], int, int]) -> dict[str, list[Scores]]:
     clips_dir, media, condition, specs, start, end = job
-    noise = background(media)[0] if condition.startswith("snr") else None
+    noise = _condition_noise(condition, clips_dir, media)
     detectors = _detectors(specs)
     meta = load_clips(clips_dir)
     out: dict[str, list[Scores]] = {name: [] for name in detectors}
@@ -630,16 +1062,31 @@ def _score_clips(job: tuple[Path, Path, str, tuple[str, ...], int, int]) -> dict
     return out
 
 
-def score_clips(clips: Path, media: Path, out: Path, specs: Sequence[str], workers: int) -> None:
+@dataclass(frozen=True)
+class ScoreClipsOptions:
+    """Worker and condition settings for `score_clips`."""
+
+    workers: int = DEFAULT_WORKERS
+    conditions: Sequence[str] = CONDITIONS
+
+
+def score_clips(
+    clips: Path,
+    media: Path,
+    out: Path,
+    specs: Sequence[str],
+    options: ScoreClipsOptions | None = None,
+) -> None:
     """Write `clip_frames.npz` (each model's scores in each clip's window) and `clip_meta.json`.
 
     Raises:
         BenchError: a model's scores do not cover every clip.
     """
+    opts = options or ScoreClipsOptions()
     n = len(load_clips(clips))
     arrays: dict[str, NDArray[Any]] = {}
-    with ProcessPoolExecutor(workers) as pool:
-        for condition in CONDITIONS:
+    with ProcessPoolExecutor(opts.workers) as pool:
+        for condition in opts.conditions:
             jobs = [
                 (clips, media, condition, tuple(specs), s, min(s + CLIP_BATCH, n))
                 for s in range(0, n, CLIP_BATCH)
@@ -656,17 +1103,35 @@ def score_clips(clips: Path, media: Path, out: Path, specs: Sequence[str], worke
                 arrays[f"{name}|{condition}|offsets"] = np.cumsum([0, *(r.size for r in rows)])
             print(f"condition {condition} done", flush=True)
     _write_npz(out / "clip_frames.npz", arrays)
+    noise_hours = background(media)[1] if any(c.startswith("snr") for c in opts.conditions) else {}
     meta = {
         "models": [_spec(s)[0] for s in specs],
         "model_sha256": model_hashes(specs),
         "clips_sha256": sha256(clips / "clips.npz"),
         "clips": n,
-        "noise_hours": background(media)[1],
+        "conditions": list(opts.conditions),
+        "noise_hours": noise_hours,
     }
     _write_json(out / "clip_meta.json", meta)
 
 
-# --- score-media and replay -----------------------------------------------------------------------
+# --- score-media, singing, real speakers, latency and replay --------------------------------------
+
+
+def decode_audio_file(path: Path) -> Audio:
+    """Read any soundfile-supported audio file as 16 kHz mono float32."""
+    soundfile = _module("soundfile")
+    audio, rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+    mono = np.asarray(audio.mean(axis=1), np.float32)
+    if rate != RATE:
+        try:
+            soxr = _module("soxr")
+            mono = np.asarray(soxr.resample(mono, rate, RATE), np.float32)
+        except ImportError:
+            from livekit.wakeword._resample import Resampler  # ruff: ignore[import-private-name] - fallback resampler
+
+            mono = np.asarray(Resampler(rate)(mono), np.float32)
+    return mono
 
 
 def _score_media(job: tuple[Path, tuple[str, ...]]) -> dict[str, tuple[str, Scores]]:
@@ -678,21 +1143,69 @@ def _score_media(job: tuple[Path, tuple[str, ...]]) -> dict[str, tuple[str, Scor
     }
 
 
-def score_media(media: Path, out: Path, specs: Sequence[str], workers: int) -> None:
+def _score_audio_files(
+    job: tuple[str, Path, tuple[Path, ...], tuple[str, ...]],
+) -> dict[str, tuple[str, Scores]]:
+    kind, root, files, specs = job
+    detectors = list(_detectors(specs).values())
+    out: dict[str, tuple[str, Scores]] = {}
+    for fpath in files:
+        rel = fpath.relative_to(root).as_posix()
+        clip_id = f"{kind}:{rel}"
+        audio = decode_audio_file(fpath)
+        if audio.size < FRAME:
+            continue
+        out[clip_id] = (kind, np.stack([frame_scores(d, audio) for d in detectors]))
+    return out
+
+
+def score_media(
+    media: Path | None,
+    out: Path,
+    specs: Sequence[str],
+    workers: int,
+    *,
+    extra_dirs: Sequence[tuple[str, Path]] = (),
+) -> None:
     """Write `media_frames.npz` (scores per model and frame, no resets) and `media_meta.json`.
 
+    Supports parquet shards from `media` and/or arbitrary audio directories via `extra_dirs`
+    (for example `singing=/path/to/VocalSet/FULL`).
+
     Raises:
-        BenchError: not every media clip was scored.
+        BenchError: not every media clip was scored, or no audio sources were given.
     """
-    index = media_index(media)
     results: dict[str, tuple[str, Scores]] = {}
-    jobs = [(shard, tuple(specs)) for shard in shards(media)]
-    with ProcessPoolExecutor(workers) as pool:
-        for k, part in enumerate(pool.map(_score_media, jobs), 1):
-            results.update(part)
-            print(f"media shard {k}/{len(jobs)} done", flush=True)
-    if len(results) != len(index):
-        msg = f"{len(results)} media clips scored of {len(index)}"
+    if media is not None:
+        index = media_index(media)
+        jobs = [(shard, tuple(specs)) for shard in shards(media)]
+        with ProcessPoolExecutor(workers) as pool:
+            for k, part in enumerate(pool.map(_score_media, jobs), 1):
+                results.update(part)
+                print(f"media shard {k}/{len(jobs)} done", flush=True)
+        if len(results) != len(index):
+            msg = f"{len(results)} media clips scored of {len(index)}"
+            raise BenchError(msg)
+    for kind, folder in extra_dirs:
+        files = sorted(
+            p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
+        )
+        if not files:
+            msg = f"{folder}: no audio files found for {kind}"
+            raise BenchError(msg)
+        batch_size = max(1, math.ceil(len(files) / max(1, workers * 4)))
+        f_jobs = [
+            (kind, folder, tuple(files[i : i + batch_size]), tuple(specs))
+            for i in range(0, len(files), batch_size)
+        ]
+        added = 0
+        with ProcessPoolExecutor(workers) as pool:
+            for part in pool.map(_score_audio_files, f_jobs):
+                results.update(part)
+                added += len(part)
+        print(f"extra media {kind}: {added} files scored", flush=True)
+    if not results:
+        msg = "no media or extra audio directories scored"
         raise BenchError(msg)
     _write_npz(out / "media_frames.npz", {cid: scores for cid, (_kind, scores) in results.items()})
     meta = {
@@ -703,8 +1216,135 @@ def score_media(media: Path, out: Path, specs: Sequence[str], workers: int) -> N
     _write_json(out / "media_meta.json", meta)
 
 
+def _score_picovoice(
+    real_npz: Path, detectors: Mapping[str, DetectorAdapter]
+) -> dict[str, list[float]]:
+    out: dict[str, list[float]] = {}
+    with np.load(real_npz) as data:
+        for kind in ("hey", "yo", "bare"):
+            if f"{kind}_audio" not in data or f"{kind}_lens" not in data:
+                continue
+            audio = np.asarray(data[f"{kind}_audio"], np.float32)
+            lens = np.asarray(data[f"{kind}_lens"], np.int64)
+            offs = np.concatenate([[0], np.cumsum(lens)])
+            for name, det in detectors.items():
+                out[f"{name}|{kind}"] = [
+                    float(
+                        frame_scores(det, audio[int(offs[i]) : int(offs[i + 1])]).max(initial=0.0)
+                    )
+                    for i in range(len(lens))
+                ]
+    return out
+
+
+def _score_owner_holdout(
+    owner_dir: Path, detectors: Mapping[str, DetectorAdapter]
+) -> dict[str, list[float]]:
+    manifest_path = owner_dir / "manifest.json"
+    if not manifest_path.is_file():
+        msg = f"{owner_dir}: missing manifest.json for owner hold-out"
+        raise BenchError(msg)
+    rows = cast("list[dict[str, Any]]", json.loads(manifest_path.read_text(encoding="utf-8")))
+    by_label: dict[str, list[Path]] = {}
+    for row in rows:
+        if row.get("split", "holdout") != "holdout":
+            continue
+        by_label.setdefault(str(row["label"]), []).append(owner_dir / str(row["file"]))
+    out: dict[str, list[float]] = {}
+    for label, files in sorted(by_label.items()):
+        for name, det in detectors.items():
+            out[f"{name}|{label}"] = [
+                float(frame_scores(det, decode_audio_file(f)).max(initial=0.0))
+                for f in files
+                if f.is_file()
+            ]
+    return out
+
+
+def score_real(
+    out_file: Path,
+    specs: Sequence[str],
+    *,
+    real_npz: Path | None = None,
+    owner_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Score real-speaker Picovoice clips and/or private owner hold-out clips (scores only)."""
+    detectors = _detectors(specs)
+    payload: dict[str, Any] = {
+        "models": [_spec(s)[0] for s in specs],
+        "model_sha256": model_hashes(specs),
+        "picovoice": _score_picovoice(real_npz, detectors) if real_npz is not None else {},
+        "owner_holdout": (
+            _score_owner_holdout(owner_dir, detectors) if owner_dir is not None else {}
+        ),
+    }
+    _write_json(out_file, payload)
+    return payload
+
+
+def _measure_stage1(det: DetectorAdapter, test_frames: Sequence[Audio]) -> dict[str, float]:
+    det.reset()
+    for frame in test_frames[:10]:
+        det.predict_score(frame)
+    times_ms: list[float] = []
+    for frame in test_frames:
+        t0 = time.perf_counter()
+        det.predict_score(frame)
+        times_ms.append((time.perf_counter() - t0) * 1000.0)
+    mean_ms = float(np.mean(times_ms))
+    p50_ms, p95_ms = (float(v) for v in np.percentile(times_ms, [50, 95]))
+    rtf = mean_ms / (FRAME_S * 1000.0)
+    return {
+        "mean_ms": round(mean_ms, 4),
+        "p50_ms": round(p50_ms, 4),
+        "p95_ms": round(p95_ms, 4),
+        "rtf": round(rtf, 5),
+        "core_pct": round(rtf * 100.0, 3),
+    }
+
+
+def _measure_stage2(verifier: Path, runs: int, rng: np.random.Generator) -> dict[str, float]:
+    sess = ort.InferenceSession(
+        str(verifier), sess_options=_session_options(), providers=["CPUExecutionProvider"]
+    )
+    in_name = sess.get_inputs()[0].name
+    sample = (rng.standard_normal((1, VERIFIER_SAMPLES)) * 0.05).astype(np.float32)
+    for _ in range(5):
+        sess.run(None, {in_name: sample})
+    v_ms: list[float] = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        sess.run(None, {in_name: sample})
+        v_ms.append((time.perf_counter() - t0) * 1000.0)
+    p50, p95 = (float(v) for v in np.percentile(v_ms, [50, 95]))
+    return {
+        "mean_ms": round(float(np.mean(v_ms)), 3),
+        "p50_ms": round(p50, 3),
+        "p95_ms": round(p95, 3),
+        "max_ms": round(float(max(v_ms)), 3),
+    }
+
+
+def bench_latency(
+    out_file: Path,
+    specs: Sequence[str],
+    *,
+    verifier: Path | None = None,
+    frames: int = 200,
+    verifier_runs: int = 50,
+) -> dict[str, Any]:
+    """Measure Stage-1 per-frame CPU latency (ms, RTF, % core) and Stage-2 p50/p95."""
+    rng = np.random.default_rng(0)
+    test_frames = [(rng.standard_normal(FRAME) * 0.05).astype(np.float32) for _ in range(frames)]
+    stage1 = {name: _measure_stage1(det, test_frames) for name, det in _detectors(specs).items()}
+    stage2 = _measure_stage2(verifier, verifier_runs, rng) if verifier is not None else None
+    payload = {"stage1": stage1, "stage2": stage2}
+    _write_json(out_file, payload)
+    return payload
+
+
 def parse_replay_model(spec: str) -> tuple[str, str, float]:
-    """Read `name=path.onnx@threshold`."""
+    """Read `name=target@threshold`."""
     name, rest = spec.split("=", 1)
     path, threshold = rest.rsplit("@", 1)
     return name, path, float(threshold)
@@ -724,7 +1364,7 @@ def replay_clip(
     j, frames = 0, audio.size // FRAME
     while j < frames:
         frame = audio[j * FRAME : (j + 1) * FRAME]
-        scores = {name: float(d.predict(frame)["m"]) for name, d in detectors.items()}
+        scores = {name: _score_frame(d, frame) for name, d in detectors.items()}
         passed = {name: s for name, s in scores.items() if s >= thresholds[name]}
         if passed:
             wakes.append((j, passed))
@@ -789,6 +1429,7 @@ class Results:
     windows: dict[tuple[str, str], list[Scores]]  # (model, condition) -> window scores per clip
     media_models: list[str]
     media: dict[str, tuple[str, str, Scores]]  # clip id -> (kind, half, scores per model, frame)
+    conditions: tuple[str, ...] = CONDITIONS
 
     def hours(self, kind: str | None = None, half: str | None = None) -> float:
         """Hours of media of one kind and half, or all."""
@@ -860,7 +1501,13 @@ def _media(
     return cast("list[str]", meta["models"]), rows
 
 
-def load_results(out: Path, clips: Path, *, media: bool = True) -> Results:
+def load_results(
+    out: Path,
+    clips: Path,
+    *,
+    media: bool = True,
+    extra_media: Sequence[Path] = (),
+) -> Results:
     """Read what `score-clips` and `score-media` wrote.
 
     Raises:
@@ -877,21 +1524,30 @@ def load_results(out: Path, clips: Path, *, media: bool = True) -> Results:
         msg = f"the clip scores in {out} were not made from the clips in {clips}"
         raise BenchError(msg)
     names = cast("list[str]", clip_meta["models"])
+    conditions = tuple(cast("list[str]", clip_meta.get("conditions", list(CONDITIONS))))
     best: dict[tuple[str, str], NDArray[np.float32]] = {}
     windows: dict[tuple[str, str], list[Scores]] = {}
     with np.load(out / "clip_frames.npz") as frames:
         for name in names:
-            for condition in CONDITIONS:
+            for condition in conditions:
                 rows = _unpack(frames, name, condition, len(meta))
                 windows[name, condition] = rows
                 best[name, condition] = np.array([r.max(initial=0.0) for r in rows], np.float32)
     media_names: list[str] = []
     media_rows: dict[str, tuple[str, str, Scores]] = {}
+    clip_hashes = cast("dict[str, str]", clip_meta.get("model_sha256", {}))
     if media:
-        media_names, media_rows = _media(
-            out, cast("dict[str, str]", clip_meta.get("model_sha256", {}))
-        )
-    return Results(meta, names, best, windows, media_names, media_rows)
+        media_names, media_rows = _media(out, clip_hashes)
+    for extra in extra_media:
+        e_names, e_rows = _media(extra, clip_hashes)
+        if not media_names:
+            media_names = e_names
+            media_rows.update(e_rows)
+        else:
+            perm = [e_names.index(n) for n in media_names]
+            for cid, (kind, half, scores) in e_rows.items():
+                media_rows[cid] = (kind, half, scores[perm])
+    return Results(meta, names, best, windows, media_names, media_rows, conditions)
 
 
 def _row(cells: Sequence[object]) -> str:
@@ -1016,26 +1672,52 @@ def _media_tables(results: Results, models: Sequence[Model]) -> list[str]:
                 rows,
             ),
         ]
+    lines += [
+        "",
+        "## False wakes an hour by media category at each model's threshold",
+        "",
+        *_table(
+            ["Model (threshold)", *kinds, "all"],
+            [
+                [
+                    f"{m.name} ({m.threshold})",
+                    *(
+                        rate(results.proxy_events({m.name: m.threshold}, kind=k), results.hours(k))
+                        for k in kinds
+                    ),
+                    rate(results.proxy_events({m.name: m.threshold}), results.hours()),
+                ]
+                for m in models
+            ],
+        ),
+    ]
     return lines
 
 
 def _clip_tables(results: Results, models: Sequence[Model]) -> list[str]:
+    conds = results.conditions
     lines = ["", "## Recall on the model's own phrase at its threshold, per condition", ""]
     lines += _table(
-        ["Model (threshold)", *CONDITIONS],
+        ["Model (threshold)", *conds],
         [
             [
                 f"{m.name} ({m.threshold})",
-                *(_recall_cell(results, m, c, results.picked(m.phrase)) for c in CONDITIONS),
+                *(_recall_cell(results, m, c, results.picked(m.phrase)) for c in conds),
             ]
             for m in models
         ],
+    )
+    present = {voice_group(c.voice) for c in results.clips}
+    shown_groups = (
+        [g for g in VOICE_GROUPS if g in present]
+        if present - set(BASE_VOICE_GROUPS)
+        else list(BASE_VOICE_GROUPS)
     )
     lines += ["", "## Recall per voice group at the model's threshold (clean / snr5 / far)", ""]
     group_rows: list[list[object]] = []
     for m in models:
         cells: list[object] = [f"{m.name} ({m.threshold})"]
-        for g in VOICE_GROUPS:
+        for g in shown_groups:
             own = results.picked(m.phrase, g)
             shares = (
                 [
@@ -1047,7 +1729,7 @@ def _clip_tables(results: Results, models: Sequence[Model]) -> list[str]:
             )
             cells.append(f"n={len(own)}: " + " / ".join(shares))
         group_rows.append(cells)
-    lines += _table(["Model (threshold)", *VOICE_GROUPS], group_rows)
+    lines += _table(["Model (threshold)", *shown_groups], group_rows)
     lines += [
         "",
         (
@@ -1058,8 +1740,10 @@ def _clip_tables(results: Results, models: Sequence[Model]) -> list[str]:
     ]
     text_rows: list[list[object]] = []
     for m in models:
-        for text in PHRASES.get(m.phrase, ()):
+        for text in (*PHRASES.get(m.phrase, ()), *BLUETTS_HE_PHRASES.get(m.phrase, ())):
             own = results.picked(m.phrase, text=text)
+            if not own:
+                continue
             shares = [
                 f"{_mean(results.hits(m.name, c, m.threshold, own)) * 100:.0f}"
                 for c in ("clean", "snr5", "far")
@@ -1131,21 +1815,28 @@ def _phrase_lists(results: Results, models: Sequence[Model]) -> list[str]:
             f"- {m.name} ({m.threshold}), all but homophones {share}: "
             + (", ".join(woke) or "none")
         )
-    replies = results.picked(REPLY_KIND)
-    if replies:
+    for reply_kind, label in (
+        (REPLY_KIND, "Jarvis's own replies"),
+        (REPLY_BLUE_KIND, "BlueTTS v3 replies"),
+    ):
+        replies = results.picked(reply_kind)
+        if not replies:
+            continue
         lines += [
             "",
-            f"## Jarvis's own replies that reach a model's threshold ({len(replies)}, clean)",
+            f"## {label} that reach a model's threshold ({len(replies)}, clean)",
             "",
         ]
         for m in models:
+            scores = results.clip_scores[m.name, "clean"][replies]
             woke = [
                 results.clips[i].text
                 for i in replies
                 if results.clip_scores[m.name, "clean"][i] >= m.threshold
             ]
+            mx = float(scores.max(initial=0.0))
             lines.append(
-                f"- {m.name} ({m.threshold}): {len(woke)}"
+                f"- {m.name} ({m.threshold}): {len(woke)} (max {mx:.4f})"
                 + (f": {'; '.join(woke)}" if woke else "")
             )
     lines += ["", "## Which phrases wake each model at its threshold (clean)", ""]
@@ -1159,6 +1850,90 @@ def _phrase_lists(results: Results, models: Sequence[Model]) -> list[str]:
             for m in models
         ],
     )
+    return lines
+
+
+def real_section(real_data: Mapping[str, Any], models: Sequence[Model]) -> list[str]:
+    """Render real-speaker (Picovoice) and private owner hold-out recall/false-wake tables."""
+    lines: list[str] = []
+    pico = cast("dict[str, list[float]]", real_data.get("picovoice", {}))
+    if pico:
+        rows: list[list[object]] = []
+        for m in models:
+            cells: list[object] = [f"{m.name} ({m.threshold})"]
+            for kind in ("hey", "yo", "bare"):
+                vals = pico.get(f"{m.name}|{kind}")
+                if vals:
+                    arr = np.asarray(vals, np.float32)
+                    cells.append(pct(int((arr >= m.threshold).sum()), len(vals)))
+                else:
+                    cells.append("n/a")
+            rows.append(cells)
+        lines += [
+            "",
+            "## Real-speaker set (Picovoice prefixed hey/yo + bare jarvis cross-fire)",
+            "",
+            *_table(["Model (threshold)", "hey (real)", "yo (real)", "bare jarvis"], rows),
+        ]
+    owner = cast("dict[str, list[float]]", real_data.get("owner_holdout", {}))
+    if owner:
+        labels = sorted({k.split("|", 1)[1] for k in owner})
+        rows = []
+        for m in models:
+            cells = [f"{m.name} ({m.threshold})"]
+            for lbl in labels:
+                vals = owner.get(f"{m.name}|{lbl}")
+                if vals:
+                    arr = np.asarray(vals, np.float32)
+                    cells.append(pct(int((arr >= m.threshold).sum()), len(vals)))
+                else:
+                    cells.append("n/a")
+            rows.append(cells)
+        lines += [
+            "",
+            "## Private owner hold-out (counts & rates only)",
+            "",
+            *_table(["Model (threshold)", *labels], rows),
+        ]
+    return lines
+
+
+def latency_section(lat_data: Mapping[str, Any]) -> list[str]:
+    """Render Stage-1 per-frame and Stage-2 verifier CPU compute latency."""
+    lines: list[str] = []
+    s1 = cast("dict[str, dict[str, float]]", lat_data.get("stage1", {}))
+    if s1:
+        rows = [
+            [
+                name,
+                f"{st['mean_ms']:.3f}",
+                f"{st['p50_ms']:.3f}",
+                f"{st['p95_ms']:.3f}",
+                f"{st['rtf']:.5f}",
+                f"{st['core_pct']:.2f}%",
+            ]
+            for name, st in s1.items()
+        ]
+        lines += [
+            "",
+            "## CPU compute latency (Stage-1 per 80 ms frame, 1 thread)",
+            "",
+            *_table(["Model", "Mean (ms)", "p50 (ms)", "p95 (ms)", "RTF", "% of 1 core"], rows),
+        ]
+    s2 = cast("dict[str, float] | None", lat_data.get("stage2"))
+    if s2:
+        row = [
+            f"{s2['mean_ms']:.2f}",
+            f"{s2['p50_ms']:.2f}",
+            f"{s2['p95_ms']:.2f}",
+            f"{s2['max_ms']:.2f}",
+        ]
+        lines += [
+            "",
+            "## Stage-2 verifier CPU latency (2.0 s window, 1 thread)",
+            "",
+            *_table(["Mean (ms)", "p50 (ms)", "p95 (ms)", "Max (ms)"], [row]),
+        ]
     return lines
 
 
@@ -1200,7 +1975,12 @@ def replay_section(rep: Mapping[str, Any]) -> list[str]:
 
 
 def report(
-    results: Results, models: Sequence[Model], replays: Sequence[Mapping[str, Any]] = ()
+    results: Results,
+    models: Sequence[Model],
+    replays: Sequence[Mapping[str, Any]] = (),
+    *,
+    real_data: Mapping[str, Any] | None = None,
+    latency_data: Mapping[str, Any] | None = None,
 ) -> str:
     """Render every table as Markdown.
 
@@ -1226,6 +2006,10 @@ def report(
         + _pair_tables(results, models)
         + _phrase_lists(results, models)
     )
+    if real_data:
+        lines += real_section(real_data, models)
+    if latency_data:
+        lines += latency_section(latency_data)
     for rep in replays:
         lines += replay_section(rep)
     return "\n".join(lines) + "\n"
@@ -1238,6 +2022,11 @@ def parse_model(spec: str) -> Model:
     return Model(name, phrase, float(threshold))
 
 
+def _parse_extra_dir(spec: str) -> tuple[str, Path]:
+    kind, folder = spec.split("=", 1)
+    return kind, Path(folder)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the command-line parser."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -1246,21 +2035,63 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("out", type=Path)
     s.add_argument("--data-dir", type=Path, help="Jarvis's data folder (default: from the config)")
     s.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    s.add_argument(
+        "--include-bluetts",
+        action="store_true",
+        help="also synthesize BlueTTS v3 English and Hebrew-accented voices + replies",
+    )
+    s.add_argument(
+        "--base-clips",
+        type=Path,
+        help="reuse existing Kokoro/Piper clips from this folder before appending BlueTTS",
+    )
     c = sub.add_parser("score-clips", help="score every clip in every condition")
     c.add_argument("clips", type=Path)
     c.add_argument("media", type=Path)
     c.add_argument("out", type=Path)
-    c.add_argument("models", nargs="+", metavar="name=model.onnx")
+    c.add_argument("models", nargs="+", metavar="name=model_spec")
     c.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    c.add_argument(
+        "--barge",
+        action="store_true",
+        help="also score Kokoro and BlueTTS v3 barge-in at 0 dB and -3 dB",
+    )
+    c.add_argument(
+        "--conditions",
+        nargs="+",
+        help="explicit conditions to score (default: CONDITIONS, or ALL_CONDITIONS with --barge)",
+    )
     m = sub.add_parser("score-media", help="score every 80 ms of the media set")
-    m.add_argument("media", type=Path)
+    m.add_argument("media", type=Path, help="media parquet folder (or 'none' with --only-extra)")
     m.add_argument("out", type=Path)
-    m.add_argument("models", nargs="+", metavar="name=model.onnx")
+    m.add_argument("models", nargs="+", metavar="name=model_spec")
     m.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    m.add_argument(
+        "--extra-dir",
+        action="append",
+        default=[],
+        metavar="kind=dir",
+        help="additional audio directory to score (e.g. singing=/path/to/VocalSet/FULL)",
+    )
+    m.add_argument(
+        "--only-extra",
+        action="store_true",
+        help="score only --extra-dir folders without parquet shards",
+    )
+    sr = sub.add_parser("score-real", help="score real-speaker and private owner hold-out sets")
+    sr.add_argument("out_file", type=Path)
+    sr.add_argument("models", nargs="+", metavar="name=model_spec")
+    sr.add_argument("--real-npz", type=Path, help="Picovoice real_clips.npz")
+    sr.add_argument("--owner-dir", type=Path, help="private owner hold-out folder (scores only)")
+    bl = sub.add_parser("bench-latency", help="measure Stage-1 and Stage-2 CPU latency")
+    bl.add_argument("out_file", type=Path)
+    bl.add_argument("models", nargs="+", metavar="name=model_spec")
+    bl.add_argument("--verifier", type=Path, help="optional Stage-2 ONNX verifier model")
+    bl.add_argument("--frames", type=int, default=200)
     p = sub.add_parser("replay", help="stream the media through models together, as Jarvis listens")
     p.add_argument("media", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("models", nargs="+", metavar="name=model.onnx@threshold")
+    p.add_argument("models", nargs="+", metavar="name=model_spec@threshold")
     p.add_argument("--deaf", type=float, default=DEAF_S, help="seconds not heard after a wake")
     p.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     r = sub.add_parser("report", help="print the tables")
@@ -1268,6 +2099,15 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("clips", type=Path)
     r.add_argument("models", nargs="+", metavar="name=phrase:threshold", type=parse_model)
     r.add_argument("--replay", type=Path, action="append", default=[], help="a replay folder")
+    r.add_argument(
+        "--extra-media",
+        type=Path,
+        action="append",
+        default=[],
+        help="additional scored media folder (e.g. VocalSet singing) to merge",
+    )
+    r.add_argument("--real", type=Path, help="real_scores.json from score-real")
+    r.add_argument("--latency", type=Path, help="latency.json from bench-latency")
     r.add_argument("--no-media", action="store_true", help="report the clips alone")
     return parser
 
@@ -1278,18 +2118,54 @@ def run(args: argparse.Namespace) -> None:
         from jarvis import config  # ruff: ignore[import-outside-top-level] - only synth runs in Jarvis's environment
 
         cfg = config.load()
-        count = synth(args.data_dir or cfg.data_dir, cfg.audio.voice, args.out, args.workers)
+        count = synth(
+            args.data_dir or cfg.data_dir,
+            cfg.audio.voice,
+            args.out,
+            args.workers,
+            SynthOptions(include_bluetts=args.include_bluetts, base_clips=args.base_clips),
+        )
         print(f"clips {count}")
     elif args.command == "score-clips":
-        score_clips(args.clips, args.media, args.out, args.models, args.workers)
+        conds: Sequence[str] = (
+            tuple(args.conditions)
+            if args.conditions
+            else (ALL_CONDITIONS if args.barge else CONDITIONS)
+        )
+        score_clips(
+            args.clips,
+            args.media,
+            args.out,
+            args.models,
+            ScoreClipsOptions(workers=args.workers, conditions=conds),
+        )
     elif args.command == "score-media":
-        score_media(args.media, args.out, args.models, args.workers)
+        extras = [_parse_extra_dir(spec) for spec in args.extra_dir]
+        media_dir = None if args.only_extra else args.media
+        score_media(media_dir, args.out, args.models, args.workers, extra_dirs=extras)
+    elif args.command == "score-real":
+        score_real(args.out_file, args.models, real_npz=args.real_npz, owner_dir=args.owner_dir)
+    elif args.command == "bench-latency":
+        bench_latency(args.out_file, args.models, verifier=args.verifier, frames=args.frames)
     elif args.command == "replay":
         replay(args.media, args.out, args.models, args.deaf, args.workers)
     else:
-        results = load_results(args.out, args.clips, media=not args.no_media)
+        results = load_results(
+            args.out, args.clips, media=not args.no_media, extra_media=args.extra_media
+        )
         replays = [json.loads((p / "replay.json").read_text(encoding="utf-8")) for p in args.replay]
-        print(report(results, args.models, replays), end="")
+        real_data = (
+            json.loads(args.real.read_text(encoding="utf-8")) if args.real is not None else None
+        )
+        latency_data = (
+            json.loads(args.latency.read_text(encoding="utf-8"))
+            if args.latency is not None
+            else None
+        )
+        print(
+            report(results, args.models, replays, real_data=real_data, latency_data=latency_data),
+            end="",
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

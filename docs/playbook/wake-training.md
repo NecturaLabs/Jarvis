@@ -80,6 +80,27 @@ clock.
   the repository and off the Jarvis PC; record only the scores.
 - The log and eval JSON hold absolute paths, which name your account: copy only the figures into the repository.
 
+## Train on a rented GPU (Colab L4)
+
+`tools/wake_l4_train.py` runs the round-3 recipe (the deployed models' training sets, noise and room
+pools) on a Colab GPU, so the PC's GPU stays with Jarvis. It adds solo singing (VocalSet's 15
+training singers; its own five test singers are kept for the benchmark) and Jarvis's Kokoro reply
+voice to the noise pool, a hard-negative round, fine-tunes of the deployed models, and the Stage-2
+verifier. No owner audio goes to the VM.
+
+1. On this PC, build what the VM cannot: `VOCALSET_FULL=<FULL folder> uv run python
+   tools/wake_l4_train.py <dir> vocalset replies` (Kokoro does not install on the VM's Python, and
+   the VocalSet download from the VM stalled).
+2. Pack the round-3 training sets, pools and deployed `.pt` files into a tar, split it into 10 MB
+   pieces (`p.*`) with a `bundle.sha256`, and upload them with `colab upload`, four at a time.
+   Larger pieces and `colab ssh` streams stalled.
+3. Start the steps detached on the VM (a `Popen` with `start_new_session=True` through
+   `colab exec -f`) and read `run.log`; a step that finished leaves a marker in `done/`, so a rerun
+   skips it.
+4. Download `out/*.onnx` and bench them here beside the deployed models. Score singing on VocalSet's
+   test singers only, and run `wake_bench.py` with the trainer's environment: it needs `pyarrow`,
+   which Jarvis's own environment does not have.
+
 ## Benchmark before deploying
 
 The trainer's own test set is not enough on its own: it speaks with the same speech service as the training
