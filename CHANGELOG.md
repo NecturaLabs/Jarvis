@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- New browser chats get a short title after the first reply. Rename any saved chat from the
+  sidebar without changing its messages or order.
+
 - Local Hebrew and multilingual speech via BlueTTS v3 ONNX (`bluetts:<name>` voices in
   `src/jarvis/bluetts.py`, `src/jarvis/voices.py`, `src/jarvis/audio/speaker.py`, `jarvis doctor`,
   `src/jarvis/models.py` and `src/jarvis/webchat/`) with lazy-loaded RenikudPlus int8 Hebrew G2P

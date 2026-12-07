@@ -243,6 +243,13 @@ injection:
   inside blockquotes/callouts, and unit-aware sortable tables whose links appear in the **Sources**
   bar.
 
+## Conversation titles
+
+A new chat gets a short title based on its first question and reply. Jarvis names it in the
+background, after delivering the reply. If the model is busy or cannot return a title, the chat
+keeps its initial first-message label. Use the rename button beside a saved chat in the sidebar
+to choose your own title. That choice always wins, even if an automatic title is still pending.
+
 ## Persona, voices and display
 
 Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and jump

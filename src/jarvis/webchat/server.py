@@ -46,6 +46,7 @@ from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
+from jarvis.webchat.titles import MAX_TITLE, chat_title
 from jarvis.webchat.workspaces import (
     MAX_EDIT_BYTES,
     WORKSPACE_BYTES,
@@ -1102,6 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/allow": lambda: self._allow_access(user, body),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
+            "/api/chats/rename": lambda: self._rename_chat(profile, body),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
             "/api/memories/forget": lambda: (
@@ -1311,6 +1313,29 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
         else:
             self._json({"text": words, "clip": clip})
+
+    def _rename_chat(self, profile: str, body: dict[str, object]) -> None:
+        """Rename an existing chat in the authenticated profile only."""
+        try:
+            key = chat_id(body.get("chat"))
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid chat.")
+            return
+        try:
+            title = chat_title(body.get("title"))
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, f"Use a title of 1 to {MAX_TITLE} characters.")
+            return
+        try:
+            found = self._history(profile).rename(key, title)
+        except sqlite3.Error:
+            LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't rename that chat.")
+            return
+        if not found:
+            self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
+            return
+        self._json({"chat": key, "title": title})
 
     def _delete_chat(self, profile: str, body: dict[str, object]) -> None:
         """Remove one of the profile's chats from its list while none of its requests runs."""

@@ -17,6 +17,7 @@ import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
 import { MobileNav } from "@/components/MobileNav";
+import { RenameChatDialog } from "@/components/RenameChatDialog";
 import { Sidebar } from "@/components/Sidebar";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
@@ -37,6 +38,7 @@ import {
   resampleChunks,
   writeWav,
 } from "@/lib/api";
+import { waitForChatTitle } from "@/lib/chatTitles";
 import { loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
@@ -177,7 +179,8 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [chats, setChats] = React.useState<ChatSummary[]>([]);
   const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
-  const [activeChatTitle, setActiveChatTitle] = React.useState("");
+  const [loadedChatTitle, setLoadedChatTitle] = React.useState("");
+  const activeChatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? loadedChatTitle;
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [chatLoading, setChatLoading] = React.useState(false);
   const [assistantName, setAssistantName] = React.useState("Jarvis");
@@ -299,6 +302,12 @@ export function App() {
   const [diagnosticsData, setDiagnosticsData] = React.useState<DiagnosticsData | null>(null);
   const [diagnosticsError, setDiagnosticsError] = React.useState("");
 
+  const [renameDialog, setRenameDialog] = React.useState<ChatSummary | null>(null);
+  const closeRenameDialog = React.useCallback(() => {
+    setRenameDialog((current) => current === renameDialog ? null : current);
+  }, [renameDialog]);
+  const closeDrawer = React.useCallback(() => setDrawerOpen(false), []);
+
   const [deleteDialog, setDeleteDialog] = React.useState<{ ids: string[]; title?: string } | null>(
     null,
   );
@@ -313,6 +322,7 @@ export function App() {
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const sessionEpochRef = React.useRef(0);
   const activeSubjectRef = React.useRef<string | null>(null);
+  const titlePollsRef = React.useRef(new Map<string, symbol>());
   const requestIdRef = React.useRef<string | null>(null);
   const activeChatIdRef = React.useRef<string | undefined>(undefined);
   const chatViewTokenRef = React.useRef(0);
@@ -584,6 +594,49 @@ export function App() {
     [],
   );
 
+  const updateChatTitle = React.useCallback((id: string, title: string) => {
+    const cached = chatCacheRef.current.get(id);
+    if (cached) chatCacheRef.current.set(id, { ...cached, title });
+    setChats((prev) => prev.map((chat) =>
+      chat.id === id ? { ...chat, title, title_pending: undefined } : chat,
+    ));
+  }, []);
+
+  const pollChatTitle = React.useCallback(async (id: string) => {
+    const polls = titlePollsRef.current;
+    if (polls.has(id)) return;
+    const token = Symbol();
+    const epoch = sessionEpochRef.current;
+    const subject = activeSubjectRef.current;
+    polls.set(id, token);
+    const isCurrent = () =>
+      polls.get(id) === token && epoch === sessionEpochRef.current &&
+      subject === activeSubjectRef.current;
+    try {
+      const title = await waitForChatTitle(id, async () => {
+        const response = await api("/api/chats");
+        return await response.json() as ChatSummary[];
+      }, isCurrent);
+      if (title !== undefined && isCurrent()) updateChatTitle(id, title);
+    } finally {
+      if (polls.get(id) === token) polls.delete(id);
+    }
+  }, [api, updateChatTitle]);
+
+  const renameChat = React.useCallback(async (id: string, title: string) => {
+    const epoch = sessionEpochRef.current;
+    const subject = activeSubjectRef.current;
+    const response = await api("/api/chats/rename", { chat: id, title });
+    const renamed = await response.json() as { chat?: string; title?: string };
+    if (renamed.chat !== id || typeof renamed.title !== "string" || !renamed.title) {
+      throw new Error("Could not confirm the new chat title.");
+    }
+    if (epoch === sessionEpochRef.current && subject === activeSubjectRef.current) {
+      titlePollsRef.current.delete(id);
+      updateChatTitle(id, renamed.title);
+    }
+  }, [api, updateChatTitle]);
+
   const speakStorageKey = (subj: string | null) =>
     subj ? `jarvis-speak-replies:${subj}` : "jarvis-speak-replies";
   const codingStorageKey = (subj: string | null) =>
@@ -760,7 +813,7 @@ export function App() {
     (chat: ChatDetail | null, winSize?: number) => {
       revokeSentBlobs();
       setActiveChatId(chat?.id);
-      setActiveChatTitle(chat?.title || "");
+      setLoadedChatTitle(chat?.title || "");
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
@@ -831,6 +884,8 @@ export function App() {
       const nextSubj = next.subject ?? null;
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
+        titlePollsRef.current.clear();
+        setRenameDialog(null);
         chatCacheRef.current.clear();
         stopAudio();
       }
@@ -876,11 +931,12 @@ export function App() {
         setCoding(false);
       }
 
-      if (Array.isArray(next.chats)) {
-        setChats(next.chats);
-      } else {
-        const recent = (await (await api("/api/chats")).json()) as ChatSummary[];
-        setChats(recent);
+      const recent = Array.isArray(next.chats)
+        ? next.chats
+        : (await (await api("/api/chats")).json()) as ChatSummary[];
+      setChats(recent);
+      for (const chat of recent) {
+        if (chat.title_pending === true) void pollChatTitle(chat.id);
       }
 
       if (requestedChat) {
@@ -939,7 +995,7 @@ export function App() {
       );
       setLoading(false);
     }
-  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, renderLoadedChat, stopAudio]);
+  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, stopAudio]);
 
   connectRef.current = connect;
 
@@ -1721,6 +1777,8 @@ export function App() {
     const imageIds = attached.map((i) => i.id);
     const priorChat = activeChatIdRef.current;
     const viewToken = chatViewTokenRef.current;
+    const sessionEpoch = sessionEpochRef.current;
+    const subject = activeSubjectRef.current;
     const priorAssistantCount = messagesRef.current.filter((m) => m.role === "assistant").length;
     const isSameView = () => chatViewTokenRef.current === viewToken;
 
@@ -1859,11 +1917,13 @@ export function App() {
           setLiveChatId(event.id);
           if (isSameView()) {
             setActiveChatId(event.id);
-            setActiveChatTitle(startedTitle);
+            setLoadedChatTitle(startedTitle);
           }
+          const id = event.id;
+          const title = startedTitle;
           setChats((prev) => [
-            { id: event.id!, title: startedTitle },
-            ...prev.filter((c) => c.id !== event.id),
+            prev.find((chat) => chat.id === id) ?? { id, title },
+            ...prev.filter((chat) => chat.id !== id),
           ].slice(0, 100));
         } else if (event.type === "step" && event.label) {
           if (event.kind === "tool") {
@@ -1954,6 +2014,10 @@ export function App() {
           if (startedChat) {
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
             chatCacheRef.current.delete(startedChat);
+            if (event.title_pending === true && sessionEpoch === sessionEpochRef.current &&
+                subject === activeSubjectRef.current) {
+              void pollChatTitle(startedChat);
+            }
           }
           completion = catchUpToFinal(finalText).then(() => {
             if (isSameView()) {
@@ -2065,7 +2129,7 @@ export function App() {
           setChats((prev) => prev.filter((c) => c.id !== startedChat));
           if (isSameView()) {
             setActiveChatId(undefined);
-            setActiveChatTitle("");
+            setLoadedChatTitle("");
           }
         }
       }
@@ -2087,6 +2151,7 @@ export function App() {
     assistantName,
     activeChatTitle,
     api,
+    pollChatTitle,
     coding,
     prefs.responseMode,
     prefs.busySendMode,
@@ -2159,9 +2224,10 @@ export function App() {
         busy={busy}
         drawerOpen={drawerOpen}
         theme={prefs.theme}
-        onCloseDrawer={() => setDrawerOpen(false)}
+        onCloseDrawer={closeDrawer}
         onNewChat={startNewChat}
         onOpenChat={(id) => void openChat(id, true)}
+        onRequestRenameChat={setRenameDialog}
         onRequestDeleteChats={(ids, title) => {
           setDeleteError("");
           setDeleteDialog({ ids, title });
@@ -2506,6 +2572,15 @@ export function App() {
         onOpenDiagnostics={openDiagnostics}
       />
 
+      {renameDialog ? (
+        <RenameChatDialog
+          key={renameDialog.id}
+          title={renameDialog.title}
+          onClose={closeRenameDialog}
+          onSave={(title) => renameChat(renameDialog.id, title)}
+        />
+      ) : null}
+
       <ConfirmDialog
         open={Boolean(deleteDialog)}
         onOpenChange={(v) => { if (!v) setDeleteDialog(null); }}
@@ -2533,7 +2608,10 @@ export function App() {
             if (ids.length === 1) await api("/api/chats/delete", { chat: ids[0] });
             else await api("/api/chats/delete-many", { chats: ids });
             const removed = new Set(ids);
-            for (const id of removed) chatCacheRef.current.delete(id);
+            for (const id of removed) {
+              titlePollsRef.current.delete(id);
+              chatCacheRef.current.delete(id);
+            }
             setChats((prev) => prev.filter((c) => !removed.has(c.id)));
             setDeleteDialog(null);
             if (activeChatId && removed.has(activeChatId)) void openChat(null, true);
