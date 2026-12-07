@@ -15,6 +15,7 @@ export const STEP_RESULT: Record<StepStatus, string> = {
 const PAST: Record<string, string> = {
   Searching: "Searched", Reading: "Read", Opening: "Opened", Listing: "Listed",
   Writing: "Wrote", Running: "Ran", Checking: "Checked", Using: "Used",
+  Saving: "Saved", Updating: "Updated", Forgetting: "Forgot",
 };
 
 /** The tool's name shown for a step; older saved steps carry only their label. */

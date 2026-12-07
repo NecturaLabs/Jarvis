@@ -248,3 +248,34 @@ def test_progress_ticks_never_crowd_out_the_steps_of_a_long_request() -> None:
     tool = {"kind": "tool", "op": "read_file", "step_id": 1, "action": "read", "label": "x"}
     events.accept(json.dumps({"step": tool}).encode())
     assert received[-1]["kind"] == "tool"
+
+
+@pytest.mark.parametrize(
+    ("op", "action", "name", "label"),
+    [
+        ("memory_save", "memory", "Memory", "Saving to memory"),
+        ("memory_search", "memory", "Memory search", "Searching memory"),
+        ("memory_forget", "memory", "Forget", "Forgetting a memory"),
+        ("remember", "note", "Remember", "Updating instructions"),
+    ],
+)
+def test_memory_and_instruction_changes_are_named_not_hidden_as_a_tool(
+    op: str, action: str, name: str, label: str
+) -> None:
+    raw = OperationSteps().event({"event": "tool_call", "op": op, "args": {"text": "secret"}})
+    assert raw == {
+        "kind": "tool",
+        "label": label,
+        "op": op,
+        "action": action,
+        "step_id": 1,
+        "name": name,
+    }
+    clean = clean_step(raw)
+    assert clean is not None
+    trace = StepTrace()
+    trace.observe(clean)
+    trace.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
+    assert read_trace(trace.saved()) == [
+        {"step_id": 1, "action": action, "label": label, "status": "done", "name": name}
+    ]

@@ -32,6 +32,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A long web chat request no longer loses its later steps: progress ticks have their own
   budget at the sandbox boundary instead of sharing the steps' 200 events.
+- The web chat's **Memory** tab now also lists the instructions Jarvis keeps on how to act (what
+  `remember` saves), each with its own **Forget**. Before, a successful save of an instruction
+  never showed in the tab. The steps of a reply now name memory and instruction steps instead of
+  "Using a tool", and an instruction already kept is not kept a second time.
 
 - Jarvis Chat shows a maintenance message if it can’t reach the backend while opening.
   The page no longer displays the browser’s network error.

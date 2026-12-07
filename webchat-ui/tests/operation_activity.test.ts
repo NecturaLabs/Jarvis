@@ -42,6 +42,12 @@ describe("operation activity", () => {
     expect(stepName({ ...old, name: "Fetch" })).toBe("Fetch");
   });
 
+  test("memory steps and instruction changes saved before names were kept read in the past tense", () => {
+    expect(stepName({ label: "Saving to memory", action: "memory", status: "done" })).toBe("Saved to memory");
+    expect(stepName({ label: "Updating instructions", action: "note", status: "done" })).toBe("Updated instructions");
+    expect(stepName({ label: "Forgetting a memory", action: "memory", status: "done" })).toBe("Forgot a memory");
+  });
+
   test("renders old backend labels without leaking generic arguments", () => {
     const rows = applyOperationEvent([], { type: "step", kind: "tool", label: "Read", detail: "not safe" });
     expect(rows[0]?.detail).toBeUndefined();

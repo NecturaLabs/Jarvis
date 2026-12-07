@@ -50,6 +50,10 @@ _LABELS = {
     "run_command": ("command", "Running a workspace command"),
     "weather": ("weather", "Checking the weather"),
     "time_now": ("time", "Checking the time"),
+    "memory_save": ("memory", "Saving to memory"),
+    "memory_search": ("memory", "Searching memory"),
+    "memory_forget": ("memory", "Forgetting a memory"),
+    "remember": ("note", "Updating instructions"),
 }
 # The short name shown for a call, as a coding agent's log names its tools.
 _NAMES = {
@@ -66,6 +70,10 @@ _NAMES = {
     "run_command": "Bash",
     "weather": "Weather",
     "time_now": "Time",
+    "memory_save": "Memory",
+    "memory_search": "Memory search",
+    "memory_forget": "Forget",
+    "remember": "Remember",
 }
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
 _MAIN = ("command", "url", "path", "query", "pattern", "find", "location", "name", "text")

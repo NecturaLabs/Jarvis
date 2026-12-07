@@ -16,7 +16,6 @@ from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, voices
 from jarvis.config import ConfigError
-from jarvis.longterm.store import StoreError
 from jarvis.spotify.auth import SpotifyAuthError
 from jarvis.sysinfo import Sampler, short_cpu_name
 from jarvis.webchat.auth import (
@@ -41,7 +40,7 @@ from jarvis.webchat.images import (
     ImageUploadError,
     image_id,
 )
-from jarvis.webchat.memories import forget, held_items, listing, memory_store
+from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
@@ -112,7 +111,6 @@ ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
-MAX_MEMORY_OFFSET = 100_000  # the store keeps at most this many (`longterm.store.MAX_ITEMS`)
 
 
 def _ui_build() -> str:
@@ -634,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chats": lambda: self._json(history.recent()),
             "/api/download": lambda: self._workspace_download(self._profile(user), query),
             "/api/reply-image": lambda: self._reply_image(history, query),
-            "/api/memories": lambda: self._memories(history.file.parent, query),
+            "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
             "/api/access": lambda: self._read_access(user),
         }
         if handler := simple.get(path):
@@ -1108,7 +1106,11 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
             "/api/memories/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
-                self._forget_memories(profile, body),
+                self._answer(forget_reply(self._history(profile).file.parent, body)),
+            )[1],
+            "/api/notes/forget": lambda: (
+                self._note_activity(user, "Updated memory"),
+                self._answer(forget_notes_reply(self._history(profile).file.parent, body)),
             )[1],
             "/api/files/rename": lambda: (
                 self._note_activity(user, "Edited workspace"),
@@ -1356,38 +1358,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json({"deleted": deleted})
 
-    def _memories(self, root: Path, query: str) -> None:
-        """List the profile's long-term memories, newest first or matching a search."""
-        try:
-            params = parse_qs(query, max_num_fields=4) if query else {}
-            (words,) = params.get("q", [""])
-            (start,) = params.get("offset", ["0"])
-            offset = int(start) if start.isascii() and start.isdigit() else -1
-        except ValueError:
-            offset = -1
-            words = ""
-        if offset < 0 or offset > MAX_MEMORY_OFFSET:
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid memory listing.")
-            return
-        try:
-            self._json(listing(memory_store(root), words, offset))
-        except StoreError:
-            LOG.error("Could not read a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't read its memories.")
-
-    def _forget_memories(self, profile: str, body: dict[str, object]) -> None:
-        """Forget the memories the page listed, each only if it is still as listed."""
-        try:
-            items = held_items(body.get("memories"))
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose the memories to forget.")
-            return
-        root = self._history(profile).file.parent
-        try:
-            self._json(forget(memory_store(root), root, items))
-        except StoreError:
-            LOG.error("Could not change a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't forget those memories.")
+    def _answer(self, answer: Answer) -> None:
+        """Send what a profile's memory request gave (`memories.Answer`)."""
+        if answer.error:
+            self._error(answer.status, answer.error)
+        else:
+            self._json(answer.data)
 
     def _upload_image(self) -> None:
         """Validate, re-encode, and hold one uploaded image until its message is sent."""
