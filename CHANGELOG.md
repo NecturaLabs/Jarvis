@@ -8,9 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Web chat shows live Thinking phases and a separate Activity summary with operation outcomes.
-  Expand Thinking for details on each observed phase, and Activity for one row per operation.
-  Activity details are saved with the chat.
+- Web chat shows each step of a reply as a coding agent's log does: one line per call with the
+  tool, its argument, the time it took and its result, and the model's thinking with how long it
+  took. Each step opens to its full arguments and result, scrolling when long, and is saved with
+  the chat (ADR 0049). This replaces the Thinking phases and the Activity summary.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 
@@ -28,6 +29,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- A long web chat request no longer loses its later steps: progress ticks have their own
+  budget at the sandbox boundary instead of sharing the steps' 200 events.
 
 - Jarvis Chat shows a maintenance message if it can’t reach the backend while opening.
   The page no longer displays the browser’s network error.

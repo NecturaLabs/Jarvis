@@ -179,7 +179,8 @@ class Thinking:
     """How much the model thinks before it answers: Strata's `reasoning_effort` and a cap.
 
     Strata closes the thinking once it reaches `tokens` and lets the model answer; the thinking
-    is streamed apart from the answer (`reasoning_content`), so it is never spoken or shown.
+    is streamed apart from the answer (`reasoning_content`), so it is never spoken or taken for
+    the reply; only the web chat shows it, beside the steps (`Hooks.thought`).
     """
 
     effort: Literal["low", "medium", "high"]
@@ -280,7 +281,7 @@ class _Assembly:
     """An answer put together from its streamed pieces, in the shape of a whole answer."""
 
     content: str = ""
-    thinking: str = ""  # the model's thinking, kept for the transcript, never spoken or shown
+    thinking: str = ""  # the model's thinking: kept for the transcript, never spoken
     calls: dict[int, dict[str, Any]] = field(default_factory=dict[int, dict[str, Any]])
     finish_reason: str = ""
     usage: dict[str, Any] = field(default_factory=dict[str, Any])

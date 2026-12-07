@@ -61,6 +61,7 @@ from jarvis.agent.constants import UNDONE as UNDONE
 from jarvis.agent.constants import WATCH_CHECK_S as WATCH_CHECK_S
 from jarvis.agent.constants import WORDS_REMINDER as WORDS_REMINDER
 from jarvis.agent.content import part_chars as part_chars
+from jarvis.agent.hooks import CallShown as CallShown
 from jarvis.agent.hooks import ContextUse as ContextUse
 from jarvis.agent.hooks import Hooks as Hooks
 from jarvis.agent.hooks import Progress as Progress

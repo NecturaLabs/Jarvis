@@ -45,6 +45,7 @@ from jarvis.agent import (
     WATCH_CHECK_S,
     WORDS_REMINDER,
     Agent,
+    CallShown,
     Hooks,
     Limits,
     claimed_deeds,
@@ -6912,3 +6913,37 @@ def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> N
     assert "Want me to play that one instead" not in told
     assert json.dumps(f"{heard} {STOPPED}")[1:-1] in told  # what was heard, and the cut there
     assert "reply_cut" in _events(audit)
+
+
+def test_a_front_end_is_shown_each_call_in_full_around_its_audit_events() -> None:
+    told: list[object] = []
+    look = Counter().op("look", side_effect=False, text="three results")
+    broken = Counter().op("broken", side_effect=False, error=RuntimeError("down"))
+    model = ScriptedModel(
+        [
+            {**_call("look", {"q": "secret plans"}), "reasoning_content": "Look it up first."},
+            _call("broken", {"q": "again"}, call_id="c2"),
+            _say("Found three."),
+        ]
+    )
+    agent, _ = _agent(model, [look, broken])
+    hooks = Hooks(
+        call_shown=told.append,
+        thought=lambda text: told.append(("thought", text)),
+        recorded=lambda entry: told.append(entry["event"]),
+    )
+
+    agent.handle("look it up", hooks)
+
+    shown = [item for item in told if isinstance(item, CallShown)]
+    assert [(c.op, dict(c.args), c.text, c.ok) for c in shown] == [
+        ("look", {"q": "secret plans"}, None, True),
+        ("look", {"q": "secret plans"}, "three results", True),
+        ("broken", {"q": "again"}, None, True),
+        ("broken", {"q": "again"}, shown[3].text, False),
+    ]
+    assert shown[3].text
+    assert len({c.digest for c in shown[:2]}) == 1
+    # Arguments come before the call's audit event; thinking with its answer.
+    assert told.index(shown[0]) < told.index("tool_call")
+    assert ("thought", "Look it up first.") in told

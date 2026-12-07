@@ -89,17 +89,21 @@ export type StepStatus = "running" | "done" | "failed" | "blocked" | "stopped" |
 
 export interface StepItem {
   step_id?: number;
+  /** The kind of step ("search", "command", …), or "thought" for an answer's thinking. */
   action?: string;
   label: string;
   detail?: string;
   status: StepStatus;
-}
-
-export interface LiveProgress {
-  label: string;
-  tokens?: string;
-  rate?: string;
-  step?: number;
+  /** The tool's short name and the argument the call is about, as a coding agent's log shows. */
+  name?: string;
+  call?: string;
+  /** Every argument, one per line, and what the call gave back. */
+  input?: string;
+  summary?: string;
+  output?: string;
+  seconds?: number;
+  /** A thought's text. */
+  text?: string;
 }
 
 export interface ChatMessage {
@@ -112,7 +116,6 @@ export interface ChatMessage {
   timings?: TurnTimings | null;
   streaming?: boolean;
   steps?: StepItem[];
-  progress?: LiveProgress | null;
   systemTitle?: string;
   systemRows?: [string, string][];
 }
@@ -316,12 +319,18 @@ export interface StreamEvent {
   title_pending?: boolean;
   error?: string;
   reattach?: boolean;
-  kind?: "tool" | "tool_done" | "progress" | "status";
+  kind?: "tool" | "tool_done" | "tool_detail" | "thought" | "progress" | "status";
   step_id?: number;
   action?: string;
   outcome?: StepStatus;
   label?: string;
   detail?: string;
+  name?: string;
+  call?: string;
+  input?: string;
+  summary?: string;
+  output?: string;
+  seconds?: number;
   ok?: boolean;
   tokens?: string;
   rate?: string;

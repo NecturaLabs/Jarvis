@@ -258,7 +258,6 @@ export const MessageRow = React.memo(function MessageRow({
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
-        progress={msg.progress}
         onExpandVisual={onExpandVisual}
       />
 
