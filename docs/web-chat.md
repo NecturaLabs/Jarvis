@@ -269,7 +269,7 @@ browser tab title and favicon update to show progress and mark unread replies. W
 language such as Hebrew, the composer flips so its action buttons sit on the left.
 
 If Jarvis Chat can’t reach the backend while opening, it shows **Jarvis is under maintenance**.
-Use **Try again** to reconnect.
+Check back later.
 
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.

@@ -18,7 +18,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Jarvis Chat shows maintenance and a retry button if it can’t reach the backend while opening.
+- Jarvis Chat shows a maintenance message if it can’t reach the backend while opening.
   The page no longer displays the browser’s network error.
 
 - Deleted browser chats are no longer indexed or recalled by Jarvis: deleting one or more chats
