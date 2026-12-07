@@ -174,6 +174,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
 | `config_migrate.py` | The steps that bring a config to the current schema. | Change a key's meaning without a step. |
 | `config.py` | `config.toml`: the validated, versioned schema and saves. | Accept an unknown key; save a stale snapshot. |
+| `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### The chat window
 
