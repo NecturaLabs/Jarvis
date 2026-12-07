@@ -22,6 +22,7 @@ import shutil
 import sys
 from collections import deque
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
@@ -350,33 +351,37 @@ def _when(entry: dict[str, Any]) -> datetime:
         return datetime.fromtimestamp(0, UTC)
 
 
-def read(  # ruff: ignore[too-many-arguments] - the filters of `logs --files`, by name
-    root: Path,
-    *,
-    since: timedelta | None = None,
-    level: int = logging.NOTSET,
-    request: str | None = None,
-    limit: int = DEFAULT_LIMIT,
-    now: datetime | None = None,
-) -> list[dict[str, Any]]:
-    """Return the newest `limit` records of the files in `root`, oldest first.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LogQuery:
+    """The filters and result limit for one diagnostic log read."""
 
-    Only a record of `level` or worse, from the last `since` and of `request` is kept. A line that
+    since: timedelta | None = None
+    level: int = logging.NOTSET
+    request: str | None = None
+    limit: int = DEFAULT_LIMIT
+
+
+def read(
+    root: Path, query: LogQuery = LogQuery(), *, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Return the newest matching records of the files in `root`, oldest first.
+
+    Only records matching the query's minimum level, time range and request ID are kept. A line that
     is not a record (a file cut by a full disk) is skipped.
     """
     levels = logging.getLevelNamesMapping()
-    cutoff = (now or datetime.now().astimezone()) - since if since is not None else None
+    cutoff = (now or datetime.now().astimezone()) - query.since if query.since is not None else None
     kept: list[dict[str, Any]] = []
     for entry in _entries(root, cutoff.date() if cutoff is not None else None):
-        if levels.get(str(entry.get("level")), logging.NOTSET) < level:
+        if levels.get(str(entry.get("level")), logging.NOTSET) < query.level:
             continue
-        if request is not None and entry.get("request") != request:
+        if query.request is not None and entry.get("request") != query.request:
             continue
         if cutoff is not None and _when(entry) < cutoff:
             continue
         kept.append(entry)
     kept.sort(key=_when)
-    return list(deque(kept, maxlen=limit)) if limit > 0 else kept
+    return list(deque(kept, maxlen=query.limit)) if query.limit > 0 else kept
 
 
 def _clean(text: str) -> str:

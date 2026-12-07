@@ -313,10 +313,12 @@ def _read_log_files(args: argparse.Namespace) -> int:
     """Print the records of the JSON log files that match the options; `--agent` keeps them too."""
     records = logfiles.read(
         paths.logs_dir(),
-        since=args.since,
-        level=logging.getLevelNamesMapping()[(args.level or "debug").upper()],
-        request=args.request,
-        limit=args.limit,
+        logfiles.LogQuery(
+            since=args.since,
+            level=logging.getLevelNamesMapping()[(args.level or "debug").upper()],
+            request=args.request,
+            limit=args.limit,
+        ),
     )
     args.log_records = records
     if not records:
