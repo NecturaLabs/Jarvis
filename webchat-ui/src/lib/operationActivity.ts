@@ -20,7 +20,7 @@ const ACTIONS: Record<string, { single: string; plural: (count: number) => strin
 export const STEP_RESULT: Record<StepStatus, string> = {
   running: "In progress",
   done: "Complete",
-  failed: "Didn’t finish",
+  failed: "Failed",
   blocked: "Not run",
   stopped: "Stopped",
   unconfirmed: "Not confirmed",

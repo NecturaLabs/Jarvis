@@ -21,11 +21,10 @@ import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_MESSAGE_LEN,
-  formatRate,
-  formatSeconds,
   formatTokens,
   numberFormat,
 } from "@/lib/api";
+import { formatReplyTiming } from "@/lib/replyTiming";
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
@@ -231,6 +230,7 @@ export const MessageRow = React.memo(function MessageRow({
 
   const turn = msg.turn;
   const finished = !msg.streaming && turn !== undefined;
+  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps) : "";
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -266,14 +266,9 @@ export const MessageRow = React.memo(function MessageRow({
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}
 
-      {finished && typeof msg.timings?.reply_s === "number" ? (
+      {timing ? (
         <div className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
-          <p className="m-0 text-xs tabular-nums text-muted-foreground">
-            Elapsed {formatSeconds(msg.timings.reply_s)}
-            {typeof msg.timings.tps === "number" && msg.timings.tps > 0
-              ? ` · ${formatRate(msg.timings.tps)}`
-              : null}
-          </p>
+          <p className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
           {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
         </div>
       ) : null}

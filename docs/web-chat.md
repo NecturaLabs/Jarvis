@@ -208,7 +208,8 @@ Sending a prompt moves the conversation to the newest message and follows the re
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Copy and playback
 are icon buttons at the right of the Jarvis name. When the server reports elapsed time and
-generation speed (tokens per second), the buttons also appear on the timing line beneath the reply. Streaming shows words
+generation speed, the buttons also appear on the timing line beneath the reply, for example
+`Finished in 2 mins and 10.34 seconds · 91.2 TPS` (tokens per second). Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### What Jarvis did

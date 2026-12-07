@@ -24,12 +24,15 @@ test("consecutive reads keep their own rows, targets and outcomes", () => {
     { step_id: 1, label: "Reading a file", action: "read", status: "done", detail: "auth.py" },
     { step_id: 2, label: "Reading a file", action: "read", status: "done", detail: "test_auth.py" },
     { step_id: 3, label: "Reading a file", action: "read", status: "blocked", detail: "session.py" },
+    { step_id: 4, label: "Reading a web page", action: "page", status: "failed", detail: "api.example.org" },
   ]} />);
   const rows = rendered.match(/<li\b.*?<\/li>/g) ?? [];
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(rows[0]).toContain(">auth.py</p>");
   expect(rows[0]).not.toContain("test_auth.py");
   expect(rows[1]).toContain(">test_auth.py</p>");
   expect(rows[1]).toContain("Complete");
   expect(rows[2]).toContain("Not run");
+  expect(rows[3]).toContain("Failed");
+  expect(rows[3]).not.toContain("Complete");
 });
