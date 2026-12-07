@@ -52,3 +52,19 @@ test("the header and the labeled timing row get controls, not the response text"
   expect(render({ timings: undefined })).not.toContain("Reply timing actions");
   expect(render({ streaming: true })).not.toContain("Copy reply");
 });
+
+test("the composer's status is for screen readers only, never a visible label", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    const { ComposerStatus } = await import("../src/components/ChatView");
+    for (const text of ["Searching Reddit…", "Copied last reply.", ""]) {
+      expect(renderToStaticMarkup(<ComposerStatus text={text} />)).toBe(
+        `<span role="status" class="sr-only">${text}</span>`,
+      );
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});

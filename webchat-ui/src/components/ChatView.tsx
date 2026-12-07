@@ -125,6 +125,15 @@ const STARTER_PROMPTS = [
   },
 ] as const;
 
+/** The composer's status, announced to screen readers only: the step log shows what Jarvis is doing. */
+export function ComposerStatus({ text }: { text: string }) {
+  return (
+    <span role="status" className="sr-only">
+      {text}
+    </span>
+  );
+}
+
 export const MessageRow = React.memo(function MessageRow({
   msg,
   assistantName,
@@ -914,15 +923,7 @@ export function ChatView({
             </span>
           ) : null}
 
-          <span
-            role="status"
-            className={cn(
-              "min-w-0 text-right tabular-nums break-words",
-              (!statusText || statusText === "Reply ready.") && "sr-only",
-            )}
-          >
-            {statusText}
-          </span>
+          <ComposerStatus text={statusText} />
 
           {hasMessages && contextState?.window ? (
             <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
