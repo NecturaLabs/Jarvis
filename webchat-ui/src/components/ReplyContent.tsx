@@ -1113,6 +1113,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   reduceMotion = false,
   steps,
   progress,
+  actions,
   onExpandVisual,
 }: {
   content: string;
@@ -1121,6 +1122,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   reduceMotion?: boolean;
   steps?: StepItem[];
   progress?: LiveProgress | null;
+  actions?: React.ReactNode;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
@@ -1156,13 +1158,16 @@ export const ReplyContent = React.memo(function ReplyContent({
         {steps?.length ? <OperationActivity steps={steps} live={streaming} /> : null}
       </div>
       {visibleBlocks.length > 0 ? (
-        <BlockList
-          blocks={visibleBlocks}
-          streaming={streaming && !isBlockModeStreaming}
-          animateWords={streaming && responseMode === "streamed" && !reduceMotion}
-          animateBlocks={paceBlocks}
-          onExpandVisual={onExpandVisual}
-        />
+        <div className={cn("reply-body grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-3", actions && "reply-body-with-actions")}>
+          <BlockList
+            blocks={visibleBlocks}
+            streaming={streaming && !isBlockModeStreaming}
+            animateWords={streaming && responseMode === "streamed" && !reduceMotion}
+            animateBlocks={paceBlocks}
+            onExpandVisual={onExpandVisual}
+          />
+          {actions}
+        </div>
       ) : null}
 
       {content && waitingForBlocks ? (

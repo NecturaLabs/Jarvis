@@ -206,14 +206,16 @@ The signed-in profile determines how replies address the user; it does not chang
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
-composer shows the context meter at the right on desktop after a chat starts. Reply timing and
-generation speed stay with the reply, not the composer. Streaming shows words as they arrive; Blocks waits for each paragraph,
-list, or code block to finish. Both modes handle a response delivered in one network chunk.
+composer shows the context meter at the right on desktop after a chat starts. Copy and playback
+are icon buttons at the right of the opening line. The reply’s elapsed time and generation speed
+(tokens per second), when reported by the server, appear below the reply. Streaming shows words
+as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### What Jarvis did
 
 **Thinking** shows progress the browser can observe: waiting for the reply, running a tool,
-receiving tool results or showing the reply. It shows only phases the browser observed and closes when the
+receiving tool results or showing the reply. Routine replies show a status without a disclosure.
+For replies that used tools, the disclosure shows only phases the browser observed and closes when the
 reply ends. The summary stays available for that reply in the current view. It does not show
 the model’s private reasoning.
 

@@ -643,6 +643,31 @@
   word-spacing: var(--reply-word-spacing);
   overflow-wrap: anywhere;
 }
+.reply-disclosure:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
+@media (pointer: coarse) {
+  .reply-disclosure { min-block-size: 44px; }
+}
+
+/* Reserve room beside the first block only; charts and code below keep their full width. */
+.reply-body-with-actions {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.5rem;
+}
+.reply-body-with-actions > :not(.reply-actions) { grid-column: 1 / -1; min-inline-size: 0; }
+.reply-body-with-actions > :first-child { grid-column: 1; grid-row: 1; }
+.reply-body-with-actions > .reply-actions {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  /* Center the button icons on the opening line without moving the reply. */
+  margin-block-start: calc((1lh - 2.25rem) / 2);
+  margin-block-end: calc((1lh - 2.25rem) / 2);
+}
+@media (pointer: coarse) {
+  .reply-body-with-actions > .reply-actions {
+    margin-block: calc((1lh - 2.75rem) / 2);
+  }
+}
 .reply-prose ul li::marker { color: var(--muted); }
 .reply-prose ol li::marker { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
 

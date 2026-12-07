@@ -1,4 +1,5 @@
-import { Check, ChevronRight, CircleDashed } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { ThinkingIcon } from "@/components/ThinkingIcon";
 import { useEffect, useId, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { LiveProgress, StepItem } from "@/types";
@@ -57,11 +58,19 @@ export function ThinkingProgress({
     if (live) setSeen((old) => old.includes(phase) ? old : [...old, phase]);
   }, [live, phase]);
 
-  // Initial status is always visible. Don't add an accordion to quick answers without activity.
-  if (!live && !seen.some((entry) => entry !== "considering" && entry !== "writing")) return null;
+  const stages = live && !seen.includes(phase) ? [...seen, phase] : seen;
+  const hasSummary = stages.some((entry) => entry === "using-tools" || entry === "reviewing");
+  if (!hasSummary) {
+    return live ? (
+      <div role="status" className="flex min-h-10 items-center gap-2 text-sm text-muted-foreground">
+        <ThinkingIcon className="size-5 shrink-0" />
+        <span>{phase === "writing" ? COPY.writing.title : "Thinking"}</span>
+      </div>
+    ) : null;
+  }
+
   const open = overridden?.live === live ? overridden.open : live;
   const title = live ? "Thinking" : "Thinking summary";
-  const stages = live && !seen.includes(phase) ? [...seen, phase] : seen;
   return (
     <div className="min-w-0 text-start">
       <span role="status" className="sr-only">{live ? COPY[phase].title : ""}</span>
@@ -70,20 +79,20 @@ export function ThinkingProgress({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOverridden({ live, open: !open })}
-        className="group flex min-h-11 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-subtle focus-visible:outline-2 focus-visible:outline-primary"
+        className="reply-disclosure flex min-h-10 w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0 rounded-md py-1 text-start text-sm hover:text-foreground"
       >
-        <CircleDashed className={cn("size-4 shrink-0", live ? "text-info" : "text-muted-foreground")} aria-hidden="true" />
+        <ThinkingIcon className="size-5 shrink-0 text-foreground" />
         <span className="font-semibold text-foreground">{title}</span>
-        {live ? <span className="min-w-0 flex-1 text-muted-foreground">{COPY[phase].title}</span> : <span className="flex-1" />}
-        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-90")} aria-hidden="true" />
+        {live ? <span className="min-w-0 text-muted-foreground">{COPY[phase].title}</span> : null}
+        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-90")} aria-hidden="true" />
       </button>
-      <ol id={id} hidden={!open} className="ms-4 mt-0.5 list-none border-s border-border-strong py-1 ps-4 pe-2">
+      <ol id={id} hidden={!open} className="ms-2.5 mt-0.5 list-none border-s border-border-strong py-1 ps-4 pe-2">
         {stages.map((stage) => (
           <li key={stage} className="mb-1.5 flex items-start gap-2 last:mb-0">
             {live && phase === stage ? (
               <span className="mt-2 size-1.5 shrink-0 rounded-full bg-info" aria-hidden="true" />
             ) : (
-              <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden="true" />
             )}
             <div className="min-w-0">
               <span className={cn("block text-sm leading-5", live && phase === stage ? "font-semibold" : "text-muted-foreground")}>

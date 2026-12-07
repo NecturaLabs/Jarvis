@@ -21,6 +21,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   (`src/jarvis/voicefallback.py`), and a dedicated **Voices** tab in Jarvis Web with live audio
   previews, primary/fallback slots, model and gender filters, and a sticky save bar.
 
+### Changed
+
+- Copy and playback are icon buttons aligned with the start of each web reply.
+  Elapsed time and generation speed stay below the reply.
+
 ### Fixed
 
 - Jarvis Chat shows a maintenance message if it can’t reach the backend while opening.

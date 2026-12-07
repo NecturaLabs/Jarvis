@@ -22,3 +22,10 @@ test("live status does not expose progress fields as thought text", () => {
   expect(output).not.toContain("tok/s");
   expect(renderToStaticMarkup(<ThinkingProgress live={false} hasReply steps={[done]} />)).toBe("");
 });
+
+test("a quick answer has live status without a disappearing focus target", () => {
+  const output = renderToStaticMarkup(<ThinkingProgress live hasReply={false} steps={[]} />);
+  expect(output).toContain('role="status"');
+  expect(output).toContain("Thinking");
+  expect(output).not.toContain("<button");
+});
