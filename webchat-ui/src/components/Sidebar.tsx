@@ -6,6 +6,7 @@ import {
   Link2,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   Settings,
   ShieldCheck,
@@ -16,12 +17,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { canRenameChat } from "@/lib/chatTitles";
 import { cn } from "@/lib/utils";
-import type { ChatSummary, Profile, ThemeMode } from "@/types";
+import type { ChatListItem, Profile, ThemeMode } from "@/types";
 
 interface SidebarProps {
   profile: Profile;
-  chats: ChatSummary[];
+  chats: ChatListItem[];
   activeChatId?: string;
   liveChatId?: string;
   busy: boolean;
@@ -30,6 +32,7 @@ interface SidebarProps {
   onCloseDrawer: () => void;
   onNewChat: () => void;
   onOpenChat: (id: string) => void;
+  onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
   onOpenSettings: () => void;
   onOpenConnections: () => void;
@@ -57,6 +60,7 @@ export function Sidebar({
   onCloseDrawer,
   onNewChat,
   onOpenChat,
+  onRequestRenameChat,
   onRequestDeleteChats,
   onOpenSettings,
   onOpenConnections,
@@ -83,7 +87,7 @@ export function Sidebar({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
       const drawer = drawerRef.current;
-      if (!drawer) return;
+      if (!drawer || drawer.closest("[inert]")) return;
       const focusables = Array.from(
         drawer.querySelectorAll<HTMLElement>(
           "a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
@@ -335,16 +339,29 @@ export function Sidebar({
                     </a>
 
                     {!selecting ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        title="Delete chat"
-                        aria-label={`Delete chat “${chat.title}”`}
-                        onClick={() => onRequestDeleteChats([chat.id], chat.title)}
-                        className="hit-expand mr-0.5 inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground/75 transition-opacity hover:bg-active hover:text-error-text focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:mr-1 lg:size-7 lg:text-muted-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </button>
+                      <>
+                        {canRenameChat(chat) ? (
+                          <button
+                            type="button"
+                            title="Rename chat"
+                            aria-label={`Rename chat “${chat.title}”`}
+                            onClick={() => onRequestRenameChat(chat)}
+                            className="inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-opacity hover:bg-active hover:text-foreground focus-visible:opacity-100 lg:size-7 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                          >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          title="Delete chat"
+                          aria-label={`Delete chat “${chat.title}”`}
+                          onClick={() => onRequestDeleteChats([chat.id], chat.title)}
+                          className="hit-expand mr-0.5 inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground/75 transition-opacity hover:bg-active hover:text-error-text focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:mr-1 lg:size-7 lg:text-muted-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </>
                     ) : null}
                   </div>
                 );

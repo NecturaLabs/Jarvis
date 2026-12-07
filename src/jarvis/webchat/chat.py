@@ -2,10 +2,12 @@
 
 import base64
 import math
+import sqlite3
 import threading
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from collections import deque
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -17,6 +19,7 @@ from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.profile import settings_path
 from jarvis.webchat.store import MAX_TURNS
+from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
 from jarvis.webchat.web_state import WebTurn
 from jarvis.webchat.workspaces import WorkspaceError
 
@@ -74,6 +77,18 @@ class _Ticket:
     session: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class _TitleJob:
+    chats: Chats
+    key: str
+    until: int
+    words: str
+    reply: str
+    stop: threading.Event = field(default_factory=threading.Event)
+    session: str = ""
+    retried: bool = False
+
+
 @dataclass(slots=True)
 class ChatService:
     """Serve requests first come, first served, each bound to its authenticated profile.
@@ -98,6 +113,9 @@ class ChatService:
     _probe_lock: threading.Lock = field(default_factory=threading.Lock)
     _probe_at: float = -10.0
     _probe_cached: ModelStatus | None = None
+    _titles: deque[_TitleJob] = field(default_factory=deque[_TitleJob])
+    _title_worker: bool = False
+    _current_title: _TitleJob | None = None
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
         """Return a recent model probe to avoid hammering Strata across concurrent status polls."""
@@ -205,7 +223,102 @@ class ChatService:
                     self._turn.wait(timeout=1.0)
 
     def _first(self, ticket: _Ticket) -> bool:
-        return self._line[0] is ticket and len(self._active) < self.slots
+        occupied = len(self._active) + int(self._current_title is not None)
+        return self._line[0] is ticket and occupied < self.slots
+
+    def _title_until(self, chats: Chats) -> int:
+        with self._turn:
+            ticket = self._active.get(chats.file.parent.name)
+            if ticket is None or ticket.stop.is_set():
+                return 0
+            return time.time_ns() + TITLE_WAIT_S * 10**9
+
+    def _queue_title(self, job: _TitleJob) -> None:
+        with self._turn:
+            ticket = self._active.get(job.chats.file.parent.name)
+            if (
+                ticket is not None
+                and not ticket.stop.is_set()
+                and len(self._titles) < TITLE_QUEUE_LIMIT
+            ):
+                job = replace(job, stop=ticket.stop, session=ticket.session)
+                self._titles.append(job)
+                if not self._title_worker:
+                    self._title_worker = True
+                    try:
+                        threading.Thread(
+                            target=self._name_chats, name="jarvis-web-titles", daemon=True
+                        ).start()
+                    except RuntimeError:
+                        self._title_worker = False
+                        self._titles.pop()
+                    else:
+                        return
+                else:
+                    return
+        with suppress(sqlite3.Error, OSError):
+            job.chats.finish_title(job.key, job.until, None)
+
+    def _name_chats(self) -> None:
+        """Use an idle model slot only after the foreground reply has been delivered."""
+        while True:
+            with self._turn:
+                if not self._titles:
+                    self._title_worker = False
+                    return
+                job = self._titles[0]
+                left = (job.until - time.time_ns()) / 1e9
+                idle = not (self._active or self._line)
+                if not idle and left > 0 and not job.stop.is_set():
+                    self._turn.wait(timeout=left)
+                    continue
+                self._titles.popleft()
+                infer = idle and left > 0 and not job.stop.is_set()
+                self._current_title = job
+            try:
+                self._name_chat(job, infer=infer)
+            finally:
+                with self._turn:
+                    self._current_title = None
+                    self._turn.notify_all()
+
+    def _name_chat(self, job: _TitleJob, *, infer: bool) -> None:
+        def yield_to_chat() -> bool:
+            with self._turn:
+                return job.stop.is_set() or bool(self._line) or time.time_ns() >= job.until
+
+        title = None
+        retry = False
+        try:
+            if infer and job.chats.wants_title(job.key, job.until):
+                retry = yield_to_chat()
+                if not retry:
+                    title = infer_title(self.model, job.words, job.reply, yield_to_chat)
+        except ModelCancelledError:
+            retry = True
+        except ModelError, sqlite3.Error, OSError:
+            pass
+        if retry:
+            with self._turn:
+                if (
+                    not job.retried
+                    and not job.stop.is_set()
+                    and time.time_ns() < job.until
+                    and len(self._titles) < TITLE_QUEUE_LIMIT
+                ):
+                    self._titles.appendleft(replace(job, retried=True))
+                    return
+        with suppress(sqlite3.Error, OSError):
+            job.chats.finish_title(job.key, job.until, title, cancelled=job.stop.is_set)
+
+    def _stop_titles(self, profile: str, session: str | None = None) -> None:
+        for job in (*self._titles, self._current_title):
+            if (
+                job is not None
+                and job.chats.file.parent.name == profile
+                and (session is None or job.session == session)
+            ):
+                job.stop.set()
 
     def stop(self, profile: str, request: str) -> None:
         """Stop only the request that this profile names, running or still in line."""
@@ -221,6 +334,7 @@ class ChatService:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile:
                     ticket.stop.set()
+            self._stop_titles(profile)
             self._turn.notify_all()
 
     def stop_session(self, profile: str, session: str) -> None:
@@ -231,6 +345,7 @@ class ChatService:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile and ticket.session == session:
                     ticket.stop.set()
+            self._stop_titles(profile, session)
             self._turn.notify_all()
 
     def line(self, profile: str) -> dict[str, object]:
@@ -246,7 +361,7 @@ class ChatService:
                 "last": dict(self._last.get(profile, {})),
             }
 
-    def reply(  # ruff: ignore[too-many-arguments] - the request, its storage, and its stream
+    def reply(  # ruff: ignore[too-many-arguments, too-many-locals] - the request, its storage, and its stream
         self,
         chats: Chats,
         key: str | None,
@@ -274,7 +389,7 @@ class ChatService:
         prompt_words = words or (
             "What is in this picture?" if len(images) == 1 else "What is in these pictures?"
         )
-        title, history = previous or (" ".join(display_words.split())[:72], [])
+        title, history = previous or (provisional_title(display_words), [])
         session = chats.session(key) if key else new_session_id()
         web_turn = WebTurn(
             chats.web_state(key) if key and self.sandbox is not None else "",
@@ -315,19 +430,24 @@ class ChatService:
         if reply is None:
             return
         extra: dict[str, object] = {}
+        stamp = time.time_ns()
+        until = self._title_until(chats) if previous is None else 0
         if shown := chats.add(
             key,
             title,
             display_words,
             reply,
-            time.time_ns(),
+            stamp,
             session=session,
             web_state=web_turn.current,
             images=web_turn.images,
+            title_until=until,
         ):
             extra["reply_images"] = shown
         if isinstance(stats.get("context"), dict):
             extra["context"] = stats["context"]
+        if until:
+            extra["title_pending"] = True
         send(
             "done",
             text=reply,
@@ -335,6 +455,8 @@ class ChatService:
             turn=min(len(history) // 2, MAX_TURNS - 1),
             **extra,
         )
+        if until:
+            self._queue_title(_TitleJob(chats, key, until, display_words, reply))
         if stream_speaker is not None:
             stream_speaker.finish(reply)
 

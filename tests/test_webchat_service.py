@@ -1977,6 +1977,46 @@ def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path)
         server.server_close()
 
 
+def test_only_the_authenticated_profiles_chat_can_be_renamed(tmp_path: Path) -> None:
+    local = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    other = Chats(tmp_path / "profiles" / "other" / "chat.sqlite3")
+    key = "a" * 32
+    local.add(key, "Mine", "hello", "hello", 1)
+    other.add("b" * 32, "Theirs", "hello", "hello", 1)
+    service = ChatService(_model())
+    server, origin = _consented_site(tmp_path, service)
+    path = "/api/chats/rename"
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            assert client.post(path, json={"chat": key, "title": "Forbidden"}).status_code == 403
+            headers = {"Origin": origin}
+            assert (
+                client.post(
+                    path, json={"chat": "b" * 32, "title": "Other"}, headers=headers
+                ).status_code
+                == 404
+            )
+            for title in ("", "x" * 73, None):
+                assert (
+                    client.post(
+                        path, json={"chat": key, "title": title}, headers=headers
+                    ).status_code
+                    == 400
+                )
+            with service.claim("local", "c" * 32, threading.Event()):
+                renamed = client.post(
+                    path, json={"chat": key, "title": " Our   title "}, headers=headers
+                )
+            assert renamed.status_code == 200
+            assert renamed.json() == {"chat": key, "title": "Our title"}
+            assert client.get("/api/chats").json() == [{"id": key, "title": "Our title"}]
+            assert client.get(f"/api/chat?chat={key}").json()["title"] == "Our title"
+            assert other.recent() == [{"id": "b" * 32, "title": "Theirs"}]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_a_chat_of_another_profile_cannot_be_deleted(tmp_path: Path) -> None:
     root = tmp_path / "profiles" / "other"
     Chats(root / "chat.sqlite3").add("e" * 32, "Theirs", "hi", "hello", 1)

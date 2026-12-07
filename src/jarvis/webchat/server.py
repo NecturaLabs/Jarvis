@@ -46,6 +46,7 @@ from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
+from jarvis.webchat.titles import rename_chat
 from jarvis.webchat.workspaces import (
     MAX_EDIT_BYTES,
     WORKSPACE_BYTES,
@@ -1102,6 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/allow": lambda: self._allow_access(user, body),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
+            "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
             "/api/memories/forget": lambda: (

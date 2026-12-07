@@ -4,6 +4,7 @@ import contextlib
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NotRequired, TypedDict
@@ -13,7 +14,7 @@ from jarvis.transcript import SESSION_ID, new_session_id
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from jarvis.pictures import Picture
@@ -110,6 +111,10 @@ class Chats:
                             chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS chat_title_job (
+                            chat TEXT PRIMARY KEY, until INTEGER NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
                         CREATE TABLE IF NOT EXISTS chat_session (
                             chat TEXT PRIMARY KEY, session TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
@@ -123,15 +128,57 @@ class Chats:
         finally:
             db.close()
 
-    def recent(self) -> list[dict[str, str]]:
-        """Return the most recently active conversations."""
+    def recent(self) -> list[dict[str, str | bool]]:
+        """Return recent conversations, marking first titles still being inferred."""
         with self._open() as db:
             return [
-                {"id": key, "title": title}
-                for key, title in db.execute(
-                    "SELECT id, title FROM chat ORDER BY updated DESC LIMIT ?", (MAX_CHATS,)
+                {"id": key, "title": title, **({"title_pending": True} if pending else {})}
+                for key, title, pending in db.execute(
+                    "SELECT c.id, c.title, j.until > ? FROM chat c "
+                    "LEFT JOIN chat_title_job j ON j.chat = c.id "
+                    "ORDER BY c.updated DESC LIMIT ?",
+                    (time.time_ns(), MAX_CHATS),
                 )
             ]
+
+    def rename(self, key: str, title: str) -> bool:
+        """Set a title without changing recency, and retire any automatic title job."""
+        with self._open() as db:
+            found = db.execute("UPDATE chat SET title = ? WHERE id = ?", (title, key)).rowcount
+            db.execute("DELETE FROM chat_title_job WHERE chat = ?", (key,))
+            return bool(found)
+
+    def wants_title(self, key: str, until: int) -> bool:
+        """Say whether the first-turn title still owns this chat and has time left."""
+        with self._open() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM chat_title_job WHERE chat = ? AND until = ? AND until > ?",
+                    (key, until, time.time_ns()),
+                ).fetchone()
+                is not None
+            )
+
+    def finish_title(
+        self,
+        key: str,
+        until: int,
+        title: str | None,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> None:
+        """Set a generated title only while the original job still owns it."""
+        with self._open() as db:
+            deleted = db.execute(
+                "DELETE FROM chat_title_job WHERE chat = ? AND until = ?", (key, until)
+            ).rowcount
+            if (
+                deleted
+                and title is not None
+                and until > time.time_ns()
+                and (cancelled is None or not cancelled())
+            ):
+                db.execute("UPDATE chat SET title = ? WHERE id = ?", (title, key))
 
     def get(self, key: str, *, with_images: bool = False) -> tuple[str, list[Message]] | None:
         """Find a conversation by ID within this profile."""
@@ -261,6 +308,7 @@ class Chats:
         session: str = "",
         web_state: str | None = None,
         images: Sequence[Picture] = (),
+        title_until: int = 0,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps."""
         with self._open() as db:
@@ -269,6 +317,11 @@ class Chats:
                 "ON CONFLICT(id) DO UPDATE SET updated = excluded.updated",
                 (key, title, stamp),
             )
+            if title_until:
+                db.execute(
+                    "INSERT INTO chat_title_job VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
+                    (key, title_until),
+                )
             if session:
                 db.execute(
                     "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",

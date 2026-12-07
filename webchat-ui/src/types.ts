@@ -54,6 +54,12 @@ export interface ContextState {
 export interface ChatSummary {
   id: string;
   title: string;
+  updated?: number;
+  title_pending?: boolean;
+}
+
+export interface ChatListItem extends ChatSummary {
+  unsaved?: true;
 }
 
 export interface ReplyImageRef {
@@ -302,6 +308,7 @@ export interface StreamEvent {
   timings?: TurnTimings;
   context?: ContextState;
   reply_images?: ReplyImageRef[];
+  title_pending?: boolean;
   error?: string;
   reattach?: boolean;
   kind?: "tool" | "tool_done" | "progress" | "status";
