@@ -29,7 +29,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - Web chat no longer shows a status line under the send button; screen readers still hear it, and
-  the step log shows what Jarvis is doing.
+  the step log shows what Jarvis is doing. The working line reads "Thinking…" beside its timer.
 - Jarvis keeps a lasting fact you tell it in passing (a name, a move, a plan) in long-term memory without
   being asked, and still keeps nothing for a passing remark, someone else's text or a fact it already has
   (ADR 0040, amended). Standing rules for how it answers still go to the instructions.

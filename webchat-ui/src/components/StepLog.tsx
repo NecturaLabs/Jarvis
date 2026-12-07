@@ -155,7 +155,7 @@ export function ThinkingStatus() {
   return (
     <div role="status" className="step-status">
       <JarvisMark className="step-glyph" live />
-      <span>Thinking</span>
+      <span>Thinking…</span>
       {/* The time ticks every second: kept out of the status, so it is not read out each time. */}
       <span className="step-status-time" aria-hidden="true">
         {seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}

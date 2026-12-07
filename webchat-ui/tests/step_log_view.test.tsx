@@ -51,7 +51,7 @@ test("a step opens to its full arguments and numbered result; a command shows a 
 test("the working line is announced and shows Jarvis's mark", () => {
   const html = renderToStaticMarkup(<ThinkingStatus />);
   expect(html).toContain('role="status"');
-  expect(html).toContain("Thinking");
+  expect(html).toContain("<span>Thinking…</span>");
   expect(html).toContain("step-mark-live");
   expect(html).toContain('aria-hidden="true">0s</span>');
 });
