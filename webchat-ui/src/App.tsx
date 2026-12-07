@@ -13,7 +13,7 @@ import {
   WhitelistDialog,
 } from "@/components/Dialogs";
 import { FilesView } from "@/components/FilesView";
-import { GateView } from "@/components/GateView";
+import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
 import { MobileNav } from "@/components/MobileNav";
@@ -37,6 +37,7 @@ import {
   resampleChunks,
   writeWav,
 } from "@/lib/api";
+import { loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -117,7 +118,7 @@ function deriveStatus(s: ServiceStatus | null): {
     return {
       state: "down",
       label: "Offline",
-      detail: "Jarvis isn’t answering: the PC or its connection is down.",
+      detail: "Jarvis isn’t reachable right now.",
     };
   }
   if (s.model && s.line) {
@@ -163,7 +164,7 @@ export function App() {
   const [loading, setLoading] = React.useState(true);
   const [profile, setProfile] = React.useState<Profile | null>(null);
   const [gateState, setGateState] = React.useState<{
-    mode: "signin" | "terms" | "error";
+    mode: GateMode;
     title: string;
     copy: string;
   } | null>(null);
@@ -462,6 +463,7 @@ export function App() {
       setFavicon("/mark.svg");
       if (gateState.mode === "signin") document.title = "Sign in · Jarvis Chat";
       else if (gateState.mode === "terms") document.title = "Terms of use · Jarvis Chat";
+      else if (gateState.mode === "maintenance") document.title = "Under maintenance · Jarvis Chat";
       else document.title = "Jarvis Chat";
       return;
     }
@@ -823,9 +825,7 @@ export function App() {
       const initPath = requestedChat
         ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
-      const response = await call(initPath);
-      if (!response.ok) throw new Error("Couldn’t reach Jarvis.");
-      const next = (await response.json()) as Profile;
+      const next = await loadInitialProfile(() => call(initPath));
       if (next.status) applyServiceStatus(next.status);
 
       const nextSubj = next.subject ?? null;
@@ -924,11 +924,19 @@ export function App() {
       setLoading(false);
     } catch (err) {
       applyServiceStatus(null);
-      setGateState({
-        mode: "error",
-        title: "Jarvis Chat",
-        copy: err instanceof Error ? err.message : "Couldn’t reach Jarvis.",
-      });
+      setGateState(
+        err instanceof ServiceUnavailableError
+          ? {
+              mode: "maintenance",
+              title: "Jarvis is under maintenance",
+              copy: "Try again in a few minutes.",
+            }
+          : {
+              mode: "error",
+              title: "Jarvis Chat",
+              copy: "Jarvis Chat couldn’t load.",
+            },
+      );
       setLoading(false);
     }
   }, [api, applyServiceStatus, cacheChat, openChat, openConnections, renderLoadedChat, stopAudio]);

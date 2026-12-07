@@ -6,8 +6,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { API } from "@/lib/api";
 import type { ThemeMode } from "@/types";
 
+export type GateMode = "signin" | "terms" | "maintenance" | "error";
+
 interface GateViewProps {
-  mode: "signin" | "terms" | "error";
+  mode: GateMode;
   title: string;
   copy: string;
   isLocal: boolean;
@@ -112,13 +114,15 @@ export function GateView({
           </h1>
           <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{copy}</p>
 
-          <p
-            role="status"
-            className="inline-flex items-center gap-2 rounded-full border border-border bg-subtle px-3.5 py-1.5 text-xs font-medium text-muted-foreground"
-          >
-            <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-            <span>{statusDetail}</span>
-          </p>
+          {mode === "signin" || mode === "terms" ? (
+            <p
+              role="status"
+              className="inline-flex items-center gap-2 rounded-full border border-border bg-subtle px-3.5 py-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
+              <span>{statusDetail}</span>
+            </p>
+          ) : null}
 
           {mode === "signin" ? (
             <>
@@ -227,7 +231,7 @@ export function GateView({
             </form>
           ) : null}
 
-          {mode === "error" ? (
+          {mode === "error" || mode === "maintenance" ? (
             <Button onClick={onRetry} className="mt-2">
               Try again
             </Button>

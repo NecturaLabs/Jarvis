@@ -268,6 +268,9 @@ contrast, reduced motion, relaxed reading spacing, always-underlined content lin
 browser tab title and favicon update to show progress and mark unread replies. When typing an RTL
 language such as Hebrew, the composer flips so its action buttons sit on the left.
 
+When the chat page can’t reach the backend, it shows **Jarvis is under maintenance**.
+Use **Try again** to reconnect.
+
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
