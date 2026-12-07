@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
+from jarvis.webchat.steps import clean_operation_step
 from jarvis.webchat.usrview import view
 from jarvis.webchat.web_state import clean_web_state
 from jarvis.webchat.workspaces import WorkspaceError
@@ -33,7 +35,6 @@ MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
 MAX_STEP_EVENTS = 200
-MAX_STEP_CHARS = 120
 _STEP_KINDS = frozenset({"tool", "tool_done", "progress", "status"})
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -285,31 +286,23 @@ def clean_stats(raw: object) -> dict[str, object]:
     return clean
 
 
-def _clean_text(value: object, limit: int = MAX_STEP_CHARS) -> str:
-    if not isinstance(value, str):
-        return ""
-    plain = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
-    return plain[:limit]
-
-
 def clean_step(raw: object) -> dict[str, object] | None:
-    """Keep only bounded, safe fields from a worker step/progress event."""
+    """Keep only versioned operation fields and fixed progress labels."""
     if not isinstance(raw, dict):
         return None
     kind = raw.get("kind")
     if not isinstance(kind, str) or kind not in _STEP_KINDS:
         return None
-    label = _clean_text(raw.get("label"))
-    if not label:
-        return None
+    if kind in {"tool", "tool_done"}:
+        return clean_operation_step(raw)
+    if kind == "status":
+        return {"kind": kind, "label": "Compacting the conversation"}
+    label = "Thinking" if raw.get("label") == "Thinking" else "Preparing an action"
     clean: dict[str, object] = {"kind": kind, "label": label}
-    if detail := _clean_text(raw.get("detail")):
-        clean["detail"] = detail
-    if isinstance(raw.get("ok"), bool):
-        clean["ok"] = raw["ok"]
-    if tokens := _clean_text(raw.get("tokens"), 24):
+    tokens, rate = raw.get("tokens"), raw.get("rate")
+    if isinstance(tokens, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]k)?", tokens):
         clean["tokens"] = tokens
-    if rate := _clean_text(raw.get("rate"), 24):
+    if isinstance(rate, str) and re.fullmatch(r"[0-9]{1,8} tok/s", rate):
         clean["rate"] = rate
     step_num = raw.get("step")
     if type(step_num) is int and 0 < step_num <= MAX_STEP_EVENTS:

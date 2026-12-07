@@ -210,6 +210,16 @@ composer shows the context meter at the right on desktop after a chat starts. Re
 generation speed stay with the reply, not the composer. Streaming shows words as they arrive; Blocks waits for each paragraph,
 list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
+### What Jarvis did
+
+The Activity panel shows operations as they run. When the reply ends, it shows a
+short summary of completed work and flags anything that did not finish. It collapses by default
+unless you chose to keep it open. Expand it to see the order,
+outcomes and, when available, the workspace file name or page host. A missing result never counts
+as a success. Completed conversations keep this short activity history when reopened; older replies
+without saved activity still open normally. The panel does not show raw commands, tool output, or
+private model reasoning.
+
 ### Image result links, charts, diagrams and math
 
 When Jarvis shows a search image or takes a `browser_screenshot`, it appears in a responsive gallery under the reply. Click to

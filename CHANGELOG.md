@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web chat shows a live operation timeline, then an expandable summary of the outcomes.
+  Expand it to see the saved activity when you reopen a chat.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 

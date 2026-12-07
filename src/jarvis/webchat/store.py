@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from jarvis.transcript import SESSION_ID, new_session_id
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
+from jarvis.webchat.steps import StepRow, read_trace
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -31,6 +32,7 @@ class Message(TypedDict):
     role: str
     content: str
     reply_images: NotRequired[list[ReplyImage]]
+    steps: NotRequired[list[StepRow]]
 
 
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
@@ -105,6 +107,10 @@ class Chats:
                         CREATE TABLE IF NOT EXISTS reply_image (
                             id TEXT PRIMARY KEY, turn INTEGER NOT NULL, pos INTEGER NOT NULL,
                             caption TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
+                        CREATE TABLE IF NOT EXISTS turn_activity (
+                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
                         CREATE TABLE IF NOT EXISTS chat_web_state (
@@ -188,6 +194,7 @@ class Chats:
                 return None
             messages: list[Message] = []
             images: dict[int, list[ReplyImage]] = {}
+            activity: dict[int, list[StepRow]] = {}
             if with_images:
                 for seq, image, caption in db.execute(
                     "SELECT i.turn, i.id, i.caption FROM reply_image i "
@@ -195,12 +202,21 @@ class Chats:
                     (key,),
                 ):
                     images.setdefault(seq, []).append(ReplyImage(id=image, caption=caption))
+                for seq, snapshot in db.execute(
+                    "SELECT a.turn, a.snapshot FROM turn_activity a "
+                    "JOIN turn t ON t.seq = a.turn WHERE t.chat = ?",
+                    (key,),
+                ):
+                    if rows := read_trace(snapshot):
+                        activity[seq] = rows
             for seq, message, reply in db.execute(
                 "SELECT seq, message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
             ):
                 answer = Message(role="assistant", content=str(reply))
                 if seq in images:
                     answer["reply_images"] = images[seq]
+                if seq in activity:
+                    answer["steps"] = activity[seq]
                 messages.extend((Message(role="user", content=str(message)), answer))
             return row[0], messages
 
@@ -309,6 +325,7 @@ class Chats:
         web_state: str | None = None,
         images: Sequence[Picture] = (),
         title_until: int = 0,
+        activity: str = "",
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps."""
         with self._open() as db:
@@ -336,6 +353,8 @@ class Chats:
             turn = db.execute(
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
             ).lastrowid
+            if activity:
+                db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
             if refs:
                 db.executemany(

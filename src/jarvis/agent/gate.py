@@ -442,6 +442,7 @@ class AgentGate(AgentWords):
             action=digest,
             verdict=decision.verdict.value,
             reason=decision.reason,
+            **({"not_run": True} if stopped is not None else {}),
             **({"serious": serious} if serious else {}),
             **({"contained": True} if turn.foreign and self._grants_contained(op) else {}),
         )

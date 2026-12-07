@@ -442,6 +442,7 @@ class ChatService:
             web_state=web_turn.current,
             images=web_turn.images,
             title_until=until,
+            activity=web_turn.steps.saved(),
         ):
             extra["reply_images"] = shown
         if isinstance(stats.get("context"), dict):
@@ -617,6 +618,10 @@ class ChatService:
                 if speaker is not None:
                     speaker.feed(text)
 
+            def relay_step(info: dict[str, object]) -> None:
+                web_turn.steps.observe(info)
+                send("step", **info)
+
             reply = self.sandbox.reply(
                 chats.file.parent,
                 self.model,
@@ -630,7 +635,7 @@ class ChatService:
                 pictures=pictures,
                 stats=stats,
                 web_turn=web_turn,
-                step=lambda info: send("step", **info),
+                step=relay_step,
             )
         else:
             began = self.clock()

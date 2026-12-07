@@ -7,7 +7,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from jarvis import config, paths
-from jarvis.activity import call_target, progress_parts, working_label
+from jarvis.activity import progress_parts
 from jarvis.agent import Hooks, Progress
 from jarvis.app import build
 from jarvis.memory import Turn
@@ -17,6 +17,7 @@ from jarvis.spotify.auth import TokenStore
 from jarvis.transcript import SESSION_ID
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
+from jarvis.webchat.steps import OperationSteps
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
@@ -118,22 +119,6 @@ def web_files(owner: config.FilesConfig) -> config.FilesConfig:
     )
 
 
-def _emit_recorded_step(
-    entry: dict[str, object], on_step: Callable[[dict[str, object]], None]
-) -> None:
-    event = entry.get("event")
-    if event == "tool_call" and entry.get("verdict") != "deny":
-        if label := working_label(entry):
-            payload: dict[str, object] = {"kind": "tool", "label": label}
-            if detail := call_target(entry.get("args")):
-                payload["detail"] = detail
-            on_step(payload)
-    elif event in {"tool_result", "tool_failed"}:
-        on_step({"kind": "tool_done", "ok": bool(entry.get("ok")), "label": "Thinking"})
-    elif event == "memory_summarized":
-        on_step({"kind": "status", "label": "Compacting the conversation"})
-
-
 def _emit_progress_step(info: Progress, on_step: Callable[[dict[str, object]], None]) -> None:
     if info.doing == "reply":
         return
@@ -154,12 +139,16 @@ def build_hooks(
     on_step: Callable[[dict[str, object]], None] | None,
 ) -> Hooks:
     """Build agent hooks that relay drafts, shown images, and live step/progress events."""
+    operations = OperationSteps()
 
     def _recorded(entry: dict[str, object]) -> None:
         if shown is not None:
             shown.record(entry)
         if on_step is not None:
-            _emit_recorded_step(entry, on_step)
+            if payload := operations.event(entry):
+                on_step(payload)
+            elif entry.get("event") == "memory_summarized":
+                on_step({"kind": "status", "label": "Compacting the conversation"})
 
     return Hooks(
         preview=preview,
