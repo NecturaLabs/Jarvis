@@ -129,6 +129,33 @@ def test_a_push_checks_each_new_commit_and_its_message(
     assert "c.md" not in out
 
 
+def test_a_push_skips_commits_already_on_a_remote_branch(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Merging the published dev into a topic must not re-check dev's own commits: they are
+    # public already, and the push sends only the topic's new commits.
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    (repo / "t.md").write_text("topic\n", encoding="utf-8")
+    _git(repo, "add", "t.md")
+    _git(repo, "commit", "-q", "-m", "docs: topic work")
+    old_topic = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "dev")
+    (repo / "d.md").write_text("dev\n", encoding="utf-8")
+    _git(repo, "add", "d.md")
+    _git(repo, "commit", "-q", "-m", "docs: name Kettlefield")
+    _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/topic", old_topic)
+    _git(repo, "checkout", "-q", "topic")
+    _git(repo, "merge", "-q", "--no-edit", "dev")
+    tip = _git(repo, "rev-parse", "HEAD")
+    assert base != tip
+    refs = f"refs/heads/topic {tip} refs/heads/topic {old_topic}\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO(refs))
+
+    assert cp.main(["--push"]) == 0
+
+
 def test_a_deleted_ref_sends_nothing(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     refs = f"(delete) {'0' * 40} refs/heads/old {_git(repo, 'rev-parse', 'HEAD')}\n"
     monkeypatch.setattr("sys.stdin", io.StringIO(refs))

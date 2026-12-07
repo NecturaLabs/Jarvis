@@ -205,10 +205,9 @@ def pushed(refs: str, rules: Sequence[Rule]) -> Iterator[Finding]:
                 pass
             case _:
                 continue  # a deleted ref sends nothing
-        if ZERO_SHA.match(remote):
-            commits = _git("rev-list", local, "--not", "--remotes").split()
-        else:
-            commits = _git("rev-list", f"{remote}..{local}").split()
+        # Only what the push sends: commits on no remote branch (a merged dev is not re-checked).
+        known = ["--remotes"] if ZERO_SHA.match(remote) else [remote, "--remotes"]
+        commits = _git("rev-list", local, "--not", *known).split()
         for commit in commits:
             short = commit[:9]
             yield from in_message(
