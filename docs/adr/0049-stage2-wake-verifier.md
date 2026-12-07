@@ -79,8 +79,14 @@ CPU latency <= 60 ms) before enabling `"shadow"` or `"on"`.
   solo singing, Jarvis's replies and read speech plus augmented wake phrases and confusables, is
   1.66 MB as INT8 ONNX and takes 1.53 ms (median) and 1.77 ms (95th percentile) on one CPU thread.
   On its held-out windows it is right 97.3 % of the time for each phrase and 98.9 % for singing.
-- Not yet measured: the cascade (Stage-1 followed by the verifier) on the wake benchmark. Until it
-  passes the gate above, the setting stays `"off"`.
+- The cascade fails the gate. Run behind the deployed Stage-1 models (gray zone from 0.30, Stage-1
+  alone from 0.85, verifier threshold 0.5), it does cut media false wakes. But it rejects too many
+  real wakes. At its own threshold, real-speaker recall falls from 90.1 % to 65.4 % ("hey jarvis") and
+  from 99.2 % to 59.6 % ("yo jarvis"). Clean recall falls from 95.3 % to 86.7 %. At the deployed
+  models' false-wake rate (0.2 an hour on half of the media), clean recall falls to 47 % and 37 %.
+  The verifier is right on its own held-out windows but misses the benchmark's voices. So the
+  runtime wiring is not merged and the setting stays `"off"`, until a verifier trained on more
+  varied positives passes the gate.
 
 ## Related
 

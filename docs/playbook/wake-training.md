@@ -101,6 +101,18 @@ verifier. No owner audio goes to the VM.
    test singers only, and run `wake_bench.py` with the trainer's environment: it needs `pyarrow`,
    which Jarvis's own environment does not have.
 
+The same steps run on any CUDA machine you own (a 6 GB card is enough, at about the L4's speed):
+copy the pieces, start `wake_l4_train.py` detached and read its log.
+
+What the 2026-12-07 rounds showed, at the deployed models' false-wake rate:
+
+- Training from the pretrained encoder (`train`, `hnm`) and plain fine-tunes of the deployed model
+  (`qft`, `qfa`, `qfb`) all lost "hey jarvis" real-speaker recall (90 % down to 82-87 %). It did not
+  matter whether the singing and reply pool, the mined windows or both were added.
+- Fine-tuning with the deployed model as a frozen teacher (`qfk`) kept what it knew and added the new
+  negatives. "Hey jarvis" gained 2 points of real-speaker recall and 1-6 points in every noise and
+  barge-in condition, with no more media or similar-phrase wakes. Start a new round from this step.
+
 ## Benchmark before deploying
 
 The trainer's own test set is not enough on its own: it speaks with the same speech service as the training

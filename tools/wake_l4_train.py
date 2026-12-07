@@ -13,10 +13,10 @@ fools the model on singing, replies and read speech. No owner audio is used.
 ROOT holds `bundle/` (the uploaded training sets, pools and deployed checkpoints, as `p.*`
 chunks with `bundle.sha256`) and receives everything else. Steps, each skipped once its marker in
 ROOT/done/ exists: unpack, vocalset, replies, pool, train-<hey|yo>, mine-<hey|yo>, hnm-<hey|yo>,
-minedep-<hey|yo>, qft-<hey|yo>, qfa-<hey|yo>, qfb-<hey|yo>, qfk-<hey|yo> (the last five fine-tune
-the deployed model, whose ONNX must be in ROOT/out/ as `<key>_Q.onnx`), s2data, s2train. Models land
-in ROOT/out/ as `<tag>.onnx` and `<tag>.pt`, with `summary.json`. `vocalset` and `replies` run on
-this PC.
+minedep-<hey|yo>, qft-<hey|yo>, qfa-<hey|yo>, qfb-<hey|yo>, qfk-<hey|yo>, qfc-<hey|yo> (the last
+six fine-tune the deployed model, whose ONNX must be in ROOT/out/ as `<key>_Q.onnx`), s2data,
+s2train. Models land in ROOT/out/ as `<tag>.onnx` and `<tag>.pt`, with `summary.json`. `vocalset`
+and `replies` run on this PC.
 
 VocalSet's own test singers (female2, female8, male3, male5, male10) are never used here, so the
 local benchmark can score singing on them.
@@ -303,12 +303,15 @@ def _train(  # ruff: ignore[too-many-arguments] - the trainer's own knobs
     finetune: bool,
     seed: int,
     teacher: Any = None,  # ruff: ignore[any-type] - trainer objects
+    n_adv: int = 16,
 ) -> Any:  # ruff: ignore[any-type] - trainer objects
     from livekit.wakeword_train import pipeline
     from livekit.wakeword_train.loop import TrainConfig, default_aug, train
 
     aug = default_aug(det)
-    cfg = TrainConfig(steps=steps, aug=replace(aug, p_party=pipeline.STANDARD_P_PARTY), seed=seed)
+    cfg = TrainConfig(
+        steps=steps, aug=replace(aug, p_party=pipeline.STANDARD_P_PARTY), seed=seed, n_adv=n_adv
+    )
     if finetune:
         cfg = replace(cfg, lr_head=2e-4, lr_encoder=2e-5, warmup=100, neg_weight=(2.0, 4.0))
     return train(det, sets, cfg, device="cuda", teacher=teacher), aug
@@ -459,12 +462,14 @@ def step_hnm(  # ruff: ignore[too-many-arguments] - three ablation switches
     new_pool: bool = True,
     mined: bool = True,
     distil: bool = False,
+    n_adv: int = 16,
 ) -> None:
     """Round 2: continue from START_TAG, with the mined windows as extra confusables if `mined`.
 
     `new_pool` picks the noise pool with singing and replies; False keeps the deployed models' own.
     `distil` keeps a frozen copy of the start model as teacher, so the scores on everything but
-    the confusables stay close to it while the mined windows are learnt.
+    the confusables stay close to it while the mined windows are learnt. `n_adv` is the number of
+    confusables (similar phrases and mined windows) in each batch; the trainer's default is 16.
     """
     _use_cache(root, new_pool=new_pool)
     phrase, t0 = _phrase(key), time.time()
@@ -473,7 +478,9 @@ def step_hnm(  # ruff: ignore[too-many-arguments] - three ablation switches
     det = _start(phrase, pt)
     teacher = _start(phrase, pt) if distil else None
     sets = [*_datasets(root, key), *([str(root / "mined" / start_tag)] if mined else [])]
-    det, aug = _train(det, sets, HNM_STEPS, finetune=True, seed=SEED + 1, teacher=teacher)
+    det, aug = _train(
+        det, sets, HNM_STEPS, finetune=True, seed=SEED + 1, teacher=teacher, n_adv=n_adv
+    )
     _record(root, _export(det, aug, phrase, root / "out", tag), time.time() - t0)
 
 
@@ -651,12 +658,13 @@ STEPS_TABLE = {
 
 
 MINE_STARTS = {"mine": "S1", "minedep": "Q"}  # step -> the model whose hits are mined
-FINETUNES: dict[str, tuple[str, str, dict[str, bool]]] = {  # step -> start, result, switches
+FINETUNES: dict[str, tuple[str, str, dict[str, Any]]] = {  # step -> start, result, switches
     "hnm": ("S1", "S2", {}),
     "qft": ("Q", "QF", {}),
     "qfa": ("Q", "QFA", {"new_pool": False}),  # ablation: mined windows, the deployed pool
     "qfb": ("Q", "QFB", {"mined": False}),  # ablation: the new pool, no mined windows
     "qfk": ("Q", "QFK", {"distil": True}),  # both, the deployed model as teacher
+    "qfc": ("Q", "QFC", {"distil": True, "n_adv": 32}),  # qfk with twice the confusables
 }
 
 
