@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -3099,3 +3099,120 @@ def test_send_rejects_non_boolean_speak_option(site: tuple[Server, str]) -> None
     body = json.dumps({"message": "Hi", "request": "a" * 32, "speak": "yes"}).encode()
     status, _, _ = _call(origin, "POST", "/api/send", body)
     assert status == 400
+
+
+class _KeptSpeech(Speech):
+    """Speaks each streamed piece as silence and counts a whole reply spoken outside a stream."""
+
+    def __init__(self, cfg: Config, release: threading.Event | None = None) -> None:
+        super().__init__(cfg)
+        self.release = release
+        self.pieces: list[str] = []
+        self.whole: list[str] = []
+
+    @override
+    def can_speak(self) -> bool:
+        return True
+
+    @override
+    def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+        del root
+        if self.release is not None:
+            assert self.release.wait(10)
+        self.pieces.append(text)
+        pcm = np.zeros(240, np.int16)
+        return wav_bytes(pcm, 24_000), pcm, 24_000
+
+    @override
+    def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
+        del setting, fallback
+        self.whole.append(text)
+        return wav_bytes(np.zeros(240, np.int16), 24_000)
+
+
+def test_a_reply_is_spoken_and_kept_as_it_streams_with_speak_off(tmp_path: Path) -> None:
+    speech = _KeptSpeech(Config())
+    service = ChatService(_model(), speech=speech)
+    root = tmp_path / "profile"
+    root.mkdir()
+    chats = Chats(root / "chat.sqlite3")
+    events: list[tuple[str, dict[str, object]]] = []
+    service.reply(chats, None, "Hi", lambda: False, lambda kind, **kw: events.append((kind, kw)))
+    kinds = [kind for kind, _ in events]
+    assert "done" in kinds
+    assert "audio" not in kinds
+    key = next(str(kw["id"]) for kind, kw in events if kind == "started")
+    session = chats.session(key)
+    played = speech.say(root, session, "Ready.")
+    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
+    assert played == kept.read_bytes()
+    assert speech.pieces == ["Ready."]
+    assert speech.whole == []
+
+
+def test_playing_a_reply_still_being_spoken_waits_for_it_instead_of_speaking_it_again(
+    tmp_path: Path,
+) -> None:
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+
+    release = threading.Event()
+    speech = _KeptSpeech(Config(), release)
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    stream = StreamSpeaker(speech, root, session, lambda: False, None)
+    stream.feed("First sentence. ")
+    played: list[bytes] = []
+    player = threading.Thread(target=lambda: played.append(speech.say(root, session, "First.")))
+    player.start()
+    player.join(1.0)
+    assert player.is_alive()
+    release.set()
+    stream.finish("First.")
+    player.join(10)
+    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
+    assert played == [kept.read_bytes()]
+    assert speech.whole == []
+
+
+def test_a_reply_with_speak_off_ends_its_turn_before_its_speech_is_done(tmp_path: Path) -> None:
+    release = threading.Event()
+    speech = _KeptSpeech(Config(), release)
+    service = ChatService(_model(), speech=speech)
+    root = tmp_path / "profile"
+    root.mkdir()
+    chats = Chats(root / "chat.sqlite3")
+    events: list[tuple[str, dict[str, object]]] = []
+    turn = threading.Thread(
+        target=service.reply,
+        args=(chats, None, "Hi", lambda: False, lambda kind, **kw: events.append((kind, kw))),
+    )
+    turn.start()
+    turn.join(10)
+    assert not turn.is_alive()
+    assert speech.pieces == []
+    release.set()
+    key = next(str(kw["id"]) for kind, kw in events if kind == "started")
+    speech.say(root, chats.session(key), "Ready.")
+    assert speech.pieces == ["Ready."]
+    assert speech.whole == []
+
+
+def test_a_spoken_reply_frees_the_model_and_still_sends_its_last_sentences(tmp_path: Path) -> None:
+    release = threading.Event()
+    speech = _KeptSpeech(Config(), release)
+    service = ChatService(_model(), speech=speech)
+    root = tmp_path / "profile"
+    root.mkdir()
+    chats = Chats(root / "chat.sqlite3")
+    kinds: list[str] = []
+    speaking = service.reply(
+        chats, None, "Hi", lambda: False, lambda kind, **_kw: kinds.append(kind), speak=True
+    )
+    assert speaking is not None
+    assert "done" in kinds
+    assert "audio" not in kinds
+    release.set()
+    speaking.join(10)
+    assert kinds.index("audio") > kinds.index("done")

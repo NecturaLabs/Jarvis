@@ -376,16 +376,18 @@ class ChatService:
         web_owner: bool = False,
         images: Sequence[str] = (),
         speak: bool = False,
-    ) -> None:
+    ) -> threading.Thread | None:
         """Stream reply text, then commit the turn before reporting completion.
 
         The chat's transcript session is the one it was saved with, or a new one; a spoken
         request's `clip` is kept with it. `waited` is the time the request spent in line.
+        Returns the thread still speaking the reply (to `send` too, with `speak`), so the
+        model's turn can end before it does.
         """
         previous = chats.get(key) if key else None
         if key and previous is None:
             send("error", error="This chat could not be found.")
-            return
+            return None
         display_words = words or ("[Image]" if len(images) == 1 else f"[{len(images)} images]")
         prompt_words = words or (
             "What is in this picture?" if len(images) == 1 else "What is in these pictures?"
@@ -401,7 +403,7 @@ class ChatService:
             pictures = self.images.take(chats.file.parent, images)
         except ImageUploadError as exc:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
-            return
+            return None
         send("started", id=key, title=title)
         chats.archive_orphan_transcripts(keep=session)
         if clip and self.speech is not None:
@@ -412,55 +414,59 @@ class ChatService:
         stream_speaker = self._make_speaker(
             chats.file.parent, session, cancelled, send, speak=speak
         )
-        reply = self._run_turn(
-            chats,
-            history,
-            prompt_words,
-            cancelled,
-            send,
-            coding=coding,
-            session=session,
-            pictures=pictures,
-            stats=stats,
-            web_turn=web_turn,
-            timings=timings,
-            began=began,
-            speaker=stream_speaker,
-        )
-        reply = self._finish_reply(reply, cancelled, send, stream_speaker)
-        if reply is None:
-            return
-        extra: dict[str, object] = {}
-        stamp = time.time_ns()
-        until = self._title_until(chats) if previous is None else 0
-        if shown := chats.add(
-            key,
-            title,
-            display_words,
-            reply,
-            stamp,
-            session=session,
-            web_state=web_turn.current,
-            images=web_turn.images,
-            title_until=until,
-            activity=web_turn.steps.saved(),
-        ):
-            extra["reply_images"] = shown
-        if isinstance(stats.get("context"), dict):
-            extra["context"] = stats["context"]
-        if until:
-            extra["title_pending"] = True
-        send(
-            "done",
-            text=reply,
-            timings=timings,
-            turn=min(len(history) // 2, MAX_TURNS - 1),
-            **extra,
-        )
-        if until:
-            self._queue_title(_TitleJob(chats, key, until, display_words, reply))
-        if stream_speaker is not None:
-            stream_speaker.finish(reply)
+        speaking: threading.Thread | None = None
+        try:
+            reply = self._run_turn(
+                chats,
+                history,
+                prompt_words,
+                cancelled,
+                send,
+                coding=coding,
+                session=session,
+                pictures=pictures,
+                stats=stats,
+                web_turn=web_turn,
+                timings=timings,
+                began=began,
+                speaker=stream_speaker,
+            )
+            reply = self._finish_reply(reply, cancelled, send, stream_speaker)
+            if reply is None:
+                return None
+            extra: dict[str, object] = {}
+            stamp = time.time_ns()
+            until = self._title_until(chats) if previous is None else 0
+            if shown := chats.add(
+                key,
+                title,
+                display_words,
+                reply,
+                stamp,
+                session=session,
+                web_state=web_turn.current,
+                images=web_turn.images,
+                title_until=until,
+                activity=web_turn.steps.saved(),
+            ):
+                extra["reply_images"] = shown
+            if isinstance(stats.get("context"), dict):
+                extra["context"] = stats["context"]
+            if until:
+                extra["title_pending"] = True
+            send(
+                "done",
+                text=reply,
+                timings=timings,
+                turn=min(len(history) // 2, MAX_TURNS - 1),
+                **extra,
+            )
+            if until:
+                self._queue_title(_TitleJob(chats, key, until, display_words, reply))
+            speaking = stream_speaker.finish_later(reply) if stream_speaker else None
+        finally:
+            _let_play(stream_speaker, speaking)
+        return speaking
 
     def _make_speaker(
         self,
@@ -471,22 +477,15 @@ class ChatService:
         *,
         speak: bool,
     ) -> StreamSpeaker | None:
-        if not speak or self.speech is None:
+        """Speak the reply as it streams, sent to the page with `speak`, and kept either way."""
+        if self.speech is None or not self.speech.can_speak():
             return None
         from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level] - circular import guard
 
-        return StreamSpeaker(
-            self.speech,
-            root,
-            session,
-            cancelled,
-            lambda seq, wav: send(
-                "audio",
-                seq=seq,
-                mime="audio/wav",
-                data=base64.b64encode(wav).decode("ascii"),
-            ),
-        )
+        def emit(seq: int, wav: bytes) -> None:
+            send("audio", seq=seq, mime="audio/wav", data=base64.b64encode(wav).decode("ascii"))
+
+        return StreamSpeaker(self.speech, root, session, cancelled, emit if speak else None)
 
     @staticmethod
     def _finish_reply(
@@ -792,3 +791,9 @@ def _messages(
     )
     items.append({"role": "user", "content": user_content})
     return items
+
+
+def _let_play(speaker: StreamSpeaker | None, speaking: threading.Thread | None) -> None:
+    """Let a play of the reply go on when it was not handed to `speaking`, its own thread."""
+    if speaker is not None and speaking is None:
+        speaker.close()

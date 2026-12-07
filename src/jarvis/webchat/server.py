@@ -1214,7 +1214,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._in_line(check),
                 session=self._session_key(),
             ) as waited:
-                self._stream(
+                speaking = self._stream(
                     profile,
                     chat,
                     words,
@@ -1226,6 +1226,8 @@ class Handler(BaseHTTPRequestHandler):
                     images=images,
                     speak=speak,
                 )
+            if speaking is not None:  # the model is free; the reply's last sentences go on
+                speaking.join()
         except ChatBusyError:
             self._event(
                 "error",
@@ -1268,9 +1270,9 @@ class Handler(BaseHTTPRequestHandler):
         web_owner: bool,
         images: tuple[str, ...] = (),
         speak: bool = False,
-    ) -> None:
+    ) -> threading.Thread | None:
         try:
-            self._site.chat.reply(
+            return self._site.chat.reply(
                 self._history(profile),
                 chat,
                 words,
@@ -1286,6 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._event("error", error="Could not save this reply. Try again.")
+            return None
 
     def _transcribe(self) -> None:
         """Turn a page recording into words for the message box, keeping the recording."""

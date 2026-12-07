@@ -28,6 +28,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Web chat speaks every reply in the background while its text streams and keeps the recording
+  with the chat, so **Play** starts at once, with **Speak replies** off too. Playing a reply before
+  that work ends waits for it rather than speaking it twice. A reply played in another voice is
+  spoken then and kept beside the first. The model is free for the next request as soon as the text
+  is done, even while the reply is still being spoken, and a page closed mid-reply no longer stops
+  its recording from being kept.
 - Web chat's header shows a **Diagnostics** button with a green dot while Jarvis is ready and a
   grey one otherwise, in place of the lone status dot. On phones the mode chips above the message
   box and the dot on **Chat options** are gone; the Coding and spoken-reply switches stay in

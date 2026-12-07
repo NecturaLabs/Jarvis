@@ -177,12 +177,14 @@ The microphone button records up to a minute in the browser. The page sends the 
 (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
 before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
-a reply's language requires it). With **Speak replies** on, each new reply is synthesized
-sentence by sentence as it streams and played aloud concurrently over Web Audio, while caching the
-combined recording for later replay. Installed TTS models are pre-warmed in the background at
-startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
-request at a time. A reply played again after the profile's voice changed is spoken anew in the
-new voice. While Jarvis works before replying, live tool steps and progress appear inline above
+a reply's language requires it). Each new reply is synthesized sentence by sentence while its
+text streams and kept with its chat, so **Play** starts at once; played before that work ends, it
+waits for it instead of speaking the reply twice. With **Speak replies** on, the sentences also
+play aloud over Web Audio as they are made. Either way the model is free for the next request
+as soon as the text is done, while the speech finishes. Installed TTS models are pre-warmed in the background
+at startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
+request at a time. A reply played after the profile's voice changed is spoken anew in the new
+voice and kept too, beside the earlier voice's recording. While Jarvis works before replying, live tool steps and progress appear inline above
 the reply and collapse into a step summary once the answer begins.
 
 ## Images
@@ -354,8 +356,8 @@ in the desktop Jarvis layout:
 - transcripts/pictures/: each image attached to a message, once, for as long as its transcript
   is kept;
 - speech/<session>/: the chat's spoken requests (<time>-request.wav, with what Voxtype heard
-  in the transcript) and spoken replies (reply-<hash>.wav, kept the first time a reply is
-  played);
+  in the transcript) and spoken replies (reply-<hash>.wav, one per reply and voice, kept as the
+  reply streams or when it is first played in another voice);
 - speech/pending/: recordings turned into text but not sent yet, capped at 16 per profile and
   deleted after a day.
 

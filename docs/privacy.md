@@ -117,7 +117,8 @@ Jarvis sends no telemetry and checks for no updates.
 Browser chat ([ADR 0046](adr/0046-browser-chat-profiles.md), [setup](web-chat.md)) keeps each tester's
 records in their own profile, below the state directory the operator chooses. That covers a transcript
 of every chat, the images attached to it (re-encoded without their metadata, once, with the transcript),
-spoken requests with what Voxtype heard, and spoken replies. An image waits outside the profile until its
+spoken requests with what Voxtype heard, and a spoken recording of every reply, in each voice it
+was played in. An image waits outside the profile until its
 message is sent; one not sent within a day is deleted at the next upload or send, or when the service
 starts. It keeps a hash of their approved email, their Discord ID if they use Discord, a hash
 of their Google account ID if they use Google, their sign-in names and avatar addresses, and

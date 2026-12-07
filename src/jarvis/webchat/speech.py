@@ -4,8 +4,10 @@ A spoken request arrives as a 16 kHz mono WAV the page records. It is checked, w
 from its samples, and transcribed by Voxtype with the same settings and command as the voice
 (`jarvis.cli.run.transcribers`, Jarvis's own Voxtype config file). Until its request is sent it
 waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next to the chat's
-transcript, which names it. A reply is spoken by Kokoro in the profile's own voice, from the text
-saved in the chat (never from text the browser sends), and kept in the same folder.
+transcript, which names it. A reply is spoken in the profile's own voice sentence by sentence
+while its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept in the
+same folder, so playing it later reads the kept file. A reply played after the voice changed is
+spoken again from the text saved in the chat (never from text the browser sends) and kept too.
 
 Each kind runs one at a time: Voxtype's model and Kokoro are loaded per run and per voice, and
 the PC runs the owner's own Jarvis and games beside them.
@@ -56,6 +58,9 @@ PENDING_AGE_S = 86_400
 MAX_PENDING_CLIPS = 16
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
 MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already shared process-wide
+# How long playing a reply waits for the same chat's reply still being spoken as it streamed: a
+# reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.
+STREAM_WAIT_S = 180.0
 _CLIP = re.compile(r"[0-9a-f]{32}")
 
 
@@ -127,6 +132,30 @@ class Speech:
     _speaking_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
     _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
+    _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
+    _streams_done: threading.Condition = field(default_factory=threading.Condition)
+
+    def stream_began(self, root: Path, session: str) -> None:
+        """Note a reply of this chat being spoken as it streams, until `stream_ended`."""
+        key = (str(root), session)
+        with self._streams_done:
+            self._streams[key] = self._streams.get(key, 0) + 1
+
+    def stream_ended(self, root: Path, session: str) -> None:
+        """Note that a reply `stream_began` for is kept, failed or was stopped."""
+        key = (str(root), session)
+        with self._streams_done:
+            left = self._streams.get(key, 0) - 1
+            if left > 0:
+                self._streams[key] = left
+            else:
+                self._streams.pop(key, None)
+            self._streams_done.notify_all()
+
+    def _await_streams(self, root: Path, session: str) -> None:
+        key = (str(root), session)
+        with self._streams_done:
+            self._streams_done.wait_for(lambda: key not in self._streams, timeout=STREAM_WAIT_S)
 
     @contextlib.contextmanager
     def _claim(self, active: set[str], profile: str) -> Generator[None]:
@@ -193,7 +222,8 @@ class Speech:
         """Return a saved reply spoken in the profile's voice, keeping it in the chat's folder.
 
         A reply is spoken once per voice: playing it again sends the kept recording, named by
-        its voice and text, so a reply played after the voice changed is spoken anew.
+        its voice and text, so a reply played after the voice changed is spoken anew. One not kept
+        yet while a reply of this chat is still being spoken as it streamed waits for that first.
 
         Raises:
             SpeechError: the voice could not be loaded or said nothing.
@@ -201,6 +231,9 @@ class Speech:
         setting, fallback, name = self._reply_cache_name(root, text)
         keep = SESSION_ID.fullmatch(session) is not None
         if keep:
+            with contextlib.suppress(OSError):
+                return _read_kept(root, session, name)
+            self._await_streams(root, session)
             with contextlib.suppress(OSError):
                 return _read_kept(root, session, name)
         with self._claim(self._speaking_profiles, root.name):
@@ -375,15 +408,21 @@ class Speech:
         self._voices[setting] = kokoro
         return kokoro
 
+    def can_speak(self) -> bool:
+        """Whether a voice is there to speak replies, without loading one."""
+        return (
+            self.speaker is not None
+            or bool(self._voices)
+            or bool(self._blue_voices)
+            or _voice_files(self.cfg)
+        )
+
     def ready(self) -> dict[str, object]:
         """Say whether each half can run here, without loading or running either."""
         return {
             "transcribe": self.transcribe is not None or shutil.which("voxtype") is not None,
             "transcribe_model": _transcribe_model_label(self.cfg),
-            "speak": self.speaker is not None
-            or bool(self._voices)
-            or bool(self._blue_voices)
-            or _voice_files(self.cfg),
+            "speak": self.can_speak(),
         }
 
 
@@ -610,7 +649,12 @@ def _unclosed_fence_start(text: str) -> int | None:
 
 
 class StreamSpeaker:
-    """Synthesize reply sentences in parallel as text streams in, caching the combined WAV."""
+    """Synthesize reply sentences in parallel as text streams in, caching the combined WAV.
+
+    Each sentence goes to `emit` as it is spoken, when the page plays the reply as it comes;
+    with no `emit` the reply is only kept, for a later play to read. Playing the chat's reply
+    meanwhile waits for it (`Speech.say`) until `finish` or `abort`.
+    """
 
     def __init__(
         self,
@@ -618,10 +662,12 @@ class StreamSpeaker:
         root: Path,
         session: str,
         cancelled: Callable[[], bool],
-        emit: Callable[[int, bytes], None],
+        emit: Callable[[int, bytes], None] | None,
     ) -> None:
         """Prepare a per-reply streaming TTS worker."""
         super().__init__()
+        speech.stream_began(root, session)
+        self._open = True
         self._speech = speech
         self._root = root
         self._session = session
@@ -669,11 +715,32 @@ class StreamSpeaker:
 
     def finish(self, final_text: str) -> None:
         """Flush any trailing text, wait for synthesis to finish, and cache the full WAV."""
-        self._flush_remaining(final_text)
-        if self._thread is not None:
-            self._queue.put(None)
-            self._thread.join()
-        self._cache_combined(final_text)
+        try:
+            self._flush_remaining(final_text)
+            if self._thread is not None:
+                self._queue.put(None)
+                self._thread.join()
+            self._cache_combined(final_text)
+        finally:
+            self.close()
+
+    def finish_later(self, final_text: str) -> threading.Thread:
+        """Finish on a thread of its own, so the request and its model turn end at once.
+
+        The page has the whole reply by then, so ending the request no longer stops this.
+        """
+        self._cancelled = lambda: False
+        thread = threading.Thread(
+            target=self.finish, args=(final_text,), name="jarvis-webchat-keep-reply", daemon=True
+        )
+        thread.start()
+        return thread
+
+    def close(self) -> None:
+        """Let a play of this chat's reply go on: this reply is kept, failed or was stopped."""
+        if self._open:
+            self._open = False
+            self._speech.stream_ended(self._root, self._session)
 
     def _flush_remaining(self, final_text: str) -> None:
         if self._cancelled() or self._failed:
@@ -720,6 +787,7 @@ class StreamSpeaker:
         if self._thread is not None:
             self._queue.put(None)
             self._thread.join(timeout=2.0)
+        self.close()
 
     def _enqueue(self, piece: str) -> None:
         from jarvis.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
@@ -754,11 +822,11 @@ class StreamSpeaker:
                 return
             if self._cancelled():
                 return
-            try:
-                self._emit(self._seq, wav)
-            except OSError:
-                self._failed = True
-                return
+            if self._emit is not None:
+                try:
+                    self._emit(self._seq, wav)
+                except OSError:  # the page is gone: the reply is still kept for a later play
+                    self._emit = None
             self._seq += 1
             if pcm is not None and rate > 0:
                 if self._rate == 0:
