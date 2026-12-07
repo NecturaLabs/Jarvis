@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyOperationEvent, groupOperations, settleOperations, summarizeOperations } from "../src/lib/operationActivity";
+import { applyOperationEvent, settleOperations, summarizeOperations } from "../src/lib/operationActivity";
 import type { StepItem } from "../src/types";
 
 describe("operation activity", () => {
@@ -13,7 +13,7 @@ describe("operation activity", () => {
     expect(applyOperationEvent(rows, { type: "step", kind: "tool_done", step_id: 3, outcome: "done" })).toBe(rows);
   });
 
-  test("keeps issues out of successful counts and out of successful groups", () => {
+  test("keeps issues out of successful counts", () => {
     const rows: StepItem[] = [
       { label: "Reading a web page", action: "page", status: "done" },
       { label: "Reading a web page", action: "page", status: "done" },
@@ -21,7 +21,6 @@ describe("operation activity", () => {
       { label: "Searching the web", action: "search", status: "blocked" },
       { label: "Running a workspace command", action: "command", status: "done" },
     ];
-    expect(groupOperations(rows).map((group) => group.length)).toEqual([2, 1, 1, 1]);
     expect(summarizeOperations(rows)).toEqual({ parts: ["2 page reads", "Ran 1 command"], issues: 2 });
   });
 

@@ -9,7 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - Web chat shows live Thinking phases and a separate Activity summary with operation outcomes.
-  Expand Activity to see saved details when you reopen a chat.
+  Expand Thinking for details on each observed phase, and Activity for one row per operation.
+  Activity details are saved with the chat.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 
@@ -23,7 +24,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- Copy and playback are icon buttons aligned with the start of each web reply.
+- Copy and playback are icon buttons beside the Jarvis name and at the right of the timing line.
   Elapsed time and generation speed stay below the reply.
 
 ### Fixed

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OperationActivity } from "../src/components/OperationActivity";
+import { ActivityRows, OperationActivity } from "../src/components/OperationActivity";
 import type { StepItem } from "../src/types";
 
 test("activity keeps issues visible without automatically opening details", () => {
@@ -17,4 +17,19 @@ test("activity keeps issues visible without automatically opening details", () =
   expect(live).toContain('aria-expanded="false"');
   expect(live).not.toContain("release.example.org");
   expect(live).toContain("1 issue");
+});
+
+test("consecutive reads keep their own rows, targets and outcomes", () => {
+  const rendered = renderToStaticMarkup(<ActivityRows steps={[
+    { step_id: 1, label: "Reading a file", action: "read", status: "done", detail: "auth.py" },
+    { step_id: 2, label: "Reading a file", action: "read", status: "done", detail: "test_auth.py" },
+    { step_id: 3, label: "Reading a file", action: "read", status: "blocked", detail: "session.py" },
+  ]} />);
+  const rows = rendered.match(/<li\b.*?<\/li>/g) ?? [];
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toContain(">auth.py</p>");
+  expect(rows[0]).not.toContain("test_auth.py");
+  expect(rows[1]).toContain(">test_auth.py</p>");
+  expect(rows[1]).toContain("Complete");
+  expect(rows[2]).toContain("Not run");
 });

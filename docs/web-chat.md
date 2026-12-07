@@ -207,20 +207,21 @@ The signed-in profile determines how replies address the user; it does not chang
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Copy and playback
-are icon buttons at the right of the opening line. The reply’s elapsed time and generation speed
-(tokens per second), when reported by the server, appear below the reply. Streaming shows words
+are icon buttons at the right of the Jarvis name. When the server reports elapsed time and
+generation speed (tokens per second), the buttons also appear on the timing line beneath the reply. Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### What Jarvis did
 
 **Thinking** shows progress the browser can observe: waiting for the reply, running a tool,
 receiving tool results or showing the reply. Routine replies show a status without a disclosure.
-For replies that used tools, the disclosure shows only phases the browser observed and closes when the
-reply ends. The summary stays available for that reply in the current view. It does not show
+For replies that used tools, expand the summary to see what happened in each phase the browser
+observed. The summary closes when the reply ends. The summary stays available for that reply in the current view. It does not show
 the model’s private reasoning.
 
 **Activity** sits below it and lists the actual operations and their outcomes. It starts collapsed.
-Expand it for the order and, when available, the workspace file name or page host. Incomplete
+Each operation keeps its own row, including repeated file reads. Expand Activity to see the order
+and, when available, the workspace file name or page host. Incomplete
 operations are flagged even while collapsed, and a missing result never counts as a success.
 Reopening a chat restores the saved Activity details for completed turns. Older replies without
 saved activity still open normally. Activity does not show raw commands or tool output.

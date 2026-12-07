@@ -74,16 +74,3 @@ export function summarizeOperations(steps: StepItem[]): { parts: string[]; issue
   if (additional) parts.push(`+${additional} more`);
   return { parts, issues };
 }
-
-// Only combine consecutive successful operations with the same exact label. Failures stay distinct.
-export function groupOperations(steps: StepItem[]): StepItem[][] {
-  const groups: StepItem[][] = [];
-  for (const row of steps) {
-    const last = groups.at(-1);
-    const previous = last?.[0];
-    if (last && row.status === "done" && previous?.status === "done" &&
-      previous.action === row.action && previous.label === row.label) last.push(row);
-    else groups.push([row]);
-  }
-  return groups;
-}

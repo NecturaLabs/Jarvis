@@ -3,7 +3,7 @@ import {
   FileSearch2, FolderOpen, Globe2, List, Minus, Terminal, Wrench,
 } from "lucide-react";
 import { useId, useState } from "react";
-import { groupOperations, STEP_RESULT, summarizeOperations } from "@/lib/operationActivity";
+import { STEP_RESULT, summarizeOperations } from "@/lib/operationActivity";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
@@ -25,26 +25,24 @@ function completedLabel(label: string): string {
   return label.replace(/^\S+/u, (word) => Object.hasOwn(actions, word) ? actions[word]! : word);
 }
 
-function ActivityRows({ steps }: { steps: StepItem[] }) {
+export function ActivityRows({ steps }: { steps: StepItem[] }) {
   return (
     <ol className="m-0 grid list-none px-3.5 py-0.5">
-      {groupOperations(steps).map((group, i) => {
-        const first = group[0]!;
-        const Icon = categoryIcon(first.action);
-        const targets = [...new Set(group.flatMap((row) => row.detail ? [row.detail] : []))];
-        const issue = first.status === "failed" || first.status === "unconfirmed";
+      {steps.map((step, i) => {
+        const Icon = categoryIcon(step.action);
+        const issue = step.status === "failed" || step.status === "unconfirmed";
         return (
-          <li key={first.step_id ?? i} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 py-1.5">
+          <li key={step.step_id ?? i} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 py-1.5">
             <span className="inline-grid size-6 place-items-center text-foreground">
               <Icon aria-hidden="true" className="size-5" />
             </span>
             <div className="min-w-0">
               <div className="text-[0.8125rem] font-medium leading-6 text-foreground">
-                {first.status === "done" ? completedLabel(first.label) : first.label}{group.length > 1 ? ` ×${group.length}` : ""}
+                {step.status === "done" ? completedLabel(step.label) : step.label}
               </div>
-              {targets.length ? (
+              {step.detail ? (
                 <p dir="auto" className="m-0 break-words font-mono text-xs leading-5 text-muted-foreground">
-                  {targets.join(" · ")}
+                  {step.detail}
                 </p>
               ) : null}
             </div>
@@ -52,12 +50,12 @@ function ActivityRows({ steps }: { steps: StepItem[] }) {
               "inline-flex min-h-6 items-center gap-1.5 text-xs leading-4",
               issue ? "text-warn" : "text-muted-foreground",
             )}>
-              {first.status === "blocked" || first.status === "stopped" ?
+              {step.status === "blocked" || step.status === "stopped" ?
                 <Minus className="size-3.5 shrink-0" aria-hidden="true" /> :
                 issue ? <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" /> :
-                first.status === "done" ? <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" /> :
+                step.status === "done" ? <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" /> :
                   <Circle className="size-3.5 shrink-0 text-primary motion-safe:animate-pulse" aria-hidden="true" />}
-              {STEP_RESULT[first.status]}
+              {STEP_RESULT[step.status]}
             </span>
           </li>
         );

@@ -9,19 +9,19 @@ type Phase = "considering" | "using-tools" | "reviewing" | "writing";
 const COPY: Record<Phase, { title: string; detail: string }> = {
   considering: {
     title: "Considering the request",
-    detail: "Jarvis is working out what’s needed to answer.",
+    detail: "Waiting for a tool action or the start of a reply.",
   },
   "using-tools": {
     title: "Working with tools",
-    detail: "Open Activity to see the operation that’s running.",
+    detail: "Jarvis started using tools. Activity lists each operation and its outcome.",
   },
   reviewing: {
     title: "Tool results received",
-    detail: "A tool finished. Jarvis hasn’t started showing the reply yet.",
+    detail: "At least one tool finished before the reply appeared.",
   },
   writing: {
     title: "Writing the reply",
-    detail: "The reply has started appearing below.",
+    detail: "The first part of the reply appeared in chat.",
   },
 };
 
@@ -98,9 +98,7 @@ export function ThinkingProgress({
               <span className={cn("block text-sm leading-5", live && phase === stage ? "font-semibold" : "text-muted-foreground")}>
                 {COPY[stage].title}
               </span>
-              {live && phase === stage ? (
-                <span className="block text-sm leading-5 text-muted-foreground">{COPY[stage].detail}</span>
-              ) : null}
+              <span className="block text-sm leading-5 text-muted-foreground">{COPY[stage].detail}</span>
             </div>
           </li>
         ))}

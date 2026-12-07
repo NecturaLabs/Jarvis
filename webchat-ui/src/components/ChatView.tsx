@@ -13,7 +13,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { ReplyActions } from "@/components/ReplyActions";
+import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
 import { Button } from "@/components/ui/button";
@@ -126,7 +126,7 @@ const STARTER_PROMPTS = [
   },
 ] as const;
 
-const MessageRow = React.memo(function MessageRow({
+export const MessageRow = React.memo(function MessageRow({
   msg,
   assistantName,
   speechEnabled,
@@ -151,6 +151,7 @@ const MessageRow = React.memo(function MessageRow({
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
 }) {
+  const { notice, copied, copy } = useReplyCopy(msg.content);
   if (msg.role === "system") {
     return (
       <li
@@ -230,21 +231,26 @@ const MessageRow = React.memo(function MessageRow({
 
   const turn = msg.turn;
   const finished = !msg.streaming && turn !== undefined;
+  const actions = finished && msg.content.trim() ? {
+    copied,
+    onCopy: copy,
+    playing: isPlaying,
+    loading: isLoadingAudio,
+    onPlay: speechEnabled ? () => onTogglePlay(turn) : undefined,
+  } : null;
 
   return (
     <li className="min-w-0">
-      <div className="mb-2 flex items-center gap-2">
-        <img
-          src="/mark.svg"
-          alt=""
-          width={22}
-          height={22}
-          className="block shrink-0 rounded-md"
-        />
-        <strong translate="no" className="text-xs font-semibold tracking-tight text-foreground">
-          {assistantName}
-        </strong>
+      <div className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
+        <div className="flex min-w-0 items-center gap-2">
+          <img src="/mark.svg" alt="" width={22} height={22} className="block shrink-0 rounded-md" />
+          <strong translate="no" className="break-words text-xs font-semibold tracking-tight text-foreground">
+            {assistantName}
+          </strong>
+        </div>
+        {actions ? <ReplyActions label="Reply header actions" {...actions} /> : null}
       </div>
+      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
 
       <ReplyContent
         content={msg.content}
@@ -253,14 +259,6 @@ const MessageRow = React.memo(function MessageRow({
         reduceMotion={reduceMotion}
         steps={msg.steps}
         progress={msg.progress}
-        actions={finished && msg.content.trim() ? (
-          <ReplyActions
-            content={msg.content}
-            playing={isPlaying}
-            loading={isLoadingAudio}
-            onPlay={speechEnabled ? () => onTogglePlay(turn) : undefined}
-          />
-        ) : undefined}
         onExpandVisual={onExpandVisual}
       />
 
@@ -269,11 +267,15 @@ const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {finished && typeof msg.timings?.reply_s === "number" ? (
-        <p className="mt-2.5 text-xs tabular-nums text-muted-foreground">
-          {typeof msg.timings.tps === "number" && msg.timings.tps > 0
-            ? `${formatSeconds(msg.timings.reply_s)} · ${formatRate(msg.timings.tps)}`
-            : formatSeconds(msg.timings.reply_s)}
-        </p>
+        <div className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
+          <p className="m-0 text-xs tabular-nums text-muted-foreground">
+            Elapsed {formatSeconds(msg.timings.reply_s)}
+            {typeof msg.timings.tps === "number" && msg.timings.tps > 0
+              ? ` · ${formatRate(msg.timings.tps)}`
+              : null}
+          </p>
+          {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
+        </div>
       ) : null}
     </li>
   );

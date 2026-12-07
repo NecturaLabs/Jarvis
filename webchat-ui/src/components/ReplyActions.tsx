@@ -4,17 +4,10 @@ import { cn } from "@/lib/utils";
 
 const control = "grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:size-11";
 
-export function ReplyActions({ content, playing, loading, onPlay }: {
-  content: string;
-  playing: boolean;
-  loading: boolean;
-  onPlay?: () => void;
-}) {
+export function useReplyCopy(content: string) {
   const [notice, setNotice] = useState("");
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copied = notice === "Reply copied.";
-  const playLabel = loading ? "Loading reply audio" : playing ? "Stop reply audio" : "Play reply aloud";
 
   async function copy() {
     try {
@@ -26,13 +19,23 @@ export function ReplyActions({ content, playing, loading, onPlay }: {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setNotice(""), 2000);
   }
+  return { notice, copied: notice === "Reply copied.", copy };
+}
 
+export function ReplyActions({ label, copied, onCopy, playing, loading, onPlay }: {
+  label: string;
+  copied: boolean;
+  onCopy: () => void;
+  playing: boolean;
+  loading: boolean;
+  onPlay?: () => void;
+}) {
+  const playLabel = loading ? "Loading reply audio" : playing ? "Stop reply audio" : "Play reply aloud";
   return (
-    <div role="group" aria-label="Reply actions" className="reply-actions flex items-center gap-0.5">
-      <button type="button" aria-label="Copy reply" title={copied ? "Copied" : "Copy reply"} onClick={copy} className={control}>
+    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
+      <button type="button" aria-label="Copy reply" title={copied ? "Copied" : "Copy reply"} onClick={onCopy} className={control}>
         {copied ? <Check className="size-4 text-ok" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>
-      <span className="sr-only" role="status">{notice}</span>
       {onPlay ? (
         <button
           type="button"
