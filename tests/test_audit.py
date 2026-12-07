@@ -554,6 +554,7 @@ NO_PRIVACY = {
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),
     ("memories.py", "forget"): ("webchat/memories.py",),  # the forgotten numbers, never the words
+    ("memories.py", "forget_notes"): ("webchat/memories.py",),  # the numbers, never the words
 }
 
 
