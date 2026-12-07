@@ -231,7 +231,7 @@ export function GateView({
             </form>
           ) : null}
 
-          {mode === "error" || mode === "maintenance" ? (
+          {mode === "error" ? (
             <Button onClick={onRetry} className="mt-2">
               Try again
             </Button>
