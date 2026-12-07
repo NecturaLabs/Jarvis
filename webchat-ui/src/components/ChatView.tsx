@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   ArrowDown,
   ArrowUp,
-  Code2,
   ImagePlus,
   Lightbulb,
   ListChecks,
@@ -10,7 +9,6 @@ import {
   PencilLine,
   Plus,
   Square,
-  Volume2,
   X,
 } from "lucide-react";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
@@ -67,8 +65,6 @@ interface ChatViewProps {
   busySendMode: BusySendMode;
   queuedMessage: string | null;
   reduceMotion: boolean;
-  coding: boolean;
-  speakReplies: boolean;
   onInputChange: (val: string) => void;
   onSubmit: () => void;
   onStop: () => void;
@@ -78,9 +74,6 @@ interface ChatViewProps {
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
   onToggleMic: () => void;
-  onToggleCoding: () => void;
-  onToggleSpeak: () => void;
-  onOpenMobileOptions: () => void;
   onTogglePlayTurn: (turn: number) => void;
   onDismissSystemNote: (id: string) => void;
   onRunSlashCommand: (raw: string) => void;
@@ -305,8 +298,6 @@ export function ChatView({
   busySendMode,
   queuedMessage,
   reduceMotion,
-  coding,
-  speakReplies,
   onInputChange,
   onSubmit,
   onStop,
@@ -316,9 +307,6 @@ export function ChatView({
   onAttachFiles,
   onRemoveImage,
   onToggleMic,
-  onToggleCoding,
-  onToggleSpeak,
-  onOpenMobileOptions,
   onTogglePlayTurn,
   onDismissSystemNote,
   onRunSlashCommand,
@@ -560,9 +548,6 @@ export function ChatView({
   const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
-  const hasActiveMobileMode =
-    (Boolean(profile.sandbox) && coding) || (Boolean(profile.speech) && speakReplies);
-
   const composerSection = (
     <div
       className={cn(
@@ -574,58 +559,6 @@ export function ChatView({
         <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
           {errorText}
         </p>
-      ) : null}
-
-      {/* Compact thumb-zone active mode pills on phones (direct 1-tap toggle off or tap label for options) */}
-      {hasActiveMobileMode ? (
-        <div
-          aria-label="Active chat modes"
-          className="mb-1.5 flex flex-wrap items-center gap-1.5 md:hidden"
-        >
-          {profile.sandbox && coding ? (
-            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
-              <button
-                type="button"
-                onClick={onOpenMobileOptions}
-                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Code2 className="size-3 text-accent-text" aria-hidden="true" />
-                <span>Coding</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                aria-label="Turn off coding mode"
-                title="Turn off coding mode"
-                onClick={onToggleCoding}
-                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-          {profile.speech && speakReplies ? (
-            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
-              <button
-                type="button"
-                onClick={onOpenMobileOptions}
-                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Volume2 className="size-3 text-accent-text" aria-hidden="true" />
-                <span>Speak</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Turn off spoken replies"
-                title="Turn off spoken replies"
-                onClick={onToggleSpeak}
-                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-        </div>
       ) : null}
 
       <div className="relative">

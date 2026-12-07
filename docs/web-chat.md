@@ -147,7 +147,8 @@ working across both names. Build the page with tools/webchat_site.py --api <back
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The page shows it in the header and on the sign-in screen.
+any profile. The page shows it on the sign-in screen and on the **Diagnostics** button in the
+header: a green dot while Jarvis is ready, a grey one otherwise.
 
 ## Terms of use
 
@@ -288,7 +289,8 @@ The browser interface adapts across phones (down to 320px width and short landsc
 tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
 compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
 to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
-starter cards, dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
+starter cards, **Chat options** in the header holds the Coding and spoken-reply switches,
+dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
 a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without
 breaking cell text.

@@ -28,6 +28,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Web chat's header shows a **Diagnostics** button with a green dot while Jarvis is ready and a
+  grey one otherwise, in place of the lone status dot. On phones the mode chips above the message
+  box and the dot on **Chat options** are gone; the Coding and spoken-reply switches stay in
+  **Chat options**.
 - Web chat no longer shows a status line under the send button; screen readers still hear it, and
   the step log shows what Jarvis is doing. The working line reads "Thinking…" beside its timer.
 - Jarvis keeps a lasting fact you tell it in passing (a name, a move, a plan) in long-term memory without

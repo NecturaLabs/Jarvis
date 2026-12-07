@@ -2290,8 +2290,6 @@ export function App() {
             busySendMode={prefs.busySendMode}
             queuedMessage={queuedMessage}
             reduceMotion={effectiveReduceMotion}
-            coding={coding}
-            speakReplies={speakReplies}
             onInputChange={setInputValue}
             onSubmit={() => void handleSubmit()}
             onStop={() => void handleStop()}
@@ -2311,9 +2309,6 @@ export function App() {
             onAttachFiles={attachFiles}
             onRemoveImage={removeImage}
             onToggleMic={() => void toggleMic()}
-            onToggleCoding={toggleCoding}
-            onToggleSpeak={toggleSpeak}
-            onOpenMobileOptions={() => setMobileOptionsOpen(true)}
             onTogglePlayTurn={handleTogglePlayTurn}
             onDismissSystemNote={handleDismissSystemNote}
             onRunSlashCommand={(raw) => void runSlashCommand(raw)}

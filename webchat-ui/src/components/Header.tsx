@@ -53,18 +53,6 @@ export function Header({
   onOpenMobileOptions,
   onNewChat,
 }: HeaderProps) {
-  const dotClass =
-    statusState === "up"
-      ? "bg-ok"
-      : statusState === "partial"
-        ? "bg-warn"
-        : statusState === "down"
-          ? "bg-error-text"
-          : "bg-border-strong";
-
-  const hasActiveMobileMode =
-    (Boolean(profile.sandbox) && coding) || (Boolean(profile.speech) && speakReplies);
-
   const viewTitle =
     activeView === "files"
       ? "Workspace"
@@ -132,12 +120,18 @@ export function Header({
         <button
           type="button"
           onClick={onOpenDiagnostics}
-          title={`${statusDetail} Click for diagnostics.`}
-          aria-label={`Service status: ${statusDetail} Open diagnostics`}
-          className="hit-expand inline-flex size-8 items-center justify-center gap-1.5 rounded-full border border-transparent text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-hover hover:text-foreground xl:w-auto xl:px-2.5"
+          title={`${statusDetail} Open diagnostics.`}
+          aria-label={`Diagnostics. ${statusLabel}: ${statusDetail}`}
+          className="hit-expand-sm inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-xs font-semibold text-muted-foreground transition-[color,background-color,border-color] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active"
         >
-          <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-          <span className="hidden whitespace-nowrap xl:inline">{statusLabel}</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              statusState === "up" ? "bg-ok" : "bg-border-strong",
+            )}
+          />
+          <span>Diagnostics</span>
         </button>
 
         {/* Desktop/tablet Chat mode switches (icon-only below xl so 768px & 1024px stay airy) */}
@@ -193,15 +187,9 @@ export function Header({
             onClick={onOpenMobileOptions}
             aria-label="Chat options"
             title="Chat options"
-            className="hit-expand relative md:hidden"
+            className="hit-expand md:hidden"
           >
             <SlidersHorizontal className="size-[17px]" aria-hidden="true" />
-            {hasActiveMobileMode ? (
-              <span
-                aria-hidden="true"
-                className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary"
-              />
-            ) : null}
           </Button>
         ) : null}
 
