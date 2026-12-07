@@ -1203,7 +1203,8 @@ export const ReplyContent = React.memo(function ReplyContent({
         </div>
       ) : null}
 
-      {streaming && responseMode === "streamed" && (!lastBlockIsPara || reduceMotion) ? (
+      {/* Before any text, the working line shows instead: a cursor after nothing reads as noise. */}
+      {streaming && responseMode === "streamed" && visibleBlocks.length > 0 && (!lastBlockIsPara || reduceMotion) ? (
         <span
           aria-hidden="true"
           className="animate-stream-cursor inline-block h-4 w-1.5 rounded-xs bg-primary"

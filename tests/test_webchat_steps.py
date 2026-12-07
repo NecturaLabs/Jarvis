@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.agent.hooks import CallShown, Progress
+from jarvis.webchat import steps
 from jarvis.webchat.sandbox import WorkerEvents, clean_step
 from jarvis.webchat.steps import MAX_STEPS, OperationSteps, StepTrace, read_trace
 from jarvis.webchat.store import Chats
@@ -279,3 +280,53 @@ def test_memory_and_instruction_changes_are_named_not_hidden_as_a_tool(
     assert read_trace(trace.saved()) == [
         {"step_id": 1, "action": action, "label": label, "status": "done", "name": name}
     ]
+
+
+def test_what_names_the_service_set_up_is_masked_and_the_workspace_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(steps, "private_values", lambda: ("/srv/jarvis-state", "127.0.0.1:8888"))
+    text = (
+        "Traceback: /home/me/projects/x.py; /jarvis/src/jarvis/a.py; /profile/audit.jsonl\n"
+        "search at http://127.0.0.1:8888/search, state /srv/jarvis-state/db, model 10.0.4.2:8090,\n"
+        "tailnet pc.tail1234.ts.net and 100.68.1.2; fd12:3456:789a::1; /workspace/app/main.py"
+        " and https://example.org/home/me"
+    )
+    clean = steps.mask(text)
+    for hidden in (
+        "/home/me/projects",
+        "/jarvis/src",
+        "/profile",
+        "8888",
+        "/srv/jarvis-state",
+        "10.0.4.2",
+        "ts.net",
+        "100.68.1.2",
+        "fd12",
+    ):
+        assert hidden not in clean
+    assert "/workspace/app/main.py" in clean
+    assert "https://example.org/home/me" in clean
+    assert "/home/[user]" in clean
+    # The server masks what reaches it too, whatever the worker sent.
+    assert steps.clean_operation_step(
+        {"kind": "tool_detail", "step_id": 1, "output": "read /home/me/.config/x"}
+    ) == {"kind": "tool_detail", "step_id": 1, "output": "read /home/[user]/.config/x"}
+
+
+def test_the_service_own_values_are_read_but_never_the_workspace() -> None:
+    steps.private_values.cache_clear()
+    values = steps.private_values()
+    assert values
+    kept = {"/", "/workspace", "/tmp", "/usr"}  # ruff: ignore[hardcoded-temp-file] - never masked
+    assert not any(value in kept for value in values)
+    assert all(len(value) >= 6 for value in values)
+
+
+def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
+    from jarvis.agent.constants import MAINTENANCE, MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
+
+    for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
+        assert web_reply(reply) == MAINTENANCE
+    assert web_reply("Hello.") == "Hello."

@@ -1,3 +1,4 @@
+import { isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 import type { StreamEvent } from "@/types";
 
 export const API =
@@ -22,8 +23,14 @@ const RATE = 16000;
 
 export class SessionEndedError extends Error {}
 
-export function call(path: string, options: RequestInit = {}): Promise<Response> {
-  return fetch(API + path, { ...options, credentials: "include" });
+export async function call(path: string, options: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetch(API + path, { ...options, credentials: "include" });
+  } catch (error) {
+    // The browser could not reach the API at all: say so plainly, not the browser's words.
+    if (error instanceof TypeError) throw new ServiceUnavailableError(MAINTENANCE, { cause: error });
+    throw error;
+  }
 }
 
 export async function apiFetch(
@@ -51,6 +58,7 @@ export async function apiFetch(
       throw new SessionEndedError("Accept the terms of use first.");
     }
   }
+  if (isUnavailable(response.status)) throw new ServiceUnavailableError(MAINTENANCE);
   if (!response.ok) {
     const err = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || "Jarvis couldn’t complete the request. Try again.");

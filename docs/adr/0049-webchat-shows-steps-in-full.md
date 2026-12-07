@@ -1,6 +1,6 @@
 # ADR: The web chat shows each step of a reply in full: its call, its result and the thinking
 
-**Status:** proposed
+**Status:** accepted (2026-12-08)
 **Date:** 2026-12-07
 
 ## Context and problem statement
@@ -56,7 +56,14 @@ would change that for every front end; and fixed wording cannot show what a call
   in the place of the Thinking and Activity disclosures.
 
 Jarvis still does not show the audit log, another profile's steps, or anything of the owner's
-own PC: the web chat's tools see only the profile's workspace.
+own PC: the web chat's tools see only the profile's workspace. What would tell someone how the
+service is set up is masked in every step, in the worker and again on the server
+(`mask` in `src/jarvis/webchat/steps.py`): token-shaped secrets, home folders and the account name
+in them, Jarvis's own sandbox mounts (`/profile`, `/jarvis/...`), this machine's state, config and
+data folders and its model server's key, the search and model servers' addresses, and private,
+link-local and tailnet addresses. The workspace and the public internet stay as they are. When the
+model cannot answer, the web chat says Jarvis is temporarily under maintenance instead of the
+voice's reasons, which name the machine ("Is its drive mounted?").
 
 ## Consequences
 

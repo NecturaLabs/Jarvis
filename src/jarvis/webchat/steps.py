@@ -10,9 +10,12 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
+from jarvis import config, paths
 from jarvis.jsonutil import obj
 from jarvis.redact import MARK, redact
 
@@ -106,9 +109,89 @@ class StepRow(TypedDict):
     text: NotRequired[str]
 
 
+# Addresses of the service's own network: private, shared (a tailnet's), link-local and unique
+# local ranges, and tailnet names. A profile reaches only the public internet, so none of these is
+# ever the person's own.
+_INTERNAL = re.compile(
+    r"(?<![\w.:-])(?:"
+    r"10(?:\.\d{1,3}){3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
+    r"|192\.168(?:\.\d{1,3}){2}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}"
+    r"|169\.254(?:\.\d{1,3}){2}"
+    r"|\[?(?:f[cd][0-9a-f]{2}|fe80)(?::[0-9a-f]{0,4}){2,7}\]?"
+    r"|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net"
+    r")(?::\d{1,5})?(?![\w.-])",
+    re.IGNORECASE,
+)
+_HOME = re.compile(r"(?<![\w.:/\]-])/home/[^/\s'\"`]+")  # a path, not a web address's
+# Jarvis's own mounts in a profile's sandbox: its code, environment and the profile's state.
+_MOUNTS = re.compile(r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|venv|bin))(?![\w.-])")
+_HIDDEN_PATH = "[jarvis]"
+_HIDDEN_ADDRESS = "[internal address]"
+_SHORTEST_SECRET = 6
+_KEEP = frozenset({"/", "/workspace", "/tmp", "/usr"})  # ruff: ignore[hardcoded-temp-file] - never masked
+
+
+@cache
+def private_values() -> tuple[str, ...]:
+    """Return this machine's own paths, service addresses and keys, longest first.
+
+    They name how the service is set up (where it keeps its state, the model and search servers
+    it calls, the key it calls the model with) and are never shown in a step. Each is read once;
+    one that cannot be read is left out.
+    """
+    found: set[str] = {str(Path.home()), str(Path(__file__).resolve().parents[3])}
+    for read in (paths.state_dir, paths.config_dir, paths.default_data_dir):
+        try:
+            found.add(str(read()))
+        except OSError, RuntimeError, KeyError:
+            continue
+    try:
+        cfg = config.load()
+    except config.ConfigError, OSError:
+        cfg = None
+    if cfg is not None:
+        for url in (cfg.research.searxng_url, cfg.model_base_url()):
+            parts = urlsplit(url)
+            found.update({url.rstrip("/"), parts.netloc} if parts.netloc else set())
+    for key_file in (
+        paths.strata_key_file(),
+        paths.backend_strata_key_file(),
+        paths.remote_strata_key_file(),
+    ):
+        try:
+            found.add(key_file.read_text(encoding="utf-8").strip())
+        except OSError, UnicodeDecodeError:
+            continue
+    kept = {
+        value
+        for value in found
+        if len(value) >= _SHORTEST_SECRET
+        and value not in _KEEP
+        and not any(keep.startswith(value) for keep in _KEEP)
+    }
+    return tuple(sorted(kept, key=len, reverse=True))
+
+
+def mask(text: str) -> str:
+    """Return `text` with secrets and whatever names the service's own set-up masked.
+
+    Token-shaped secrets (`redact`), this machine's own paths, addresses and keys
+    (`private_values`), home folders (the account name in them), Jarvis's own sandbox mounts
+    and internal network addresses. The workspace and the public internet stay as they are.
+    """
+    text = redact(text)
+    for value in private_values():
+        text = text.replace(value, _HIDDEN_PATH if value.startswith("/") else _HIDDEN_ADDRESS)
+    text = _HOME.sub("/home/[user]", text)
+    text = _MOUNTS.sub(_HIDDEN_PATH, text)
+    return _INTERNAL.sub(_HIDDEN_ADDRESS, text)
+
+
 def shown(text: str, limit: int) -> str:
     """Return `text` masked, without control characters, and cut to `limit` with a note."""
-    clean = _CONTROL.sub("", redact(text).replace("\r\n", "\n").replace("\r", "\n"))
+    clean = _CONTROL.sub("", mask(text).replace("\r\n", "\n").replace("\r", "\n"))
     if len(clean) <= limit:
         return clean
     rest = len(clean) - limit
@@ -119,7 +202,8 @@ def _bounded(raw: object, limit: int) -> str:
     """Return a string field from the worker as the browser may get it, or "" if it is not one."""
     if not isinstance(raw, str) or not raw:
         return ""
-    clean = _CONTROL.sub("", raw)
+    # Masked again on the server's side: a worker that missed something cannot pass it on.
+    clean = _CONTROL.sub("", mask(raw))
     return clean if len(clean) <= limit + 64 else ""  # room for `shown`'s note
 
 
@@ -134,7 +218,7 @@ def _call(args: Mapping[str, object]) -> str:
         if isinstance(value, str) and value.strip():
             text = " ".join(value.split())
             if key == "url":  # masked first: the password pattern needs the scheme
-                text = re.sub(r"\Ahttps?://", "", redact(text))
+                text = re.sub(r"\Ahttps?://", "", mask(text))
             return json.dumps(text, ensure_ascii=False) if key in _QUOTED else text
     if type(number := args.get("result")) is int:
         return f"search result #{number}"

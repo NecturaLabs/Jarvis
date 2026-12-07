@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from jarvis import config
+from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.personaprompt import browser_audience, identity_line, persona_block
 from jarvis.policy import Origin
@@ -548,7 +549,7 @@ class ChatService:
         except WorkspaceError, OSError:
             send("error", error="This profile's isolated workspace is unavailable.")
         except ModelError:
-            send("error", error="Jarvis couldn't reach the model. Try again in a moment.")
+            send("error", error=MAINTENANCE)
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
             tps = stats.get("tps")
