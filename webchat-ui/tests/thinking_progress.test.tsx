@@ -17,7 +17,7 @@ test("live status does not expose progress fields as thought text", () => {
   const output = renderToStaticMarkup(
     <ThinkingProgress live hasReply={false} steps={[done]} progress={{ label: "Thinking", rate: "99 tok/s" }} />,
   );
-  expect(output).toContain("Reviewing tool results");
+  expect(output).toContain("Tool results received");
   expect(output).toContain('aria-expanded="true"');
   expect(output).not.toContain("tok/s");
   expect(renderToStaticMarkup(<ThinkingProgress live={false} hasReply steps={[done]} />)).toBe("");

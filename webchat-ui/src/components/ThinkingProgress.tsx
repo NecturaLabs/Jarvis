@@ -15,12 +15,12 @@ const COPY: Record<Phase, { title: string; detail: string }> = {
     detail: "Open Activity to see the operation that’s running.",
   },
   reviewing: {
-    title: "Reviewing tool results",
-    detail: "Jarvis is checking the results it has before responding.",
+    title: "Tool results received",
+    detail: "A tool finished. Jarvis hasn’t started showing the reply yet.",
   },
   writing: {
     title: "Writing the reply",
-    detail: "The answer will appear below as it’s written.",
+    detail: "The reply has started appearing below.",
   },
 };
 

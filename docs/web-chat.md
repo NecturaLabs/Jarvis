@@ -212,8 +212,8 @@ list, or code block to finish. Both modes handle a response delivered in one net
 
 ### What Jarvis did
 
-**Thinking** shows the phase currently observed: considering the request, running a tool, reviewing
-a tool result or writing the reply. It shows only phases the browser observed and closes when the
+**Thinking** shows progress the browser can observe: waiting for the reply, running a tool,
+receiving tool results or showing the reply. It shows only phases the browser observed and closes when the
 reply ends. The summary stays available for that reply in the current view. It does not show
 the model’s private reasoning.
 
