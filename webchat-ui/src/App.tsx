@@ -40,7 +40,7 @@ import {
 } from "@/lib/api";
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
-import { loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -871,7 +871,7 @@ export function App() {
         }
         chatCacheRef.current.delete(id);
         renderLoadedChat(null);
-        setErrorText(err instanceof Error ? err.message : "Could not open chat.");
+        setErrorText(failureText(err, "Could not open chat."));
       } finally {
         if (epoch === sessionEpochRef.current && viewToken === chatViewTokenRef.current) {
           setChatLoading(false);
@@ -2030,7 +2030,7 @@ export function App() {
       stopPacer();
       streamPlayer?.stop();
       if (sameSession() && !(err instanceof SessionEndedError)) {
-        const errMsg = err instanceof Error ? err.message : "Could not send message.";
+        const errMsg = failureText(err, "Could not send message.");
         setErrorText(errMsg);
         notifyBackground(`${assistantName} couldn’t finish`, errMsg);
       }

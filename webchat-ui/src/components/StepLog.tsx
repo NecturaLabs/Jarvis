@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
@@ -143,12 +143,23 @@ export function StepLog({ steps }: { steps: StepItem[] }) {
   );
 }
 
-/** The working line before any step or reply text has come. */
-export function ThinkingStatus({ writing = false }: { writing?: boolean }) {
+/** The working line while Jarvis thinks, with how long it has been thinking. */
+export function ThinkingStatus() {
+  const [began] = useState(() => performance.now());
+  const [now, setNow] = useState(began);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(performance.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.floor((now - began) / 1000);
   return (
     <div role="status" className="step-status">
       <JarvisMark className="step-glyph" live />
-      <span>{writing ? "Writing the reply" : "Thinking"}</span>
+      <span>Thinking</span>
+      {/* The time ticks every second: kept out of the status, so it is not read out each time. */}
+      <span className="step-status-time" aria-hidden="true">
+        {seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}
+      </span>
     </div>
   );
 }

@@ -11,7 +11,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Web chat shows each step of a reply as a coding agent's log does: one line per call with the
   tool, its argument, the time it took and its result, and the model's thinking with how long it
   took. Each step opens to its full arguments and result, scrolling when long, and is saved with
-  the chat (ADR 0049). This replaces the Thinking phases and the Activity summary.
+  the chat (ADR 0049). This replaces the Thinking phases and the Activity summary. Secrets, home
+  folders, Jarvis's own folders and keys, and internal addresses are masked in every step, and the
+  working line shows how long Jarvis has been thinking. When the model or the backend can't be
+  reached, the web chat says Jarvis is temporarily under maintenance.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 

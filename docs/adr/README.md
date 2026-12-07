@@ -57,4 +57,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0046](0046-browser-chat-profiles.md) | Isolated profiles for browser chat on the existing Strata model | proposed |
 | [0047](0047-browser-chat-google-login.md) | Link Discord and Google sign-ins to one browser profile | proposed |
 | [0048](0048-webchat-transport-and-egress.md) | Use HTTP/3 and TLS for web chat, with checked public egress from profile tools | proposed |
-| [0049](0049-webchat-shows-steps-in-full.md) | The web chat shows each step of a reply in full: its call, its result and the thinking | proposed |
+| [0049](0049-webchat-shows-steps-in-full.md) | The web chat shows each step of a reply in full: its call, its result and the thinking | accepted |

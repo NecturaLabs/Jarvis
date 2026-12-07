@@ -220,11 +220,15 @@ the seconds it took, and a result line under it. A dot gives the outcome: green 
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
 of its output and how many more there are. `Thought for 2.1s` rows, with Jarvis's mark, hold the
 model's thinking before a step. While Jarvis thinks and nothing else shows yet, the working line
-says so.
+says so, with how long it has been thinking. When Jarvis can't answer because of the service
+(the model is down, or the page can't reach it), it says it is temporarily under maintenance and
+to try again later.
 
 Open a step to see every argument and the whole result, with line numbers. A long result scrolls
-inside its own box; **Copy** copies either. Each string is masked for token-shaped secrets and cut
-at a set length with a note saying how much was left out ([ADR 0049](adr/0049-webchat-shows-steps-in-full.md)).
+inside its own box; **Copy** copies either. Each string is cut at a set length with a note saying
+how much was left out, and whatever would show how the service is set up is masked: secrets, home
+folders, Jarvis's own folders and keys, and internal addresses. The workspace stays as it is
+([ADR 0049](adr/0049-webchat-shows-steps-in-full.md)).
 Reopening a chat restores the steps of completed replies; older replies keep the shorter rows they
 were saved with. A missing result never counts as a success.
 

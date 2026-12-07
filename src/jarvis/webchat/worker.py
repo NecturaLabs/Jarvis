@@ -9,6 +9,13 @@ from typing import TYPE_CHECKING
 from jarvis import config, paths
 from jarvis.activity import progress_parts
 from jarvis.agent import Hooks, Progress
+from jarvis.agent.constants import (
+    MAINTENANCE,
+    MODEL_DOWN,
+    MODEL_MISSING,
+    MODEL_NO_ROOM,
+    REMOTE_MODEL_DOWN,
+)
 from jarvis.app import build
 from jarvis.memory import Turn
 from jarvis.model import StrataModel
@@ -101,6 +108,16 @@ def _pictures(raw: object) -> list[Picture]:
         if 0 < len(decoded) <= MAX_PICTURE_BYTES:
             loaded.append(Picture("image", mime, decoded, width, height))
     return loaded
+
+
+# What the agent says when the model cannot answer: about the service's machine, not the person's
+# request, so the web chat says it is under maintenance instead.
+MODEL_UNAVAILABLE = frozenset({MODEL_DOWN, REMOTE_MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM})
+
+
+def web_reply(reply: str) -> str:
+    """Return the reply as the web chat gives it: maintenance when the model could not answer."""
+    return MAINTENANCE if reply in MODEL_UNAVAILABLE else reply
 
 
 def web_files(owner: config.FilesConfig) -> config.FilesConfig:
@@ -265,7 +282,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.release_operations()
     if stats is not None:
         stats.update(_stats(agent))
-    return reply
+    return web_reply(reply)
 
 
 def main() -> None:

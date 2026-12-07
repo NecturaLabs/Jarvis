@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { loadInitialProfile, ServiceUnavailableError } from "../src/lib/connection";
+import { failureText, loadInitialProfile, MAINTENANCE, ServiceUnavailableError } from "../src/lib/connection";
 
 describe("initial chat connection", () => {
   test("a rejected fetch reports maintenance without the browser's error text", async () => {
@@ -46,4 +46,11 @@ describe("initial chat connection", () => {
     await expect(loadInitialProfile(request)).rejects.toBeInstanceOf(ServiceUnavailableError);
     await expect(loadInitialProfile(request)).resolves.toEqual(profile);
   });
+});
+
+test("an unreachable backend reads as maintenance, never as the browser's words", () => {
+  expect(failureText(new TypeError("Load failed"), "Could not send message.")).toBe(MAINTENANCE);
+  expect(failureText(new ServiceUnavailableError(MAINTENANCE), "x")).toBe(MAINTENANCE);
+  expect(failureText(new Error("This chat could not be found."), "x")).toBe("This chat could not be found.");
+  expect(failureText("odd", "Could not send message.")).toBe("Could not send message.");
 });
