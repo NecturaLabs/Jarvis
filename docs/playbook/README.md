@@ -38,6 +38,9 @@ traps found along the way. Add a trap the moment it costs time.
 - [wake-training.md](wake-training.md): training a wake word on a CUDA machine with a LiveKit project's key,
   benchmarking it against the model in use, and deploying it; its traps (speech credit, gated test sets,
   ONNX Runtime threads) are there.
+- [projection-vector.md](projection-vector.md): making a control vector that stops the local model declining
+  everyday requests, how candidates are measured in both thinking modes, and the traps (KL floors, planted
+  instructions, soft refusals).
 
 ## First-audio timing
 

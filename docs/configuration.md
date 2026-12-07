@@ -745,6 +745,10 @@ Strata pull request [#2965](https://github.com/Niko1221/Strata/pull/2965), close
 a KL from the stock model of 0.026, against 0.043 for the bundled vector. To use it, load
 it the same way with `--control-vector-layer-range 8 33`.
 
+Strata ships no vector for Qwen4-35B-A3B. The one on the reference machine was made locally (layers 13 to 25).
+How such a vector is made and judged, and the results of the last search, are in
+[the projection playbook](playbook/projection-vector.md).
+
 ## `[coding]`: coding mode
 
 Jarvis is in one of two modes, `normal` or `coding` ([ADR 0017](adr/0017-coding-mode.md)). Coding mode is for

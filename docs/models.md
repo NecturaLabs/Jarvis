@@ -514,6 +514,8 @@ Notes and decision:
 - **Decision (2026-12-06):** switch the reference machine to **`UD-Q4_K_XL`** for its best fidelity and fastest
   first-reply latency on tool-heavy prompts; keep **`UD-IQ4_XS`** as the lighter-RAM alternative when maximum RAM or
   conversation-cache headroom matters beside heavy workloads.
+- The refusal projection was tuned again for `UD-Q4_K_XL` on 2026-12-07 and now covers layers 13 to 25; how it was
+  made and measured is in [the projection playbook](playbook/projection-vector.md#last-result-qwen4-35b-a3b-ud-q4_k_xl-2026-12-07).
 
 ### Experts
 
