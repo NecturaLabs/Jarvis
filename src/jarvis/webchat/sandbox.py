@@ -34,8 +34,9 @@ if TYPE_CHECKING:
 MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
-MAX_STEP_EVENTS = 200
-_STEP_KINDS = frozenset({"tool", "tool_done", "progress", "status"})
+MAX_STEP_EVENTS = 400  # calls, their outcomes and results, and thoughts
+_STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
+MAX_PROGRESS_EVENTS = 1000  # ticks of the working line, apart from the steps
 SOURCE = Path(__file__).resolve().parents[2]
 
 
@@ -293,7 +294,7 @@ def clean_step(raw: object) -> dict[str, object] | None:
     kind = raw.get("kind")
     if not isinstance(kind, str) or kind not in _STEP_KINDS:
         return None
-    if kind in {"tool", "tool_done"}:
+    if kind in {"tool", "tool_done", "tool_detail", "thought"}:
         return clean_operation_step(raw)
     if kind == "status":
         return {"kind": kind, "label": "Compacting the conversation"}
@@ -321,6 +322,7 @@ class WorkerEvents:
     image_events: int = 0
     step: Callable[[dict[str, object]], None] | None = None
     step_events: int = 0
+    progress_events: int = 0
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -358,13 +360,18 @@ class WorkerEvents:
         return str(event["done"])
 
     def _step(self, raw: object) -> None:
-        if (
-            self.step is not None
-            and self.step_events < MAX_STEP_EVENTS
-            and (cleaned := clean_step(raw))
-        ):
+        if self.step is None or (cleaned := clean_step(raw)) is None:
+            return
+        # Progress ticks have their own budget, so a long request's ticks never crowd out a step.
+        if cleaned["kind"] == "progress":
+            if self.progress_events >= MAX_PROGRESS_EVENTS:
+                return
+            self.progress_events += 1
+        elif self.step_events >= MAX_STEP_EVENTS:
+            return
+        else:
             self.step_events += 1
-            self.step(cleaned)
+        self.step(cleaned)
 
     def _image(self, event: dict[str, object]) -> None:
         if self.web_turn is None or self.image_events >= MAX_REPLY_IMAGES:

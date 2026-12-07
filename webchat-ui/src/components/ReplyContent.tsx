@@ -21,8 +21,7 @@ import {
 import { ChartCard, parseChartSpec } from "@/components/ChartCard";
 import { MermaidDiagramCard, parseMermaid } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
-import { OperationActivity } from "@/components/OperationActivity";
-import { ThinkingProgress } from "@/components/ThinkingProgress";
+import { StepLog, ThinkingStatus } from "@/components/StepLog";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   highlightLines,
@@ -43,7 +42,6 @@ import {
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   ExpandedVisualPayload,
-  LiveProgress,
   ResponseMode,
   StepItem,
 } from "@/types";
@@ -1112,7 +1110,6 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode = "streamed",
   reduceMotion = false,
   steps,
-  progress,
   onExpandVisual,
 }: {
   content: string;
@@ -1120,7 +1117,6 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode?: ResponseMode;
   reduceMotion?: boolean;
   steps?: StepItem[];
-  progress?: LiveProgress | null;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
@@ -1151,9 +1147,11 @@ export const ReplyContent = React.memo(function ReplyContent({
 
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      <div className="grid min-w-0 max-w-2xl gap-1 empty:hidden">
-        <ThinkingProgress live={streaming} hasReply={visibleBlocks.length > 0} steps={steps ?? []} progress={progress} />
-        {steps?.length ? <OperationActivity steps={steps} live={streaming} /> : null}
+      <div className="grid min-w-0 gap-1 empty:hidden">
+        {steps?.length ? <StepLog steps={steps} /> : null}
+        {streaming && visibleBlocks.length === 0 && !steps?.some((step) => step.status === "running") ? (
+          <ThinkingStatus />
+        ) : null}
       </div>
       {visibleBlocks.length > 0 ? (
         <BlockList

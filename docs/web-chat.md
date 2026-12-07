@@ -214,17 +214,19 @@ as they arrive; Blocks waits for each paragraph, list, or code block to finish. 
 
 ### What Jarvis did
 
-**Thinking** shows progress the browser can observe: waiting for the reply, running a tool,
-receiving tool results or showing the reply. Routine replies show a status without a disclosure.
-For replies that used tools, expand the summary to see what happened in each phase the browser
-observed. The summary closes when the reply ends. The summary stays available for that reply in the current view. It does not show
-the model’s private reasoning.
+Above the reply, each step Jarvis took is one line, in order, as a coding agent's log shows it:
+the tool's name and what it was called with, such as `Fetch(docs.python.org/3/whatsnew/3.14.html)`,
+the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
+amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
+of its output and how many more there are. `Thought for 2.1s` rows, with Jarvis's mark, hold the
+model's thinking before a step. While Jarvis thinks and nothing else shows yet, the working line
+says so.
 
-**Activity** sits below it and lists the actual operations and their outcomes. It starts collapsed.
-Each operation keeps its own row, including repeated file reads. Expand Activity to see the order
-and, when available, the workspace file name or page host. Outcomes appear beside each action when expanded. A missing result never counts as a success.
-Reopening a chat restores the saved Activity details for completed turns. Older replies without
-saved activity still open normally. Activity does not show raw commands or tool output.
+Open a step to see every argument and the whole result, with line numbers. A long result scrolls
+inside its own box; **Copy** copies either. Each string is masked for token-shaped secrets and cut
+at a set length with a note saying how much was left out ([ADR 0049](adr/0049-webchat-shows-steps-in-full.md)).
+Reopening a chat restores the steps of completed replies; older replies keep the shorter rows they
+were saved with. A missing result never counts as a success.
 
 ### Image result links, charts, diagrams and math
 

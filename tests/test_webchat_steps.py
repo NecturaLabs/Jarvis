@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.webchat.sandbox import clean_step
+from jarvis.agent.hooks import CallShown, Progress
+from jarvis.webchat.sandbox import WorkerEvents, clean_step
 from jarvis.webchat.steps import MAX_STEPS, OperationSteps, StepTrace, read_trace
 from jarvis.webchat.store import Chats
 
@@ -13,37 +14,120 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_safe_targets_without_private_inputs_or_output() -> None:
+def test_a_call_shows_its_arguments_masked_and_its_safe_target() -> None:
     activity = OperationSteps()
     inputs = [
-        ("web_read", {"url": "https://user:password@docs.example.org/private?token=secret"}),
+        ("web_read", {"url": "https://user:password@docs.example.org/page"}),
         ("web_read", {"result": 4}),
-        ("read_file", {"path": "/workspace/app/README.md", "content": "secret"}),
-        ("read_file", {"path": "/home/owner/private.md"}),
-        ("read_file", {"path": "../private.md"}),
+        ("read_file", {"path": "/workspace/app/README.md"}),
         ("read_file", {"path": ".env"}),
-        ("run_command", {"command": "echo secret"}),
-        ("web_search", {"query": "secret words"}),
-        ("web_read", {"url": "https://[broken"}),
-        ("browser_open", {"url": "file:///private"}),
+        ("run_command", {"command": "echo hello\nls"}),
+        ("web_search", {"query": "python release"}),
+        ("show_image", {"image": 2, "caption": "A cat"}),
     ]
-    rows = [activity.event({"event": "tool_call", "op": op, "args": args}) for op, args in inputs]
+    rows = []
+    for op, args in inputs:
+        assert activity.call(CallShown(op, args, op)) is None  # kept for the audit event
+        rows.append(activity.event({"event": "tool_call", "op": op, "action": op, "args": args}))
     assert all(rows)
-    assert [row.get("detail") for row in rows if row is not None] == [
+    assert [(row["name"], row["call"]) for row in rows if row is not None] == [
+        ("Fetch", "user:[redacted]@docs.example.org/page"),
+        ("Fetch", "search result #4"),
+        ("Read", "/workspace/app/README.md"),
+        ("Read", ".env"),
+        ("Bash", "echo hello ls"),
+        ("Search", '"python release"'),
+        ("Show image", "image=2, caption=A cat"),
+    ]
+    assert rows[4] is not None
+    assert rows[4]["input"] == "command: echo hello\nls"
+    assert "password" not in json.dumps(rows)
+    assert [row.get("detail") for row in rows if row is not None][:4] == [
         "docs.example.org",
         "Search result #4",
         "README.md",
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
     ]
-    assert "secret" not in json.dumps(rows)
     assert activity.event({"event": "tool_call", "op": "no_action"}) is None
     assert activity.event({}) is None
+    activity.call(CallShown("no_action", {"reason": "chat"}, "n"))
+    assert not activity.given  # a call that is never a step keeps nothing
+
+
+def test_a_result_reaches_its_step_whether_told_before_or_after_its_outcome() -> None:
+    times = iter([10.0, 11.0, 12.5, 21.0])
+    ops = OperationSteps(clock=lambda: next(times))
+    trace = StepTrace()
+    for digest in ("ok", "bad"):
+        ops.call(CallShown("run_command", {"command": digest}, digest))
+        trace.observe(
+            clean_step(ops.event({"event": "tool_call", "op": "run_command", "action": digest}))
+            or {}
+        )
+    # The result of a call that ran is told before its audit event ...
+    detail = ops.call(CallShown("run_command", {}, "ok", "line one\nsk-" + "a" * 30, ok=True))
+    assert detail is not None
+    assert detail["summary"] == "line one"
+    assert "[redacted]" in str(detail["output"])
+    done = ops.event({"event": "tool_result", "op": "run_command", "action": "ok", "ok": True})
+    assert done is not None
+    assert done["seconds"] == pytest.approx(2.5)
+    # ... and a failure's after it.
+    failed = ops.event({"event": "tool_failed", "op": "run_command", "action": "bad"})
+    late = ops.call(CallShown("run_command", {}, "bad", "Timed out after 15 s", ok=False))
+    for raw in (detail, done, failed, late):
+        assert raw is not None
+        clean = clean_step(raw)
+        assert clean is not None
+        trace.observe(clean)
+    rows = read_trace(trace.saved())
+    assert [(row["status"], row.get("summary")) for row in rows] == [
+        ("done", "line one"),
+        ("failed", "Timed out after 15 s"),
+    ]
+    assert rows[0]["seconds"] == pytest.approx(2.5)
+    assert ops.call(CallShown("run_command", {}, "ok", "again")) is None  # told once
+
+
+def test_thinking_is_a_step_with_how_long_it_took() -> None:
+    ops = OperationSteps()
+    ops.progress(Progress("thinking", 40, 1.0))
+    ops.progress(Progress("thinking", 90, 2.3))
+    ops.progress(Progress("reply", 120, 3.0))
+    raw = ops.thought("  Search first.  ")
+    assert raw == {"kind": "thought", "step_id": 1, "text": "Search first.", "seconds": 2.3}
+    assert ops.thought("   ") is None
+    trace = StepTrace()
+    clean = clean_step(raw)
+    assert clean == raw
+    trace.observe(clean)
+    assert read_trace(trace.saved()) == [
+        {
+            "step_id": 1,
+            "action": "thought",
+            "label": "Thinking",
+            "status": "done",
+            "text": "Search first.",
+            "seconds": 2.3,
+        }
+    ]
+
+
+def test_long_output_is_cut_with_a_note_and_saved_steps_stay_bounded() -> None:
+    ops = OperationSteps()
+    trace = StepTrace()
+    for n in range(20):
+        ops.call(CallShown("read_file", {"path": f"f{n}"}, str(n)))
+        trace.observe(
+            clean_step(ops.event({"event": "tool_call", "op": "read_file", "action": str(n)})) or {}
+        )
+        detail = ops.call(CallShown("read_file", {}, str(n), "x" * 50_000))
+        assert detail is not None
+        assert str(detail["output"]).endswith("38,000 more characters not shown")
+        trace.observe(clean_step(detail) or {})
+    saved = trace.saved()
+    assert 0 < len(saved) <= 160_000
+    assert len(read_trace(saved)) == 20
 
 
 @pytest.mark.parametrize(
@@ -156,25 +240,42 @@ def test_rejected_preparation_never_claims_later_success() -> None:
     assert [row["status"] for row in read_trace(trace.saved())] == ["blocked", "done"]
 
 
+def test_progress_ticks_never_crowd_out_the_steps_of_a_long_request() -> None:
+    received: list[dict[str, object]] = []
+    events = WorkerEvents(lambda _draft: None, None, None, step=received.append)
+    for _ in range(400):  # a long request's working line, ticking twice a second
+        events.accept(json.dumps({"step": {"kind": "progress", "label": "Thinking"}}).encode())
+    tool = {"kind": "tool", "op": "read_file", "step_id": 1, "action": "read", "label": "x"}
+    events.accept(json.dumps({"step": tool}).encode())
+    assert received[-1]["kind"] == "tool"
+
+
 @pytest.mark.parametrize(
-    ("op", "action", "label"),
+    ("op", "action", "name", "label"),
     [
-        ("memory_save", "memory", "Saving to memory"),
-        ("memory_search", "memory", "Searching memory"),
-        ("memory_forget", "memory", "Forgetting a memory"),
-        ("remember", "note", "Updating instructions"),
+        ("memory_save", "memory", "Memory", "Saving to memory"),
+        ("memory_search", "memory", "Memory search", "Searching memory"),
+        ("memory_forget", "memory", "Forget", "Forgetting a memory"),
+        ("remember", "note", "Remember", "Updating instructions"),
     ],
 )
 def test_memory_and_instruction_changes_are_named_not_hidden_as_a_tool(
-    op: str, action: str, label: str
+    op: str, action: str, name: str, label: str
 ) -> None:
     raw = OperationSteps().event({"event": "tool_call", "op": op, "args": {"text": "secret"}})
-    assert raw == {"kind": "tool", "label": label, "op": op, "action": action, "step_id": 1}
+    assert raw == {
+        "kind": "tool",
+        "label": label,
+        "op": op,
+        "action": action,
+        "step_id": 1,
+        "name": name,
+    }
     clean = clean_step(raw)
     assert clean is not None
     trace = StepTrace()
     trace.observe(clean)
     trace.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
     assert read_trace(trace.saved()) == [
-        {"step_id": 1, "action": action, "label": label, "status": "done"}
+        {"step_id": 1, "action": action, "label": label, "status": "done", "name": name}
     ]

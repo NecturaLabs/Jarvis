@@ -1942,32 +1942,14 @@ export function App() {
               (priorChat ? { id, title } : { id, title, unsaved: true }),
             ...prev.filter((chat) => chat.id !== id),
           ].slice(0, 100));
-        } else if (event.type === "step" && event.label) {
+        } else if (event.type === "step" && (event.label || event.kind === "tool_detail" || event.kind === "thought")) {
           if (event.kind === "tool") {
             sawOperations = true;
             if (event.outcome !== "blocked") setStatusText(`${event.label}…`);
           }
-          if (isSameView()) {
+          if (isSameView() && event.kind !== "progress" && event.kind !== "status") {
             setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== asstMsgId) return m;
-                if (event.kind === "tool" || event.kind === "tool_done") {
-                  return {
-                    ...m,
-                    steps: applyOperationEvent(m.steps ?? [], event),
-                    ...(event.kind === "tool_done" ? { progress: { label: "Thinking" } } : {}),
-                  };
-                }
-                return {
-                  ...m,
-                  progress: {
-                    label: event.label!,
-                    tokens: event.tokens,
-                    rate: event.rate,
-                    step: event.step,
-                  },
-                };
-              }),
+              prev.map((m) => m.id === asstMsgId ? { ...m, steps: applyOperationEvent(m.steps ?? [], event) } : m),
             );
           }
         } else if (event.type === "audio" && typeof event.data === "string") {
@@ -2015,7 +1997,6 @@ export function App() {
                         ...m,
                         content: finalText,
                         streaming: false,
-                        progress: null,
                         steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
                         timings: event.timings,
@@ -2088,7 +2069,6 @@ export function App() {
                     ...m,
                     content: finalPartial,
                     streaming: false,
-                    progress: null,
                     steps: m.steps && settleOperations(m.steps, outcome === "Reply stopped."),
                   }
                 : m,

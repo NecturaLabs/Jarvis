@@ -21,7 +21,7 @@ from jarvis.agent.constants import (
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
-from jarvis.agent.hooks import Hooks, audit_args
+from jarvis.agent.hooks import CallShown, Hooks, audit_args
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
 from jarvis.grounding import listed, owned, owns_effect, repeats, taken_from, word_from
@@ -291,13 +291,15 @@ class AgentGate(AgentWords):
         if isinstance(item, Result):
             return item
         if hooks.cancelled():  # stopped after admission, before the action started
-            return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
+            return self._finished(
+                item, Result("Stopped: Jarvis is shutting down.", ok=False), hooks
+            )
         if item.op.slow:
             self._tell_slow(hooks, turn, item.op.name)
         outcome = self._run_counted(item.op, item.args, item.digest)
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
-        return self._finished(item, outcome)
+        return self._finished(item, outcome, hooks)
 
     @staticmethod
     def _tell_slow(hooks: Hooks, turn: TurnState, name: str) -> None:
@@ -323,7 +325,7 @@ class AgentGate(AgentWords):
         if hooks.cancelled():
             return Result("Stopped: Jarvis is shutting down.", ok=False)
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
-            return self._decided(call, turn)
+            return self._decided(call, hooks, turn)
         turn.calls += 1
         if turn.calls > self._call_cap(turn):
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
@@ -336,7 +338,7 @@ class AgentGate(AgentWords):
             return Result(
                 "Not run: this request ran out of time. Tell the owner what is left.", ok=False
             )
-        return self._decided(call, turn)
+        return self._decided(call, hooks, turn)
 
     def _unique(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop exact copies of a call within one reply (the model sometimes sends ten at once).
@@ -395,7 +397,9 @@ class AgentGate(AgentWords):
             self._audit.record("tool_clamped", op=name, args=moved)
         return op, args
 
-    def _decided(self, call: dict[str, Any], turn: TurnState) -> Result | ApprovedCall:
+    def _decided(
+        self, call: dict[str, Any], hooks: Hooks, turn: TurnState
+    ) -> Result | ApprovedCall:
         """Decide one call as the policy says; nothing asks the owner (ADR 0041).
 
         Returns what to report for a call that may not run (switched off, heard in PC audio
@@ -435,6 +439,8 @@ class AgentGate(AgentWords):
             else:
                 args = bound
         digest = action_hash(op.name, args)
+        if hooks.call_shown is not None:
+            hooks.call_shown(CallShown(op.name, args, digest))
         self._audit.record(
             "tool_call",
             op=op.name,
@@ -635,8 +641,11 @@ class AgentGate(AgentWords):
             return _SERIOUS_SCHEDULED
         return None
 
-    def _finished(self, item: ApprovedCall, outcome: Result | _Failed) -> Result:
+    def _finished(self, item: ApprovedCall, outcome: Result | _Failed, hooks: Hooks) -> Result:
         """Audit what a call that ran returned, and give the result to report for it."""
+        if hooks.call_shown is not None:
+            ran = outcome.result if isinstance(outcome, _Failed) else outcome
+            hooks.call_shown(CallShown(item.op.name, item.args, item.digest, ran.text, ran.ok))
         if isinstance(outcome, _Failed):
             return outcome.result
         result, op, digest = outcome, item.op, item.digest

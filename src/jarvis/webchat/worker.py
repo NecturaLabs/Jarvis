@@ -150,10 +150,21 @@ def build_hooks(
             elif entry.get("event") == "memory_summarized":
                 on_step({"kind": "status", "label": "Compacting the conversation"})
 
+    def _relayed(payload: dict[str, object] | None) -> None:
+        if payload is not None and on_step is not None:
+            on_step(payload)
+
+    def _progress(info: Progress) -> None:
+        operations.progress(info)
+        if on_step is not None:
+            _emit_progress_step(info, on_step)
+
     return Hooks(
         preview=preview,
         recorded=_recorded if (shown is not None or on_step is not None) else None,
-        progress=(lambda info: _emit_progress_step(info, on_step)) if on_step is not None else None,
+        progress=_progress if on_step is not None else None,
+        call_shown=(lambda info: _relayed(operations.call(info))) if on_step is not None else None,
+        thought=(lambda text: _relayed(operations.thought(text))) if on_step is not None else None,
     )
 
 

@@ -309,6 +309,7 @@ class AgentSteps(AgentCalls):
         self._audit.record(
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )
+        _show_thinking(message, hooks)
         if self._transcript is not None:
             self._transcript.assistant(
                 turn.session,
@@ -491,3 +492,9 @@ class AgentSteps(AgentCalls):
             return ""
         self._show_looks(turn)
         return None
+
+
+def _show_thinking(message: dict[str, Any], hooks: Hooks) -> None:
+    """Give a front end that shows the work the thinking of an answer that had any."""
+    if hooks.thought is not None and (thinking := message.get("reasoning_content")):
+        hooks.thought(str(thinking))

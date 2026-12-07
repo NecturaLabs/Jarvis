@@ -643,9 +643,67 @@
   word-spacing: var(--reply-word-spacing);
   overflow-wrap: anywhere;
 }
-.reply-disclosure:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
+
+/* Step log: each call and thought of a reply, one line each, opening to its full detail. */
+.step-log { display: grid; gap: 0.125rem; margin: 0; padding: 0; list-style: none; font-family: var(--font-mono-stack); font-size: 0.8125rem; line-height: 1.25rem; letter-spacing: 0; word-spacing: normal; color: var(--ink); }
+.step-log > li { min-inline-size: 0; }
+.step > summary, .step-static { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); column-gap: 0.25rem; padding-block: 0.3125rem; padding-inline: 0.375rem 0.5rem; margin-inline: -0.375rem; border-radius: 0.5rem; }
+.step > summary { list-style: none; cursor: pointer; }
+.step > summary::-webkit-details-marker { display: none; }
+.step > summary:hover { background: var(--hover); }
+.step > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.step-dot { inline-size: 0.5rem; block-size: 0.5rem; margin-block-start: 0.375rem; justify-self: center; border-radius: 50%; background: var(--ok); }
+.step[data-status="failed"] .step-dot { background: var(--error); }
+.step[data-status="blocked"] .step-dot, .step[data-status="unconfirmed"] .step-dot, .step[data-status="stopped"] .step-dot { background: var(--warn); }
+.step[data-status="running"] .step-dot { background: var(--muted); }
+.step-head { display: flex; align-items: baseline; gap: 0.75rem; min-inline-size: 0; }
+.step-call { min-inline-size: 0; overflow-wrap: anywhere; }
+.step-call b { font-weight: 500; }
+.step-args { color: var(--muted); }
+.step-chev { display: inline-block; inline-size: 0.75rem; block-size: 0.75rem; margin-inline-start: 0.375rem; vertical-align: -0.0625rem; color: var(--muted); opacity: 0; }
+.step-chev:dir(rtl) { scale: -1 1; }
+.step > summary:hover .step-chev, .step > summary:focus-visible .step-chev, .step[open] .step-chev { opacity: 1; }
+.step[open] > summary .step-chev { rotate: 90deg; }
+.step[open] > summary .step-chev:dir(rtl) { rotate: -90deg; }
+.step-time { margin-inline-start: auto; flex-shrink: 0; color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+/* The result hangs from the call on an elbow, as a coding agent's terminal log draws it. */
+.step-result { grid-column: 2; display: grid; grid-template-columns: 1.125rem minmax(0, 1fr); color: var(--muted); }
+.step-result::before { content: ""; inline-size: 0.5625rem; block-size: 0.5625rem; margin-block-start: 0.1875rem; margin-inline-start: 0.125rem; border-inline-start: 1px solid var(--strong-rule); border-block-end: 1px solid var(--strong-rule); }
+.step-result > * { grid-column: 2; min-inline-size: 0; overflow-wrap: anywhere; }
+.step-peek { margin: 0; font: inherit; white-space: pre-wrap; color: var(--ink); }
+.step[data-status="failed"] .step-summary { color: var(--error); }
+.step[data-status="blocked"] .step-summary, .step[data-status="unconfirmed"] .step-summary, .step[data-status="stopped"] .step-summary { color: var(--warn); }
+.step[open] .step-peek, .step[open] .step-more, .step:not([open]) .step-when-open { display: none; }
+.step-body { display: grid; gap: 0.5rem; margin-inline-start: 1.5rem; padding-block: 0.25rem 0.625rem; }
+.step-panel { min-inline-size: 0; overflow: hidden; border: 1px solid var(--rule); border-radius: 0.5rem; background: var(--code-bg); }
+.step-panel > header { display: flex; align-items: center; gap: 0.75rem; padding-block: 0.3125rem; padding-inline: 0.75rem 0.375rem; border-block-end: 1px solid var(--rule); background: var(--code-head); font-family: var(--font-sans-stack); font-size: 0.75rem; color: var(--muted); }
+.step-panel > header strong { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.step-panel-meta { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono-stack); font-variant-numeric: tabular-nums; }
+.step-panel > header button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; margin-inline-start: auto; padding: 0.25rem 0.5rem; border: 0; border-radius: 0.375rem; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
+.step-panel > header button:hover { background: var(--hover); color: var(--ink); }
+.step-panel > header button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.step-panel pre { margin: 0; padding: 0.625rem 0.75rem; max-block-size: 17.5rem; overflow: auto; overscroll-behavior: contain; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: var(--strong-rule) transparent; }
+.step-panel pre:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.step-line { display: grid; grid-template-columns: 3ch minmax(0, 1fr); column-gap: 1.5ch; min-block-size: 1lh; }
+.step-ln { color: var(--muted); text-align: end; user-select: none; opacity: 0.7; }
+.step-thought > summary { color: var(--muted); }
+.step-thought .step-call { font-style: italic; }
+.step-thought .step-body p { margin: 0; max-inline-size: 65ch; font-family: var(--font-sans-stack); font-size: 0.875rem; font-style: italic; line-height: 1.375rem; color: var(--muted); white-space: pre-wrap; }
+.step-glyph { inline-size: 0.875rem; block-size: 0.875rem; margin-block-start: 0.1875rem; justify-self: center; color: var(--muted); }
+.step-status { display: flex; align-items: center; gap: 0.5rem; min-block-size: 2.5rem; font-size: 0.875rem; color: var(--muted); }
+.step-status .step-glyph { margin: 0; inline-size: 1rem; block-size: 1rem; }
+.step-mark-orbit { transform-origin: 26px 26px; }
+@media (prefers-reduced-motion: no-preference) {
+  .step-chev { transition: rotate 160ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 120ms; }
+  .step[data-status="running"] .step-dot { animation: step-blink 1.1s steps(2, jump-none) infinite; }
+  /* While Jarvis thinks, the small dot of its mark orbits the ring. */
+  .step-mark-live .step-mark-orbit { animation: step-orbit 1.6s linear infinite; }
+}
+@keyframes step-blink { 50% { opacity: 0.25; } }
+@keyframes step-orbit { to { rotate: 360deg; } }
 @media (pointer: coarse) {
-  .reply-disclosure { min-block-size: 44px; }
+  .step > summary { padding-block: 0.625rem; }
+  .step-panel > header button { min-block-size: 2.25rem; }
 }
 
 .reply-prose ul li::marker { color: var(--muted); }

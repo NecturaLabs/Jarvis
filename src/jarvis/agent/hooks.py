@@ -61,6 +61,22 @@ type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended
 
 
 @dataclass(frozen=True, slots=True)
+class CallShown:
+    """A call as the model gave it, for a front end that shows the work in full.
+
+    Told once as the call is decided, before its `tool_call` audit event (`text` None), and
+    again once it ran, with the text its result gave back. `digest` is the `action` of the
+    call's audit events, so the two can be matched to them.
+    """
+
+    op: str
+    args: Mapping[str, Any]
+    digest: str
+    text: str | None = None
+    ok: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class Steer:
     """Words that join a request while it runs (`Hooks.steer`), with whose words they are.
 
@@ -158,6 +174,10 @@ class Hooks:
     # Each audit event of the request as it is recorded: a front end that shows no audit log of
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
+    # Each call as it is decided and once it ran (`CallShown`), and the model's thinking of each
+    # answer that had any: for a front end that shows the work in full (the web chat).
+    call_shown: Callable[[CallShown], None] | None = None
+    thought: Callable[[str], None] | None = None
     finished: Callable[[Outcome], None] = lambda _outcome: None
     session: Callable[[str], None] = lambda _session: None
     progress: Callable[[Progress], None] | None = None

@@ -326,7 +326,7 @@ class AgentCalls(AgentGate):
         if ready and hooks.cancelled():  # stopped before the group started
             stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
             return [
-                item if isinstance(item, Result) else self._finished(item, stopped)
+                item if isinstance(item, Result) else self._finished(item, stopped, hooks)
                 for item in admitted
             ]
         if ready:
@@ -350,7 +350,9 @@ class AgentCalls(AgentGate):
         return [
             item
             if isinstance(item, Result)
-            else self._finished(item, self._attempt(caught[n].get, item.op, item.args, item.digest))
+            else self._finished(
+                item, self._attempt(caught[n].get, item.op, item.args, item.digest), hooks
+            )
             for n, item in enumerate(admitted)
         ]
 
