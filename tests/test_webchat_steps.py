@@ -50,6 +50,8 @@ def test_a_call_shows_its_arguments_masked_and_its_safe_target() -> None:
     ]
     assert activity.event({"event": "tool_call", "op": "no_action"}) is None
     assert activity.event({}) is None
+    activity.call(CallShown("no_action", {"reason": "chat"}, "n"))
+    assert not activity.given  # a call that is never a step keeps nothing
 
 
 def test_a_result_reaches_its_step_whether_told_before_or_after_its_outcome() -> None:

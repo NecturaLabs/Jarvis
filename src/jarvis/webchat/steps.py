@@ -322,6 +322,8 @@ class OperationSteps:
 
     def call(self, info: CallShown) -> dict[str, object] | None:
         """Keep a call's arguments for its audit event, or give the result of one that ran."""
+        if info.op in _HIDDEN:
+            return None
         key = (info.op, info.digest)
         if info.text is None:
             self.given.setdefault(key, []).append(dict(info.args))
