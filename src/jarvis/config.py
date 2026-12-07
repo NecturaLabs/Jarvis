@@ -25,6 +25,13 @@ from pydantic import (
 )
 
 from jarvis import config_migrate, logfiles, paths
+from jarvis.filedefaults import (
+    DEFAULT_WORKSPACE,
+    DESKTOP_SETTINGS,
+    OMARCHY_SHARE,
+    SYSTEM_FOLDER_NAMES,
+    deny_pattern,
+)
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
 
@@ -365,6 +372,13 @@ class StrataConfig(_Section):
     # prompt that comes back (the chat window's after a spoken request) is not read again from
     # the start. 0 passes nothing: Strata sizes it, or leaves it off, by its engine.
     conversation_cache_mib: int = Field(default=0, ge=0, le=65536)
+    # How many prompts Strata may park (`--conversation-cache-slots`). A parked prompt that holds a
+    # pinned prefix (`strata_prefix`) is never evicted, so once every slot holds one, Strata parks
+    # nothing more until it restarts. 0 passes nothing: the engine's own (4 in Control 0.1.76).
+    conversation_cache_slots: int = Field(default=0, ge=0, le=64)
+    # Park only prompts of at least this many tokens (`--conversation-cache-min-tokens`), so short
+    # side requests do not take a slot. 0 passes nothing: the engine parks every prompt.
+    conversation_cache_min_tokens: int = Field(default=0, ge=0, le=262144)
     # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
     # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
     # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
@@ -902,55 +916,12 @@ def _check_root(root: str) -> str:
 RootPath = Annotated[str, AfterValidator(_check_root)]
 
 
-# Hidden folders under home that Jarvis may read by default: the desktop's own settings.
-DESKTOP_SETTINGS = (
-    ".config/hypr",
-    ".config/omarchy",
-    ".config/waybar",
-    ".config/walker",
-    ".config/mako",
-    ".config/swayosd",
-    ".config/kitty",
-    ".config/alacritty",
-    ".config/ghostty",
-    ".config/foot",
-    ".config/btop",
-    ".config/fastfetch",
-    ".config/jarvis",
-)
-
-
-def deny_pattern(entry: str) -> str:
-    """Return a `files.deny` entry in one form: a name, a path under home, or an absolute path.
-
-    `~/notes`, `./notes` and `notes/` are all the path `notes` under home.
-
-    Raises:
-        ValueError: the entry could never match anything.
-    """
-    text = entry.strip().removeprefix("~/")
-    text = str(PurePosixPath(text)) if text else ""
-    if text in {"", "."} or text.startswith("~") or ".." in PurePosixPath(text).parts:
-        msg = (
-            f"files.deny entry {entry!r} can never match: write a name (diary*), a path under "
-            "home (~/Documents/private) or an absolute path, without '..'"
-        )
-        raise ValueError(msg)
-    return text
-
-
 def _check_deny(entry: str) -> str:
     deny_pattern(entry)
     return entry
 
 
 DenyEntry = Annotated[SafeText, AfterValidator(_check_deny)]
-
-DEFAULT_WORKSPACE = "~/Documents/Jarvis"
-OMARCHY_SHARE = (
-    "/usr/share/omarchy"  # Omarchy's own skills and docs: read by default, never written
-)
-SYSTEM_FOLDER_NAMES = ("/proc", "/sys", "/dev", "/run")  # never read or written, nor a workspace
 
 
 def workspace_refusal(workspace: str, home: Path, protected: Iterable[Path]) -> str:

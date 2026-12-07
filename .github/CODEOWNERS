@@ -29,6 +29,7 @@
 /src/jarvis/secretfile.py        @Nectura
 /src/jarvis/services.py          @Nectura
 /src/jarvis/config.py            @Nectura
+/src/jarvis/filedefaults.py      @Nectura
 /src/jarvis/prompts/             @Nectura
 /src/jarvis/spotify/             @Nectura
 /src/jarvis/web/                 @Nectura

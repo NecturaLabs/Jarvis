@@ -653,19 +653,29 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
 
 
 @pytest.mark.parametrize(
-    ("mib", "said"),
-    [(0, "Strata's own budget"), (3072, "3072 MiB (strata.conversation_cache_mib)")],
+    ("cache", "said"),
+    [
+        ({}, ("Strata's own budget", "Strata's own slots")),
+        ({"conversation_cache_mib": 3072}, ("3072 MiB (strata.conversation_cache_mib)",)),
+        (
+            {"conversation_cache_slots": 16, "conversation_cache_min_tokens": 2048},
+            (
+                "16 slots (strata.conversation_cache_slots)",
+                "prompts of 2048+ tokens (strata.conversation_cache_min_tokens)",
+            ),
+        ),
+    ],
 )
-def test_doctor_shows_the_conversation_cache_budget(
-    capsys: pytest.CaptureFixture[str], mib: int, said: str
+def test_doctor_shows_the_conversation_cache_settings(
+    capsys: pytest.CaptureFixture[str], cache: dict[str, int], said: tuple[str, ...]
 ) -> None:
-    config.save(config.Config(strata=config.StrataConfig(conversation_cache_mib=mib)))
+    config.save(config.Config(strata=config.StrataConfig.model_validate(cache)))
     cli.main(["doctor"])
 
-    cache = [line for line in _doctor_output(capsys) if "conversation cache" in line]
-    assert len(cache) == 1
-    assert cache[0].startswith("note ")
-    assert said in cache[0]
+    lines = [line for line in _doctor_output(capsys) if "conversation cache" in line]
+    assert len(lines) == 1
+    assert lines[0].startswith("note ")
+    assert all(part in lines[0] for part in said)
 
 
 def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(

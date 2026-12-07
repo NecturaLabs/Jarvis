@@ -675,6 +675,8 @@ def _sizes(s: StrataConfig, args: list[str]) -> list[str]:
         ("--vram-reserve-mib", s.vram_reserve_mib),
         ("--kv-resident", s.kv_resident),
         ("--conversation-cache-mib", s.conversation_cache_mib),
+        ("--conversation-cache-slots", s.conversation_cache_slots),
+        ("--conversation-cache-min-tokens", s.conversation_cache_min_tokens),
     )
     for flag, size in sizes:
         if size:
@@ -689,9 +691,9 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     `--expert-vram` or `--vram-experts-gb` take `expert_vram_gib` (the experts kept on the card,
     the rest go to RAM); an engine whose expert cache fills the card (`--expert-cache`) is held back
     by `vram_reserve_mib`, the VRAM it leaves free. An engine that starts from a routing profile
-    learns Jarvis's own (`learn_experts`, `expert_profile_file`). A conversation cache budget
-    (`conversation_cache_mib`) replaces the engine's own. Without `strata.pictures`, or
-    without a reader set up, `--vision` is dropped.
+    learns Jarvis's own (`learn_experts`, `expert_profile_file`). A conversation cache budget,
+    slot count or shortest parked prompt (`conversation_cache_*`) replaces the engine's own.
+    Without `strata.pictures`, or without a reader set up, `--vision` is dropped.
 
     Raises:
         StrataSetupError: the engine's expert cache would fill the card and no reserve is set.

@@ -37,6 +37,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Replies in the chat window no longer slow down after a while of switching between it and the voice.
+  Strata never drops a prompt that holds Jarvis's pinned prefix, and with its default 4 slots it soon
+  stopped keeping any new one, so each switch read the whole prompt again (4 to 6 s). New
+  `strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` pass Strata's
+  `--conversation-cache-slots` and `--conversation-cache-min-tokens`, and `jarvis doctor` shows them;
+  16 and 2048 suit Strata's Qwen engines (docs/configuration.md).
 - A long web chat request no longer loses its later steps: progress ticks have their own
   budget at the sandbox boundary instead of sharing the steps' 200 events.
 - The web chat's **Memory** tab now also lists the instructions Jarvis keeps on how to act (what

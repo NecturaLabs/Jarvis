@@ -358,14 +358,25 @@ def _memlock_notes(cfg: config.Config) -> list[str]:
 
 
 def _cache_note(cfg: config.Config) -> str:
-    """Say how much RAM Strata may use for the prompts it parks between requests."""
-    mib = cfg.strata.conversation_cache_mib
-    if not mib:
-        return (
-            "note conversation cache: the run config's or Strata's own budget "
-            "(strata.conversation_cache_mib = 0)"
-        )
-    return f"note conversation cache: {mib} MiB (strata.conversation_cache_mib)"
+    """Say how much RAM, how many slots and which prompts Strata may park between requests."""
+    s = cfg.strata
+    budget = (
+        f"{s.conversation_cache_mib} MiB (strata.conversation_cache_mib)"
+        if s.conversation_cache_mib
+        else "the run config's or Strata's own budget (strata.conversation_cache_mib = 0)"
+    )
+    slots = (
+        f"{s.conversation_cache_slots} slots (strata.conversation_cache_slots)"
+        if s.conversation_cache_slots
+        else "Strata's own slots"
+    )
+    shortest = (
+        f", prompts of {s.conversation_cache_min_tokens}+ tokens "
+        "(strata.conversation_cache_min_tokens)"
+        if s.conversation_cache_min_tokens
+        else ""
+    )
+    return f"note conversation cache: {budget}, {slots}{shortest}"
 
 
 # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as its model card says,

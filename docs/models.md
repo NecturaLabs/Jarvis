@@ -643,6 +643,21 @@ fresh agents on one server: the first request after the date changed reused 4,91
 (0.73 s, against 0.54 s warm). Before the notes moved after the date, the first request after a style change, and
 after a start (the read-ahead had no style note), reused nothing (5 to 8 s). Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
 Qwen3.6 engine in Strata 0.1.62 does not use that mark, so every request still reads the whole prompt. An engine that ignores the mark is harmless; the 4.5 s above is that cost.
+
+A pinned prefix is never evicted, and Strata keeps one parked prompt per slot (4 by default in Control
+0.1.76). Qwen4's chat template writes the effort line and the tool list in a system turn ahead of Jarvis's
+own, so each prompt (spoken, chat window, coding mode) and each set of tools gives a pinned prefix of its
+own. Once every slot holds one, Strata refuses every new park, and a switch between two clients reads the
+whole prompt again. Measured 2026-12-08 with four slots: the fifth distinct pinned prompt was refused
+(`/metrics` `conversation_cache.refused.budget`) and read in full when it came back (0 of 6,165 tokens
+reused), where without the mark it came back in 0.1 s. Without the mark, though, a new question on the same
+system prompt reused nothing (1.8 s against 0.2 s), so Jarvis keeps it and gives the cache room instead:
+`strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` ([configuration](configuration.md)).
+
+A request with a picture reuses nothing: the q4_lite engine reads its whole prompt (Strata logs
+`strata_prefix ignored: the request has images`), and the first text request after it starts from an empty
+context unless a parked copy comes back. A turn with a picture pays the whole prompt on each of its model
+calls; the picture reader itself starts in about 0.5 s on the processor.
 Strata's own tracker has it as [issue #5145](https://github.com/Niko1221/Strata/issues/5145): the Qwen3.6
 engine drops the mark and keeps no checkpoints between requests, which its author calls a new feature, not
 a small fix (still so in 0.2.17).

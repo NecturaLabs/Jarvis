@@ -129,6 +129,8 @@ memory_max = "40G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
 # vram_reserve_mib = 700  # VRAM left free for other programs (100 to 65536); unset: Strata's own default
 kv_resident = 0  # context cells kept in VRAM (20480 or more), the whole context in RAM; 0: all in VRAM
 conversation_cache_mib = 0  # RAM for prompts parked between requests; 0: Strata sizes it
+conversation_cache_slots = 0  # prompts Strata may park (16 for a Qwen engine); 0: Strata's own (4)
+conversation_cache_min_tokens = 0  # park only prompts this long (2048 for a Qwen engine); 0: all
 pictures = true  # use the picture reader the run config names; false: no pictures
 vision_idle_s = 120
 
