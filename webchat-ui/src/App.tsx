@@ -2092,7 +2092,7 @@ export function App() {
       const hasFollowUp = Boolean(nextSteer || (outcome === "Reply ready." && nextQueued));
 
       if (outcome === "Reply ready.") {
-        if (!hasFollowUp) {
+        if (sameSession() && !hasFollowUp) {
           notifyBackground(`${assistantName} replied`, doneText || streamBuf || "Reply ready.");
         }
         if (
@@ -2148,11 +2148,15 @@ export function App() {
 
       if (nextSteer) {
         steerDraftRef.current = null;
-        window.setTimeout(() => void submitOverrideRef.current?.(nextSteer), 0);
+        window.setTimeout(() => {
+          if (sameSession()) void submitOverrideRef.current?.(nextSteer);
+        }, 0);
       } else if (outcome === "Reply ready." && nextQueued) {
         queuedRef.current = null;
         setQueuedMessage(null);
-        window.setTimeout(() => void submitOverrideRef.current?.(nextQueued), 0);
+        window.setTimeout(() => {
+          if (sameSession()) void submitOverrideRef.current?.(nextQueued);
+        }, 0);
       }
     }
   }, [
