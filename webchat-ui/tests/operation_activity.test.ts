@@ -24,6 +24,15 @@ describe("operation activity", () => {
     expect(summarizeOperations(rows)).toEqual({ parts: ["2 page reads", "Ran 1 command"], issues: 2 });
   });
 
+  test("counts memory steps and instruction changes by name", () => {
+    const rows: StepItem[] = [
+      { label: "Saving to memory", action: "memory", status: "done" },
+      { label: "Searching memory", action: "memory", status: "done" },
+      { label: "Updating instructions", action: "note", status: "done" },
+    ];
+    expect(summarizeOperations(rows)).toEqual({ parts: ["2 memory steps", "Updated instructions"], issues: 0 });
+  });
+
   test("renders old backend labels without leaking generic arguments", () => {
     const rows = applyOperationEvent([], { type: "step", kind: "tool", label: "Read", detail: "not safe" });
     expect(rows[0]?.detail).toBeUndefined();

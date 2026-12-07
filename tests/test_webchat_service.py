@@ -39,7 +39,7 @@ from jarvis.webchat.images import (
     WebImages,
     uploads_folder,
 )
-from jarvis.webchat.memories import memory_store
+from jarvis.webchat.memories import memory_store, notes_store
 from jarvis.webchat.server import Handler, Server, Site
 from jarvis.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
 from jarvis.webchat.store import Chats
@@ -2113,6 +2113,55 @@ def test_the_profiles_memories_are_listed_searched_and_forgotten(tmp_path: Path)
         audit = (state_folder(root) / "audit.jsonl").read_text(encoding="utf-8")
         assert '"memory_forgotten"' in audit
         assert "tea" not in audit  # the numbers only, never the words
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "profiles" / "local"
+    notes = notes_store(root)
+    notes.save(["The user likes short answers.", "Always answer in French."])
+    notes_store(tmp_path / "profiles" / "other").save(["Another tester's note."])
+    server, origin = _consented_site(tmp_path, ChatService(_model()))
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            headers = {"Origin": origin}
+            listed = client.get("/api/memories").json()
+            assert listed["count"] == 0
+            assert listed["notes"] == [
+                {"number": 1, "text": "The user likes short answers."},
+                {"number": 2, "text": "Always answer in French."},
+            ]
+            found = client.get("/api/memories", params={"q": "french"}).json()
+            assert found["notes"] == [{"number": 2, "text": "Always answer in French."}]
+            assert client.get("/api/memories", params={"offset": "50"}).json()["notes"] == []
+
+            for bad in ({"notes": []}, {"notes": [{"number": "1", "text": "x"}]}, {}):
+                answer = client.post("/api/notes/forget", json=bad, headers=headers)
+                assert answer.status_code == 400
+            answer = client.post(
+                "/api/notes/forget",
+                json={
+                    "notes": [
+                        {"number": 1, "text": "The user likes short answers."},
+                        {"number": 2, "text": "Changed since"},
+                    ]
+                },
+                headers=headers,
+            )
+
+            assert answer.status_code == 200
+            assert answer.json() == {"forgotten": [1], "changed": [2]}
+            assert client.get("/api/memories").json()["notes"] == [
+                {"number": 1, "text": "Always answer in French."}
+            ]
+        assert notes_store(tmp_path / "profiles" / "other").notes() == ["Another tester's note."]
+        audit = (state_folder(root) / "audit.jsonl").read_text(encoding="utf-8")
+        assert '"notes_forgotten"' in audit
+        assert "short answers" not in audit  # the numbers only, never the words
     finally:
         server.shutdown()
         server.server_close()

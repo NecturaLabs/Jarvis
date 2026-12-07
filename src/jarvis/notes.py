@@ -204,11 +204,31 @@ class NotesStore:
         gone = notes.pop(remove - 1) if remove else ""
         if remove:
             flags.pop(remove - 1)
-        if note:
+        if note and note not in notes:  # a note kept already is not kept twice
             notes.append(note)
             flags.append(heard)
         self.save(notes, flags)
         return gone
+
+    def forget_listed(self, listed: Sequence[tuple[int, str]]) -> tuple[list[int], list[int]]:
+        """Forget each `(number, text)` note still as a page listed it.
+
+        Returns the numbers forgotten and the ones kept because that number now holds other
+        words (changed or renumbered since the listing), each in the order given. An `OSError`
+        means the notes were busy or could not be saved.
+        """
+        with self._locked():  # the voice, the chat and the page may change them at once
+            entries = self._entries()
+            gone: list[int] = []
+            changed: list[int] = []
+            for number, text in listed:
+                still = 1 <= number <= len(entries) and entries[number - 1][0] == text
+                (gone if still else changed).append(number)
+            if gone:
+                drop = set(gone)
+                kept = [entry for i, entry in enumerate(entries, 1) if i not in drop]
+                self.save([text for text, _ in kept], [heard for _, heard in kept])
+        return gone, changed
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[None]:

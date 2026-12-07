@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
 import { cn, detectTextDir } from "@/lib/utils";
-import type { MemoryItem } from "@/types";
+import type { MemoryItem, NoteItem } from "@/types";
 
 const MEMORY_DAY = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -29,6 +29,7 @@ function formatMeta(item: MemoryItem): string {
 
 interface MemoryViewProps {
   items: MemoryItem[];
+  notes: NoteItem[];
   count: number;
   more: boolean;
   query: string;
@@ -43,10 +44,63 @@ interface MemoryViewProps {
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: (checked: boolean) => void;
   onRequestForget: (items: MemoryItem[]) => void;
+  onRequestForgetNote: (note: NoteItem) => void;
+}
+
+function InstructionList({
+  notes,
+  dimmed,
+  onRequestForget,
+}: {
+  notes: NoteItem[];
+  dimmed: boolean;
+  onRequestForget: (note: NoteItem) => void;
+}) {
+  return (
+    <section
+      aria-labelledby="instructions-heading"
+      className="overflow-hidden rounded-xl border border-border bg-surface"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 border-b border-border bg-subtle px-3 py-2 sm:px-3.5">
+        <h2 id="instructions-heading" className="m-0 text-xs font-semibold text-foreground">
+          Instructions
+        </h2>
+        <p className="m-0 text-xs text-muted-foreground">How you asked Jarvis to act, in every chat</p>
+      </div>
+      <ul
+        aria-label="Instructions"
+        className={cn(
+          "m-0 grid list-none divide-y divide-border p-0 transition-opacity",
+          dimmed && "opacity-60",
+        )}
+      >
+        {notes.map((note) => (
+          <li
+            key={`${note.number}:${note.text}`}
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2.5 hover:bg-subtle/70 sm:px-3.5 sm:py-3"
+          >
+            <p dir="auto" className="m-0 min-w-0 pt-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
+              {note.text}
+            </p>
+            <button
+              type="button"
+              title="Forget"
+              aria-label={`Forget “${note.text.slice(0, 60)}”`}
+              onClick={() => onRequestForget(note)}
+              className="hit-expand inline-grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text"
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 export function MemoryView({
   items,
+  notes,
   count,
   more,
   query,
@@ -61,6 +115,7 @@ export function MemoryView({
   onToggleSelect,
   onToggleSelectAll,
   onRequestForget,
+  onRequestForgetNote,
 }: MemoryViewProps) {
   const [draftQuery, setDraftQuery] = React.useState(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -168,9 +223,13 @@ export function MemoryView({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 pb-8 md:px-6">
         <div className="mx-auto grid max-w-[52rem] gap-3.5">
           <p className="text-[0.8125rem] leading-relaxed text-muted-foreground sm:text-sm">
-            What Jarvis remembers about you across chats. Select any topic pill to filter. Forgetting
-            a memory permanently wipes its words.
+            What Jarvis remembers about you across chats, and the instructions you gave it. Select
+            any topic pill to filter. Forgetting a memory permanently wipes its words.
           </p>
+
+          {!refreshing && notes.length > 0 ? (
+            <InstructionList notes={notes} dimmed={loading} onRequestForget={onRequestForgetNote} />
+          ) : null}
 
           {refreshing || (loading && items.length === 0) ? (
             <MemoryListSkeleton />
@@ -291,7 +350,7 @@ export function MemoryView({
                 })}
               </ul>
             </div>
-          ) : !loading ? (
+          ) : !loading && notes.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-5 py-10 text-center text-sm text-muted-foreground">
               <p>
                 {query

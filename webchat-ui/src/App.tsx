@@ -60,6 +60,7 @@ import type {
   ExpandedVisualPayload,
   LightboxState,
   MemoryItem,
+  NoteItem,
   PendingImage,
   Profile,
   ProfileSettingsData,
@@ -269,6 +270,7 @@ export function App() {
 
   // Memory tab state
   const [memories, setMemories] = React.useState<MemoryItem[]>([]);
+  const [notes, setNotes] = React.useState<NoteItem[]>([]);
   const [memoryCount, setMemoryCount] = React.useState(0);
   const [memoryMore, setMemoryMore] = React.useState(false);
   const [memoryQuery, setMemoryQuery] = React.useState("");
@@ -318,6 +320,7 @@ export function App() {
   const [deleteError, setDeleteError] = React.useState("");
 
   const [forgetDialog, setForgetDialog] = React.useState<MemoryItem[] | null>(null);
+  const [forgetNote, setForgetNote] = React.useState<NoteItem | null>(null);
   const [forgetBusy, setForgetBusy] = React.useState(false);
   const [forgetError, setForgetError] = React.useState("");
 
@@ -1168,12 +1171,14 @@ export function App() {
         if (q) params.set("q", q);
         const data = (await (await api(`/api/memories?${params.toString()}`)).json()) as {
           memories: MemoryItem[];
+          notes?: NoteItem[];
           count: number;
           more: boolean;
         };
         if (epoch !== sessionEpochRef.current) return;
         if (reset) {
           setMemories(data.memories);
+          setNotes(data.notes ?? []);
           setSelectedMemories(new Set());
           memoryOffsetRef.current = data.memories.length;
         } else {
@@ -2386,6 +2391,7 @@ export function App() {
         {activeView === "memory" ? (
           <MemoryView
             items={memories}
+            notes={notes}
             count={memoryCount}
             more={memoryMore}
             query={memoryQuery}
@@ -2422,6 +2428,10 @@ export function App() {
             onRequestForget={(items) => {
               setForgetError("");
               setForgetDialog(items);
+            }}
+            onRequestForgetNote={(note) => {
+              setForgetError("");
+              setForgetNote(note);
             }}
           />
         ) : null}
@@ -2652,6 +2662,40 @@ export function App() {
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
               setForgetError(err instanceof Error ? err.message : "Could not forget memory.");
+            }
+          } finally {
+            setForgetBusy(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(forgetNote)}
+        onOpenChange={(v) => { if (!v) setForgetNote(null); }}
+        title="Forget this instruction?"
+        body={forgetNote
+          ? `Jarvis stops following “${forgetNote.text}” in every chat. This can't be undone.`
+          : ""}
+        confirmLabel="Forget"
+        busy={forgetBusy}
+        errorText={forgetError}
+        onConfirm={async () => {
+          if (!forgetNote) return;
+          setForgetBusy(true);
+          setForgetError("");
+          try {
+            const data = (await (
+              await api("/api/notes/forget", { notes: [{ number: forgetNote.number, text: forgetNote.text }] })
+            ).json()) as { changed: number[] };
+            setForgetNote(null);
+            if (data.changed.length) {
+              setMemoryError("That instruction changed since this list loaded, so it was kept. Look again before forgetting.");
+            }
+            // The numbers of the instructions after it move up: list them again.
+            void loadMemories({ reset: true, keepError: data.changed.length > 0 });
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setForgetError(err instanceof Error ? err.message : "Could not forget the instruction.");
             }
           } finally {
             setForgetBusy(false);

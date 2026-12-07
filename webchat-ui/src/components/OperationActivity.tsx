@@ -1,6 +1,6 @@
 import {
-  AlertTriangle, Check, ChevronRight, Circle, Clock, CloudSun, FileCode2, FilePenLine,
-  FileSearch2, FolderOpen, Globe2, List, Minus, Terminal, Wrench, X,
+  AlertTriangle, Brain, Check, ChevronRight, Circle, Clock, CloudSun, FileCode2, FilePenLine,
+  FileSearch2, FolderOpen, Globe2, List, ListChecks, Minus, Terminal, Wrench, X,
 } from "lucide-react";
 import { useId, useState } from "react";
 import { STEP_RESULT, summarizeOperations } from "@/lib/operationActivity";
@@ -16,12 +16,15 @@ function categoryIcon(action?: string) {
   if (action === "folder") return FolderOpen;
   if (action === "weather") return CloudSun;
   if (action === "time") return Clock;
+  if (action === "memory") return Brain;
+  if (action === "note") return ListChecks;
   return Wrench;
 }
 
 function completedLabel(label: string): string {
   const actions: Record<string, string> = { Searching: "Searched", Reading: "Read", Opening: "Opened",
-    Listing: "Listed", Writing: "Wrote", Running: "Ran", Checking: "Checked", Using: "Used" };
+    Listing: "Listed", Writing: "Wrote", Running: "Ran", Checking: "Checked", Using: "Used",
+    Saving: "Saved", Updating: "Updated", Forgetting: "Forgot" };
   return label.replace(/^\S+/u, (word) => Object.hasOwn(actions, word) ? actions[word]! : word);
 }
 

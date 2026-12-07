@@ -59,6 +59,29 @@ def test_a_note_is_removed_by_its_number_and_can_be_replaced_in_one_call(tmp_pat
     assert not (tmp_path / "notes.json").exists()
 
 
+def test_a_note_already_kept_is_not_kept_twice(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["The owner likes short answers."])
+
+    result = _run(store, {"note": "The owner likes short answers."})
+
+    assert result.ok
+    assert store.notes() == ["The owner likes short answers."]
+
+
+def test_the_page_forgets_only_notes_still_as_it_listed_them(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["One.", "Two.", "Three."])
+
+    forgotten, changed = store.forget_listed(
+        [(1, "One."), (3, "Three."), (2, "Not two."), (9, "Nine.")]
+    )
+
+    assert forgotten == [1, 3]
+    assert changed == [2, 9]
+    assert store.notes() == ["Two."]
+
+
 @pytest.mark.parametrize(("kept", "remove"), [([], 1), (["One."], 2)])
 def test_a_note_that_is_not_there_is_not_removed(
     tmp_path: Path, kept: list[str], remove: int

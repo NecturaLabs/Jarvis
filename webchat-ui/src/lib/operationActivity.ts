@@ -14,6 +14,8 @@ const ACTIONS: Record<string, { single: string; plural: (count: number) => strin
   command: { single: "Ran 1 command", plural: (n) => `Ran ${n} commands` },
   weather: { single: "Checked the weather", plural: (n) => `${n} weather checks` },
   time: { single: "Checked the time", plural: (n) => `${n} time checks` },
+  memory: { single: "Used memory", plural: (n) => `${n} memory steps` },
+  note: { single: "Updated instructions", plural: (n) => `${n} instruction changes` },
   other: { single: "1 action completed", plural: (n) => `${n} actions completed` },
 };
 

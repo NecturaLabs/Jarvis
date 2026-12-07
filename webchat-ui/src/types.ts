@@ -251,6 +251,12 @@ export interface MemoryItem {
   outside: boolean;
 }
 
+/** A standing instruction for how Jarvis acts, kept by `remember` and numbered as Jarvis sees it. */
+export interface NoteItem {
+  number: number;
+  text: string;
+}
+
 export interface PendingImage {
   localId: string;
   id: string;

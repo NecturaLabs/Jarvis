@@ -154,3 +154,27 @@ def test_rejected_preparation_never_claims_later_success() -> None:
     assert finished is not None
     trace.observe(finished)
     assert [row["status"] for row in read_trace(trace.saved())] == ["blocked", "done"]
+
+
+@pytest.mark.parametrize(
+    ("op", "action", "label"),
+    [
+        ("memory_save", "memory", "Saving to memory"),
+        ("memory_search", "memory", "Searching memory"),
+        ("memory_forget", "memory", "Forgetting a memory"),
+        ("remember", "note", "Updating instructions"),
+    ],
+)
+def test_memory_and_instruction_changes_are_named_not_hidden_as_a_tool(
+    op: str, action: str, label: str
+) -> None:
+    raw = OperationSteps().event({"event": "tool_call", "op": op, "args": {"text": "secret"}})
+    assert raw == {"kind": "tool", "label": label, "op": op, "action": action, "step_id": 1}
+    clean = clean_step(raw)
+    assert clean is not None
+    trace = StepTrace()
+    trace.observe(clean)
+    trace.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
+    assert read_trace(trace.saved()) == [
+        {"step_id": 1, "action": action, "label": label, "status": "done"}
+    ]

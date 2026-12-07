@@ -325,6 +325,11 @@ output) was in the request says so. Forget one with its bin, or tick several and
 and the page says so. Forgetting wipes the words from the profile's memory file; the audit
 log records only the numbers forgotten.
 
+Above the memories, **Instructions** lists how the user asked Jarvis to act in every chat (what
+`remember` keeps, such as "always answer briefly"), filtered by the same search. Forget one with
+its bin; it is forgotten only while its number still holds the words the page listed, and the
+audit log records only its number.
+
 ## Delete several chats
 
 Choose **Select** beside **Recent chats**, tick the chats, then **Delete**. As with one chat,

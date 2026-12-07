@@ -30,6 +30,10 @@ _LABELS = {
     "run_command": ("command", "Running a workspace command"),
     "weather": ("weather", "Checking the weather"),
     "time_now": ("time", "Checking the time"),
+    "memory_save": ("memory", "Saving to memory"),
+    "memory_search": ("memory", "Searching memory"),
+    "memory_forget": ("memory", "Forgetting a memory"),
+    "remember": ("note", "Updating instructions"),
 }
 _OTHER = ("other", "Using a tool")
 _HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet"})
