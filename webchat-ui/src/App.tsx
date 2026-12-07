@@ -39,6 +39,7 @@ import {
   writeWav,
 } from "@/lib/api";
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
+import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
@@ -108,6 +109,7 @@ function toChatMessages(
     content: m.content,
     thumbs: m.images?.length ? m.images : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
+    steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
   }));
 }
@@ -1796,6 +1798,7 @@ export function App() {
 
     let startedChat = priorChat;
     let firstTurnPersisted = false;
+    let sawOperations = false;
     let startedTitle = activeChatTitle;
     let outcome = "";
     let streamBuf = "";
@@ -1936,51 +1939,18 @@ export function App() {
           ].slice(0, 100));
         } else if (event.type === "step" && event.label) {
           if (event.kind === "tool") {
-            setStatusText(`${event.label}…`);
+            sawOperations = true;
+            if (event.outcome !== "blocked") setStatusText(`${event.label}…`);
           }
           if (isSameView()) {
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== asstMsgId) return m;
-                const currentSteps = m.steps ?? [];
-                if (event.kind === "tool") {
-                  const settled = currentSteps.map((s) =>
-                    s.status === "running" ? { ...s, status: "done" as const } : s,
-                  );
+                if (event.kind === "tool" || event.kind === "tool_done") {
                   return {
                     ...m,
-                    steps: [
-                      ...settled,
-                      {
-                        label: event.label!,
-                        detail: event.detail,
-                        status: "running" as const,
-                      },
-                    ],
-                  };
-                }
-                if (event.kind === "tool_done") {
-                  let updated = false;
-                  const nextSteps = currentSteps.map((s, idx) => {
-                    if (!updated && s.status === "running" && idx === currentSteps.length - 1) {
-                      updated = true;
-                      return { ...s, status: event.ok === false ? ("error" as const) : ("done" as const) };
-                    }
-                    return s;
-                  });
-                  return {
-                    ...m,
-                    steps: nextSteps,
-                    progress: { label: event.label || "Thinking" },
-                  };
-                }
-                if (event.kind === "status") {
-                  return {
-                    ...m,
-                    steps: [
-                      ...currentSteps,
-                      { label: event.label!, detail: event.detail, status: "done" as const },
-                    ],
+                    steps: applyOperationEvent(m.steps ?? [], event),
+                    ...(event.kind === "tool_done" ? { progress: { label: "Thinking" } } : {}),
                   };
                 }
                 return {
@@ -2041,9 +2011,7 @@ export function App() {
                         content: finalText,
                         streaming: false,
                         progress: null,
-                        steps: m.steps?.map((s) =>
-                          s.status === "running" ? { ...s, status: "done" as const } : s,
-                        ),
+                        steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
                         timings: event.timings,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
@@ -2104,10 +2072,10 @@ export function App() {
         ) {
           void togglePlayTurn(doneTurn);
         }
-      } else if (outcome === "Reply stopped." && streamBuf.trim()) {
-        // Keep partial answer the user already read instead of wiping it
+      } else if ((outcome === "Reply stopped." && streamBuf.trim()) || sawOperations) {
+        // Keep the activity even when the turn ends before producing reply text.
         if (isSameView()) {
-          const finalPartial = streamBuf;
+          const finalPartial = streamBuf || (outcome === "Reply stopped." ? outcome : "Reply couldn’t finish.");
           setMessages((prev) =>
             prev.map((m) =>
               m.id === asstMsgId
@@ -2116,9 +2084,7 @@ export function App() {
                     content: finalPartial,
                     streaming: false,
                     progress: null,
-                    steps: m.steps?.map((s) =>
-                      s.status === "running" ? { ...s, status: "done" as const } : s,
-                    ),
+                    steps: m.steps && settleOperations(m.steps, outcome === "Reply stopped."),
                   }
                 : m,
             ),

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web chat shows live Thinking phases and a separate Activity summary with operation outcomes.
+  Expand Thinking for details on each observed phase, and Activity for one row per operation.
+  Activity details are saved with the chat.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 
@@ -18,6 +21,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   loudness matching against Kokoro, automatic gender-matched language fallback
   (`src/jarvis/voicefallback.py`), and a dedicated **Voices** tab in Jarvis Web with live audio
   previews, primary/fallback slots, model and gender filters, and a sticky save bar.
+
+### Changed
+
+- Copy and playback are icon buttons beside the Jarvis name and at the right of the timing line.
+  The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
 

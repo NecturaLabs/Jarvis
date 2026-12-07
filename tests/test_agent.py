@@ -2816,11 +2816,15 @@ def test_a_call_refused_before_it_could_run_may_be_made_again_in_a_later_message
     model = ScriptedModel(
         [_call("like", {"q": "x"}), _call("like", {"q": "x"}, "c2"), _say("Liked.")]
     )
-    agent, _ = _agent(model, [counter.op("like", prepare=not_yet)])
+    agent, audit = _agent(model, [counter.op("like", prepare=not_yet)])
 
     agent.handle("like this", NO_HOOKS)
 
     assert counter.runs == [{"op": "like", "q": "x"}]
+    calls = [entry for entry in audit.events if entry["event"] == "tool_call"]
+    assert calls[0]["not_run"] is True
+    assert "not_run" not in calls[1]
+    assert calls[0]["action"] == calls[1]["action"]
 
 
 def test_a_call_refused_the_same_way_twice_is_a_repeat_after() -> None:

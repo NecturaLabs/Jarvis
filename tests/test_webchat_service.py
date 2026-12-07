@@ -2651,23 +2651,13 @@ def test_worker_events_sanitizes_and_relays_step_events() -> None:
 
     assert clean_step({"kind": "invalid", "label": "Hi"}) is None
     assert clean_step({"kind": "tool", "label": "   "}) is None
-    cleaned = clean_step(
-        {"kind": "tool", "label": "Searching\x00 the web", "detail": "weather\nnow", "step": 2}
-    )
-    assert cleaned == {
-        "kind": "tool",
-        "label": "Searching the web",
-        "detail": "weather now",
-        "step": 2,
-    }
-
     received: list[dict[str, object]] = []
     events = WorkerEvents(lambda _d: None, {}, None, step=received.append)
     assert (
         events.accept(json.dumps({"step": {"kind": "tool", "label": "Reading a page"}}).encode())
         is None
     )
-    assert received == [{"kind": "tool", "label": "Reading a page"}]
+    assert received == []
     assert clean_step("not-a-dict") is None
     assert clean_step(
         {
@@ -2681,10 +2671,16 @@ def test_worker_events_sanitizes_and_relays_step_events() -> None:
     ) == {
         "kind": "progress",
         "label": "Thinking",
-        "ok": True,
         "tokens": "120",
         "rate": "60 tok/s",
         "step": 1,
+    }
+    assert clean_step(
+        {"kind": "progress", "label": "private text", "tokens": "private", "rate": "format"}
+    ) == {"kind": "progress", "label": "Preparing an action"}
+    assert clean_step({"kind": "status", "label": "private"}) == {
+        "kind": "status",
+        "label": "Compacting the conversation",
     }
 
 
@@ -2929,6 +2925,8 @@ def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Pat
 def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> None:
     from typing import Any  # ruff: ignore[import-outside-top-level]
 
+    from jarvis.webchat.sandbox import WorkerEvents  # ruff: ignore[import-outside-top-level]
+
     class _StepSandbox:
         @staticmethod
         def reply(
@@ -2938,9 +2936,15 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
             **_kwargs: object,
         ) -> str:
             if step is not None:
-                step({"kind": "progress", "label": "Thinking", "tokens": "12"})
-                step({"kind": "tool", "label": "Searching the web", "detail": "weather"})
-                step({"kind": "tool_done", "ok": True, "label": "Thinking"})
+                worker = WorkerEvents(lambda _d: None, None, None, step=step)
+                for event in (
+                    {"kind": "progress", "label": "Thinking", "tokens": "12"},
+                    {"kind": "tool", "op": "web_read", "step_id": 1, "detail": "docs.example.org"},
+                    {"kind": "tool_done", "step_id": 1, "outcome": "done"},
+                    {"kind": "tool", "op": "web_read", "step_id": 2, "detail": "example.org"},
+                    {"kind": "tool_done", "step_id": 2, "outcome": "failed"},
+                ):
+                    worker.accept(json.dumps({"step": event}).encode())
             if draft is not None:
                 draft("Sunny today.")
             return "Sunny today."
@@ -2953,12 +2957,33 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
         assert status == 200
         events = [json.loads(line) for line in raw.splitlines()]
         step_events = [e for e in events if e.get("type") == "step"]
-        assert step_events == [
-            {"type": "step", "kind": "progress", "label": "Thinking", "tokens": "12"},
-            {"type": "step", "kind": "tool", "label": "Searching the web", "detail": "weather"},
-            {"type": "step", "kind": "tool_done", "ok": True, "label": "Thinking"},
+        assert [(evt["kind"], evt.get("step_id"), evt.get("outcome")) for evt in step_events] == [
+            ("progress", None, None),
+            ("tool", 1, None),
+            ("tool_done", 1, "done"),
+            ("tool", 2, None),
+            ("tool_done", 2, "failed"),
         ]
         assert any(e.get("type") == "done" and e.get("text") == "Sunny today." for e in events)
+        chat = next(e["id"] for e in events if e["type"] == "started")
+        status, _, detail = _call(origin, "GET", f"/api/chat?chat={chat}")
+        assert status == 200
+        assert json.loads(detail)["messages"][-1]["steps"] == [
+            {
+                "step_id": 1,
+                "action": "page",
+                "status": "done",
+                "label": "Reading a web page",
+                "detail": "docs.example.org",
+            },
+            {
+                "step_id": 2,
+                "action": "page",
+                "status": "failed",
+                "label": "Reading a web page",
+                "detail": "example.org",
+            },
+        ]
     finally:
         server.shutdown()
         server.server_close()
@@ -2980,9 +3005,22 @@ def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     hooks.progress(Progress(doing="thinking", tokens=120, seconds=2.0, step=1))
     hooks.progress(Progress(doing="reply", tokens=50, seconds=1.0, step=1))
     assert steps == [
-        {"kind": "tool", "label": "Searching the web", "detail": "weather"},
-        {"kind": "tool_done", "ok": True, "label": "Thinking"},
-        {"kind": "tool_done", "ok": False, "label": "Thinking"},
+        {
+            "kind": "tool",
+            "op": "web_search",
+            "action": "search",
+            "step_id": 1,
+            "label": "Searching the web",
+        },
+        {
+            "kind": "tool",
+            "op": "web_search",
+            "action": "search",
+            "step_id": 2,
+            "label": "Searching the web",
+            "outcome": "blocked",
+        },
+        {"kind": "tool_done", "step_id": 1, "outcome": "done", "ok": True, "label": "Thinking"},
         {"kind": "status", "label": "Compacting the conversation"},
         {"kind": "progress", "label": "Thinking", "tokens": "120", "rate": "60 tok/s", "step": 1},
     ]

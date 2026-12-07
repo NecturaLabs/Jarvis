@@ -643,6 +643,11 @@
   word-spacing: var(--reply-word-spacing);
   overflow-wrap: anywhere;
 }
+.reply-disclosure:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
+@media (pointer: coarse) {
+  .reply-disclosure { min-block-size: 44px; }
+}
+
 .reply-prose ul li::marker { color: var(--muted); }
 .reply-prose ol li::marker { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
 

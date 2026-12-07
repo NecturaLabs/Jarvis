@@ -12,6 +12,7 @@ from jarvis.pictures import Picture
 from jarvis.web.ops import REMEMBERED, Found
 from jarvis.web.searxng import MAX_TITLE as MAX_IMAGE_TITLE
 from jarvis.web.searxng import ImageHit
+from jarvis.webchat.steps import StepTrace
 
 MAX_STATE = 32_768
 MAX_URL = 2_048
@@ -136,6 +137,7 @@ class WebTurn:
     current: str | None = None
     web_owner: bool = False  # wording only; never part of the persisted link state
     images: list[Picture] = field(default_factory=list[Picture])
+    steps: StepTrace = field(default_factory=StepTrace)
 
 
 def _parse(raw: object) -> _Snapshot | None:

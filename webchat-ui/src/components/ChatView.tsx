@@ -2,20 +2,18 @@ import * as React from "react";
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   Code2,
-  Copy,
   ImagePlus,
   Lightbulb,
   ListChecks,
   Mic,
   PencilLine,
-  Play,
   Plus,
   Square,
   Volume2,
   X,
 } from "lucide-react";
+import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
 import { Button } from "@/components/ui/button";
@@ -23,11 +21,10 @@ import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_MESSAGE_LEN,
-  formatRate,
-  formatSeconds,
   formatTokens,
   numberFormat,
 } from "@/lib/api";
+import { formatReplyTiming } from "@/lib/replyTiming";
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
@@ -128,7 +125,7 @@ const STARTER_PROMPTS = [
   },
 ] as const;
 
-const MessageRow = React.memo(function MessageRow({
+export const MessageRow = React.memo(function MessageRow({
   msg,
   assistantName,
   speechEnabled,
@@ -153,19 +150,7 @@ const MessageRow = React.memo(function MessageRow({
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
 }) {
-  const [copied, setCopied] = React.useState(false);
-
-  const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(msg.content);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
-
+  const { notice, copied, copy } = useReplyCopy(msg.content);
   if (msg.role === "system") {
     return (
       <li
@@ -243,20 +228,29 @@ const MessageRow = React.memo(function MessageRow({
     );
   }
 
+  const turn = msg.turn;
+  const finished = !msg.streaming && turn !== undefined;
+  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps) : "";
+  const actions = finished && msg.content.trim() ? {
+    copied,
+    onCopy: copy,
+    playing: isPlaying,
+    loading: isLoadingAudio,
+    onPlay: speechEnabled ? () => onTogglePlay(turn) : undefined,
+  } : null;
+
   return (
     <li className="min-w-0">
-      <div className="mb-2 flex items-center gap-2">
-        <img
-          src="/mark.svg"
-          alt=""
-          width={22}
-          height={22}
-          className="block shrink-0 rounded-md"
-        />
-        <strong translate="no" className="text-xs font-semibold tracking-tight text-foreground">
-          {assistantName}
-        </strong>
+      <div className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
+        <div className="flex min-w-0 items-center gap-2">
+          <img src="/mark.svg" alt="" width={22} height={22} className="block shrink-0 rounded-md" />
+          <strong translate="no" className="break-words text-xs font-semibold tracking-tight text-foreground">
+            {assistantName}
+          </strong>
+        </div>
+        {actions ? <ReplyActions label="Reply header actions" {...actions} /> : null}
       </div>
+      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
 
       <ReplyContent
         content={msg.content}
@@ -272,50 +266,10 @@ const MessageRow = React.memo(function MessageRow({
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}
 
-      {!msg.streaming && msg.turn !== undefined ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="hit-expand-sm inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
-          >
-            {copied ? (
-              <Check className="size-3.5 text-ok" aria-hidden="true" />
-            ) : (
-              <Copy className="size-3.5" aria-hidden="true" />
-            )}
-            <span>{copied ? "Copied" : "Copy"}</span>
-          </button>
-
-          {speechEnabled ? (
-            <button
-              type="button"
-              disabled={isLoadingAudio}
-              data-playing={String(isPlaying)}
-              onClick={() => onTogglePlay(msg.turn!)}
-              className={cn(
-                "hit-expand-sm inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
-                isPlaying
-                  ? "border-accent-border bg-accent-tint text-accent-text"
-                  : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
-              )}
-            >
-              {isPlaying ? (
-                <Square className="size-3 fill-current" aria-hidden="true" />
-              ) : (
-                <Play className="size-3 fill-current" aria-hidden="true" />
-              )}
-              <span>{isLoadingAudio ? "Loading…" : isPlaying ? "Stop" : "Play"}</span>
-            </button>
-          ) : null}
-
-          {msg.timings && typeof msg.timings.reply_s === "number" ? (
-            <span className="ms-1 text-xs tabular-nums text-muted-foreground">
-              {typeof msg.timings.tps === "number" && msg.timings.tps > 0
-                ? `${formatSeconds(msg.timings.reply_s)} · ${formatRate(msg.timings.tps)}`
-                : formatSeconds(msg.timings.reply_s)}
-            </span>
-          ) : null}
+      {timing ? (
+        <div className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
+          <p className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
+          {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
         </div>
       ) : null}
     </li>

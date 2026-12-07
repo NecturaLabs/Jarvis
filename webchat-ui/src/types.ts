@@ -85,10 +85,14 @@ export interface ExpandedVisualPayload {
   svg: SVGSVGElement;
 }
 
+export type StepStatus = "running" | "done" | "failed" | "blocked" | "stopped" | "unconfirmed";
+
 export interface StepItem {
+  step_id?: number;
+  action?: string;
   label: string;
   detail?: string;
-  status: "running" | "done" | "error";
+  status: StepStatus;
 }
 
 export interface LiveProgress {
@@ -121,6 +125,7 @@ export interface ChatDetail {
     content: string;
     images?: string[];
     reply_images?: ReplyImageRef[];
+    steps?: StepItem[];
   }[];
 }
 
@@ -312,6 +317,9 @@ export interface StreamEvent {
   error?: string;
   reattach?: boolean;
   kind?: "tool" | "tool_done" | "progress" | "status";
+  step_id?: number;
+  action?: string;
+  outcome?: StepStatus;
   label?: string;
   detail?: string;
   ok?: boolean;
