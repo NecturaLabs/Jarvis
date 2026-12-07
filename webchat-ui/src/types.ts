@@ -58,6 +58,10 @@ export interface ChatSummary {
   title_pending?: boolean;
 }
 
+export interface ChatListItem extends ChatSummary {
+  unsaved?: true;
+}
+
 export interface ReplyImageRef {
   id: string;
   caption: string;

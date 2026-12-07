@@ -38,7 +38,7 @@ import {
   resampleChunks,
   writeWav,
 } from "@/lib/api";
-import { waitForChatTitle } from "@/lib/chatTitles";
+import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
@@ -51,6 +51,7 @@ import type {
   AccessibilityPrefs,
   ActiveView,
   ChatDetail,
+  ChatListItem,
   ChatMessage,
   ChatSummary,
   ContextState,
@@ -177,7 +178,7 @@ export function App() {
 
   const [activeView, setActiveView] = React.useState<ActiveView>("chat");
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  const [chats, setChats] = React.useState<ChatSummary[]>([]);
+  const [chats, setChats] = React.useState<ChatListItem[]>([]);
   const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
   const [loadedChatTitle, setLoadedChatTitle] = React.useState("");
   const activeChatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? loadedChatTitle;
@@ -624,6 +625,9 @@ export function App() {
   }, [api, updateChatTitle]);
 
   const renameChat = React.useCallback(async (id: string, title: string) => {
+    if (!canRenameChat(chats.find((chat) => chat.id === id))) {
+      throw new Error("This chat isn’t saved yet.");
+    }
     const epoch = sessionEpochRef.current;
     const subject = activeSubjectRef.current;
     const response = await api("/api/chats/rename", { chat: id, title });
@@ -635,7 +639,7 @@ export function App() {
       titlePollsRef.current.delete(id);
       updateChatTitle(id, renamed.title);
     }
-  }, [api, updateChatTitle]);
+  }, [api, chats, updateChatTitle]);
 
   const speakStorageKey = (subj: string | null) =>
     subj ? `jarvis-speak-replies:${subj}` : "jarvis-speak-replies";
@@ -1788,7 +1792,10 @@ export function App() {
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
 
+    const sameSession = () =>
+      sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
     let startedChat = priorChat;
+    let firstTurnPersisted = false;
     let startedTitle = activeChatTitle;
     let outcome = "";
     let streamBuf = "";
@@ -1922,7 +1929,8 @@ export function App() {
           const id = event.id;
           const title = startedTitle;
           setChats((prev) => [
-            prev.find((chat) => chat.id === id) ?? { id, title },
+            prev.find((chat) => chat.id === id) ??
+              (priorChat ? { id, title } : { id, title, unsaved: true }),
             ...prev.filter((chat) => chat.id !== id),
           ].slice(0, 100));
         } else if (event.type === "step" && event.label) {
@@ -2011,13 +2019,13 @@ export function App() {
             setPlayingTurn(resolvedTurn);
           }
           setLastTimings(event.timings || null);
-          if (startedChat) {
+          if (startedChat && sameSession()) {
+            const id = startedChat;
+            firstTurnPersisted = true;
+            setChats((prev) => settleChatRow(prev, id, true));
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
-            chatCacheRef.current.delete(startedChat);
-            if (event.title_pending === true && sessionEpoch === sessionEpochRef.current &&
-                subject === activeSubjectRef.current) {
-              void pollChatTitle(startedChat);
-            }
+            chatCacheRef.current.delete(id);
+            if (event.title_pending === true) void pollChatTitle(id);
           }
           completion = catchUpToFinal(finalText).then(() => {
             if (isSameView()) {
@@ -2124,13 +2132,16 @@ export function App() {
             setPendingImages(attached);
           }
         }
-        if (startedChat && !priorChat && !streamBuf.trim()) {
-          // Remove empty ghost chat created before failure/early stop
-          setChats((prev) => prev.filter((c) => c.id !== startedChat));
-          if (isSameView()) {
-            setActiveChatId(undefined);
-            setLoadedChatTitle("");
-          }
+      }
+
+      if (startedChat && !priorChat && !firstTurnPersisted && sameSession()) {
+        const id = startedChat;
+        // A stopped partial reply remains visible, but has no saved chat to reopen or rename.
+        setChats((prev) => settleChatRow(prev, id, false));
+        if (isSameView()) {
+          setActiveChatId(undefined);
+          activeChatIdRef.current = undefined;
+          setLoadedChatTitle("");
         }
       }
 
@@ -2227,7 +2238,9 @@ export function App() {
         onCloseDrawer={closeDrawer}
         onNewChat={startNewChat}
         onOpenChat={(id) => void openChat(id, true)}
-        onRequestRenameChat={setRenameDialog}
+        onRequestRenameChat={(chat) => {
+          if (canRenameChat(chat)) setRenameDialog(chat);
+        }}
         onRequestDeleteChats={(ids, title) => {
           setDeleteError("");
           setDeleteDialog({ ids, title });

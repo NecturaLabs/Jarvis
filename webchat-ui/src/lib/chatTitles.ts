@@ -1,4 +1,4 @@
-import type { ChatSummary } from "@/types";
+import type { ChatListItem, ChatSummary } from "@/types";
 
 export function validateChatTitle(value: string): string {
   const title = value.trim();
@@ -25,4 +25,23 @@ export async function waitForChatTitle(
       if (!isCurrent()) return;
     }
   }
+}
+
+export function canRenameChat(chat: ChatListItem | undefined): boolean {
+  return Boolean(chat && !chat.unsaved);
+}
+
+export function settleChatRow(
+  chats: ChatListItem[],
+  id: string,
+  persisted: boolean,
+): ChatListItem[] {
+  const optimistic = chats.findIndex((chat) => chat.id === id && chat.unsaved);
+  if (optimistic < 0) return chats;
+  if (!persisted) return chats.filter((_, index) => index !== optimistic);
+  return chats.map((chat, index) => {
+    if (index !== optimistic) return chat;
+    const { unsaved: _, ...saved } = chat;
+    return saved;
+  });
 }

@@ -1,7 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
+import { canRenameChat, settleChatRow, validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
 
 describe("chat titles", () => {
+  test("only saved rows are renameable, regardless of automatic title activity", () => {
+    const optimistic = { id: "new", title: "First message", unsaved: true } as const;
+    const existing = { id: "existing", title: "First message", title_pending: true };
+    const rows = [optimistic, existing];
+    expect(canRenameChat(optimistic)).toBe(false);
+    expect(canRenameChat(existing)).toBe(true);
+    expect(canRenameChat(undefined)).toBe(false);
+
+    const afterDone = settleChatRow(rows, "new", true);
+    expect(afterDone[0]).toEqual({ id: "new", title: "First message" });
+    expect(canRenameChat(afterDone[0])).toBe(true);
+    expect(afterDone[1]).toBe(existing);
+
+    expect(settleChatRow(rows, "new", false)).toEqual([existing]);
+    expect(settleChatRow(rows, "existing", false)).toBe(rows);
+    expect(settleChatRow(afterDone, "new", false)).toBe(afterDone);
+  });
+
   test("manual titles trim whitespace and reject an empty value", () => {
     expect(validateChatTitle("  שלום Jarvis  ")).toBe("שלום Jarvis");
     expect(() => validateChatTitle(" \t ")).toThrow("Enter a chat title.");
