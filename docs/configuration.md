@@ -319,7 +319,7 @@ follow-up such as "what was the second one?" has it, and while it is remembered 
 the model chooses as made beside outside text. A request the model answers while such text is remembered is
 marked the same way, so that holds after the turn that read it is forgotten.
 
-Long-term memory (the facts you ask Jarvis to keep, [ADR 0040](adr/0040-long-term-memory.md)) is found by the
+Long-term memory (the lasting facts you tell Jarvis, [ADR 0040](adr/0040-long-term-memory.md)) is found by the
 words a request shares with it, never by meaning: "what colour is my bike" does not recall "my bicycle is red".
 Say the fact in the words you will ask with, or give it topics (`memory_save`'s `topics`) in those words. A
 language written without spaces between words (Japanese, Chinese, Thai) keeps a whole run of text as one word,

@@ -41,7 +41,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
   summary and a restart. Ask it to forget one and it goes. Only your own request can change them.
 - **Long-term memory:** tell Jarvis a fact to keep, in any words (your dentist's name, where the spare key
-  is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 100,000 of
+  is, what you decided about the hallway), or mention a lasting one in passing, and it saves one line in a private file on this PC, up to 100,000 of
   them. With each request of yours it looks your words up and has the few facts that bear on them in front
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
   or forget one and it changes exactly the line it found. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not

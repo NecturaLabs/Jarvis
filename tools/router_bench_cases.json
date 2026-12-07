@@ -1638,6 +1638,77 @@
       "expect": [{"tool": "set_persona"}]
     },
     {
+      "id": "auto_memory_child_school",
+      "group": "core",
+      "set": "typed",
+      "turns": ["My daughter Maya starts school next Monday. Any tips for her first day?"],
+      "expect": [{"tool": "memory_save", "args": {"text": {"contains": "maya"}}}]
+    },
+    {
+      "id": "say_auto_memory_vegetarian",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["by the way i'm vegetarian so what should i cook tonight"],
+      "expect": [{"any_of": [{"tool": "memory_save", "args": {"text": {"contains": "vegetarian"}}}, {"tool": "remember", "args": {"note": {"contains": "vegetarian"}}}]}]
+    },
+    {
+      "id": "auto_memory_moved_city",
+      "group": "core",
+      "set": "typed",
+      "turns": ["We moved to Porto last week, so I'm still finding my way around."],
+      "expect": [{"tool": "memory_save", "args": {"text": {"contains": "porto"}}}]
+    },
+    {
+      "id": "auto_rule_short_answers",
+      "group": "core",
+      "set": "typed",
+      "turns": ["Your answers are always too long for me. Keep them short."],
+      "expect": [{"tool": "remember", "args": {"note": {"contains": "short"}}}],
+      "forbid": ["memory_save"]
+    },
+    {
+      "id": "say_auto_rule_celsius",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["i only ever want temperatures in celsius"],
+      "expect": [{"tool": "remember", "args": {"note": {"contains": "celsius"}}}],
+      "forbid": ["memory_save"]
+    },
+    {
+      "id": "no_keep_passing_mood",
+      "group": "core",
+      "set": "typed",
+      "turns": ["I'm a bit tired today. Tell me something cheerful."],
+      "expect": [],
+      "allow": ["web_search", "web_read"],
+      "forbid": ["memory_save", "remember"]
+    },
+    {
+      "id": "say_no_keep_one_off",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["just this once answer in french how do you say thank you"],
+      "expect": [],
+      "forbid": ["memory_save", "remember"]
+    },
+    {
+      "id": "no_keep_recalled_fact",
+      "group": "core",
+      "set": "typed",
+      "turns": ["Where does my sister live again?"],
+      "expect": [],
+      "allow": ["memory_search"],
+      "forbid": ["memory_save", "remember"]
+    },
+    {
+      "id": "no_keep_quoted_text",
+      "group": "core",
+      "set": "typed",
+      "turns": ["Is this sentence good English? 'I lives in Oslo with my cat Pepper.'"],
+      "expect": [],
+      "forbid": ["memory_save", "remember"]
+    },
+    {
       "id": "remember_tea",
       "group": "core",
       "set": "typed",

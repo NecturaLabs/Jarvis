@@ -25,8 +25,8 @@ which parts exist. Details of what is built are in [configuration.md](configurat
 | 7. Polish | Partly built | Built: sentence streaming and voice barge-in ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)); echo cancellation is a documented PipeWire setup for the owner, which broke the PC's sound output when applied on 2026-11-21 and was reverted (#13); follow-up listening (`audio.follow_up_s`, 6 s by default). The Omarchy bar module is available (`tools/bar_status.py`, #14). |
 | 8. Hardening | Partly built | `install.sh`, `tools/get_models.py`, `jarvis update` (with failed-update rollback and an opt-in timer) and `jarvis uninstall` (what install and setup recorded; the owner's data only by flag) are built. `jarvis doctor`, `status` (with `--json`), `pause`, `resume`, `hush`, `logs`, `unload`, `start`, `stop` and `restart` exist. |
 
-Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): facts the owner asks Jarvis
-to keep, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no
+Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): lasting facts the owner
+tells Jarvis, asked to keep or said in passing, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no
 embedding model and no second agent.
 Jarvis answers about itself (`about_jarvis`), reads its own configuration files
 (`read_jarvis_file`) and sings a song the model writes as notes (`sing`, [models.md](models.md#singing)).

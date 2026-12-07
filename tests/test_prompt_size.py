@@ -41,8 +41,10 @@ from jarvis.memory import tokens
 # 18,160 for naming the version and model only when asked (the owner's report, 2026-12-05; 3
 # tokens in core.md's first line), measured 18,151 on 2026-12-05; and to 18,650 for the 15
 # BlueTTS v3 Hebrew/English voices added to `set_voice` (the owner's request, 2026-12-06; 475
-# tokens in the `sound` tool group), measured 18,626 on 2026-12-06.
-VOICE_FIRST_CALL_CEILING = 18_650
+# tokens in the `sound` tool group), measured 18,626 on 2026-12-06; and to 18,700 for keeping a
+# fact the owner tells in passing (the owner's request, 2026-12-07; 46 tokens in `memory_save`'s
+# description, ADR 0040), measured 18,693 on 2026-12-07.
+VOICE_FIRST_CALL_CEILING = 18_700
 
 
 @pytest.fixture(scope="module")

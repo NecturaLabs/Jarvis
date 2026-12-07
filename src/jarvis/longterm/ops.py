@@ -359,10 +359,12 @@ class MemoryOps:
         return [
             Operation(
                 "memory_save",  # SAVE_NAME, written out for the product-rule scan
-                "Keep a fact in long-term memory when the owner asks you to remember something "
-                "about themselves, their people, things, plans or decisions. What bears on a "
-                "later request is shown to you with it. Not for how you should act (remember); "
-                "never a password, key or card number.",
+                "Keep a lasting fact about the owner, their people, things, plans or decisions in "
+                "long-term memory: when they ask, and on your own when they tell you one, even in "
+                "passing while asking for something else (call it beside the other tools). What "
+                "bears on a later request is shown to you with it: never save that again. Not for "
+                "passing moods or how you should act (remember); never a password, key or card "
+                "number.",
                 {
                     "type": "object",
                     "properties": {
