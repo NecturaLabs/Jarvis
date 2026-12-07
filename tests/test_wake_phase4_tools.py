@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import wake_colab_stage1 as s1
 import wake_colab_stage2 as s2
+import wake_l4_train
 import wake_label
 import wake_personalize
 
@@ -123,3 +124,24 @@ def test_personalize_replay_mix_comes_from_the_clip_counts() -> None:
     wake_personalize.ReplayMix.from_counts(owner=150, bluetts=100, synthetic=750).validate()
     with pytest.raises(ValueError, match="no positive clips"):
         wake_personalize.ReplayMix.from_counts(owner=0, bluetts=0, synthetic=0)
+
+
+def test_l4_fine_tune_steps_start_from_the_deployed_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str, str, dict[str, bool]]] = []
+
+    def fake_hnm(_root: Path, key: str, start: str, tag: str, **switches: bool) -> None:
+        calls.append((key, start, tag, switches))
+
+    monkeypatch.setattr(wake_l4_train, "step_hnm", fake_hnm)
+    for step in ("qfa-hey", "qfb-yo", "qfk-hey"):
+        wake_l4_train.run_step(tmp_path, step)
+    wake_l4_train.run_step(tmp_path, "qfk-hey")  # its marker exists: skipped
+    assert calls == [
+        ("hey", "hey_Q", "hey_QFA", {"new_pool": False}),
+        ("yo", "yo_Q", "yo_QFB", {"mined": False}),
+        ("hey", "hey_Q", "hey_QFK", {"distil": True}),
+    ]
+    with pytest.raises(ValueError, match="unknown step"):
+        wake_l4_train.run_step(tmp_path, "qfz-hey")

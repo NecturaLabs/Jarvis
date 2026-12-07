@@ -13,9 +13,10 @@ fools the model on singing, replies and read speech. No owner audio is used.
 ROOT holds `bundle/` (the uploaded training sets, pools and deployed checkpoints, as `p.*`
 chunks with `bundle.sha256`) and receives everything else. Steps, each skipped once its marker in
 ROOT/done/ exists: unpack, vocalset, replies, pool, train-<hey|yo>, mine-<hey|yo>, hnm-<hey|yo>,
-minedep-<hey|yo>, qft-<hey|yo> (the last two fine-tune the deployed model, whose
-ONNX must be in ROOT/out/ as `<key>_Q.onnx`), s2data, s2train. Models land in ROOT/out/ as
-`<tag>.onnx` and `<tag>.pt`, with `summary.json`. `vocalset` and `replies` run on this PC.
+minedep-<hey|yo>, qft-<hey|yo>, qfa-<hey|yo>, qfb-<hey|yo>, qfk-<hey|yo> (the last five fine-tune
+the deployed model, whose ONNX must be in ROOT/out/ as `<key>_Q.onnx`), s2data, s2train. Models land
+in ROOT/out/ as `<tag>.onnx` and `<tag>.pt`, with `summary.json`. `vocalset` and `replies` run on
+this PC.
 
 VocalSet's own test singers (female2, female8, male3, male5, male10) are never used here, so the
 local benchmark can score singing on them.
@@ -261,10 +262,10 @@ def _datasets(root: Path, key: str) -> list[str]:
     return [str(p) for p in sets]
 
 
-def _use_cache(root: Path) -> None:
+def _use_cache(root: Path, *, new_pool: bool = True) -> None:
     from livekit.wakeword_train import data
 
-    data.CACHE = root / "cache-new"
+    data.CACHE = root / "cache-new" if new_pool else root / "r" / "cache-ext"
 
 
 def _export(det: Any, aug: Any, phrase: str, out: Path, tag: str) -> dict[str, Any]:  # ruff: ignore[any-type] - trainer objects
@@ -294,7 +295,15 @@ def _start(phrase: str, pt: Path | None) -> Any:  # ruff: ignore[any-type] - tra
     return det.cuda()
 
 
-def _train(det: Any, sets: list[str], steps: int, *, finetune: bool, seed: int) -> Any:  # ruff: ignore[any-type] - trainer objects
+def _train(  # ruff: ignore[too-many-arguments] - the trainer's own knobs
+    det: Any,  # ruff: ignore[any-type] - trainer objects
+    sets: list[str],
+    steps: int,
+    *,
+    finetune: bool,
+    seed: int,
+    teacher: Any = None,  # ruff: ignore[any-type] - trainer objects
+) -> Any:  # ruff: ignore[any-type] - trainer objects
     from livekit.wakeword_train import pipeline
     from livekit.wakeword_train.loop import TrainConfig, default_aug, train
 
@@ -302,7 +311,7 @@ def _train(det: Any, sets: list[str], steps: int, *, finetune: bool, seed: int) 
     cfg = TrainConfig(steps=steps, aug=replace(aug, p_party=pipeline.STANDARD_P_PARTY), seed=seed)
     if finetune:
         cfg = replace(cfg, lr_head=2e-4, lr_encoder=2e-5, warmup=100, neg_weight=(2.0, 4.0))
-    return train(det, sets, cfg, device="cuda"), aug
+    return train(det, sets, cfg, device="cuda", teacher=teacher), aug
 
 
 def _record(root: Path, info: dict[str, Any], seconds: float) -> None:
@@ -441,14 +450,30 @@ def step_mine(root: Path, key: str, tag: str) -> None:
     log.info("mined %s: %s over %s h", tag, counts, hours)
 
 
-def step_hnm(root: Path, key: str, start_tag: str, tag: str) -> None:
-    """Round 2: continue from START_TAG with the mined windows as extra confusables."""
-    _use_cache(root)
+def step_hnm(  # ruff: ignore[too-many-arguments] - three ablation switches
+    root: Path,
+    key: str,
+    start_tag: str,
+    tag: str,
+    *,
+    new_pool: bool = True,
+    mined: bool = True,
+    distil: bool = False,
+) -> None:
+    """Round 2: continue from START_TAG, with the mined windows as extra confusables if `mined`.
+
+    `new_pool` picks the noise pool with singing and replies; False keeps the deployed models' own.
+    `distil` keeps a frozen copy of the start model as teacher, so the scores on everything but
+    the confusables stay close to it while the mined windows are learnt.
+    """
+    _use_cache(root, new_pool=new_pool)
     phrase, t0 = _phrase(key), time.time()
     pt = root / "out" / f"{start_tag}.pt"
-    det = _start(phrase, pt if pt.exists() else root / "r" / "models" / f"{start_tag}.pt")
-    sets = [*_datasets(root, key), str(root / "mined" / start_tag)]
-    det, aug = _train(det, sets, HNM_STEPS, finetune=True, seed=SEED + 1)
+    pt = pt if pt.exists() else root / "r" / "models" / f"{start_tag}.pt"
+    det = _start(phrase, pt)
+    teacher = _start(phrase, pt) if distil else None
+    sets = [*_datasets(root, key), *([str(root / "mined" / start_tag)] if mined else [])]
+    det, aug = _train(det, sets, HNM_STEPS, finetune=True, seed=SEED + 1, teacher=teacher)
     _record(root, _export(det, aug, phrase, root / "out", tag), time.time() - t0)
 
 
@@ -625,6 +650,16 @@ STEPS_TABLE = {
 }
 
 
+MINE_STARTS = {"mine": "S1", "minedep": "Q"}  # step -> the model whose hits are mined
+FINETUNES: dict[str, tuple[str, str, dict[str, bool]]] = {  # step -> start, result, switches
+    "hnm": ("S1", "S2", {}),
+    "qft": ("Q", "QF", {}),
+    "qfa": ("Q", "QFA", {"new_pool": False}),  # ablation: mined windows, the deployed pool
+    "qfb": ("Q", "QFB", {"mined": False}),  # ablation: the new pool, no mined windows
+    "qfk": ("Q", "QFK", {"distil": True}),  # both, the deployed model as teacher
+}
+
+
 def run_step(root: Path, step: str) -> None:
     """Run one named step unless its marker exists.
 
@@ -643,14 +678,11 @@ def run_step(root: Path, step: str) -> None:
         action, key = step.split("-", 1)
         if action == "train":
             step_train(root, key)
-        elif action == "mine":
-            step_mine(root, key, f"{key}_S1")
-        elif action == "minedep":
-            step_mine(root, key, f"{key}_Q")
-        elif action == "hnm":
-            step_hnm(root, key, f"{key}_S1", f"{key}_S2")
-        elif action == "qft":
-            step_hnm(root, key, f"{key}_Q", f"{key}_QF")
+        elif action in MINE_STARTS:
+            step_mine(root, key, f"{key}_{MINE_STARTS[action]}")
+        elif action in FINETUNES:
+            start, end, switches = FINETUNES[action]
+            step_hnm(root, key, f"{key}_{start}", f"{key}_{end}", **switches)
         else:
             msg = f"unknown step {step!r}"
             raise ValueError(msg)
