@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { formatReplyTiming } from "../src/lib/replyTiming";
 
 test("reports compact minutes and seconds with a TPS label", () => {
-  expect(formatReplyTiming(130.34, 91.2)).toBe("Done in 2m10.34s · 91.2\u00a0TPS");
-  expect(formatReplyTiming(260)).toBe("Done in 4m20s");
-  expect(formatReplyTiming(61)).toBe("Done in 1m01s");
-  expect(formatReplyTiming(59.999)).toBe("Done in 1m00s");
+  expect(formatReplyTiming(130.34, 91.2)).toBe("Done in 2m 10.34s · 91.2\u00a0TPS");
+  expect(formatReplyTiming(260)).toBe("Done in 4m 20s");
+  expect(formatReplyTiming(61)).toBe("Done in 1m 01s");
+  expect(formatReplyTiming(59.999)).toBe("Done in 1m 00s");
   expect(formatReplyTiming(0)).toBe("Done in 0s");
 });
 
