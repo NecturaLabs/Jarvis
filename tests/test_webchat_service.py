@@ -771,6 +771,36 @@ def _google_sign_in(client: httpx.Client, claims: dict[str, object]) -> httpx.Re
     return client.get(GoogleAuth.callback, params=_google_params(start.headers["location"], claims))
 
 
+def test_new_browser_sessions_expire_after_fourteen_days(
+    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
+
+    server, origin, _, claims = google_site
+    auth = server.site.auth
+    assert auth is not None
+    auth.store.allow("tester@example.com", permitted=True)
+    issued_at = int(time.time())
+    now = issued_at
+    monkeypatch.setattr(web_auth, "_now", lambda: now)
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        signed_in = _google_sign_in(client, claims)
+        assert signed_in.status_code == 303
+        session = next(
+            value
+            for value in signed_in.headers.get_list("set-cookie")
+            if value.startswith("jarvis-chat=")
+        )
+        assert "; Max-Age=1209600;" in session
+        now = issued_at + 86_400 + 1
+        assert client.get("/api/me").json()["name"] == "Alice"
+        now = issued_at + 1_209_600 - 1
+        assert client.get("/api/me").json()["name"] == "Alice"
+        now += 1
+        assert client.get("/api/me").json()["name"] is None
+
+
 def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(
     google_site: tuple[Server, str, dict[str, str], dict[str, object]],
 ) -> None:

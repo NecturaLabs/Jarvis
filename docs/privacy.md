@@ -122,7 +122,9 @@ message is sent; one not sent within a day is deleted at the next upload or send
 starts. It keeps a hash of their approved email, their Discord ID if they use Discord, a hash
 of their Google account ID if they use Google, their sign-in names and avatar addresses, and
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
-details. Their speech is transcribed and spoken on this PC. Web searches, pages Jarvis reads,
+details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
+after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
+is transcribed and spoken on this PC. Web searches, pages Jarvis reads,
 and Spotify requests for connected accounts also reach outside services.
 
 The chat database keeps a bounded list of recent search result links and hashes of links

@@ -30,6 +30,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- New Jarvis Web sign-ins last 14 days instead of 24 hours. Sign-out and revocation
+  still end sessions immediately.
+
 - Browser chat streaming speech, TTS latency, live steps, and speech-to-text diagnostics:
   with **Speak replies** enabled, `/api/send` synthesizes and streams sentence-by-sentence WAV
   chunks in parallel with model generation (`StreamSpeaker`) for gapless Web Audio playback as text
