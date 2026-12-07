@@ -929,7 +929,7 @@ export function App() {
           ? {
               mode: "maintenance",
               title: "Jarvis is under maintenance",
-              copy: "Try again in a few minutes.",
+              copy: "Please check back later.",
             }
           : {
               mode: "error",
