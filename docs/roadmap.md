@@ -12,14 +12,17 @@ says which parts are built.
 - **Install and maintenance**: the one-line installer (#16), updater and failed-update rollback (#21),
   and `jarvis uninstall` (#118) are built. Desktop session commands live in #22.
 - **Operating the PC**: typed PC operations (#9; stats, files, stopping and opening programs, the PC's volume and
-  other media players are built; workspaces and Omarchy's commands are not), and an off-by-default shell
-  operation that refuses serious commands (#19, built; nothing asks before an action since ADR 0041).
+  other media players are built; switching the workspace a monitor shows is not), and an off-by-default shell
+  operation that refuses serious commands and also runs Omarchy's commands (#19, built; nothing asks before an
+  action since ADR 0041).
 - **Research**: web search, page reading and Reddit through a local SearXNG are built (#10).
-  Adding SearXNG to the installer remains (#20).
+  Setting SearXNG up from the installer remains (#157).
 - **Voice polish**: speaking the first sentence while the rest is generated (#12) and follow-up requests
   without the wake word (#11) are built. A bare "Jarvis" wake word (#15) is not planned.
   The [Omarchy bar module](configuration.md#the-omarchy-bar-module-14) is available (#14). Still to build:
   interrupting Jarvis by voice without its own voice waking it (#13).
+- **Browser chat**: invited testers use Jarvis from a browser, each in a profile isolated from the PC
+  ([web-chat.md](web-chat.md), ADRs 0046 to 0049). Its security audit is #156.
 - **Accessibility** (not filed as issues yet): a text-only way to use Jarvis and a screen-reader check of
   the chat window; see [ACCESSIBILITY.md](../ACCESSIBILITY.md).
 

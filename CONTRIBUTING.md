@@ -187,6 +187,10 @@ Apply one `area:*` label for the main affected area. The form's Area answer maps
 | Documentation | `area:docs` |
 | CI, lint and supply chain | `area:ci` |
 
+Two more areas are applied in triage only, since the forms do not offer them: `area:security` (credential
+storage, trust boundaries, privacy and execution safety, when no area above fits better) and
+`area:accessibility`.
+
 Every open issue has one priority (`priority:p0-critical`, `p1-high`, `p2-normal`, `p3-low`; P2 is the default
 until triage) and one size (`size:small`, `medium`, `large`, or `needs-estimate` when the scope is unclear).
 Priority is urgency; size is remaining work, not a delivery date.
