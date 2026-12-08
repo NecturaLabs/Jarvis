@@ -212,6 +212,7 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   opening a connection. If it cannot read that information, it refuses the connection. The site sees
   your IP address and a generic user agent. A web search also reads its first two results' pages ahead
   (`[research] read_ahead`, `0` turns it off), so those sites see a visit even when the page is not used.
+  A search the model asks to read its first results (`read`) opens those pages whatever that setting says.
 - **Pictures in the chat**: a picture search goes through SearXNG like a web search. A picture Jarvis shows
   is fetched from the site that holds it, which sees your IP address, and only when an image search or a
   read page in the same conversation offered it. The chat keeps the newest 50 shown pictures, 0600, in

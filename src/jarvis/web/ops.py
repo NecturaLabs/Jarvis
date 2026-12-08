@@ -136,6 +136,9 @@ PASSAGES_NOTE = (
     "Only the parts of the page that best match the search are given; […] marks what was left out."
 )
 AHEAD_WAIT_S = 20.0  # a read waits this long at most for the same page being read ahead
+READ_WAIT_S = 2.5  # a search that reads its first results waits this long at most for them
+MAX_READ = 3  # the most results a search reads with it
+MIN_READ_ROOM = 400  # the fewest characters of each page a search that reads gives
 _RESULT = {"type": "integer", "minimum": 1}
 
 
@@ -427,10 +430,10 @@ class WebOps:
         self._found.read.move_to_end(url)
         return kept[1]
 
-    def _read_already(self, url: str) -> Page | None:
+    def _read_already(self, url: str, wait: float = AHEAD_WAIT_S) -> Page | None:
         """Return the page at `url` when this conversation read it lately or is reading it ahead.
 
-        A read of a page being read ahead waits for that read (at most `AHEAD_WAIT_S`) instead of
+        A read of a page being read ahead waits for that read (at most `wait`) instead of
         asking the site twice, and fails as it failed when the site refused or the page had no
         text (that `PageError` is raised again); after any other failure (a timeout, say) the read
         tries itself.
@@ -439,21 +442,21 @@ class WebOps:
             if (page := self._kept(url)) is not None:
                 return page
             ahead = self._found.ahead.get(url)
-        if ahead is None or not ahead.done.wait(AHEAD_WAIT_S):
+        if ahead is None or not ahead.done.wait(wait):
             return None
         if ahead.error is not None:
             raise ahead.error
         with self._found.lock:
             return self._kept(url)
 
-    def _read_ahead(self, hits: list[Hit]) -> None:
-        """Start reading the first `research.read_ahead` results a search listed, in the background.
+    def _read_ahead(self, hits: Sequence[Hit]) -> None:
+        """Start reading results a search listed, in the background.
 
         Only addresses the search returned, as a read would; not a Reddit thread (read from the
         archive), a page read lately or being read, nor one on a site that refused or a page that
         failed. A read of one of them then waits for this one (`_read_already`).
         """
-        for hit in hits[: self._research.read_ahead]:
+        for hit in hits:
             url, host = hit.url, _hostname(hit.url)
             if _reddit_thread(url) is not None:
                 continue
@@ -742,6 +745,7 @@ class WebOps:
         A failing local search service raises `OperationError`.
         """
         query = str(args["query"])
+        reading = min(max(int(args.get("read", 0)), 0), MAX_READ)
         self._may_send(query)
         searched = self._searched(query, int(args.get("count", self._research.results)))
         hits = searched.hits
@@ -760,8 +764,54 @@ class WebOps:
                 f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
                 f"   {hit.snippet}"
             )
-        self._read_ahead(hits)
-        return Result(f"Results for {query!r}:{answers}\n" + "\n".join(lines), Origin.WEB)
+        self._read_ahead(hits[: self._research.read_ahead])
+        listing = f"Results for {query!r}:{answers}\n" + "\n".join(lines)
+        if not reading:
+            return Result(listing, Origin.WEB)
+        read, cut = self._read_first(hits, first, query, reading, len(listing))
+        return Result(f"{listing}\n{read}", Origin.WEB, note=PASSAGES_NOTE if cut else "")
+
+    def _read_first(
+        self, hits: list[Hit], first: int, query: str, count: int, listed: int
+    ) -> tuple[str, bool]:
+        """Return what the first `count` results a search listed say, and whether one was cut.
+
+        They are read ahead (`_read_ahead`), side by side; this waits `READ_WAIT_S` at most for all
+        of them. A page longer than its share of the read's room gives the parts that best match the
+        search (`best`). One not read yet is said so, and a later web_read of it waits for it.
+        Not a Reddit thread: web_read reads it from the archive.
+        """
+        chosen = [
+            (number, hit)
+            for number, hit in enumerate(hits, first)
+            if _reddit_thread(hit.url) is None
+        ][:count]
+        self._read_ahead([hit for _number, hit in chosen])
+        room = max(MIN_READ_ROOM, (self._research.page_chars - listed) // max(len(chosen), 1))
+        until = self._uptime() + READ_WAIT_S
+        parts: list[str] = []
+        cut = False
+        for number, hit in chosen:
+            with self._found.lock:
+                found = self._found
+                failed = hit.url in found.unreadable or _hostname(hit.url) in found.blocked
+            if failed:
+                parts.append(f"Result {number} could not be read earlier in this conversation.")
+                continue
+            try:
+                page = self._read_already(hit.url, max(until - self._uptime(), 0.0))
+            except PageError as exc:
+                parts.append(f"Result {number} could not be read: {exc}.")
+                continue
+            if page is None:
+                parts.append(f"Result {number} is not read yet: web_read it if you need it.")
+                continue
+            text = best(page.text, query, room)
+            cut = cut or text is not page.text
+            host = urlsplit(page.url).hostname or ""
+            title = f"{page.title} " if page.title else ""
+            parts.append(f"Result {number}, {title}({host}):\n{cut_inert(text, room)}")
+        return "\n\n".join(parts), cut
 
     def _list(self, first: int, hits: list[Hit], query: str) -> None:
         """Keep what a search said of each result, the newest `REMEMBERED`; the lock is held."""
@@ -1291,6 +1341,13 @@ class WebOps:
                     "properties": {
                         "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
                         "count": _COUNT,
+                        "read": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": MAX_READ,
+                            "description": "Also read this many of the first results now and give "
+                            "their best parts, when the snippets alone may not answer",
+                        },
                     },
                     "required": ["query"],
                     "additionalProperties": False,
@@ -1302,7 +1359,7 @@ class WebOps:
                 slow=True,
                 narrated=self._spoken,
                 deepens=self._spoken,
-                clamped=frozenset({"count"}),
+                clamped=frozenset({"count", "read"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
                 contained=True,
                 sends_out=True,

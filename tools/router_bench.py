@@ -847,6 +847,12 @@ STUBS: dict[str, Stub] = {
             f"1. https://example.org/a - {a.get('query')}: Lando Norris won the Abu Dhabi Grand"
             " Prix on 22 November.\n"
             "2. https://example.org/b - A background article."
+            + (
+                "\nResult 1, Race report (example.org):\nA short article: the main point is that"
+                " the new schedule starts in spring."
+                if a.get("read")
+                else ""
+            )
         ),
         Origin.WEB,
     ),

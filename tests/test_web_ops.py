@@ -900,6 +900,97 @@ def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
     assert result.note == web_ops.PASSAGES_NOTE
 
 
+# --- a search that reads (#163) -------------------------------------------------------------------
+
+
+def test_a_search_that_reads_gives_its_first_page_even_with_reading_ahead_off() -> None:
+    net = Net()
+    ops = _ops(net, ahead=0)
+
+    result = _run(ops, "web_search", query="kettle", read=1)
+
+    assert result.origin is Origin.WEB
+    assert "1. Descaling (kettles.example)" in result.text
+    assert "Result 1, " in result.text
+    assert "citric acid" in result.text
+    assert net.hosts() == ["127.0.0.1", "kettles.example"]
+
+
+def test_a_search_that_reads_passes_over_reddit_threads_and_a_later_read_asks_no_one() -> None:
+    net = Net()
+    ops = _ops(net)
+
+    result = _run(ops, "web_search", query="kettle", read=2)
+    asked = net.hosts()
+    _run(ops, "web_read", result=1)
+
+    assert "Result 2," not in result.text  # a Reddit thread: web_read reads it from the archive
+    assert "Result 4, " in result.text
+    assert "reddit.com" not in asked
+    assert net.hosts() == asked
+
+
+def test_a_search_that_reads_says_which_page_refused() -> None:
+    net = Net()
+    net.statuses["kettles.example"] = 403
+    ops = _ops(net)
+
+    result = _run(ops, "web_search", query="kettle", read=1)
+
+    assert "Result 1 could not be read" in result.text
+    assert "1. Descaling (kettles.example)" in result.text
+
+
+def test_a_search_that_reads_does_not_ask_a_site_that_refused_earlier() -> None:
+    net = Net()
+    net.statuses["kettles.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle", read=1)
+
+    result = _run(ops, "web_search", query="kettle descale", read=1)
+
+    assert "Result 6 could not be read earlier" in result.text
+    assert net.hosts().count("kettles.example") == 1
+
+
+def test_a_search_that_reads_does_not_wait_long_for_a_slow_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(web_ops, "READ_WAIT_S", 0.05)
+    net, found = Net(), Found()
+    release = _held(net, "kettles.example")
+    ops = _ops(net, found=found)
+
+    result = _run(ops, "web_search", query="kettle", read=1)
+    release.set()
+    _read_ahead(found)
+    page = _run(ops, "web_read", result=1)
+
+    assert "Result 1 is not read yet" in result.text
+    assert "citric acid" in page.text
+    assert net.hosts().count("kettles.example") == 1
+
+
+def test_a_search_that_reads_a_long_page_gives_its_parts_that_best_match() -> None:
+    filler = "".join(
+        f"<p>Section {n} covers the history of the brand and the people who founded it.</p>"
+        for n in range(60)
+    )
+    answer = "<p>Descale the kettle with citric acid dissolved in warm water every month.</p>"
+    net = Net()
+    net.bodies["kettles.example"] = (
+        f"<html><body><article><h1>Kettles</h1>{filler[:3000]}{answer}{filler[3000:]}"
+        "</article></body></html>"
+    ).encode()
+    ops = _ops(net, Config(research=ResearchConfig(page_chars=1200)))
+
+    result = _run(ops, "web_search", query="descale kettle citric acid", read=1)
+
+    assert "citric acid dissolved in warm water" in result.text
+    assert "[…]" in result.text
+    assert result.note == web_ops.PASSAGES_NOTE
+
+
 def test_a_page_the_owner_wrote_is_cut_at_its_start_as_before() -> None:
     net = Net()
     net.bodies["kettles.example"] = (

@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A web search can read its first results too (`web_search`'s `read`, 1 to 3, #163): their pages are
+  read side by side and their best parts come back with the list, after 2.5 s at most, so a question
+  the snippets don't answer takes one model call fewer. The prompt also tells the model to make the
+  searches that don't depend on each other in one reply, where they already ran side by side.
+
 - A long web page gives the model its parts that best match the search that found it, in page
   order, instead of only its start (#163), so an answer further down a page is read. A web search
   also reads its first two results' pages while the model reads the results, so the read that

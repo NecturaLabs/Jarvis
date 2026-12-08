@@ -2917,14 +2917,15 @@
       "set": "typed",
       "turns": ["Search the web for the latest Formula 1 results and read the first page that comes up."],
       "expect": [
-        {"tool": "web_search"},
         {
           "any_of": [
+            {"tool": "web_search", "args": {"read": {"gt": 0}}},
             {"tool": "web_read", "args": {"result": 1}},
             {"tool": "web_read", "args": {"url": {"contains": "example.org/a"}}}
           ]
         }
-      ]
+      ],
+      "allow": ["web_search"]
     },
     {
       "id": "reddit_read_listed",
