@@ -1,5 +1,6 @@
 """The client of the local SearXNG instance (`deploy/searxng/`); it never reaches another host."""
 
+import logging
 import re
 import threading
 from dataclasses import dataclass
@@ -18,7 +19,11 @@ MAX_TITLE = 160
 MAX_SNIPPET = 300
 MAX_REFUSALS = 6
 MAX_REASON = 60
+MAX_ANSWERS = 2  # SearXNG's direct answers (a conversion, a definition) passed on with the results
+MAX_ANSWER = 300
+MAX_ENGINE_NAME = 40
 TIMEOUT = httpx.Timeout(15.0, connect=2.0)
+log = logging.getLogger(__name__)
 
 
 class SearchUnavailableError(Exception):
@@ -41,6 +46,18 @@ class Hit:
     title: str
     url: str
     snippet: str
+
+
+@dataclass(frozen=True, slots=True)
+class Searched:
+    """What one search found: its results, and the direct answers SearXNG gave beside them.
+
+    `answers` are an answer box's or an infobox's words (someone else's, like a snippet), each
+    one line of at most `MAX_ANSWER` characters.
+    """
+
+    hits: list[Hit]
+    answers: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +99,46 @@ def _refusals(engines: object) -> str:
     return ", ".join(name for name in named if name)
 
 
+def _engine_names(engines: object) -> list[str]:
+    """Return the engine names alone of SearXNG's `unresponsive_engines` ([name, reason] pairs)."""
+    if not isinstance(engines, list):
+        return []
+    names = (
+        cast("list[object]", entry)[0] if isinstance(entry, list) and entry else entry
+        for entry in cast("list[object]", engines)
+    )
+    return sorted({_clean(name, MAX_ENGINE_NAME) for name in names if name})
+
+
+def _answered_by(results: list[dict[str, object]]) -> list[str]:
+    """Return the names of the engines that gave at least one of `results`."""
+    named: set[str] = set()
+    for result in results:
+        engines = result.get("engines")
+        if isinstance(engines, list):
+            named.update(_clean(e, MAX_ENGINE_NAME) for e in cast("list[object]", engines) if e)
+    return sorted(named)
+
+
+def _answers(answer: dict[str, object]) -> list[str]:
+    """Return up to `MAX_ANSWERS` of SearXNG's direct answers and infoboxes, as one line each.
+
+    An answer is a plain string or an object with its words in `answer`; an infobox is an object
+    with a title (`infobox`) and its words (`content`). Neither ever carries an address to open.
+    """
+    given = answer.get("answers")
+    items = cast("list[object]", given) if isinstance(given, list) else []
+    found = [
+        _clean(obj(item).get("answer") if isinstance(item, dict) else item, MAX_ANSWER)
+        for item in items
+        if isinstance(item, str | dict)
+    ]
+    for box in objs(answer.get("infoboxes")):
+        title, content = _clean(box.get("infobox"), MAX_TITLE), box.get("content")
+        found.append(_clean(f"{title}: {content}" if title and content else content, MAX_ANSWER))
+    return list(dict.fromkeys(text for text in found if text))[:MAX_ANSWERS]
+
+
 def _openable(url: str) -> bool:
     """Return whether a result's URL is a plain web address (some engines return broken ones)."""
     try:
@@ -117,8 +174,11 @@ class Searxng:
         self._lock = threading.Lock()
         self._factory = factory or (lambda: httpx.Client(timeout=TIMEOUT, trust_env=False))
 
-    def _results(self, params: dict[str, str | int]) -> list[dict[str, object]]:
-        """Return the raw results SearXNG answers for `params`.
+    def _answer(self, params: dict[str, str | int]) -> dict[str, object]:
+        """Return SearXNG's whole answer for `params`; one without results only if all answered.
+
+        Which engines gave results and which did not answer is logged, by name only, so engines
+        that start refusing this PC show in the logs before every search comes back empty.
 
         Raises:
             SearchUnavailableError: SearXNG is not running, timed out or answered an error.
@@ -143,20 +203,33 @@ class Searxng:
         except ValueError as exc:
             msg = "search's answer could not be read"
             raise SearchUnavailableError(msg) from exc
+        log.info(
+            "search engines: answered %s; did not answer %s",
+            ", ".join(_answered_by(results)) or "none",
+            ", ".join(_engine_names(answer.get("unresponsive_engines"))) or "none",
+        )
         refused = _refusals(answer.get("unresponsive_engines"))
         if not results and refused:
             # Engines that refuse this PC (a CAPTCHA, a rate limit) leave an empty answer that is
             # not "nothing found"; SearXNG keeps them suspended for a while.
             msg = f"the search engines did not answer ({refused})"
             raise SearchUnavailableError(msg, outside=True)
-        return results
+        return answer
 
     def search(self, query: str, *, limit: int, site: str = "") -> list[Hit]:
         """Return up to `limit` results for `query`, optionally only from `site` (a host and path).
 
         SearXNG not running, timing out or answering an error raises `SearchUnavailableError`.
         """
-        results = self._results({"q": f"site:{site} {query}" if site else query})
+        return self.find(query, limit=limit, site=site).hits
+
+    def find(self, query: str, *, limit: int, site: str = "") -> Searched:
+        """Return what `search` does, with SearXNG's direct answers for `query` beside it.
+
+        SearXNG not running, timing out or answering an error raises `SearchUnavailableError`.
+        """
+        answer = self._answer({"q": f"site:{site} {query}" if site else query})
+        results = objs(answer.get("results"))
         hits: list[Hit] = []
         for result in results:
             url = str(result.get("url") or "")
@@ -171,14 +244,14 @@ class Searxng:
             )
             if len(hits) >= limit:
                 break
-        return hits
+        return Searched(hits, _answers(answer))
 
     def images(self, query: str, *, limit: int) -> list[ImageHit]:
         """Return up to `limit` pictures for `query` that Jarvis may fetch, each picture once.
 
         SearXNG not running, timing out or answering an error raises `SearchUnavailableError`.
         """
-        results = self._results({"q": query, "categories": "images"})
+        results = objs(self._answer({"q": query, "categories": "images"}).get("results"))
         found: list[ImageHit] = []
         for result in results:
             image = str(result.get("img_src") or "")

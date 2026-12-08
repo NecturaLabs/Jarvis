@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A web search passes SearXNG's direct answers (an answer box or an infobox) to the model before
+  the results, so a question they settle needs no page read. Each search logs which engines gave
+  results and which did not answer, by name only.
+
 - Web chat can steer a reply and queue messages while Jarvis works. Enter adds your words to
   the reply: Jarvis reads them before its next step, and they are saved with your message.
   Ctrl+Enter queues a message to send once the reply finishes. Queued messages go one at a time,
@@ -41,6 +45,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   previews, primary/fallback slots, model and gender filters, and a sticky save bar.
 
 ### Changed
+
+- SearXNG runs the 2026.12.6 image, which fixes the language header its requests sent and with it
+  most of the engines' refusals. DuckDuckGo is on again beside Yahoo and Yandex. Wikipedia,
+  Wikidata and OpenStreetMap stay off: they now need a contact address that would name whoever
+  runs the instance. Recreate the container to take it:
+  `docker compose -f deploy/searxng/compose.yaml up -d`.
 
 - Each thinking effort reaches the model as one of its own (#158). The owner still picks `none`, `low`,
   `medium` or `high`; the client reads the model's efforts from the chat template its run config names and

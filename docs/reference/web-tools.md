@@ -68,7 +68,7 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 ### `web/searxng.py`
 
-**Owns.** The client of the local SearXNG (`deploy/searxng/`): JSON results, broken and repeated links dropped; `images` for its image category (each picture once, on a standard port, with the size the engine reported).
+**Owns.** The client of the local SearXNG (`deploy/searxng/`): JSON results, broken and repeated links dropped; `find` adds up to two of SearXNG's direct answers (an answer box, an infobox), each one line of at most 300 characters, which `web_search` lists before the results; `images` for its image category (each picture once, on a standard port, with the size the engine reported). Each search logs, at INFO, the names of the engines that gave results and of those that did not answer, never the query or what an engine said.
 
 **Must not.** Reach anything but the loopback URL in `research.searxng_url`.
 

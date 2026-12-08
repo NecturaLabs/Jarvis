@@ -5,6 +5,7 @@ the service clients talk to `httpx.MockTransport` with answers shaped like recor
 """
 
 import gzip
+import logging
 import socket
 import threading
 import time
@@ -1192,6 +1193,61 @@ def test_an_empty_answer_with_every_engine_answering_is_nothing_found() -> None:
         return httpx.Response(200, json={"results": [], "unresponsive_engines": []})
 
     assert Searxng("http://127.0.0.1:8888", _mock(handler)).search("q", limit=3) == []
+
+
+def test_direct_answers_and_infoboxes_come_with_the_results() -> None:
+    answer = {
+        **SEARCH_ANSWER,
+        "answers": [
+            {"answer": " 100 USD  = 92.1 EUR ", "url": None, "engine": "currency"},
+            "a plain answer",
+            {"answer": " 100 USD  = 92.1 EUR "},
+        ],
+        "infoboxes": [{"infobox": "Kettle", "content": "x" * 900, "urls": []}],
+    }
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answer)
+
+    found = Searxng("http://127.0.0.1:8888", _mock(handler)).find("kettle", limit=5)
+
+    assert found.answers == ["100 USD = 92.1 EUR", "a plain answer"]
+    assert len(found.hits) == 3
+
+
+def test_an_infobox_is_one_capped_line() -> None:
+    answer = {"results": [], "infoboxes": [{"infobox": "Kettle", "content": "boils\n water"}]}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answer)
+
+    found = Searxng("http://127.0.0.1:8888", _mock(handler)).find("kettle", limit=5)
+
+    assert found.answers == ["Kettle: boils water"]
+    assert found.hits == []
+
+
+def test_each_search_logs_which_engines_answered_by_name_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    answer = {
+        "results": [
+            {"url": "https://a.example/", "title": "A", "content": "", "engines": ["yahoo"]},
+            {"url": "https://b.example/", "title": "B", "engines": ["yandex", "yahoo"]},
+        ],
+        "unresponsive_engines": [["duckduckgo", "CAPTCHA for kettle"], ["wikidata", "denied"]],
+    }
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answer)
+
+    with caplog.at_level(logging.INFO, logger="jarvis.web.searxng"):
+        Searxng("http://127.0.0.1:8888", _mock(handler)).search("secret kettle", limit=5)
+
+    (record,) = [r for r in caplog.records if r.name == "jarvis.web.searxng"]
+    line = record.getMessage()
+    assert line == "search engines: answered yahoo, yandex; did not answer duckduckgo, wikidata"
+    assert "kettle" not in line  # neither the query nor what an engine said
 
 
 # --- Open-Meteo -----------------------------------------------------------------------------------

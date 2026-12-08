@@ -1239,7 +1239,8 @@ With neither set, Jarvis asks you to name a place.
 Search needs the SearXNG container running; without it Jarvis says search isn't running, and everything
 else keeps working. Search engines sometimes refuse a PC for a while (a CAPTCHA, a rate limit). When every
 engine refuses, Jarvis says which ones refused and why rather than that nothing was found. SearXNG retries
-them on its own later, so a Jarvis restart does not help. To start it:
+them on its own later, so a Jarvis restart does not help. Each search logs which engines gave results and
+which did not answer, by name, so a refusing engine shows in the logs (`jarvis.web.searxng`). To start it:
 
 ```sh
 (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > deploy/searxng/.env)

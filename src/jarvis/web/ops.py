@@ -58,7 +58,7 @@ from jarvis.web.page import (
     site_of,
 )
 from jarvis.web.regions import also_meant, find_region, kind_of
-from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
+from jarvis.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
 
 if TYPE_CHECKING:
@@ -643,14 +643,26 @@ class WebOps:
             message, fields = _search_failure(exc)
             raise OperationError(message, **fields) from exc
 
+    def _searched(self, query: str, count: int) -> Searched:
+        try:
+            return self._search.find(query, limit=count)
+        except SearchUnavailableError as exc:
+            message, fields = _search_failure(exc)
+            raise OperationError(message, **fields) from exc
+
     def web_search(self, args: dict[str, Any]) -> Result:
         """Search the web and list the results; their addresses may then be read.
 
+        SearXNG's direct answers (an answer box, an infobox) come first when it gave any.
         A failing local search service raises `OperationError`.
         """
         query = str(args["query"])
-        hits = self._hits(query, int(args.get("count", self._research.results)))
+        searched = self._searched(query, int(args.get("count", self._research.results)))
+        hits = searched.hits
+        answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
         if not hits:
+            if answers:
+                return Result(f"Results for {query!r}:{answers}", Origin.WEB)
             return Result("The search found nothing.")
         with self._found.lock:
             first = self._found.listed.add([hit.url for hit in hits])
@@ -662,7 +674,7 @@ class WebOps:
                 f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
                 f"   {hit.snippet}"
             )
-        return Result(f"Results for {query!r}:\n" + "\n".join(lines), Origin.WEB)
+        return Result(f"Results for {query!r}:{answers}\n" + "\n".join(lines), Origin.WEB)
 
     def _list(self, first: int, hits: list[Hit]) -> None:
         """Keep what a search said of each result, the newest `REMEMBERED`; the lock is held."""

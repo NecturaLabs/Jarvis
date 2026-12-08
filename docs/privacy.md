@@ -199,8 +199,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   place you name; `geocoding-api.open-meteo.com` gets a place name to look up (your home's name once per
   run when no coordinates are set). The time here is read from this PC's clock and sends nothing.
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
-  or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: Yahoo, Yandex
-  and SearXNG's other defaults that still answer this PC). They see the search and your public IP address.
+  or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
+  Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search
+  and your public IP address. Jarvis logs which engines answered each search, by name only.
 - **Web pages**: Jarvis opens only a page a search in the same conversation returned, or an address you wrote
   yourself in a request of the conversation, exactly as written (never one in a page, a file, or a long paste while Jarvis asks before acting),
   and only on a public address. Jarvis checks the PC's own addresses and connected networks before

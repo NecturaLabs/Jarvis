@@ -22,14 +22,27 @@ search:
     - html
     - json
 engines:
+  # SearXNG's legacy DuckDuckGo engine (html.duckduckgo.com); the newer `duckduckgo web` is broken
+  # upstream (searxng#7028). It answers again since SearXNG fixed the Accept-Language its requests
+  # sent (searxng#7027, in 2026.12.6), though it still asks for a CAPTCHA after a burst of searches.
+  - name: duckduckgo
+    disabled: false
+  # Wikipedia, Wikidata and OpenStreetMap no longer start without `general.contact_url`, which the
+  # Wikimedia user-agent policy asks for: it would name whoever runs this instance, so they stay off.
+  - name: wikipedia
+    disabled: true
+  - name: wikidata
+    disabled: true
+  - name: openstreetmap
+    disabled: true
   # Its result links come back wrapped ("http:///go/v1/…") and cannot be opened.
   - name: brave
     disabled: true
-  # SearXNG's default web engines (DuckDuckGo, Google, Qwant, Wikidata) answer this PC with a
-  # CAPTCHA, "too many requests" or "access denied" after a few hours of use, which left every
-  # search empty; Bing and Yahoo kept answering (checked 2026-11-28). Later that day Yahoo
-  # failed with "parsing error" too, so Yandex is a third: it answered every test query. Mojeek and
-  # Startpage are off upstream (proof-of-work CAPTCHAs).
+  # Before the 2026.12.6 image, SearXNG's default web engines (DuckDuckGo, Google, Qwant, Wikidata)
+  # answered this PC with a CAPTCHA, "too many requests" or "access denied" after a few hours of
+  # use, which left every search empty; Bing and Yahoo kept answering (checked 2026-11-28). Later
+  # that day Yahoo failed with "parsing error" too, so Yandex is a third: it answered every test
+  # query. Mojeek and Startpage are off upstream (proof-of-work CAPTCHAs).
   # Bing answered most searches with pages that have nothing to do with them (YouTube, a mail login,
   # a PDF tool, a dictionary, local or foreign-language sites) while the others stayed on topic
   # (checked 2026-12-04), so it is off.

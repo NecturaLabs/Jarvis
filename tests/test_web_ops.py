@@ -715,6 +715,28 @@ def test_search_lists_results_as_web_data() -> None:
     assert net.seen[0].url.params["q"] == "descale a kettle"
 
 
+def test_searxng_direct_answers_come_before_the_results_as_web_data() -> None:
+    net = Net()
+    net.results = {**SEARCH, "answers": [{"answer": "Descale monthly."}]}
+
+    result = _run(_ops(net), "web_search", query="descale a kettle", count=2)
+
+    assert result.origin is Origin.WEB
+    assert result.text.startswith(
+        "Results for 'descale a kettle':\nDirect answer: Descale monthly.\n1. "
+    )
+
+
+def test_a_direct_answer_alone_is_not_nothing_found() -> None:
+    net = Net()
+    net.results = {"results": [], "answers": ["42"]}
+
+    result = _run(_ops(net), "web_search", query="answer")
+
+    assert result.origin is Origin.WEB
+    assert result.text == "Results for 'answer':\nDirect answer: 42"
+
+
 def test_a_page_from_the_search_is_read() -> None:
     net = Net()
     ops = _ops(net)

@@ -14,7 +14,7 @@ from jarvis.model import ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.web.ops import Found
 from jarvis.web.page import Page, PageReader
-from jarvis.web.searxng import Hit, ImageHit, Searxng
+from jarvis.web.searxng import Hit, ImageHit, Searched, Searxng
 from jarvis.webchat import sandbox, worker
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.store import Chats
@@ -102,7 +102,9 @@ def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
         reads.append(url)
         return Page(url, "Fixture", "A real source for this test.")
 
-    monkeypatch.setattr(Searxng, "search", lambda *_a, **_k: [Hit("Fixture", _PAGE, "Summary")])
+    monkeypatch.setattr(
+        Searxng, "find", lambda *_a, **_k: Searched([Hit("Fixture", _PAGE, "Summary")], [])
+    )
     monkeypatch.setattr(PageReader, "read", read)
     first = WebTurn()
     _run_worker(monkeypatch, capsys, first, ("web_search", {"query": "Find the original."}))
