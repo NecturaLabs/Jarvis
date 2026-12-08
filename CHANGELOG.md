@@ -433,7 +433,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Web chat's browser opens pages again. Each profile's sandbox shows only the libraries its
   programs need, and it left out the ones NSS opens while Chromium runs, so Chromium stopped as it
   started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
-  `web_read` can't read now falls back to the browser as intended.
+  that builds its text with scripts, which `web_read` finds empty, can be opened in the browser
+  again as intended.
 
 - A web chat's title is no longer written in a script its first question doesn't use: the
   model sometimes titled an English chat in Chinese. Such a title is dropped, and the chat keeps
