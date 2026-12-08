@@ -167,7 +167,9 @@ DESKTOP_SING_RULE = (
     "say singing needs the\n  voice and don't write the lyrics out instead."
 )
 WEB_SING_RULE = (
-    "You can't sing in browser chat; if asked, say so briefly instead of writing lyrics out."
+    "A request for a song's lyrics is a lookup like any other: answer it without mentioning "
+    "singing. Only when\n  asked to sing, say briefly that you can't sing in browser chat, "
+    "without writing the lyrics out."
 )
 DESKTOP_ABOUT_RULE = (
     "- About yourself (your model, version, voice, wake word, settings, limits, where your files "
