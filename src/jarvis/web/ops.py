@@ -15,7 +15,6 @@ When the conversation is forgotten (`reset`), so is what its searches returned.
 import hashlib
 import logging
 import re
-import string
 import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
@@ -56,6 +55,7 @@ from jarvis.web.page import (
     Page,
     PageError,
     PageReader,
+    canonical,
     check_url,
     site_of,
 )
@@ -202,23 +202,10 @@ def _reddit_thread(url: str) -> tuple[str, str] | None:
     return None if match is None else (match["id"], match["sub"])
 
 
-_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
-_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_SAME_HOST = 3
 MAX_OFFERED = 3  # results of the same search offered when a page can't be read
 MAX_SNIPPET = 200
 MAX_TITLE = 100
-
-
-def _spelled(text: str) -> str:
-    """Return percent-escapes in `text` in capitals, and those of plain characters undone."""
-
-    def one(found: re.Match[str]) -> str:
-        char = chr(int(found[1], 16))
-        return char if char in _UNRESERVED else found[0].upper()
-
-    return _ESCAPE.sub(one, text)
 
 
 def _image_source(url: str, *, specific_page: bool = False) -> str:
@@ -235,31 +222,6 @@ def _image_source(url: str, *, specific_page: bool = False) -> str:
     if specific_page and page.path in {"", "/"} and not (page.query or page.fragment):
         return ""  # a homepage isn't a link to this result
     return url
-
-
-def _canonical(url: str) -> str:
-    """Return `url` with the spellings that name one resource written one way.
-
-    Only what cannot change which page is asked for or carry anything to it: the scheme and
-    host in lower case, a default port left out, no fragment (never sent), a trailing slash
-    after a path left out, and percent-escapes in capitals with those of plain characters
-    undone. The query stays as it is, and an address with a user name or password stays whole,
-    so it only equals itself.
-    """
-    try:
-        parts = urlsplit(url)
-        host, port = parts.hostname, parts.port
-    except ValueError:
-        return url
-    if not host or parts.username is not None or parts.password is not None:
-        return url
-    scheme = parts.scheme.lower()
-    netloc = f"[{host}]" if ":" in host else host
-    if port is not None and port != _DEFAULT_PORTS.get(scheme):
-        netloc += f":{port}"
-    path = _spelled(parts.path).rstrip("/") or "/"
-    query = f"?{_spelled(parts.query)}" if parts.query else ""
-    return f"{scheme}://{netloc}{path}{query}"
 
 
 def _hostname(url: str) -> str:
@@ -813,7 +775,7 @@ class WebOps:
         """Allow `url` to be opened when a recent search returned it or the owner wrote it.
 
         Return the address to open: the one the search returned, when `url` is another spelling
-        of it (`_canonical`), so what is requested is always an address a search listed. An
+        of it (`canonical`), so what is requested is always an address a search listed. An
         address the owner wrote counts only as written, in their own words of a request
         (`Request.words`, a paste included since ADR 0041): never one in a page, a file or PC
         audio, where anyone could have put an address that carries data off in its query. Once
@@ -861,9 +823,9 @@ class WebOps:
         with self._found.lock:
             if url in self._found.urls:
                 return url
-            wanted = _canonical(url)
+            wanted = canonical(url)
             return next(
-                (seen for seen in reversed(self._found.urls) if _canonical(seen) == wanted), None
+                (seen for seen in reversed(self._found.urls) if canonical(seen) == wanted), None
             )
 
     def _refusal(self, url: str) -> tuple[str, dict[str, Any]]:

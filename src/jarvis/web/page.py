@@ -7,6 +7,7 @@ reached (the connection itself is checked again in `jarvis.web.guard`).
 import codecs
 import copy
 import re
+import string
 import threading
 import time
 import warnings
@@ -169,6 +170,46 @@ def _decoded(data: bytes, encoding: str) -> str:
         return data.decode(encoding, errors="replace")
     except LookupError, UnicodeError:
         return data.decode("utf-8", errors="replace")
+
+
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _spelled(text: str) -> str:
+    """Return percent-escapes in `text` in capitals, and those of plain characters undone."""
+
+    def one(found: re.Match[str]) -> str:
+        char = chr(int(found[1], 16))
+        return char if char in _UNRESERVED else found[0].upper()
+
+    return _ESCAPE.sub(one, text)
+
+
+def canonical(url: str) -> str:
+    """Return `url` with the spellings that name one resource written one way.
+
+    Only what cannot change which page is asked for or carry anything to it: the scheme and
+    host in lower case, a default port left out, no fragment (never sent), a trailing slash
+    after a path left out, and percent-escapes in capitals with those of plain characters
+    undone. The query stays as it is, and an address with a user name or password stays whole,
+    so it only equals itself.
+    """
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return url
+    if not host or parts.username is not None or parts.password is not None:
+        return url
+    scheme = parts.scheme.lower()
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != _DEFAULT_PORTS.get(scheme):
+        netloc += f":{port}"
+    path = _spelled(parts.path).rstrip("/") or "/"
+    query = f"?{_spelled(parts.query)}" if parts.query else ""
+    return f"{scheme}://{netloc}{path}{query}"
 
 
 def site_of(url: str) -> str:
