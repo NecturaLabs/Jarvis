@@ -864,9 +864,9 @@
     gap: 0.35rem !important;
     font-size: 0.72rem !important;
   }
-  .mobile-nav-pill {
-    height: 1.5rem !important;
-    width: 1.5rem !important;
+  .mobile-nav-icon {
+    width: 1.05rem !important;
+    height: 1.05rem !important;
   }
   .empty-chat-stage {
     gap: 0.45rem !important;

@@ -41,6 +41,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The web chat's phone tab bar marks the current tab with one fill behind its icon and label, as
+  the desktop tabs do, instead of a pill behind the icon alone.
 - Web chat speaks every reply in the background while its text streams and keeps the recording
   with the chat, so **Play** starts at once, with **Speak replies** off too. Playing a reply before
   that work ends waits for it rather than speaking it twice. A reply played in another voice is

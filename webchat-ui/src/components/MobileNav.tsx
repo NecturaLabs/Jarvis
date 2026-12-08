@@ -30,25 +30,17 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
             className={cn(
-              "mobile-nav-btn group flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-0.5 text-[10.5px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
+              // One fill behind the whole current tab, icon and label, as the desktop header's tabs.
+              "mobile-nav-btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10.5px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
               active
-                ? "font-semibold text-foreground"
-                : "font-medium text-muted-foreground hover:text-foreground",
+                ? "bg-active font-semibold text-foreground"
+                : "font-medium text-muted-foreground hover:bg-hover hover:text-foreground",
             )}
           >
-            <span
-              className={cn(
-                "mobile-nav-pill inline-flex h-6 w-11 items-center justify-center rounded-full transition-colors",
-                active
-                  ? "bg-accent-tint text-accent-text"
-                  : "bg-transparent group-hover:bg-hover",
-              )}
-            >
-              <Icon
-                className={cn("size-[17px] transition-transform", active && "stroke-[2.2]")}
-                aria-hidden="true"
-              />
-            </span>
+            <Icon
+              className={cn("mobile-nav-icon size-[19px]", active ? "stroke-[2.3]" : "stroke-[1.8]")}
+              aria-hidden="true"
+            />
             <span className="truncate">{label}</span>
           </button>
         );
