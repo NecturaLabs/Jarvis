@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 
 const control = "grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:size-11";
 
-export function useReplyCopy(content: string) {
+/** Copy `content` to the clipboard and keep a short spoken notice; `what` names it ("Reply", "Message"). */
+export function useReplyCopy(content: string, what = "Reply") {
   const [notice, setNotice] = useState("");
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -12,28 +13,30 @@ export function useReplyCopy(content: string) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(content);
-      setNotice("Reply copied.");
+      setNotice(`${what} copied.`);
     } catch {
-      setNotice("Could not copy the reply.");
+      setNotice(`Could not copy the ${what.toLowerCase()}.`);
     }
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setNotice(""), 2000);
   }
-  return { notice, copied: notice === "Reply copied.", copy };
+  return { notice, copied: notice === `${what} copied.`, copy };
 }
 
-export function ReplyActions({ label, copied, onCopy, playing, loading, onPlay }: {
+export function ReplyActions({ label, copied, onCopy, copyLabel = "Copy reply", playing = false, loading = false, onPlay, className }: {
   label: string;
   copied: boolean;
   onCopy: () => void;
-  playing: boolean;
-  loading: boolean;
+  copyLabel?: string;
+  playing?: boolean;
+  loading?: boolean;
   onPlay?: () => void;
+  className?: string;
 }) {
   const playLabel = loading ? "Loading reply audio" : playing ? "Stop reply audio" : "Play reply aloud";
   return (
-    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
-      <button type="button" aria-label="Copy reply" title={copied ? "Copied" : "Copy reply"} onClick={onCopy} className={control}>
+    <div role="group" aria-label={label} className={cn("flex shrink-0 items-center gap-0.5", className)}>
+      <button type="button" aria-label={copyLabel} title={copied ? "Copied" : copyLabel} onClick={onCopy} className={control}>
         {copied ? <Check className="size-4 text-ok" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>
       {onPlay ? (

@@ -68,3 +68,44 @@ test("the composer's status is for screen readers only, never a visible label", 
     else Reflect.deleteProperty(globalThis, "document");
   }
 });
+
+async function loadMessageRow() {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    return (await import("../src/components/ChatView")).MessageRow;
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+test("a sent message gets its own copy button, at the end of its text's direction", async () => {
+  const MessageRow = await loadMessageRow();
+  const render = (msg: ChatMessage) => renderToStaticMarkup(
+    <MessageRow msg={msg} assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
+      isPlaying={false} isLoadingAudio={false} onTogglePlay={() => {}}
+      onDismissNote={() => {}} onOpenLightbox={() => {}} onExpandVisual={() => {}} />,
+  );
+  const english = render({ id: "u1", role: "user", content: "What time is it?" });
+  expect(english).toContain('aria-label="Copy message"');
+  expect(english).not.toContain("Play reply aloud");
+  expect(english.indexOf("What time is it?")).toBeLessThan(english.indexOf("Copy message"));
+  expect(english).toContain(" self-end ");
+  const hebrew = render({ id: "u2", role: "user", content: "מה השעה?" });
+  expect(hebrew).toContain(" self-start ");
+  expect(hebrew).not.toContain(" self-end ");
+  expect(render({ id: "u3", role: "user", content: "", thumbs: ["data:,"] })).not.toContain("Copy message");
+});
+
+test("a reply in a right-to-left language mirrors its action rows", async () => {
+  const MessageRow = await loadMessageRow();
+  const render = (content: string) => renderToStaticMarkup(
+    <MessageRow msg={{ id: "r", role: "assistant", turn: 0, content, timings: { reply_s: 1, tps: 50 } }}
+      assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
+      isPlaying={false} isLoadingAudio={false} onTogglePlay={() => {}}
+      onDismissNote={() => {}} onOpenLightbox={() => {}} onExpandVisual={() => {}} />,
+  );
+  expect(render("שלום, מה שלומך?").match(/<div dir="rtl"/g)).toHaveLength(2);
+  expect(render("Hello there.").match(/<div dir="ltr"/g)).toHaveLength(2);
+});

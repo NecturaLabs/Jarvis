@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The web chat has a copy button under each message you sent, not only under Jarvis's replies.
+  In a right-to-left language the copy and playback buttons move to the left, where that text ends.
+
 - Where the browser is offered (the chat, by default), `web_read` reads a page it found no text on,
   one built by scripts, in a headless browser of its own that closes right after (#164), and says so.
   A site that refuses the browser stays refused, and nothing hides what the browser is. Pages that

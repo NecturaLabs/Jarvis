@@ -162,7 +162,13 @@ export const MessageRow = React.memo(function MessageRow({
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
 }) {
-  const { notice, copied, copy } = useReplyCopy(msg.content);
+  const copyText = msg.role === "user"
+    ? [msg.content, ...(msg.steers ?? []).filter((steer) => steer.taken).map((steer) => steer.text)]
+      .filter((part) => part.trim()).join("\n\n")
+    : msg.content;
+  const { notice, copied, copy } = useReplyCopy(copyText, msg.role === "user" ? "Message" : "Reply");
+  // Actions sit at the end of the text's own direction: on the left for Hebrew or Arabic.
+  const textDir = React.useMemo(() => detectTextDir(copyText), [copyText]);
   if (msg.role === "system") {
     return (
       <li
@@ -200,47 +206,65 @@ export const MessageRow = React.memo(function MessageRow({
 
   if (msg.role === "user") {
     return (
-      <li className="justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)] rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
-        <span className="sr-only">You: </span>
-        {msg.thumbs?.length ? (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {msg.thumbs.map((src, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() =>
-                  onOpenLightbox({
-                    items: (msg.thumbs ?? []).map((thumb, idx) => ({
-                      src: thumb,
-                      caption: `Attached image ${idx + 1}`,
-                      alt: "Attached image",
-                      filename: `attached-${idx + 1}.png`,
-                    })),
-                    index: i,
-                  })
-                }
-                aria-label="View attached image full size"
-                className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
-              >
-                <img
-                  src={src}
-                  alt="Attached image"
-                  className="block max-h-36 max-w-44 object-cover"
-                />
-              </button>
-            ))}
-          </div>
+      <li className="group/sent flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
+        <div className="min-w-0 rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
+          <span className="sr-only">You: </span>
+          {msg.thumbs?.length ? (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {msg.thumbs.map((src, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() =>
+                    onOpenLightbox({
+                      items: (msg.thumbs ?? []).map((thumb, idx) => ({
+                        src: thumb,
+                        caption: `Attached image ${idx + 1}`,
+                        alt: "Attached image",
+                        filename: `attached-${idx + 1}.png`,
+                      })),
+                      index: i,
+                    })
+                  }
+                  aria-label="View attached image full size"
+                  className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
+                >
+                  <img
+                    src={src}
+                    alt="Attached image"
+                    className="block max-h-36 max-w-44 object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {msg.content ? (
+            <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
+              {msg.content}
+            </p>
+          ) : null}
+          {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
+            <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
+              {steer.text}
+            </p>
+          ))}
+        </div>
+        {copyText ? (
+          <>
+            <ReplyActions
+              label="Message actions"
+              copyLabel="Copy message"
+              copied={copied}
+              onCopy={copy}
+              className={cn(
+                "mt-1",
+                textDir === "rtl" ? "self-start" : "self-end",
+                !copied && "opacity-0 transition-opacity group-hover/sent:opacity-100 group-focus-within/sent:opacity-100 [@media(hover:none)]:opacity-100",
+              )}
+            />
+            <span className="sr-only" role="status">{notice}</span>
+          </>
         ) : null}
-        {msg.content ? (
-          <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
-            {msg.content}
-          </p>
-        ) : null}
-        {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
-          <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
-            {steer.text}
-          </p>
-        ))}
       </li>
     );
   }
@@ -258,10 +282,10 @@ export const MessageRow = React.memo(function MessageRow({
 
   return (
     <li className="min-w-0">
-      <div className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
+      <div dir={textDir} className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
         <div className="flex min-w-0 items-center gap-2">
           <img src="/mark.svg" alt="" width={22} height={22} className="block shrink-0 rounded-md" />
-          <strong translate="no" className="break-words text-xs font-semibold tracking-tight text-foreground">
+          <strong translate="no" dir="auto" className="break-words text-xs font-semibold tracking-tight text-foreground">
             {assistantName}
           </strong>
         </div>
@@ -283,8 +307,8 @@ export const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {timing ? (
-        <div className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
-          <p className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
+        <div dir={textDir} className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
+          <p dir="ltr" className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
           {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
         </div>
       ) : null}
