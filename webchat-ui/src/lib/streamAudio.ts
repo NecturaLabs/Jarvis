@@ -1,30 +1,59 @@
 /**
  * Gapless Web Audio player for streamed base64 WAV sentence chunks.
  *
- * Call `prime()` during a user gesture (e.g. submitting a message) so the
- * AudioContext is unlocked before the first audio chunk arrives over NDJSON.
+ * Every player plays through one AudioContext for the page: `prime()` during a user gesture
+ * (e.g. submitting a message) unlocks it, and it stays unlocked for replies that start without
+ * one, such as a queued message sent when the reply before it ends.
  */
+
+let sharedContext: AudioContext | null = null;
+
+function audioContext(): AudioContext | null {
+  if (typeof AudioContext === "undefined") return null;
+  if (!sharedContext || sharedContext.state === "closed") sharedContext = new AudioContext();
+  return sharedContext;
+}
+
 export class StreamAudioPlayer {
-  private ctx: AudioContext | null = null;
   private nextTime = 0;
   private active = new Set<AudioBufferSourceNode>();
-  private chain: Promise<void> = Promise.resolve();
+  private chain: Promise<void>;
   private stopped = false;
   private streamDone = false;
   private hasStarted = false;
   private onPlayingChange?: (playing: boolean) => void;
+  private before: StreamAudioPlayer | null;
+  private resolveFinished!: () => void;
+  /** Settles once this reply has been heard to its end, or was stopped. */
+  readonly finished: Promise<void>;
 
-  constructor(onPlayingChange?: (playing: boolean) => void) {
+  /**
+   * `before` is a reply still being heard: this one starts when it ends, and stopping this one
+   * stops it too.
+   */
+  constructor(onPlayingChange?: (playing: boolean) => void, before: StreamAudioPlayer | null = null) {
     this.onPlayingChange = onPlayingChange;
+    this.before = before;
+    this.finished = new Promise<void>((resolve) => {
+      this.resolveFinished = resolve;
+    });
+    this.chain = before ? before.finished : Promise.resolve();
+  }
+
+  get isStopped(): boolean {
+    return this.stopped;
+  }
+
+  /** Whether this reply's audio is being heard now. */
+  get isPlaying(): boolean {
+    return this.hasStarted && !this.stopped;
   }
 
   prime(): void {
-    if (this.stopped || typeof AudioContext === "undefined") return;
-    if (!this.ctx) {
-      this.ctx = new AudioContext();
-    }
-    if (this.ctx.state === "suspended") {
-      void this.ctx.resume().catch(() => {
+    if (this.stopped) return;
+    const ctx = audioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {
         // Autoplay policy may still block if not in a gesture
       });
     }
@@ -46,12 +75,18 @@ export class StreamAudioPlayer {
     this.streamDone = true;
     this.chain = this.chain.then(() => {
       if (!this.stopped && this.active.size === 0) {
-        this.onPlayingChange?.(false);
+        if (this.hasStarted) {
+          this.hasStarted = false;
+          this.onPlayingChange?.(false);
+        }
+        this.resolveFinished();
       }
     });
   }
 
   stop(): void {
+    this.before?.stop();
+    this.before = null;
     if (this.stopped) return;
     this.stopped = true;
     for (const src of this.active) {
@@ -64,36 +99,31 @@ export class StreamAudioPlayer {
       }
     }
     this.active.clear();
-    if (this.ctx) {
-      const toClose = this.ctx;
-      this.ctx = null;
-      void toClose.close().catch(() => {});
-    }
     if (this.hasStarted) {
       this.hasStarted = false;
       this.onPlayingChange?.(false);
     }
+    this.resolveFinished();
   }
 
   private async schedule(arrayBuffer: ArrayBuffer): Promise<void> {
-    if (this.stopped || typeof AudioContext === "undefined") return;
-    if (!this.ctx) {
-      this.ctx = new AudioContext();
-    }
-    if (this.ctx.state === "suspended") {
+    if (this.stopped) return;
+    const ctx = audioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
       try {
-        await this.ctx.resume();
+        await ctx.resume();
       } catch {
         return;
       }
     }
-    if (this.stopped || !this.ctx) return;
-    const buffer = await this.ctx.decodeAudioData(arrayBuffer.slice(0));
-    if (this.stopped || !this.ctx) return;
-    const source = this.ctx.createBufferSource();
+    if (this.stopped) return;
+    const buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (this.stopped) return;
+    const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.ctx.destination);
-    const startAt = Math.max(this.ctx.currentTime + 0.01, this.nextTime);
+    source.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime + 0.01, this.nextTime);
     this.nextTime = startAt + buffer.duration;
     this.active.add(source);
     if (!this.hasStarted) {
@@ -102,9 +132,11 @@ export class StreamAudioPlayer {
     }
     source.onended = () => {
       this.active.delete(source);
+      source.disconnect();
       if (!this.stopped && this.streamDone && this.active.size === 0) {
         this.hasStarted = false;
         this.onPlayingChange?.(false);
+        this.resolveFinished();
       }
     };
     source.start(startAt);

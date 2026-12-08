@@ -207,7 +207,14 @@ export function App() {
   const liveSteersRef = React.useRef<SteerNote[]>([]);
   // Each chat keeps the thinking effort it was last set to; a new chat starts at the default.
   const [effort, setEffort] = React.useState<EffortLevel>(DEFAULT_EFFORT);
-  const submitOverrideRef = React.useRef<((overrideText?: string) => Promise<void>) | null>(null);
+  const effortRef = React.useRef<EffortLevel>(DEFAULT_EFFORT);
+  // Steers go to the server one at a time, so it takes them in the order they were typed.
+  const steerChainRef = React.useRef<Promise<void>>(Promise.resolve());
+  // Counts sends: a reply's ending checks that no later message has started since.
+  const sendSeqRef = React.useRef(0);
+  const submitOverrideRef = React.useRef<
+    ((overrideText?: string, action?: BusySendMode, followUp?: boolean) => Promise<void>) | null
+  >(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
   const [contextState, setContextState] = React.useState<ContextState | null>(null);
@@ -837,7 +844,8 @@ export function App() {
       revokeSentBlobs();
       setActiveChatId(chat?.id);
       setLoadedChatTitle(chat?.title || "");
-      setEffort(chatEffort(chat?.effort));
+      effortRef.current = chatEffort(chat?.effort);
+      setEffort(effortRef.current);
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
@@ -1747,19 +1755,28 @@ export function App() {
 
   /* --- Send & Stream Message --------------------------------------------------------- */
 
-  /** Set the effort for this chat's next messages, kept with the chat once it is saved. */
-  const changeEffort = React.useCallback((level: EffortLevel) => {
-    setEffort(level);
-    const id = activeChatIdRef.current;
-    const saved = id ? chatCacheRef.current.get(id) : undefined;
-    if (saved) chatCacheRef.current.set(saved.id, { ...saved, effort: level });
-    if (!id || chats.find((chat) => chat.id === id)?.unsaved) return;
+  /** Keep `level` as a saved chat's thinking effort. */
+  const keepEffort = React.useCallback((id: string, level: EffortLevel) => {
     api("/api/chats/effort", { chat: id, effort: level }).catch((err: unknown) => {
       if (!(err instanceof SessionEndedError)) {
         setErrorText(failureText(err, "Could not keep this chat's thinking effort."));
       }
     });
-  }, [api, chats]);
+  }, [api]);
+
+  /**
+   * Set the effort for this chat's next messages, kept with the chat once it is saved. A chat
+   * saved by the reply running now is given it when that reply ends.
+   */
+  const changeEffort = React.useCallback((level: EffortLevel) => {
+    effortRef.current = level;
+    setEffort(level);
+    const id = activeChatIdRef.current;
+    const saved = id ? chatCacheRef.current.get(id) : undefined;
+    if (saved) chatCacheRef.current.set(saved.id, { ...saved, effort: level });
+    if (!id || chats.find((chat) => chat.id === id)?.unsaved) return;
+    keepEffort(id, level);
+  }, [chats, keepEffort]);
 
   const handleStop = React.useCallback(async () => {
     const reqId = requestIdRef.current;
@@ -1784,21 +1801,23 @@ export function App() {
 
   /**
    * Add words to the running request, read before Jarvis's next step. Words it can't take
-   * (it ended, or runs without the agent) go to the front of the queue instead.
+   * (it ended, or runs without the agent) go to the front of the queue instead; with no
+   * request running, they are sent as the next one.
    */
   const steerReply = React.useCallback(async (text: string) => {
     const reqId = requestIdRef.current;
     if (!reqId || !liveUserMsgRef.current) {
-      updateQueue((q) => [queuedMessage(text), ...q]);
+      void submitOverrideRef.current?.(text);
       return;
     }
     const note: SteerNote = { text, taken: false };
     liveSteersRef.current = [...liveSteersRef.current, note];
     showSteers(liveSteersRef.current);
+    const sent = steerChainRef.current.then(() => api("/api/steer", { request: reqId, message: text }));
+    steerChainRef.current = sent.then(() => undefined, () => undefined);
     let joined = false;
     try {
-      const res = await api("/api/steer", { request: reqId, message: text });
-      joined = ((await res.json()) as { steered?: unknown }).steered === true;
+      joined = ((await (await sent).json()) as { steered?: unknown }).steered === true;
     } catch (err) {
       if (err instanceof SessionEndedError) return;
     }
@@ -1809,7 +1828,12 @@ export function App() {
     updateQueue((q) => [queuedMessage(text), ...q]);
   }, [api, showSteers, updateQueue]);
 
-  const handleSubmit = React.useCallback(async (overrideText?: string, action?: BusySendMode) => {
+  /**
+   * Send the composer's words, or `overrideText`. While a reply runs, `action` says whether they
+   * steer it or wait in the queue. A `followUp` was queued for after the reply before it: its
+   * speech waits for that reply to be heard instead of cutting it off.
+   */
+  const handleSubmit = React.useCallback(async (overrideText?: string, action?: BusySendMode, followUp = false) => {
     const trimmed = (overrideText !== undefined ? overrideText : inputValue).trim();
     if (pendingImages.some((i) => i.uploading)) return;
     const attached = overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
@@ -1817,11 +1841,16 @@ export function App() {
     const isSlashCommand =
       Boolean(trimmed) && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
 
-    if (busy && overrideText === undefined) {
+    // A request runs from its send until its reply's text is done (`requestIdRef`), which can be
+    // before this render's `busy` says so.
+    if (requestIdRef.current) {
       if (!trimmed) return;
-      setInputValue("");
-      // A command runs once the reply is done, never as words for it.
-      if (isSlashCommand || (action ?? prefs.busySendMode) === "queue") {
+      if (overrideText === undefined) setInputValue("");
+      if (overrideText !== undefined) {
+        // A message sent from the queue while another reply runs waits first in line again.
+        updateQueue((q) => [queuedMessage(trimmed), ...q]);
+      } else if (isSlashCommand || (action ?? prefs.busySendMode) === "queue") {
+        // A command runs once the reply is done, never as words for it.
         updateQueue((q) => [...q, queuedMessage(trimmed)]);
       } else {
         void steerReply(trimmed);
@@ -1836,11 +1865,12 @@ export function App() {
       const next = overrideText !== undefined ? queueRef.current[0] : undefined;
       if (next) {
         updateQueue((q) => q.filter((item) => item.id !== next.id));
-        window.setTimeout(() => void submitOverrideRef.current?.(next.text), 0);
+        window.setTimeout(() => void submitOverrideRef.current?.(next.text, undefined, followUp), 0);
       }
       return;
     }
 
+    const sendSeq = ++sendSeqRef.current;
     const reqId = crypto.randomUUID().replaceAll("-", "");
     requestIdRef.current = reqId;
     setBusy(true);
@@ -1890,23 +1920,24 @@ export function App() {
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
     const wantStreamSpeak = Boolean(profile?.speech && speakReplies);
     let streamPlayer: StreamAudioPlayer | null = null;
-    let streamAudioReqId = 0;
     if (wantStreamSpeak) {
-      stopAudio();
-      streamAudioReqId = ++audioReqIdRef.current;
-      streamPlayer = new StreamAudioPlayer((playing) => {
-        if (audioReqIdRef.current !== streamAudioReqId) return;
+      // A queued message's reply is heard after the reply before it; any other send cuts that off.
+      const heard = streamAudioRef.current;
+      const before = followUp && heard && !heard.isStopped ? heard : null;
+      if (!before) stopAudio();
+      audioReqIdRef.current += 1;
+      const player: StreamAudioPlayer = new StreamAudioPlayer((playing) => {
+        const turn = doneTurn ?? priorAssistantCount;
         if (playing) {
-          setPlayingTurn(doneTurn ?? priorAssistantCount);
+          setPlayingTurn(turn);
         } else {
-          setPlayingTurn(null);
-          if (streamAudioRef.current === streamPlayer) {
-            streamAudioRef.current = null;
-          }
+          setPlayingTurn((current) => (current === turn ? null : current));
+          if (streamAudioRef.current === player) streamAudioRef.current = null;
         }
-      });
-      streamAudioRef.current = streamPlayer;
-      streamPlayer.prime();
+      }, before);
+      streamPlayer = player;
+      streamAudioRef.current = player;
+      player.prime();
     }
 
     const stopPacer = () => {
@@ -1974,6 +2005,25 @@ export function App() {
       stopPacer();
     };
 
+    // The reply is over at "done"; what is left of its stream is speech, which plays on behind it.
+    let replyOver = () => {};
+    const replyDone = new Promise<void>((resolve) => {
+      replyOver = resolve;
+    });
+    const endSpeech = () => {
+      streamPlayer?.markStreamDone();
+      // Nothing was spoken as it streamed: play the kept reply, unless another message followed.
+      if (
+        isSameView() &&
+        speakReplies &&
+        doneTurn !== undefined &&
+        streamedAudioChunks === 0 &&
+        sendSeqRef.current === sendSeq
+      ) {
+        void togglePlayTurn(doneTurn);
+      }
+    };
+
     try {
       const sentClip = clipRef.current;
       clipRef.current = null;
@@ -1988,7 +2038,7 @@ export function App() {
         ...(imageIds.length ? { images: imageIds } : {}),
       });
 
-      await readReplyStream(res, (event) => {
+      const stream = readReplyStream(res, (event) => {
         if (!sameSession()) return;
         if (event.type === "queued") {
           const ahead = (event.place || 1) - 1;
@@ -2029,7 +2079,7 @@ export function App() {
             );
           }
         } else if (event.type === "audio" && typeof event.data === "string") {
-          if (streamPlayer && audioReqIdRef.current === streamAudioReqId) {
+          if (streamPlayer && !streamPlayer.isStopped) {
             streamedAudioChunks += 1;
             streamPlayer.enqueueBase64(event.data);
           }
@@ -2049,14 +2099,14 @@ export function App() {
           doneText = finalText;
           const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
           doneTurn = resolvedTurn;
-          if (streamPlayer && audioReqIdRef.current === streamAudioReqId && streamedAudioChunks > 0) {
-            setPlayingTurn(resolvedTurn);
-          }
+          if (streamPlayer?.isPlaying) setPlayingTurn(resolvedTurn);
           setLastTimings(event.timings || null);
           if (startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
             setChats((prev) => settleChatRow(prev, id, true));
+            // An effort chosen while the reply ran is this chat's now, saved or not before it.
+            if (isSameView() && effortRef.current !== effort) keepEffort(id, effortRef.current);
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
             chatCacheRef.current.delete(id);
             if (event.title_pending === true) void pollChatTitle(id);
@@ -2087,6 +2137,7 @@ export function App() {
             }
           });
           outcome = "Reply ready.";
+          replyOver();
         } else if (event.type === "stopped") {
           stopPacer();
           streamPlayer?.stop();
@@ -2099,7 +2150,9 @@ export function App() {
         }
       });
 
-      streamPlayer?.markStreamDone();
+      await Promise.race([stream, replyDone]);
+      if (outcome === "Reply ready.") void stream.then(endSpeech, endSpeech);
+      else streamPlayer?.markStreamDone();
       await completion;
       if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
     } catch (err) {
@@ -2129,15 +2182,6 @@ export function App() {
       if (outcome === "Reply ready.") {
         if (sameSession() && !hasFollowUp) {
           notifyBackground(`${assistantName} replied`, doneText || streamBuf || "Reply ready.");
-        }
-        if (
-          isSameView() &&
-          speakReplies &&
-          doneTurn !== undefined &&
-          !hasFollowUp &&
-          streamedAudioChunks === 0
-        ) {
-          void togglePlayTurn(doneTurn);
         }
       } else if ((outcome === "Reply stopped." && streamBuf.trim()) || sawOperations) {
         // Keep the activity even when the turn ends before producing reply text.
@@ -2185,13 +2229,12 @@ export function App() {
       if (outcome === "Reply ready." && nextQueued) {
         updateQueue((q) => q.filter((item) => item.id !== nextQueued.id));
         window.setTimeout(() => {
-          if (sameSession()) void submitOverrideRef.current?.(nextQueued.text);
+          if (sameSession()) void submitOverrideRef.current?.(nextQueued.text, undefined, true);
         }, 0);
       }
     }
   }, [
     inputValue,
-    busy,
     pendingImages,
     runSlashCommand,
     assistantName,
@@ -2208,6 +2251,7 @@ export function App() {
     showSteers,
     updateQueue,
     effort,
+    keepEffort,
   ]);
 
   submitOverrideRef.current = handleSubmit;
@@ -2390,8 +2434,7 @@ export function App() {
               if (!item) return;
               updateQueue((q) => q.filter((other) => other.id !== id));
               // While a reply runs, the words join it; otherwise they go as the next request.
-              if (busy) void steerReply(item.text);
-              else void handleSubmit(item.text);
+              void steerReply(item.text);
             }}
             onNewChat={startNewChat}
             onAttachFiles={attachFiles}

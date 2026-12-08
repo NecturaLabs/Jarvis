@@ -13,7 +13,7 @@ from jarvis.config import ChatConfig, ModelConfig
 from jarvis.memory import STEERED
 from jarvis.model import StrataModel
 from jarvis.webchat import worker
-from jarvis.webchat.chat import ChatService
+from jarvis.webchat.chat import ChatBusyError, ChatService
 from jarvis.webchat.sandbox import WorkerEvents
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.steering import MAX_STEERS, Steering
@@ -339,3 +339,58 @@ def test_the_effort_route_keeps_it_with_the_chat_and_the_chat_reports_it(tmp_pat
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_an_effort_chosen_while_a_turn_ran_stays_when_the_turn_is_saved(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "local" / "chat.sqlite3")
+    chats.add("a" * 32, "Trip", "Plan it.", "Done.", 1, effort="low")
+    assert chats.set_effort("a" * 32, "high")  # chosen while the next turn runs at low
+    chats.add("a" * 32, "Trip", "More.", "Done.", 2, effort="low")
+    assert chats.effort("a" * 32) == "high"
+
+
+def test_words_steered_while_a_request_waits_in_line_join_it() -> None:
+    service = ChatService(_model(), slots=1, sandbox=cast("Any", _SteeredSandbox()))
+    in_line = threading.Event()
+
+    def waiting(_place: int) -> bool:
+        in_line.set()
+        return False
+
+    def queued() -> None:
+        with service.claim("b", "b" * 32, threading.Event(), waiting):
+            pass
+
+    with service.claim("a", "a" * 32, threading.Event()):
+        thread = threading.Thread(target=queued)
+        thread.start()
+        assert in_line.wait(5)
+        assert service.steer("b", "b" * 32, "Use the metric system.")
+        assert not service.steer("b", "c" * 32, "Not this request.")
+    thread.join(5)
+
+
+def test_the_next_request_sent_as_a_reply_ends_waits_for_its_turn(tmp_path: Path) -> None:
+    service = ChatService(_model())
+    chats = Chats(tmp_path / "p" / "chat.sqlite3")
+    outcome: list[str] = []
+    followers: list[threading.Thread] = []
+
+    def follow_up() -> None:
+        try:
+            with service.claim("p", "b" * 32, threading.Event()):
+                outcome.append("claimed")
+        except ChatBusyError:
+            outcome.append("busy")
+
+    def send(kind: str, **_values: object) -> None:
+        if kind == "done":  # the browser sends a queued message as soon as it reads this
+            followers.append(threading.Thread(target=follow_up))
+            followers[-1].start()
+            followers[-1].join(0.3)  # it arrives before this request lets its turn go
+
+    with service.claim("p", "a" * 32, threading.Event()):
+        service.reply(chats, None, "Hi", lambda: False, send)
+    for thread in followers:
+        thread.join(10)
+    assert outcome == ["claimed"]

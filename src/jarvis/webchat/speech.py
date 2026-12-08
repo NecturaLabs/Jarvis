@@ -673,25 +673,34 @@ class StreamSpeaker:
         self._session = session
         self._cancelled = cancelled
         self._emit = emit
-        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[int, str] | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._accumulated = ""
         self._cursor = 0
         self._first_sent = False
         self._spoken_chars = 0
         self._seq = 0
-        self._pcm_parts: list[NDArray[np.int16]] = []
+        self._answer = 0  # counts the answers the reply's text began again with
+        self._pcm_parts: list[tuple[int, NDArray[np.int16]]] = []
         self._rate = 0
         self._uniform_rate = True
         self._failed = False
 
     def feed(self, full_text: str) -> None:
-        """Scan `full_text` for completed clauses/sentences and enqueue them for synthesis."""
-        if self._cancelled() or self._failed or self._spoken_chars >= MAX_SPOKEN_CHARS:
+        """Scan `full_text` for completed clauses/sentences and enqueue them for synthesis.
+
+        Text that does not go on from what was spoken is a new answer (a later step's, or one
+        given again for words steered into the request): it is spoken from its start, and what
+        of the old one still waits to be spoken is dropped.
+        """
+        if self._cancelled() or self._failed:
             return
         if self._cursor > 0 and not full_text.startswith(self._accumulated[: self._cursor]):
-            self._accumulated = full_text
-            self._cursor = len(full_text)
+            self._answer += 1
+            self._cursor = 0
+            self._first_sent = False
+            self._spoken_chars = 0
+        if self._spoken_chars >= MAX_SPOKEN_CHARS:
             return
         self._accumulated = full_text
         from jarvis.sentences import first_clause_end, sentence_end  # ruff: ignore[import-outside-top-level]
@@ -761,17 +770,14 @@ class StreamSpeaker:
             self._enqueue(piece)
 
     def _cache_combined(self, final_text: str) -> None:
-        if (
-            self._cancelled()
-            or self._failed
-            or not self._uniform_rate
-            or self._rate <= 0
-            or not self._pcm_parts
-        ):
+        if self._cancelled() or self._failed or not self._uniform_rate or self._rate <= 0:
+            return
+        parts = [pcm for answer, pcm in self._pcm_parts if answer == self._answer]
+        if not parts:
             return
         gap = np.zeros(int(self._rate * 0.12), dtype=np.int16)
         joined: list[NDArray[np.int16]] = []
-        for idx, part in enumerate(self._pcm_parts):
+        for idx, part in enumerate(parts):
             if idx:
                 joined.append(gap)
             joined.append(part)
@@ -808,31 +814,41 @@ class StreamSpeaker:
                 target=self._run, name="jarvis-webchat-stream-tts", daemon=True
             )
             self._thread.start()
-        self._queue.put(clean)
+        self._queue.put((self._answer, clean))
 
     def _run(self) -> None:
         while True:
-            piece = self._queue.get()
-            if piece is None or self._cancelled():
+            item = self._queue.get()
+            if item is None or self._cancelled():
                 return
+            answer, piece = item
+            # A piece of an answer given again since is not spoken.
+            if answer == self._answer and not self._say(answer, piece):
+                return
+
+    def _say(self, answer: int, piece: str) -> bool:
+        """Speak one piece of answer `answer`; False when speaking ends (it failed or stopped)."""
+        try:
+            wav, pcm, rate = self._speech.say_piece(self._root, piece)
+        except SpeechError:
+            self._failed = True
+            return False
+        if self._cancelled():
+            return False
+        if answer != self._answer:
+            return True
+        if self._emit is not None:
             try:
-                wav, pcm, rate = self._speech.say_piece(self._root, piece)
-            except SpeechError:
-                self._failed = True
-                return
-            if self._cancelled():
-                return
-            if self._emit is not None:
-                try:
-                    self._emit(self._seq, wav)
-                except OSError:  # the page is gone: the reply is still kept for a later play
-                    self._emit = None
-            self._seq += 1
-            if pcm is not None and rate > 0:
-                if self._rate == 0:
-                    self._rate = rate
-                elif self._rate != rate:
-                    self._uniform_rate = False
-                self._pcm_parts.append(pcm)
-            else:
+                self._emit(self._seq, wav)
+            except OSError:  # the page is gone: the reply is still kept for a later play
+                self._emit = None
+        self._seq += 1
+        if pcm is not None and rate > 0:
+            if self._rate == 0:
+                self._rate = rate
+            elif self._rate != rate:
                 self._uniform_rate = False
+            self._pcm_parts.append((answer, pcm))
+        else:
+            self._uniform_rate = False
+        return True

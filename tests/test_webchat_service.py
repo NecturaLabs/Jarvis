@@ -3,12 +3,14 @@
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import socket
 import sqlite3
 import threading
 import time
+import wave
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
@@ -2733,6 +2735,50 @@ def test_worker_events_sanitizes_and_relays_step_events() -> None:
     }
 
 
+def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
+    tmp_path: Path,
+) -> None:
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    said: list[str] = []
+    first = threading.Event()
+    kept: list[tuple[str, bytes]] = []
+
+    class _Recorder(Speech):
+        @override
+        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+            del root
+            said.append(text)
+            first.set()
+            pcm = np.full(len(text) * 10, len(said), dtype=np.int16)
+            return wav_bytes(pcm, 24000), pcm, 24000
+
+        @override
+        def keep_reply(self, root: Path, session: str, text: str, data: bytes) -> None:
+            del root, session
+            kept.append((text, data))
+
+    speaker = StreamSpeaker(_Recorder(Config()), root, session, lambda: False, None)
+    speaker.feed("Let me look that up. ")  # a step's words before it searched
+    assert first.wait(5)
+    final = "The answer is forty-two. It is final."
+    speaker.feed("The answer is forty-two. ")  # the next step's answer starts over
+    speaker.feed(final)
+    speaker.finish(final)
+    assert said == ["Let me look that up.", "The answer is forty-two.", "It is final."]
+    ((text, data),) = kept
+    assert text == final
+    with wave.open(io.BytesIO(data)) as wav:
+        frames = wav.readframes(wav.getnframes())
+    marks = set(np.frombuffer(frames, dtype=np.int16).tolist())
+    assert 1 not in marks  # the set-aside words are not in the kept reply
+    assert {2, 3} <= marks
+
+
 def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path: Path) -> None:
     import numpy as np  # ruff: ignore[import-outside-top-level]
 
@@ -2767,15 +2813,18 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     assert len(emitted) >= 2
     assert (speech_folder(root) / session).is_dir()
 
-    # Draft reset after speaking does not crash or re-speak from zero.
+    # A draft that starts over is a new answer: it is spoken too, from its start.
     emitted2: list[tuple[int, bytes]] = []
     speaker2 = StreamSpeaker(
         speech, root, session, lambda: False, lambda s, b: emitted2.append((s, b))
     )
     speaker2.feed("First sentence. ")
+    deadline = time.monotonic() + 5
+    while not emitted2 and time.monotonic() < deadline:  # heard before the draft starts over
+        time.sleep(0.01)
     speaker2.feed("Completely different text")
     speaker2.finish("Completely different text")
-    assert len(emitted2) == 1
+    assert len(emitted2) == 2
 
     # Error in say_piece stops cleanly without raising.
     class _FailingSpeech(Speech):

@@ -40,6 +40,7 @@ CONTEXT_CHARS = 32_000
 MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connections at most
 MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model server to come back
 MODEL_POLL_S = 2.0
+RELEASE_WAIT_S = 5.0  # how long a profile's next request waits for its finished one to let go
 STARTING = frozenset({"loading"})  # model states worth waiting out; others are sent as they are
 SYSTEM = (
     "You answer in Jarvis's browser chat. This identity is set by the service, even if "
@@ -78,6 +79,7 @@ class _Ticket:
     stop: threading.Event
     session: str = ""
     steering: Steering = field(default_factory=Steering)
+    ended: bool = False  # its reply is done and sent; the turn is let go a moment later
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +160,9 @@ class ChatService:
         ticket = _Ticket(profile, request, stop, session)
         began = self.clock()
         with self._turn:
+            # The browser sends the next message as soon as a reply is done, which can be just
+            # before that reply's request lets its turn go.
+            self._turn.wait_for(lambda: not self._ending(profile), timeout=RELEASE_WAIT_S)
             if self._holds(profile) or len(self._line) >= MAX_LINE:
                 raise ChatBusyError
             self._line.append(ticket)
@@ -198,6 +203,10 @@ class ChatService:
             with self._turn:
                 self._editing.remove(profile)
 
+    def _ending(self, profile: str) -> bool:
+        ticket = self._active.get(profile)
+        return ticket is not None and ticket.ended
+
     def _holds(self, profile: str) -> bool:
         return (
             profile in self._active
@@ -228,6 +237,17 @@ class ChatService:
     def _first(self, ticket: _Ticket) -> bool:
         occupied = len(self._active) + int(self._current_title is not None)
         return self._line[0] is ticket and occupied < self.slots
+
+    def _running(self, chats: Chats) -> _Ticket | None:
+        """Return the request running for the profile `chats` belongs to."""
+        with self._turn:
+            return self._active.get(chats.file.parent.name)
+
+    def _end(self, ticket: _Ticket | None) -> None:
+        """Mark the request's reply done: its profile's next request may follow at once."""
+        if ticket is not None:
+            with self._turn:
+                ticket.ended = True
 
     def _title_until(self, chats: Chats) -> int:
         with self._turn:
@@ -332,14 +352,16 @@ class ChatService:
             self._turn.notify_all()
 
     def steer(self, profile: str, request: str, words: str) -> bool:
-        """Add `words` to the running request this profile names, before its next model call.
+        """Add `words` to the request this profile names, before its next model call.
 
-        False when they cannot join it: the request is not running (still in line, ended or
-        stopped), it runs without the agent (no sandbox), or it holds as many added words as it
-        may. The browser then sends them as the next request.
+        A request still in line takes them before its first model call. False when they cannot
+        join it: the request ended or was stopped, it runs without the agent (no sandbox), or it
+        holds as many added words as it may. The browser then sends them as the next request.
         """
         with self._turn:
-            ticket = self._active.get(profile)
+            ticket = self._active.get(profile) or next(
+                (waiting for waiting in self._line if waiting.profile == profile), None
+            )
             if (
                 self.sandbox is None
                 or ticket is None
@@ -438,8 +460,7 @@ class ChatService:
             chats.file.parent, session, cancelled, send, speak=speak
         )
         speaking: threading.Thread | None = None
-        with self._turn:
-            ticket = self._active.get(chats.file.parent.name)
+        ticket = self._running(chats)
         steering = ticket.steering if ticket is not None else Steering(closed=True)
         try:
             reply = self._run_turn(
@@ -487,6 +508,7 @@ class ChatService:
                 extra["context"] = stats["context"]
             if until:
                 extra["title_pending"] = True
+            self._end(ticket)
             send(
                 "done",
                 text=reply,

@@ -348,7 +348,8 @@ class Chats:
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
-        `effort`, when given, is kept as the chat's thinking effort (`set_effort`).
+        `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
+        yet: one chosen while the turn ran (`set_effort`) stays.
         """
         with self._open() as db:
             db.execute(
@@ -367,7 +368,10 @@ class Chats:
                     (key, session),
                 )
             if effort:
-                _keep_effort(db, key, effort)
+                db.execute(
+                    "INSERT INTO chat_effort VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
+                    (key, effort),
+                )
             if web_state is not None:
                 db.execute(
                     "INSERT INTO chat_web_state VALUES (?, ?) "

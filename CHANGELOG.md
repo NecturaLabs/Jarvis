@@ -65,6 +65,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Web chat steering and queueing work with **Speak replies** on. A reply used to count as running
+  until its speech was made, often 10 to 20 seconds after its text was done: words steered then
+  could no longer join it and were sent later as a new message, Stop and Esc did nothing, and a
+  queued message waited for the speech and then cut it off. The reply now ends when its text is
+  done and its speech plays on; queued messages go out at once and are heard after it. Words
+  steered while a request waits in line join it, steers reach the server in the order typed, and a
+  thinking effort chosen while a reply runs is no longer reset when the reply is saved. A spoken
+  reply that starts over (a later step's answer, or one given again for steered words) is spoken
+  from its start instead of losing its first words, and only that answer is kept for **Play**.
+
 - A long web chat stays quick turn after turn: Strata now keeps each chat's whole conversation
   between turns, where before it read the chat's history again on every turn. The web chat no longer
   marks Strata's pinned prefix, which Strata never drops; idle chats are evicted first, and a new

@@ -183,8 +183,10 @@ BlueTTS v3, switching to the configured fallback voice or a gender-matched insta
 a reply's language requires it). Each new reply is synthesized sentence by sentence while its
 text streams and kept with its chat, so **Play** starts at once; played before that work ends, it
 waits for it instead of speaking the reply twice. With **Speak replies** on, the sentences also
-play aloud over Web Audio as they are made. Either way the model is free for the next request
-as soon as the text is done, while the speech finishes. Installed TTS models are pre-warmed in the background
+play aloud over Web Audio as they are made. Either way the reply is over as soon as its text
+is done: the message box is free and the model takes the next request while the speech finishes.
+A reply that starts over (a later step's answer, or one given again for words steered into it)
+is spoken from its start, and only the answer that stands is kept for **Play**. Installed TTS models are pre-warmed in the background
 at startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
 request at a time. A reply played after the profile's voice changed is spoken anew in the new
 voice and kept too, beside the earlier voice's recording. While Jarvis works before replying, live tool steps and progress appear inline above
@@ -221,10 +223,11 @@ as they arrive; Blocks waits for each paragraph, list, or code block to finish. 
 ### Steer, queue and effort
 
 While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
-the reply Jarvis is working on: they wait above the box until Jarvis reads them before its next
-step, then join your message in the conversation and in the saved chat. **Queue** (Ctrl+Enter, or
-⌘+Enter on a Mac) holds a message until the reply finishes; queued messages are sent one at a
-time, in order. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
+the reply Jarvis is working on, or waiting in line for: they wait above the box until Jarvis reads
+them before its next step, then join your message in the conversation and in the saved chat.
+**Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
+queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
+heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
 now** otherwise), edited or removed, and ↑ in an empty box takes the last one back to edit. Words
 Jarvis could not read before the reply ended, and commands typed while it runs, wait first in the
 queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarvis replies.
@@ -232,7 +235,8 @@ queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarv
 The gauge button beside the message box sets the chat's **thinking effort**: **Off**, **Low**,
 **Medium** or **High**. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat
-keeps its own effort; a new chat starts at **Low**, chosen by measurement (see
+keeps its own effort, including one chosen while a reply runs; a new chat starts at **Low**,
+chosen by measurement (see
 [Thinking in the web chat](models.md#thinking-in-the-web-chat)).
 
 ### What Jarvis did
