@@ -286,12 +286,12 @@ def _hostname(url: str) -> str:
     return site_of(url)
 
 
-def _and(parts: list[str], last: str = " and ") -> str:
+def spoken_list(parts: list[str], last: str = " and ") -> str:
     """Join spoken parts: "a, b and c"."""
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + last + parts[-1]
 
 
-def _where(place: str, country: str, city: str = "") -> str:
+def place_named(place: str, country: str, city: str = "") -> str:
     """Name a place for the model: with its country, and the city a region is answered at."""
     if city:
         return f"{place} ({country}, at {city})"
@@ -346,7 +346,7 @@ def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
         if d.rain_chance is not None and d.rain_chance >= WORTH_RAIN
     ]
     known = all(d.rain_chance is not None for d in days)  # a day without one: no dry claim
-    rain = f"rain likely on {_and(wet)}" if wet else "little rain expected" if known else ""
+    rain = f"rain likely on {spoken_list(wet)}" if wet else "little rain expected" if known else ""
     low, high = _round(min(d.low for d in days)), _round(max(d.high for d in days))
     summary = f"Week in {where}: {low} to {high} {sign}{f', {rain}' if rain else ''}."
     lines = [
@@ -355,7 +355,7 @@ def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
     return summary + " " + "; ".join(lines) + "."
 
 
-def _weather_result(forecast: Forecast, when: str, where: str, *, details: bool = False) -> Result:
+def weather_result(forecast: Forecast, when: str, where: str, *, details: bool = False) -> Result:
     """Word a forecast for the model and, for the owner, as one spoken sentence.
 
     Raises:
@@ -386,7 +386,7 @@ def _weather_result(forecast: Forecast, when: str, where: str, *, details: bool 
     return Result(_week_text(forecast, where, details=details))
 
 
-def _hour_result(
+def hour_result(
     forecast: Forecast,
     asked: tuple[str, int],
     where: str,
@@ -649,12 +649,12 @@ class WebOps:
             return self._country_time(what, place, found, now)
         if country is not None:
             moment = now.astimezone(ZoneInfo(country.zones[0].name))
-            where = f" in {_where(place, country.code)}"
+            where = f" in {place_named(place, country.code)}"
             said = f" in {place}"
         elif place:
             found = self._find(place)
             moment = now.astimezone(ZoneInfo(found.zone))
-            where = f" in {_where(place, found.country, found.city)}"
+            where = f" in {place_named(place, found.country, found.city)}"
             said = f" in {place}"
         else:
             moment = now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
@@ -699,7 +699,7 @@ class WebOps:
             clock = spoken_time(moment, twelve_hour=self._clock_config.twelve_hour)
             day = "" if moment.date() == here else f" {moment:%A}"
             parts.append(f"{clock}{day} in {zone.city}")
-        listed = _and(parts)
+        listed = spoken_list(parts)
         return Result(
             f"Time in {place}, on its {len(zones)} clocks now: {listed}.",
             spoken=f"In {place}, it's {listed}.",
@@ -717,12 +717,14 @@ class WebOps:
                 f"Date in {place}: {spoken_date(day)} {day.year}.",
                 spoken=f"It's {spoken_date(day)} in {place}.",
             )
-        parts = [f"{spoken_date(day)} in {_and(names)}" for day, names in cities.items()]
+        parts = [f"{spoken_date(day)} in {spoken_list(names)}" for day, names in cities.items()]
         written = [
-            f"{spoken_date(day)} {day.year} in {_and(names)}" for day, names in cities.items()
+            f"{spoken_date(day)} {day.year} in {spoken_list(names)}"
+            for day, names in cities.items()
         ]
         return Result(
-            f"Dates in {place}: {'; '.join(written)}.", spoken=f"It's {_and(parts, ', and ')}."
+            f"Dates in {place}: {'; '.join(written)}.",
+            spoken=f"It's {spoken_list(parts, ', and ')}.",
         )
 
     # --- weather ----------------------------------------------------------------------------
@@ -783,7 +785,7 @@ class WebOps:
         if place:
             found = self._find(place)
             latitude, longitude = found.latitude, found.longitude
-            where = _where(place, found.country, found.city)
+            where = place_named(place, found.country, found.city)
         else:
             latitude, longitude, where = self._home_point()
         try:
@@ -799,10 +801,10 @@ class WebOps:
         details = bool(args.get("details"))
         if hour is not None:
             twelve = self._clock_config.twelve_hour
-            return _hour_result(
+            return hour_result(
                 forecast, (when, int(hour)), where, twelve_hour=twelve, details=details
             )
-        return _weather_result(forecast, when, where, details=details)
+        return weather_result(forecast, when, where, details=details)
 
     # --- web --------------------------------------------------------------------------------
 

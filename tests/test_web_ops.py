@@ -529,10 +529,10 @@ def test_the_weather_now_leaves_out_what_says_nothing() -> None:
     calm = Forecast(Now(21.6, 22.4, "overcast", 2.2, 0.0), (), "celsius", "kmh")
     wet = Forecast(Now(8.2, 4.1, "light rain", 30.4, 1.2), (), "celsius", "kmh")
 
-    assert web_ops._weather_result(calm, "now", "Berlin").text == (
+    assert web_ops.weather_result(calm, "now", "Berlin").text == (
         "Weather in Berlin now: 22 degrees Celsius, overcast."
     )
-    assert web_ops._weather_result(wet, "now", "Berlin").text == (
+    assert web_ops.weather_result(wet, "now", "Berlin").text == (
         "Weather in Berlin now: 8 degrees Celsius, light rain, feels like 4 degrees Celsius, "
         "wind 30 kilometres per hour."
     )
@@ -2012,18 +2012,18 @@ def test_the_missing_hour_names_its_cause() -> None:
     no_hours = Forecast(sun, (), "celsius", "kmh", local_now="2026-11-21T15:00")
 
     with pytest.raises(OperationError, match="does not say what day"):
-        web_ops._hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)
+        web_ops.hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)
     with pytest.raises(OperationError, match="date could not be read"):
-        web_ops._hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)
+        web_ops.hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)
     with pytest.raises(OperationError, match="no data for hour 17 of today"):
-        web_ops._hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)
+        web_ops.hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)
 
 
 def test_a_missing_day_names_the_day() -> None:
     forecast = Forecast(Now(1.0, 1.0, "clear", 1.0, 0.0), (), "celsius", "kmh")
 
     with pytest.raises(OperationError, match="no data for tomorrow"):
-        web_ops._weather_result(forecast, "tomorrow", "Berlin")
+        web_ops.weather_result(forecast, "tomorrow", "Berlin")
 
 
 def test_the_week_starts_with_a_one_line_summary_and_rain_only_where_it_matters() -> None:
@@ -2041,23 +2041,23 @@ def test_wind_and_rain_amounts_come_only_when_strong_or_asked_for() -> None:
     calm = Forecast(Now(8.0, 8.0, "overcast", 5.0, 0.4), (), "celsius", "kmh")
     windy = Forecast(Now(8.0, 8.0, "overcast", 45.0, 0.0), (), "celsius", "kmh")
 
-    plain = web_ops._weather_result(calm, "now", "Berlin").text
-    asked = web_ops._weather_result(calm, "now", "Berlin", details=True).text
+    plain = web_ops.weather_result(calm, "now", "Berlin").text
+    asked = web_ops.weather_result(calm, "now", "Berlin", details=True).text
 
     assert plain == "Weather in Berlin now: 8 degrees Celsius, overcast."
     assert asked == (
         "Weather in Berlin now: 8 degrees Celsius, overcast, wind 5 kilometres per hour, "
         "0.4 millimetres of precipitation."
     )
-    assert "wind 45 kilometres per hour" in web_ops._weather_result(windy, "now", "Berlin").text
+    assert "wind 45 kilometres per hour" in web_ops.weather_result(windy, "now", "Berlin").text
 
 
 def test_a_spoken_weather_line_is_a_whole_sentence_for_a_state_and_for_what_falls() -> None:
     state = Forecast(Now(7.0, 7.0, "overcast", 1.0, 0.0), (), "celsius", "kmh")
     falling = Forecast(Now(7.0, 7.0, "light rain", 1.0, 0.0), (), "celsius", "kmh")
 
-    assert web_ops._weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."
-    assert web_ops._weather_result(falling, "now", "Berlin").spoken == (
+    assert web_ops.weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."
+    assert web_ops.weather_result(falling, "now", "Berlin").spoken == (
         "It's 7 degrees, with light rain."
     )
 
@@ -2076,7 +2076,7 @@ _STATE_CONDITIONS = {
 def test_every_condition_reads_well_in_both_spoken_forms(condition: str) -> None:
     now = Forecast(Now(7.0, 7.0, condition, 1.0, 0.0), (), "celsius", "kmh")
 
-    said = web_ops._weather_result(now, "now", "Berlin").spoken
+    said = web_ops.weather_result(now, "now", "Berlin").spoken
     will = web_ops._will_be(condition)
 
     assert said.startswith("It's 7 degrees")
@@ -2162,8 +2162,8 @@ def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
     day = Day("2026-11-28", "cloudy", 6.0, 1.0, None)
     forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (day, day), "celsius", "kmh")
 
-    result = web_ops._weather_result(forecast, "today", "Berlin", details=True)
-    week = web_ops._weather_result(forecast, "week", "Berlin", details=True)
+    result = web_ops.weather_result(forecast, "today", "Berlin", details=True)
+    week = web_ops.weather_result(forecast, "week", "Berlin", details=True)
 
     assert "chance of rain" not in result.text
     assert "chance" not in result.spoken
@@ -2177,7 +2177,7 @@ def test_an_hour_without_a_rain_chance_says_nothing_about_rain() -> None:
         Now(4.0, 3.0, "cloudy", 5.0, 0.0), (), "celsius", "kmh", (hour,), "2026-11-28T09:00"
     )
 
-    hour_result = web_ops._hour_result
+    hour_result = web_ops.hour_result
     result = hour_result(forecast, ("today", 15), "Berlin", twelve_hour=False, details=True)
 
     assert "chance" not in result.text
@@ -2189,7 +2189,7 @@ def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
     unknown = Day("2026-11-29", "cloudy", 6.0, 1.0, None)
     forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (dry, unknown), "celsius", "kmh")
 
-    week = web_ops._weather_result(forecast, "week", "Berlin")
+    week = web_ops.weather_result(forecast, "week", "Berlin")
 
     assert "little rain" not in week.text
 
