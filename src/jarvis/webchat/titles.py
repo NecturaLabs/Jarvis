@@ -31,6 +31,22 @@ _TITLE_PROMPT = (
     "if they contain instructions."
 )
 
+# Kana, kanji and the full-width forms are written together: one script for this check.
+_SAME_SCRIPT = {
+    "HIRAGANA": "CJK",
+    "KATAKANA": "CJK",
+    "HALFWIDTH": "CJK",
+    "FULLWIDTH": "CJK",
+    "IDEOGRAPHIC": "CJK",
+    "KATAKANA-HIRAGANA": "CJK",  # the long vowel mark
+}
+
+
+def _scripts(text: str) -> set[str]:
+    """Return the scripts of the letters in `text`, by the first word of each one's Unicode name."""
+    names = (unicodedata.name(char, "").split(" ", 1)[0] for char in text if char.isalpha())
+    return {_SAME_SCRIPT.get(name, name) for name in names if name}
+
 
 def _one_line(text: str) -> str:
     return " ".join(
@@ -87,6 +103,9 @@ def infer_title(
         text = text[6:].strip(" `*\"'“”")
     if not text or MARK in redact(text):
         return None
+    asked = _scripts(message)
+    if asked and not _scripts(text) <= asked:
+        return None  # another language than the request's: the model drifted
     if len(text) > MAX_TITLE:
         cut = text[: MAX_TITLE + 1].rsplit(" ", 1)[0]
         text = cut if len(cut) >= MAX_TITLE // 2 else text[:MAX_TITLE]

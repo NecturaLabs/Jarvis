@@ -70,6 +70,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
   `web_read` can't read now falls back to the browser as intended.
 
+- A web chat's title is no longer written in a script its first question doesn't use: the
+  model sometimes titled an English chat in Chinese. Such a title is dropped, and the chat keeps
+  its first-message label.
+
 - Web chat's prompt no longer speaks of singing, which web chat never offers. Its rule about not
   singing made Jarvis answer people asking for a song's lyrics that it can't sing.
 
