@@ -1708,9 +1708,17 @@ is that command for Jarvis.
 If you already set up the module, replace both click commands with the ones above. Remove the entry and link
 to take the module away.
 
-Left click runs `jarvis pause` and right click runs `jarvis resume`. Each click checks Jarvis's current status
-and skips the action if Jarvis is stopped or unavailable, or if the status check fails. The tooltip says
-pause and resume are disabled when the bar detects any of these conditions.
+Left click runs `jarvis pause` and right click runs `jarvis resume`. A bar module takes no keyboard input; to pause
+and resume from the keyboard, bind keys in `~/.config/hypr/bindings.lua` (pick keys that are free; check before you
+bind, and use `o.rebind` for one that is taken):
+
+```lua
+o.bind("SUPER + ALT + J", "Pause Jarvis", "jarvis pause")
+o.bind("SUPER + ALT + SHIFT + J", "Resume Jarvis", "jarvis resume")
+```
+
+Each click checks Jarvis's current status and skips the action if Jarvis is stopped or unavailable, or if the
+status check fails. The tooltip says pause and resume are disabled when the bar detects any of these conditions.
 
 What the bar shows comes from one reading of Jarvis's control socket, the same `status` request `jarvis status`
 sends, which never loads the model or generates a token. The script does not start `jarvis` (see the cost below).
