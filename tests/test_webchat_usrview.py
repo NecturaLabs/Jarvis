@@ -1,13 +1,11 @@
 """What a browser chat's sandboxes show of the PC's programs: only the allowed ones."""
 
-from typing import TYPE_CHECKING
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from jarvis.webchat import sandbox, usrview
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
 
 
 def _usr(tmp_path: Path) -> tuple[Path, Path]:
@@ -140,6 +138,44 @@ def test_usrview_includes_chromium_and_fonts_while_hiding_other_apps(tmp_path: P
         str(usr / "share/fontconfig"),
     } <= shown
     assert str(usr / "bin/steam") not in shown
+
+
+def test_the_libraries_chromium_opens_while_it_runs_are_shown(tmp_path: Path) -> None:
+    # Every page the browser chat opened failed: Chromium stopped at start inside the sandbox,
+    # because NSS opens its own modules by name, which no program's list of needs names.
+    usr, records = _usr(tmp_path)
+    (usr / "lib" / "pkcs11").mkdir()
+    (usr / "lib" / "pkcs11" / "p11-kit-trust.so").write_text("library")
+    for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so"):
+        (usr / "lib" / name).write_text("library")
+    (usr / "lib" / "libnssckbi.so").symlink_to("pkcs11/p11-kit-trust.so")
+
+    shown = _shown(usrview.build(usr, records))
+
+    assert {
+        str(usr / "lib" / name)
+        for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so")
+    } <= shown
+    assert str(usr / "lib" / "pkcs11") in shown
+
+
+@pytest.mark.local
+def test_chromium_starts_in_a_browser_chats_sandbox(tmp_path: Path) -> None:
+    if not all(Path(path).is_file() for path in ("/usr/bin/bwrap", "/usr/bin/chromium")):
+        pytest.skip("bwrap or chromium not installed")
+    profile, workspace = tmp_path / "profile", tmp_path / "workspace"
+    (profile / "home").mkdir(parents=True)
+    workspace.mkdir()
+    command = sandbox.worker_command(profile, workspace)
+    start = command.index("/jarvis/venv/bin/python")
+    page = "data:text/html,<title>shown-in-the-sandbox</title>"
+    chromium = ["/usr/bin/chromium", "--headless=new", "--dump-dom", page]
+
+    done = subprocess.run(
+        [*command[:start], *chromium], capture_output=True, text=True, timeout=60, check=False
+    )
+
+    assert "shown-in-the-sandbox" in done.stdout, done.stderr[-2000:]
 
 
 def test_find_agent_browser_resolves_mise_shim_and_explicit_path(

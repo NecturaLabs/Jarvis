@@ -44,6 +44,10 @@ _LINKED_NAMES = """
     libanl.so libanl.a libstdc++.so libatomic.so libz.so libnss_files.so.2 libnss_dns.so.2
 """
 LINKED = frozenset(_LINKED_NAMES.split())
+# Libraries a program opens by name while it runs, also named in no list of needs: NSS's own
+# modules, without which Chromium stops as it starts.
+_OPENED_NAMES = "libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so"
+OPENED = frozenset(_OPENED_NAMES.split())
 _SHARED_NAMES = """
     aclocal autoconf awk bison ca-certificates cmake dotnet file fontconfig fonts gcc-16 i18n
     iana-etc icu libtool locale mime misc pkgconfig readline terminfo zoneinfo
@@ -165,6 +169,8 @@ def _libraries(usr: Path, extra: tuple[Path, ...]) -> list[str]:
     added = tuple(lib / name for name in ADDED_PACKAGES)
     kept = [lib / name for name in KEPT_PACKAGES if (lib / name).is_dir()]
     programs = [str((usr / "bin" / name).resolve()) for name in sorted(TOOLS)]
+    # What an opened library needs is shown too.
+    programs += [str((lib / name).resolve()) for name in sorted(OPENED)]
     programs = [path for path in programs if _is_program(Path(path))]
     for folder in (*folders, *extra):
         programs += _programs_in(folder, added)
@@ -179,7 +185,7 @@ def _libraries(usr: Path, extra: tuple[Path, ...]) -> list[str]:
             shown += ["--tmpfs", str(folder)]
     shown += _bind(kept)
     placed: set[Path] = set()
-    for path in sorted(_needed(programs, lib) | {lib / name for name in LINKED}):
+    for path in sorted(_needed(programs, lib) | {lib / name for name in LINKED | OPENED}):
         shown += _place(path, placed)
     return shown
 

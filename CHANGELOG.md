@@ -65,6 +65,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Web chat's browser opens pages again. Each profile's sandbox shows only the libraries its
+  programs need, and it left out the ones NSS opens while Chromium runs, so Chromium stopped as it
+  started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
+  `web_read` can't read now falls back to the browser as intended.
+
 - Web chat steering and queueing work with **Speak replies** on. A reply used to count as running
   until its speech was made, often 10 to 20 seconds after its text was done: words steered then
   could no longer join it and were sent later as a new message, Stop and Esc did nothing, and a
