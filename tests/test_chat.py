@@ -651,8 +651,19 @@ STEPS: list[dict[str, object]] = [
 ]
 
 
-def test_by_default_only_requests_and_replies_show() -> None:
+def test_the_chat_shows_each_step_by_default() -> None:
+    assert ChatConfig().verbosity == "steps"
     app = _app(FakeTail(list(STEPS)))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: _has(app, "Pause\n"))
+        assert not _has(app, "4.6 s")
+
+    _run(test, app)
+
+
+def test_at_the_replies_level_only_requests_and_replies_show() -> None:
+    app = _app(FakeTail(list(STEPS)), settings=ChatConfig(verbosity="replies"))
 
     async def test(pilot: Pilot[None]) -> None:
         await _until(pilot, lambda: _has(app, "Paused it."))
@@ -730,7 +741,7 @@ def test_the_window_looks_again_for_the_voice_service_when_it_was_not_running(
 def test_ctrl_o_shows_the_steps_then_everything_then_replies_again() -> None:
     saved: list[str] = []
     services = Services(save_settings=lambda chat: saved.append(chat.verbosity))
-    app = _app(FakeTail(list(STEPS)), services=services)
+    app = _app(FakeTail(list(STEPS)), services=services, settings=ChatConfig(verbosity="replies"))
 
     async def test(pilot: Pilot[None]) -> None:
         await _until(pilot, lambda: _has(app, "Paused it."))
@@ -1293,7 +1304,11 @@ def test_export_saves_the_conversation_as_markdown(tmp_path: Path) -> None:
 
 def test_config_changes_a_setting_and_saves_it() -> None:
     saved: list[ChatConfig] = []
-    app = _app(session=FakeSession(), services=Services(save_settings=saved.append))
+    app = _app(
+        session=FakeSession(),
+        services=Services(save_settings=saved.append),
+        settings=ChatConfig(verbosity="replies"),
+    )
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "/config")
@@ -2064,7 +2079,11 @@ def test_typing_in_a_text_setting_never_searches_or_runs_a_key_of_the_screen() -
 
 def test_config_shows_sections_and_what_each_setting_does_and_left_steps_back() -> None:
     saved: list[ChatConfig] = []
-    app = _app(session=FakeSession(), services=Services(save_settings=saved.append))
+    app = _app(
+        session=FakeSession(),
+        services=Services(save_settings=saved.append),
+        settings=ChatConfig(verbosity="replies"),
+    )
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "/config")
@@ -2499,7 +2518,7 @@ def test_config_fits_the_smallest_usual_window() -> None:
 
 
 def test_a_value_picked_from_the_list_for_a_risky_setting_asks_and_enter_confirms() -> None:
-    values: dict[str, object] = {}
+    values: dict[str, object] = {"audio.pc_audio_recall_s": 0}  # off: the shipped value is 10
     app = _app(session=FakeSession(), services=_full_services(values))
 
     async def test(pilot: Pilot[None]) -> None:
@@ -2509,7 +2528,7 @@ def test_a_value_picked_from_the_list_for_a_risky_setting_asks_and_enter_confirm
         await pilot.press("down", "enter")  # Recall PC audio: the list of values
         await pilot.press("down", "enter")  # pick the second
         await _until(pilot, lambda: "Turn on?" in _settings_text(app))
-        assert "audio.pc_audio_recall_s" not in values
+        assert values["audio.pc_audio_recall_s"] == 0
         footer = _drawn(app.query_one("#settings-footer", Static))
         assert "enter again" in footer
         assert "→" not in footer  # → would step to another value, not confirm this one

@@ -107,7 +107,13 @@ DEV_PROFILE = """\
   "int8",
   "--vision",
   "--vram-reserve-mib",
-  "12000"
+  "12000",
+  "--conversation-cache-mib",
+  "16384",
+  "--conversation-cache-slots",
+  "32",
+  "--conversation-cache-min-tokens",
+  "2048"
  ],
  "cwd": "/strata/control/0.1.66",
  "tokenizer": "<home>/packs/q4/tokenizer",
@@ -133,14 +139,20 @@ DEV_PROFILE = """\
   "int8",
   "--vision",
   "--vram-reserve-mib",
-  "12000"
+  "12000",
+  "--conversation-cache-mib",
+  "16384",
+  "--conversation-cache-slots",
+  "32",
+  "--conversation-cache-min-tokens",
+  "2048"
  ],
  "host": "127.0.0.1",
  "open_browser": false,
  "parallel": 1,
  "lazy_load": true,
  "idle_unload_s": 86400,
- "reasoning_budget_tokens": 512,
+ "reasoning_budget_tokens": 4096,
  "vision": {
   "exe": "<home>/data/strata/components/engine/0.1.0/strata-vision",
   "mmproj": "<home>/models/mmproj.gguf",
@@ -180,8 +192,8 @@ Restart=on-failure
 RestartSec=5
 RestartSteps=5
 RestartMaxDelaySec=120
-MemoryHigh=40G
-MemoryMax=44G
+MemoryHigh=44G
+MemoryMax=51969104282
 LimitMEMLOCK=infinity
 MemorySwapMax=0
 CPUWeight=50

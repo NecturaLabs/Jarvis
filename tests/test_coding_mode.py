@@ -645,7 +645,7 @@ def test_jarvis_model_shows_the_mode_and_each_modes_model(
     assert "mode: normal (model server not running)" in out
     lines = out.splitlines()
     normal = lines.index("* normal: Flash, 49,152 tokens of context")
-    coding = lines.index("  coding: Flash Coder, 65,536 tokens of context")
+    coding = lines.index("  coding: Flash Coder, 49,152 tokens of context")
     assert lines[normal + 1] == f"    {modes.PURPOSE['normal']}"
     assert lines[coding + 1] == f"    {modes.PURPOSE['coding']}"
 
@@ -1276,7 +1276,7 @@ def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_va
     assert cfg.chat.thinking == "medium"
     assert cfg.agent.max_steps == 7
     assert cfg.agent.max_tool_calls == 40
-    assert cfg.chat.memory_tokens == config.ChatConfig().memory_tokens  # unset: the chat's own
+    assert cfg.chat.memory_tokens == 40000  # coding mode's own, not the chat's
     assert cfg.chat.thinking_max == "medium"  # unset: the chat's, raised to coding's thinking
 
 

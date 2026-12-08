@@ -32,7 +32,7 @@ cooldown_days = 7
 base_url = ""
 model = "jarvis"
 request_timeout_s = 120.0
-temperature = 0.2
+temperature = 0.7
 
 # How much one spoken request may do, and how much of the talk Jarvis remembers. reply_tokens caps
 # each answer the model writes; memory_tokens is the room the conversation may take of the model's
@@ -44,17 +44,17 @@ temperature = 0.2
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
-max_steps = 8
+max_steps = 16
 max_lookups = 5
 # A request the model makes thorough (it searches with depth "thorough" when you want a deep look):
 # its look-ups (0: no cap) and seconds, never fewer than max_lookups and max_seconds.
 thorough_lookups = 15
 thorough_seconds = 300.0
-max_tool_calls = 12
+max_tool_calls = 24
 max_seconds = 90.0
 reply_tokens = 1024
 tool_text_chars = 3000
-memory_tokens = 8000
+memory_tokens = 12000
 memory_idle_s = 900.0
 memory_detail = "condensed"
 thinking = "none"
@@ -86,7 +86,7 @@ thinking_raised_tokens = 1024
 browser = true
 tools = "all"
 resume = true
-verbosity = "replies"
+verbosity = "steps"
 toolbar = true
 # Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
 # state (git, and gh asking GitHub once a minute); false runs neither.
@@ -119,18 +119,18 @@ port = 8080
 context = 49152
 expert_vram_gib = 1.0  # experts kept in VRAM, for an engine that takes a size; the rest in RAM
 idle_unload_s = 86400
-reasoning_budget_tokens = 512
+reasoning_budget_tokens = 4096
 keep_in_ram = true  # keep the model server's memory out of swap and lockable
 min_free_ram_mib = 4096  # memory that must stay available after the model loads; less: no load
 allow_low_ram = false  # load even when that would leave less than min_free_ram_mib available
 speed_projection = true  # keep a control vector the run config loads (docs/configuration.md)
 effort_position = ""  # where Strata writes a raised effort; "": the run config's own
-memory_max = "40G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
-# vram_reserve_mib = 700  # VRAM left free for other programs (100 to 65536); unset: Strata's own default
+memory_max = "44G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
+vram_reserve_mib = 4096  # VRAM left free for other programs (100 to 65536); 0: Strata's own default (700)
 kv_resident = 0  # context cells kept in VRAM (20480 or more), the whole context in RAM; 0: all in VRAM
-conversation_cache_mib = 0  # RAM for prompts parked between requests; 0: Strata sizes it
-conversation_cache_slots = 0  # prompts Strata may park (16 for a Qwen engine); 0: Strata's own (4)
-conversation_cache_min_tokens = 0  # park only prompts this long (2048 for a Qwen engine); 0: all
+conversation_cache_mib = 16384  # RAM for prompts parked between requests; 0: Strata sizes it
+conversation_cache_slots = 32  # prompts Strata may park; 0: Strata's own (4)
+conversation_cache_min_tokens = 2048  # park only prompts this long; 0: all
 pictures = true  # use the picture reader the run config names; false: no pictures
 vision_idle_s = 120
 
@@ -140,12 +140,12 @@ vision_idle_s = 120
 # install/strata-<coding model>.json"; unset, coding mode keeps the usual model).
 [coding]
 back_after_s = 1800.0  # back to the normal mode after this long unused; 0 never
-context = 65536
+context = 49152
 temperature = "model"  # the model's own sampling (its card); a number sets one
 request_timeout_s = 600.0  # one model call; [model]'s is for the normal mode
 # expert_vram_gib: default [strata]'s.
-vram_reserve_mib = 0  # 0: [strata]'s
-memory_max = ""  # "": [strata]'s
+vram_reserve_mib = 4096  # 0: [strata]'s
+memory_max = "44G"  # "": [strata]'s
 # kv_resident, keep_in_ram, pictures, effort_position: default [strata]'s (0 and "" count as set).
 reasoning_budget_tokens = 4096
 tools_off = []  # tools not offered in coding mode
@@ -161,7 +161,7 @@ max_tool_calls = 120
 max_seconds = 1800.0
 reply_tokens = 8192
 tool_text_chars = 20000
-# memory_tokens: default [chat]'s.
+memory_tokens = 40000  # unset: [chat]'s
 thinking = "medium"
 thinking_tokens = 2048
 thinking_raised_tokens = 4096
@@ -201,6 +201,9 @@ wake_threshold = 0.5
 # Keep the audio of each microphone wake and how it ended, to retrain the wake word (see
 # docs/privacy.md). Off: it records the microphone.
 keep_wake_clips = false
+# Keep every request said to Jarvis, at the microphone and in PC audio, as a library to train on
+# (docs/privacy.md). Off: it records the microphone and PC audio.
+keep_request_audio = false
 vad_threshold = 0.5
 vad_neg_threshold = 0.0
 no_speech_timeout_s = 4.0
@@ -223,8 +226,8 @@ azure_python = ""
 voice = "kokoro:af_heart"
 speech_speed = 1.0
 kokoro_phoneme_map = false
-transcribe_engine = ""
-transcribe_model = "small.en"
+transcribe_engine = "whisper"
+transcribe_model = "large-v3-turbo"
 transcribe_threads = 8
 transcribe_backend = ""
 transcribe_short_window = true
@@ -233,6 +236,8 @@ transcribe_pin = false
 vocabulary_hint = true
 hint_names = 40
 listen_to_pc = false
+# With listen_to_pc on: seconds of PC audio kept in memory so Jarvis can say what was just said there; 0 keeps none.
+pc_audio_recall_s = 10.0
 pc_audio_apps = ["discord"]
 pc_audio_name = ""
 
@@ -300,11 +305,12 @@ idle_close_s = 60.0
 # the desktop's own settings). A write outside the workspace never touches a hidden file or
 # folder. The workspace is Jarvis's own folder: always readable and writable, and where a file
 # saved with a bare name goes. It is made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
-# Jarvis's state or config folder. /usr/share/omarchy (Omarchy's own skills and docs) is read
-# by default and never written; a read_roots you set replaces the list.
+# Jarvis's state or config folder. The roots are the whole PC ("/"); list folders to narrow them.
+# A read_roots you set replaces the list, so name /usr/share/omarchy (Omarchy's own skills and
+# docs, never written) to keep it.
 [files]
-read_roots = ["~", "/usr/share/omarchy"]
-write_roots = ["~/Documents"]
+read_roots = ["/"]
+write_roots = ["/"]
 workspace = "~/Documents/Jarvis"
 deny = []
 hidden_allow = [".config/hypr", ".config/omarchy", ".config/waybar", ".config/walker", ".config/mako", ".config/swayosd", ".config/kitty", ".config/alacritty", ".config/ghostty", ".config/foot", ".config/btop", ".config/fastfetch", ".config/jarvis"]

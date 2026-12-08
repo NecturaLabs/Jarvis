@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import paths
-from jarvis.config import OMARCHY_SHARE
+from jarvis.filedefaults import OMARCHY_SHARE
 
 if TYPE_CHECKING:
     from jarvis.config import FilesConfig

@@ -57,8 +57,8 @@ def test_the_strata_unit_for_a_normal_config(tmp_path: Path) -> None:
     assert f"Environment=XDG_DATA_HOME={tmp_path}/components" in lines
     assert f"EnvironmentFile={key}" in lines
     assert "Environment=PIPEWIRE_REMOTE=/nonexistent" in lines
-    assert "MemoryHigh=40G" in lines
-    assert "MemoryMax=44G" in lines
+    assert "MemoryHigh=44G" in lines
+    assert "MemoryMax=51969104282" in lines
     assert any(line.startswith("ExecStart=") and " serve --profile " in line for line in lines)
     assert text.endswith("WantedBy=graphical-session.target\n")
 
@@ -605,10 +605,18 @@ def _args(profile: dict[str, object]) -> list[str]:
 
 def test_no_vram_reserve_is_passed_unless_one_is_set(tmp_path: Path) -> None:
     # On an engine that takes a size for its experts; the other needs one (see above).
-    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path))
+    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path), vram_reserve_mib=0)
     args = _args(services.strata_profile(cfg))
 
     assert "--vram-reserve-mib" not in args
+
+
+def test_a_vram_reserve_of_4096_is_passed_by_default(tmp_path: Path) -> None:
+    args = _args(
+        services.strata_profile(_config(tmp_path, run_config=inkling_run_config(tmp_path)))
+    )
+
+    assert args[args.index("--vram-reserve-mib") + 1] == "4096"
 
 
 def test_a_vram_reserve_is_passed_to_strata(tmp_path: Path) -> None:
@@ -631,7 +639,19 @@ def test_kv_resident_keeps_that_much_of_the_context_in_vram_and_the_rest_in_ram(
 
 
 def test_strata_sizes_its_conversation_cache_unless_a_budget_is_set(tmp_path: Path) -> None:
-    assert "--conversation-cache-mib" not in _args(services.strata_profile(_config(tmp_path)))
+    cfg = _config(tmp_path, conversation_cache_mib=0)
+
+    assert "--conversation-cache-mib" not in _args(services.strata_profile(cfg))
+
+
+def test_the_conversation_cache_defaults_to_16_gib_in_32_slots_of_2048_tokens(
+    tmp_path: Path,
+) -> None:
+    args = _args(services.strata_profile(_config(tmp_path)))
+
+    assert args[args.index("--conversation-cache-mib") + 1] == "16384"
+    assert args[args.index("--conversation-cache-slots") + 1] == "32"
+    assert args[args.index("--conversation-cache-min-tokens") + 1] == "2048"
 
 
 def test_a_conversation_cache_budget_is_passed_to_strata(tmp_path: Path) -> None:
@@ -648,7 +668,8 @@ def test_coding_mode_keeps_the_conversation_cache_budget(tmp_path: Path) -> None
 
 
 def test_strata_keeps_its_own_cache_slots_and_shortest_prompt_unless_set(tmp_path: Path) -> None:
-    args = _args(services.strata_profile(_config(tmp_path)))
+    cfg = _config(tmp_path, conversation_cache_slots=0, conversation_cache_min_tokens=0)
+    args = _args(services.strata_profile(cfg))
 
     assert "--conversation-cache-slots" not in args
     assert "--conversation-cache-min-tokens" not in args

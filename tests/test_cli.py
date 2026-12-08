@@ -655,7 +655,22 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
 @pytest.mark.parametrize(
     ("cache", "said"),
     [
-        ({}, ("Strata's own budget", "Strata's own slots")),
+        (
+            {},
+            (
+                "16384 MiB (strata.conversation_cache_mib)",
+                "32 slots (strata.conversation_cache_slots)",
+                "prompts of 2048+ tokens (strata.conversation_cache_min_tokens)",
+            ),
+        ),
+        (
+            {
+                "conversation_cache_mib": 0,
+                "conversation_cache_slots": 0,
+                "conversation_cache_min_tokens": 0,
+            },
+            ("Strata's own budget", "Strata's own slots"),
+        ),
         ({"conversation_cache_mib": 3072}, ("3072 MiB (strata.conversation_cache_mib)",)),
         (
             {"conversation_cache_slots": 16, "conversation_cache_min_tokens": 2048},
@@ -1547,8 +1562,10 @@ def test_doctor_leaves_the_default_microphone_alone(
     assert not any("audio.source" in shown for shown in _doctor_lines(capsys))
 
 
-def test_the_default_speech_model_is_small_en() -> None:
-    assert config.AudioConfig().transcribe_model == "small.en"
+def test_the_default_speech_model_is_whisper_large_v3_turbo() -> None:
+    audio = config.AudioConfig()
+
+    assert (audio.transcribe_engine, audio.transcribe_model) == ("whisper", "large-v3-turbo")
 
 
 def test_doctor_asks_voxtype_whether_the_speech_model_is_installed(
@@ -1567,15 +1584,16 @@ def test_doctor_asks_voxtype_whether_the_speech_model_is_installed(
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("FAIL") and "small.en" in line and "voxtype setup model" in line
+        line.startswith("FAIL") and "large-v3-turbo" in line and "voxtype setup model" in line
         for line in _doctor_lines(capsys)
     )
-    installed = frozenset({"small.en"})
+    installed = frozenset({"large-v3-turbo"})
 
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("ok ") and "speech model small.en (Voxtype reports it installed)" in line
+        line.startswith("ok ")
+        and "speech model large-v3-turbo (Voxtype reports it installed)" in line
         for line in _doctor_lines(capsys)
     )
     assert asked == ["whisper", "whisper"]
@@ -1591,17 +1609,20 @@ def test_doctor_checks_the_whisper_model_is_downloaded(
 
     out = _doctor_lines(capsys)
     assert any(
-        line.startswith("FAIL") and "ggml-small.en.bin" in line and "voxtype setup model" in line
+        line.startswith("FAIL")
+        and "ggml-large-v3-turbo.bin" in line
+        and "voxtype setup model" in line
         for line in out
     )
     models_dir = home / "data" / "voxtype" / "models"
     models_dir.mkdir(parents=True)
-    (models_dir / "ggml-small.en.bin").write_bytes(b"model")
+    (models_dir / "ggml-large-v3-turbo.bin").write_bytes(b"model")
 
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("ok ") and "ggml-small.en.bin" in line for line in _doctor_lines(capsys)
+        line.startswith("ok ") and "ggml-large-v3-turbo.bin" in line
+        for line in _doctor_lines(capsys)
     )
 
 
@@ -3583,6 +3604,7 @@ def test_setup_refuses_an_engine_that_would_fill_the_card_and_says_how_to_fix_it
     _stub_subprocess(monkeypatch)
     run = engine_run_config(home)
     install_engine(home / "data")
+    config.save(config.Config(strata=config.StrataConfig(vram_reserve_mib=0)))  # none set
 
     assert main(["setup", "--run-config", str(run)]) == 2
 
@@ -3594,7 +3616,7 @@ def test_doctor_names_a_missing_model_drive_and_fails_vram_left_for_games(
 ) -> None:
     run = engine_run_config(home)
     (home / "models" / "q4.gguf").unlink()
-    config.save(config.Config(strata=config.StrataConfig(run_config=run)))
+    config.save(config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=0)))
 
     cli.main(["doctor"])
 

@@ -42,6 +42,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The shipped defaults now match the reference setup. Settings that changed: `model.temperature`
+  0.7; `agent.max_steps` 16, `max_tool_calls` 24, `memory_tokens` 12000;
+  `chat.verbosity` `steps`; `coding.chat.memory_tokens` 40000; `coding.context` 49152,
+  `vram_reserve_mib` 4096 and `memory_max` 44G; `strata.reasoning_budget_tokens` 4096, `memory_max`
+  44G, `vram_reserve_mib` 4096, `conversation_cache_mib` 16384, `conversation_cache_slots` 32,
+  `conversation_cache_min_tokens` 2048; `audio.transcribe_engine`
+  `whisper`, `transcribe_model` `large-v3-turbo` and `pc_audio_recall_s` 10 (it acts only with
+  `audio.listen_to_pc` on, which stays off, as do `keep_wake_clips` and `keep_request_audio`).
+  One default widens access, so check it: `files.read_roots` and `write_roots` are the whole PC
+  (`/`; keys, tokens, logins, Jarvis's own state and hidden files stay shut). A file that sets a key
+  keeps its value; a key left out takes the new one. To narrow the roots, set them in `config.toml`.
 - The web chat's phone tab bar marks the current tab with one fill behind its icon and label, as
   the desktop tabs do, instead of a pill behind the icon alone.
 - Web chat speaks every reply in the background while its text streams and keeps the recording

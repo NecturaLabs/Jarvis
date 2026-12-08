@@ -74,8 +74,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
 - **Your PC:** ask how the PC is doing, in any words, for its CPU, graphics card, VRAM, memory,
-  temperatures and disks. Jarvis can list, search and read your files (your home folder by default, hidden ones
-  only for the desktop's own settings) and create or change text files in `~/Documents`. It has a workspace folder of its own
+  temperatures and disks. Jarvis can list, search and read your files (the whole PC by default, hidden ones under home
+  only for the desktop's own settings) and create or change text files there, never in a hidden file or folder (`files.read_roots`, `files.write_roots`). It has a workspace folder of its own
   (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one. It
@@ -155,7 +155,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   its work.
 - **Listening to PC audio (off by default):** Jarvis can also take requests heard in what the PC plays, such as
   a Discord call. Jarvis keeps its source, and such a request changes nothing without your grant. Ask it what is being said there and it
-  listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set it can also tell you what was
+  listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set (10 seconds by default) it can also tell you what was
   just said. The audio is kept in memory and on disk only for the moment Voxtype transcribes it
   ([ADR 0015](docs/adr/0015-listen-to-pc-audio.md)).
   Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
@@ -179,7 +179,7 @@ See [browser chat setup](docs/web-chat.md).
 Use an Omarchy desktop session on Arch Linux with PipeWire, WirePlumber, Voxtype, Git, uv,
 system Python 3.14 and [agent-browser](https://github.com/vercel-labs/agent-browser) (`yay -S agent-browser`). Prepare the two models the installer leaves to their own tools:
 
-1. Run `voxtype setup model` and download Whisper `small.en`, the default speech model.
+1. Run `voxtype setup model` and download Whisper `large-v3-turbo`, the default speech model.
 2. Install [Strata](https://github.com/niko1221/strata), run `strata launch`, and choose a model your
    GPU, RAM and disk can handle. When Strata writes `strata-<model>.json`, stop the server it started
    with `strata launch --stop`. Jarvis starts its own. See [model sizes and memory](docs/models.md).

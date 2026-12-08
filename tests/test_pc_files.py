@@ -22,6 +22,11 @@ from jarvis.pc import regexwork
 from jarvis.pc.files import Boundary, FileOps, FileRefusalError
 from jarvis.policy import Origin
 
+# The roots Jarvis shipped before the whole PC became the default: most tests below are about a
+# narrow boundary, so they name it; `FilesConfig()` itself is held to "/" by its own tests.
+NARROW_ROOTS = ["~", "/usr/share/omarchy"], ["~/Documents"]
+NARROW = FilesConfig(read_roots=NARROW_ROOTS[0], write_roots=NARROW_ROOTS[1])
+
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
@@ -43,7 +48,9 @@ def _ops(
     protected: tuple[Path, ...] = (),
     **files: list[str],
 ) -> FileOps:
-    config = FilesConfig.model_validate(files)
+    config = FilesConfig.model_validate(
+        {"read_roots": NARROW_ROOTS[0], "write_roots": NARROW_ROOTS[1], **files}
+    )
     boundary = Boundary.of(config, home, protected=protected)
     return FileOps(boundary, max_chars=max_chars, part_chars=part_chars)
 
@@ -105,18 +112,37 @@ def test_an_absolute_path_inside_a_root_is_read(home: Path) -> None:
     assert "milk" in _read(_ops(home), str(home / "Documents" / "todo.md"))
 
 
-def test_omarchys_own_folder_is_readable_by_default_and_never_writable(home: Path) -> None:
-    boundary = Boundary.of(FilesConfig(), home)
+def test_the_whole_pc_is_the_default_but_secrets_hidden_files_and_system_folders_stay_shut(
+    home: Path,
+) -> None:
+    config = FilesConfig()
+    boundary = Boundary.of(config, home)
+
+    assert (config.read_roots, config.write_roots) == (["/"], ["/"])
+    assert boundary.readable("/etc/hostname")
+    assert boundary.writable("/data/notes.md")
+    for shut in ("~/.ssh/id_ed25519", "~/.bashrc", "/proc/self/status", "/sys/kernel", "/dev/null"):
+        with pytest.raises(FileRefusalError):
+            boundary.readable(shut.replace("~", str(home)))
+    for shut in ("~/.ssh/new_key", "~/.bashrc", "/proc/x", "/dev/x", "/run/x"):
+        with pytest.raises(FileRefusalError):
+            boundary.writable(shut.replace("~", str(home)))
+
+
+def test_omarchys_own_folder_is_readable_and_never_writable_in_the_narrow_roots(
+    home: Path,
+) -> None:
+    boundary = Boundary.of(NARROW, home)
     skill = "/usr/share/omarchy/default/agents/skills/omarchy/SKILL.md"
 
-    assert "/usr/share/omarchy" in FilesConfig().read_roots
+    assert "/usr/share/omarchy" in NARROW.read_roots
     assert str(boundary.readable(skill)) == os.path.realpath(skill)
     assert boundary.readable("/usr/share/omarchy", folder=True)
     with pytest.raises(FileRefusalError, match="outside the folders that may be written"):
         boundary.writable(skill)
     with pytest.raises(FileRefusalError, match="outside the folders that may be read"):
         boundary.readable("/usr/share/omarchy-other/file")
-    assert FilesConfig().write_roots == ["~/Documents"]
+    assert NARROW.write_roots == ["~/Documents"]
 
 
 @pytest.mark.parametrize(
@@ -1937,7 +1963,7 @@ def _agent_line(error: OperationError) -> str:
 def test_a_file_boundary_denial_is_refused_not_failed(home: Path, path: str) -> None:
     from jarvis.operations import OperationRefusedError  # ruff: ignore[import-outside-top-level]
 
-    boundary = Boundary.of(FilesConfig(), home)
+    boundary = Boundary.of(NARROW, home)
 
     with pytest.raises(FileRefusalError) as caught:
         boundary.readable(path.replace("~", str(home)))
@@ -1949,7 +1975,7 @@ def test_a_file_boundary_denial_is_refused_not_failed(home: Path, path: str) -> 
 
 
 def test_a_write_outside_the_write_folders_is_refused_not_failed(home: Path) -> None:
-    boundary = Boundary.of(FilesConfig(), home)
+    boundary = Boundary.of(NARROW, home)
 
     with pytest.raises(FileRefusalError) as caught:
         boundary.writable("/etc/hostname")

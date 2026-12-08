@@ -5459,7 +5459,7 @@ def test_speech_keeps_a_short_memory_and_the_chat_keeps_its_own() -> None:
     speech, chat = AgentConfig(), ChatConfig()
 
     assert (speech.memory_tokens, speech.memory_idle_s, speech.memory_detail) == (
-        8000,
+        12000,
         900.0,
         "condensed",
     )

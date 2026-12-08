@@ -72,7 +72,7 @@ after it and the words Jarvis made of it, until its size cap; see the table abov
 the requests heard in PC audio as text, marked as heard there.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
-`audio.pc_audio_recall_s` set (0, off, by default), the last that many seconds of PC audio (60 at most) are
+`audio.pc_audio_recall_s` set (10 by default; 0 is off), the last that many seconds of PC audio (60 at most) are
 also held in memory while a stream plays, each frame dropped as a newer one comes, so Jarvis can tell you what
 was just said. Nothing is held while Jarvis is paused or speaks, and a pause or the end of the stream drops it
 ([ADR 0015](adr/0015-listen-to-pc-audio.md)). Separately, with PC audio on, the last 10 s of it are always held in

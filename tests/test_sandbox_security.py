@@ -265,7 +265,7 @@ def test_the_owner_writes_and_reads_a_file_in_the_sandbox_workspace(sandbox: Non
 def test_in_live_the_file_boundary_is_as_configured() -> None:
     boundary = files_boundary(Config())
 
-    assert Path.home() in boundary.read_roots
+    assert boundary.read_roots[0] == Path("/")  # the whole PC, the shipped default
     assert boundary.workspace is not None
 
 

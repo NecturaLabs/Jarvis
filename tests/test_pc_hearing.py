@@ -695,7 +695,8 @@ def test_a_listen_across_a_suspend_ends_without_joining_both_sides() -> None:
 
 
 def test_the_config_takes_recall_off_or_from_three_seconds() -> None:
-    assert AudioConfig().pc_audio_recall_s == 0
+    assert AudioConfig().pc_audio_recall_s == 10
+    assert AudioConfig(pc_audio_recall_s=0).pc_audio_recall_s == 0
     assert AudioConfig(pc_audio_recall_s=3).pc_audio_recall_s == 3
     with pytest.raises(ValueError, match="pc_audio_recall_s"):
         AudioConfig(pc_audio_recall_s=1)

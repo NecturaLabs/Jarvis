@@ -40,6 +40,9 @@ def _coding_run_config(tmp_path: Path) -> Path:
 
 
 def _config(tmp_path: Path, *, own_model: bool = True, **coding: object) -> Config:
+    # Coding mode's own sizes unless a test names them: these tests are about what it overrides
+    # and what it leaves to [strata] (CodingConfig's shipped values have a test of their own).
+    coding = {"context": 65536, "vram_reserve_mib": 0, "memory_max": "", **coding}
     install_engine(tmp_path / "components")
     strata: dict[str, object] = {
         "home": tmp_path / "strata-home",
@@ -203,8 +206,16 @@ def test_what_the_owner_sets_for_coding_mode_wins(tmp_path: Path) -> None:
     assert coding.files.write_roots == [*cfg.files.write_roots, "~/code"]
 
 
+def test_coding_mode_ships_its_own_context_reserve_memory_and_chat_memory() -> None:
+    coding = CodingConfig()
+
+    assert coding.context == 49152
+    assert (coding.vram_reserve_mib, coding.memory_max) == (4096, "44G")
+    assert coding.chat.memory_tokens == 40000
+
+
 def test_coding_mode_keeps_the_chat_memory_unless_it_sets_its_own(tmp_path: Path) -> None:
-    cfg = _config(tmp_path).model_copy(
+    cfg = _config(tmp_path, chat={"memory_tokens": None}).model_copy(
         update={"chat": Config().chat.model_copy(update={"memory_tokens": 24000})}
     )
 
@@ -553,7 +564,7 @@ def test_a_model_that_was_not_in_memory_is_not_loaded_on_the_way_back(tmp_path: 
 
 
 def test_coding_mode_on_the_same_model_and_context_needs_no_restart(tmp_path: Path) -> None:
-    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=512)
+    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=4096)
     _installed(cfg)
     units = _Units()
     said: list[str] = []

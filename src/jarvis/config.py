@@ -28,7 +28,6 @@ from jarvis import config_migrate, logfiles, paths
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
-    OMARCHY_SHARE,
     SYSTEM_FOLDER_NAMES,
     deny_pattern,
 )
@@ -146,7 +145,7 @@ class ModelConfig(_Section):
     # None (coding mode's default, `coding.temperature = "model"`): none is sent. Strata samples as
     # the model card says, except on a run config that drafts with MTP and has no `sampling` block:
     # Strata before 0.2.22 decodes it greedily there (`jarvis doctor` warns).
-    temperature: float | None = Field(default=0.2, ge=0, le=2)
+    temperature: float | None = Field(default=0.7, ge=0, le=2)
 
 
 # The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).
@@ -168,18 +167,18 @@ class AgentConfig(_Section):
     starts with only the core tools and the model asks for the groups it needs (`use_tools`).
     """
 
-    max_steps: int = Field(default=8, ge=1, le=100)  # model calls in one request
+    max_steps: int = Field(default=16, ge=1, le=100)  # model calls in one request
     max_lookups: int = Field(default=5, ge=0, le=100)  # web searches and reads; 0 means no cap
     thorough_lookups: int = Field(default=15, ge=0, le=100)
     thorough_seconds: float = Field(default=300.0, ge=10, le=3600)
-    max_tool_calls: int = Field(default=12, ge=1, le=200)
+    max_tool_calls: int = Field(default=24, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
     reply_tokens: int = Field(default=1024, ge=64, le=8192)
     tool_text_chars: int = Field(default=3000, ge=500, le=50000)  # of one tool result
     # Speech is short-term memory: a talk goes on over several requests ("the next ten answers"),
     # and Strata keeps the remembered start between requests, so more of it costs little. After a
     # quarter of an hour idle an old exchange is likelier to mislead the next command.
-    memory_tokens: int | None = Field(default=8000, ge=0, le=200000)  # unset: what fits
+    memory_tokens: int | None = Field(default=12000, ge=0, le=200000)  # unset: what fits
     memory_idle_s: float = Field(default=900.0, ge=0)  # forget after this long unused; 0 never
     memory_detail: MemoryDetail = "condensed"
     thinking: Effort = "none"
@@ -215,7 +214,7 @@ class ChatConfig(AgentConfig):
     thinking_raised_tokens: int = Field(default=1024, ge=32, le=8192)
     browser: bool = True
     resume: bool = True  # open the chat on the conversation it had last time
-    verbosity: Literal["replies", "steps", "everything"] = "replies"
+    verbosity: Literal["replies", "steps", "everything"] = "steps"
     toolbar: bool = True  # the line of PC load, model and context under the input
     # Coding mode's footer names the repository the chat was opened in, its test count and
     # its branch's CI state, read with `git` and `gh` (GitHub is asked once a minute).
@@ -347,10 +346,10 @@ class StrataConfig(_Section):
     # `--vram-experts-gb`); the rest stay in RAM.
     expert_vram_gib: float = Field(default=1.0, ge=0, le=64)
     idle_unload_s: int = Field(default=86400, ge=30, le=86400)  # stays loaded (#34, decision 2)
-    reasoning_budget_tokens: int = Field(default=512, gt=0, le=8192)
+    reasoning_budget_tokens: int = Field(default=4096, gt=0, le=8192)
     # Where Strata writes a raised effort (`effort_position`); empty: the run config's own.
     effort_position: Literal["", "start", "end"] = ""
-    memory_max: str = Field(default="40G", pattern=r"^\d+[KMGT]?$")
+    memory_max: str = Field(default="44G", pattern=r"^\d+[KMGT]?$")
     # Keep the model server's memory in RAM: its unit may lock memory and gets no swap. Off: the
     # kernel may swap the model out while the PC is short of memory and back in on the next
     # request, pausing the GPU each time, for little room: quantized weights barely compress.
@@ -364,21 +363,21 @@ class StrataConfig(_Section):
     speed_projection: bool = True
     # VRAM in MiB the engine leaves free for other programs (`--vram-reserve-mib`); 0 passes
     # nothing, so Strata's own default (700) applies.
-    vram_reserve_mib: VramReserve = 0
+    vram_reserve_mib: VramReserve = 4096
     # Context cells kept in VRAM (`--kv-resident`); the whole context then lives in pinned RAM, so
     # `context` can grow past them without more VRAM. 0: all of the context in VRAM.
     kv_resident: KvResident = 0
     # RAM in MiB for the prompts Strata parks between requests (`--conversation-cache-mib`), so a
     # prompt that comes back (the chat window's after a spoken request) is not read again from
     # the start. 0 passes nothing: Strata sizes it, or leaves it off, by its engine.
-    conversation_cache_mib: int = Field(default=0, ge=0, le=65536)
+    conversation_cache_mib: int = Field(default=16384, ge=0, le=65536)
     # How many prompts Strata may park (`--conversation-cache-slots`). A parked prompt that holds a
     # pinned prefix (`strata_prefix`) is never evicted, so once every slot holds one, Strata parks
     # nothing more until it restarts. 0 passes nothing: the engine's own (4 in Control 0.1.76).
-    conversation_cache_slots: int = Field(default=0, ge=0, le=64)
+    conversation_cache_slots: int = Field(default=32, ge=0, le=64)
     # Park only prompts of at least this many tokens (`--conversation-cache-min-tokens`), so short
     # side requests do not take a slot. 0 passes nothing: the engine parks every prompt.
-    conversation_cache_min_tokens: int = Field(default=0, ge=0, le=262144)
+    conversation_cache_min_tokens: int = Field(default=2048, ge=0, le=262144)
     # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
     # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
     # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
@@ -602,8 +601,8 @@ class AudioConfig(_Section):
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
     kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
-    transcribe_engine: str = ""
-    transcribe_model: str = "small.en"  # measured faster and more accurate than base.en here
+    transcribe_engine: str = "whisper"
+    transcribe_model: str = "large-v3-turbo"
     transcribe_threads: int = Field(default=8, ge=1, le=256)
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
@@ -623,7 +622,7 @@ class AudioConfig(_Section):
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
     pc_audio_name: str = Field(default="", max_length=40)  # what the voice calls PC audio's caller
     pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)  # legacy: old configs still load
-    pc_audio_recall_s: float = Field(default=0.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
+    pc_audio_recall_s: float = Field(default=10.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
     @model_validator(mode="after")
     def _rvc_voice_is_declared(self) -> Self:
@@ -952,18 +951,18 @@ def workspace_refusal(workspace: str, home: Path, protected: Iterable[Path]) -> 
 class FilesConfig(_Section):
     """The folders Jarvis may read and write (`~` is the owner's home).
 
-    Omarchy's own folder (`/usr/share/omarchy`: its skills and docs) is read by default and never
-    written. Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read or written,
-    whatever the roots; `deny` adds names, paths under home or absolute paths to that list
-    (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files
-    and folders under home (shell history, app logins and caches live there) are not read
+    The roots are the whole PC. Omarchy's own folder (`/usr/share/omarchy`: its skills and docs)
+    is never written. Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read
+    or written, whatever the roots; `deny` adds names, paths under home or absolute paths to
+    that list (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden
+    files and folders under home (shell history, app logins and caches live there) are not read
     unless `hidden_allow` names them; by default it opens the desktop's own settings. Writing
     never touches a hidden file or folder. The `workspace` is Jarvis's own folder, always
     readable and writable (ADR 0025): what Jarvis makes without a path goes there.
     """
 
-    read_roots: list[RootPath] = Field(default_factory=lambda: ["~", OMARCHY_SHARE])
-    write_roots: list[RootPath] = Field(default_factory=lambda: ["~/Documents"])
+    read_roots: list[RootPath] = Field(default_factory=lambda: ["/"])
+    write_roots: list[RootPath] = Field(default_factory=lambda: ["/"])
     deny: list[DenyEntry] = Field(default_factory=list[str])
     hidden_allow: list[SafeText] = Field(default_factory=lambda: list(DESKTOP_SETTINGS))
     workspace: RootPath = DEFAULT_WORKSPACE
@@ -1080,7 +1079,7 @@ class CodingChatConfig(_Section):
 
     Only these limits change: room for long, written programming work and more thinking.
     Everything else stays as `[chat]` has it, and so does a limit that ships unset here
-    (`None`: `memory_tokens`, `thinking_max`). A limit left out of the file takes the value shipped.
+    (`None`: `thinking_max`). A limit left out of the file takes the value shipped.
     `auto` lets the model move a typed request to coding mode itself when it is programming
     work, and back when that work is over.
     """
@@ -1090,7 +1089,7 @@ class CodingChatConfig(_Section):
     max_seconds: float | None = Field(default=1800.0, ge=10, le=14400)
     reply_tokens: int | None = Field(default=8192, ge=64, le=65536)
     tool_text_chars: int | None = Field(default=20000, ge=500, le=200000)
-    memory_tokens: int | None = Field(default=None, ge=0, le=200000)  # unset: the chat's own
+    memory_tokens: int | None = Field(default=40000, ge=0, le=200000)  # unset: `[chat]`'s
     thinking: Effort | None = "medium"
     thinking_tokens: int | None = Field(default=2048, ge=32, le=32768)
     thinking_max: Effort | None = None
@@ -1167,13 +1166,13 @@ class CodingConfig(_Section):
     voice: CodingVoiceConfig = Field(default_factory=CodingVoiceConfig)
     # Back to the normal mode once coding mode went unused this long; 0 never.
     back_after_s: float = Field(default=1800.0, ge=0, le=604800)
-    context: int = Field(default=65536, ge=2048, le=262144)
+    context: int = Field(default=49152, ge=2048, le=262144)
     # "model": the model's own sampling (Strata reads it from the model card); a number sets one.
     temperature: float | Literal["model"] | None = "model"
     request_timeout_s: float | None = Field(default=600.0, gt=0, le=600)  # unset: `[model]`'s
-    vram_reserve_mib: VramReserve = 0
+    vram_reserve_mib: VramReserve = 4096
     expert_vram_gib: float | None = Field(default=None, ge=0, le=64)
-    memory_max: str = Field(default="", pattern=r"^(\d+[KMGT]?)?$")
+    memory_max: str = Field(default="44G", pattern=r"^(\d+[KMGT]?)?$")
     kv_resident: KvResident | None = None
     keep_in_ram: bool | None = None
     pictures: bool | None = None

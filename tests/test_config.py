@@ -237,8 +237,9 @@ def test_the_model_server_is_kept_in_ram_by_default() -> None:
     assert config.StrataConfig().keep_in_ram
 
 
-def test_the_vram_reserve_is_unset_by_default() -> None:
-    assert config.StrataConfig().vram_reserve_mib == 0
+def test_the_vram_reserve_defaults_to_4096_and_zero_is_unset() -> None:
+    assert config.StrataConfig().vram_reserve_mib == 4096
+    assert config.StrataConfig(vram_reserve_mib=0).vram_reserve_mib == 0
 
 
 @pytest.mark.parametrize("value", [0, 100, 700, 65536])

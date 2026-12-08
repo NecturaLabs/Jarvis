@@ -359,7 +359,7 @@ def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, st
     assert report["line"]["slots"] == 1
     assert report["speech"] == {
         "transcribe": True,
-        "transcribe_model": "small.en",
+        "transcribe_model": "large-v3-turbo (whisper)",
         "speak": True,
     }
     assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}

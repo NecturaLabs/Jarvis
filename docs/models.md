@@ -28,7 +28,7 @@ run config that names a file that is gone. The reference machine for every numbe
   two tool calls took 0.65 to 0.9 s once loaded, writing 60 to 71 tokens per second; the second request
   reused 329 of its 336 prompt tokens, because this engine keeps Jarvis's shared prefix (`strata_prefix`)
   between requests; loading took 13 to 17 s with the files in the OS cache. With Strata's own defaults it
-  took all 20 GB of VRAM. Under the Strata unit's limits it needs `strata.memory_max = "44G"`: at the default
+  took all 20 GB of VRAM. Under the Strata unit's limits it needs `strata.memory_max = "44G"`, now the default: at the former default
   40G the unit sat at the mark with 35.1 GiB of its own memory and the rest file cache trimmed 2,096 times in
   a few requests; at 44G it never reached the mark (peak 38.2 GiB with a picture read). A picture of a red
   square was read as "Red" in 0.7 to 0.9 s. Its licence allows personal and commercial use, asks for the notice to be kept,
@@ -845,7 +845,7 @@ daemon and never your Voxtype config or recordings. Each run is
   `voxtype-speech-test.toml` instead, so trying another engine never changes a running Jarvis's settings. `-q` (errors only) keeps Voxtype's log lines out of the transcript. Whisper pads every clip to a 30 s window, so without the short window a
   two-second request costs as much as a long one; with it a short command took 0.29 s instead of 1.66 s
   (commit `d29d73e`, measured with `small.en`). Whisper.cpp also uses only 4 threads unless told otherwise.
-- **Model:** `audio.transcribe_model`, default `small.en`; it must already be downloaded through Voxtype
+- **Model:** `audio.transcribe_model`, default `large-v3-turbo` (it was `small.en` when the measurements below were made); it must already be downloaded through Voxtype
   (`voxtype setup model`), and `jarvis doctor` checks that it is. In that same measurement `small.en` took
   0.29 s on a short command against 0.49 s for `base.en`, and was more accurate. Measured again on 2026-11-24
   with 60 synthetic requests (20 requests naming artists, places and controls, three Kokoro voices, a simulated

@@ -988,6 +988,8 @@ def _alike_coding_config(tmp_path: Path) -> Config:
             "coding": config.CodingConfig(
                 context=cfg.strata.context,
                 reasoning_budget_tokens=cfg.strata.reasoning_budget_tokens,
+                vram_reserve_mib=cfg.strata.vram_reserve_mib,
+                memory_max=cfg.strata.memory_max,
             )
         }
     )
@@ -1012,13 +1014,15 @@ def _coding_that_changes(tmp_path: Path, **coding: object) -> Config:
     same = {
         "context": cfg.strata.context,
         "reasoning_budget_tokens": cfg.strata.reasoning_budget_tokens,
+        "vram_reserve_mib": cfg.strata.vram_reserve_mib,
+        "memory_max": cfg.strata.memory_max,
     }
     return cfg.model_copy(update={"coding": config.CodingConfig.model_validate({**same, **coding})})
 
 
 def test_a_mode_that_changes_only_the_unit_still_asks(tmp_path: Path) -> None:
     # Only the memory limit differs: the profile is the same text, the unit is not.
-    cfg = _coding_that_changes(tmp_path, memory_max="44G")
+    cfg = _coding_that_changes(tmp_path, memory_max="48G")
     _install(cfg)
     served = modes.effective(cfg, "coding")
     assert json.dumps(services.strata_profile(served), indent=1) + "\n" == (
