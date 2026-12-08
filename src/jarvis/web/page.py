@@ -433,6 +433,26 @@ def _cut_out(text: str, gone: list[tuple[int, int]]) -> str:
     return "".join(out)
 
 
+def _main_text(trafilatura: ModuleType, source: object, url: str, *, precise: bool) -> str:
+    """Return the main text trafilatura keeps of `source`, for precision or for recall."""
+    text = trafilatura.extract(
+        source,
+        url=url,
+        include_comments=False,
+        # Tables hold the figures a page is often read for (sizes, prices, results); trafilatura
+        # writes them as rows of text. Hidden rows are already gone (`_without_hidden_and_excess`).
+        include_tables=True,
+        include_links=False,
+        include_images=False,
+        favor_precision=precise,
+        favor_recall=not precise,
+        # Its duplicate check remembers text across calls, so a page read again (or one much
+        # like an earlier one) would come back empty.
+        deduplicate=False,
+    )
+    return str(text or "")
+
+
 def _extract(html: str, url: str) -> tuple[str, str, str]:
     """Return the page's title, main text and picture (trafilatura, imported on first use)."""
     trafilatura = _trafilatura()
@@ -444,20 +464,13 @@ def _extract(html: str, url: str) -> tuple[str, str, str]:
     meta = trafilatura.extract_metadata(
         copy.deepcopy(tree) if tree is not None else html, default_url=url
     )
-    text = trafilatura.extract(
-        tree if tree is not None else html,
-        url=url,
-        include_comments=False,
-        # Tables hold the figures a page is often read for (sizes, prices, results); trafilatura
-        # writes them as rows of text. Hidden rows are already gone (`_without_hidden_and_excess`).
-        include_tables=True,
-        include_links=False,
-        include_images=False,
-        favor_precision=True,
-        # Its duplicate check remembers text across calls, so a page read again (or one much
-        # like an earlier one) would come back empty.
-        deduplicate=False,
+    text = _main_text(
+        trafilatura, copy.deepcopy(tree) if tree is not None else html, url, precise=True
     )
+    if not text.strip():
+        # A listing page (an index of articles or releases) has no one main text for precision
+        # to keep, though it shows plenty; recall keeps its entries, from the same shown tree.
+        text = _main_text(trafilatura, tree if tree is not None else html, url, precise=False)
     title = meta.title or ""
     image = _picture_address(str(meta.image or ""), url)
     return " ".join(title.split())[:MAX_TITLE], text or "", image

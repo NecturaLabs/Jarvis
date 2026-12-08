@@ -9,12 +9,13 @@ import socket
 import threading
 import time
 import tracemalloc
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import format_datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import httpcore
 import httpx
@@ -1892,3 +1893,29 @@ def test_a_busy_answer_that_asks_no_wait_still_leaves_the_archive_a_second(
     assert answered == [429, 429]  # the second read was not sent
     clock.now += 1
     assert "1w4c63y" in arctic.posts(["1w4c63y"])
+
+
+def test_a_listing_page_is_read_when_no_one_main_text_stands_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An index of articles has no one main text for trafilatura's precision to keep (it read a
+    # press-release index with 12,000 shown characters as empty); recall keeps its entries.
+    with warnings.catch_warnings():  # as the reader imports it: urllib3 warns about SOCKS
+        warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+        import trafilatura
+
+    real = cast("Callable[..., str | None]", trafilatura.extract)
+    calls: list[bool] = []
+
+    def precise_finds_nothing(source: object, **options: object) -> str | None:
+        calls.append(bool(options["favor_precision"]))
+        return None if options["favor_precision"] else real(source, **options)
+
+    monkeypatch.setattr(trafilatura, "extract", precise_finds_nothing)
+    client, _ = _guarded(_http("200 OK", HIDDEN_PAGE, Content_Type="text/html"))
+
+    page = PageReader(client).read("http://public.example/listing")
+
+    assert calls == [True, False]
+    assert "white vinegar" in page.text
+    assert "HIDDENATTR" not in page.text  # recall reads the same shown tree, hidden parts gone

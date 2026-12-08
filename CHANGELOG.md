@@ -75,6 +75,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   reply that starts over (a later step's answer, or one given again for steered words) is spoken
   from its start instead of losing its first words, and only that answer is kept for **Play**.
 
+- Reading a web page no longer fails with "the page has no readable text" on a listing page (an
+  index of articles or releases): when no one main text stands out, the reader keeps the page's
+  shown entries instead. Pages that build their text with scripts still need the browser.
+
 - A long web chat stays quick turn after turn: Strata now keeps each chat's whole conversation
   between turns, where before it read the chat's history again on every turn. The web chat no longer
   marks Strata's pinned prefix, which Strata never drops; idle chats are evicted first, and a new
