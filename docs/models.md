@@ -174,6 +174,26 @@ Inkling 2 Mini, with 4 GiB of its experts in VRAM so a game keeps its room, pick
 almost every request, but most of its misses were Jarvis's 90 s request limit, and some replies held its
 raw tool-call markup (`<|content_invoke_tool_json|>`), which would be spoken. Qwen3.8 stays the model.
 
+#### Thinking in the web chat
+
+Each web chat keeps its own thinking effort, and a new chat starts at `low`. Measured on 2026-12-08 on
+this PC's Strata with Qwen4-35B-A3B `UD-IQ3_XXS`, the chat's limits (512 thinking tokens, a ceiling of
+`high`), in two parts. First, the held-out typed chat cases of the router benchmark, one run each, all
+tools. Second, 12 invented word problems with known answers, asked straight of the model:
+
+| Effort | Tool cases right | Extra calls | Model calls per request | Done, median / p90 | Word problems right | Median / slowest |
+|---|---|---|---|---|---|---|
+| `none` | 71 of 79 | 5 | 3.63 | 1.3 / 2.7 s | 12 of 12 | 2.1 / 5.3 s |
+| `low` | 72 of 79 | 2 | 2.16 | 1.7 / 4.8 s | 12 of 12 | 1.3 / 1.8 s |
+| `medium` | 69 of 79 | 6 | 2.83 | 1.8 / 5.6 s | 12 of 12 | 2.8 / 9.7 s |
+| `high` | 72 of 79 | 3 | 2.49 | 1.8 / 6.0 s | 12 of 12 | 2.1 / 6.0 s |
+
+No effort was more accurate: every share of the tool cases lies inside the others' 95% intervals (about
+78% to 96%), and the word problems were too easy to tell the efforts apart. `low` made the fewest extra
+calls and model calls and answered the word problems fastest; without thinking, the model wrote its
+working into the reply instead, which took longer. It costs about 0.4 s more per tool request than
+`none`. `medium` and `high` were slower for nothing. The spoken requests keep `none` (above).
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

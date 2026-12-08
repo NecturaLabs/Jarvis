@@ -232,8 +232,8 @@ queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarv
 The gauge button beside the message box sets the chat's **thinking effort**: **Off**, **Low**,
 **Medium** or **High**. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat
-keeps its own effort; a new chat starts at the default chosen by measurement (see
-[Thinking](models.md#thinking)).
+keeps its own effort; a new chat starts at **Low**, chosen by measurement (see
+[Thinking in the web chat](models.md#thinking-in-the-web-chat)).
 
 ### What Jarvis did
 

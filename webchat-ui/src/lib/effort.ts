@@ -5,9 +5,9 @@ export const EFFORT_LEVELS: readonly EffortLevel[] = ["none", "low", "medium", "
 
 /**
  * Where a new chat starts. Chosen by measurement on the running model (docs/models.md, "Thinking
- * in the web chat"); each chat then keeps its own choice.
+ * in the web chat", 2026-12-08); each chat then keeps its own choice.
  */
-export const DEFAULT_EFFORT: EffortLevel = "none";
+export const DEFAULT_EFFORT: EffortLevel = "low";
 
 export const EFFORT_LABELS: Record<EffortLevel, string> = {
   none: "Off",

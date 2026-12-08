@@ -14,7 +14,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   in order, and each can be sent at once, edited or removed. Steering used to stop the reply and
   send your words as a new request; a steer that arrives too late now waits first in the queue. A
   **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
-  thinks in that chat. Each chat keeps its own effort, and new chats start at the default.
+  thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
+  level in a measurement on the running model, with none more accurate.
 
 - Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
   instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one
