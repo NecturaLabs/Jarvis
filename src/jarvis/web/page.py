@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from jarvis.web import structured
 from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
 
 if TYPE_CHECKING:
@@ -50,9 +51,12 @@ MAX_HIDDEN_KEY_CHARS = 160_000
 # not, or the filter one sets can be left in place for good.
 _IMPORTING = threading.Lock()
 MAX_PICTURE_BYTES = 8_000_000
-_TEXT_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
+_MARKDOWN_TYPES = frozenset({"text/markdown", "text/x-markdown"})
+_TEXT_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain", *_MARKDOWN_TYPES})
 _PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"})
-_ACCEPT_PAGE = "text/html,text/plain"
+# Markdown first: a site that offers a page as Markdown (Cloudflare's "Markdown for Agents") then
+# answers with its clean text, and every other site answers with the HTML it always did.
+_ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8"
 _ACCEPT_PICTURE = "image/png,image/jpeg,image/webp,image/gif,image/bmp"
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
@@ -146,7 +150,7 @@ def _charset(data: bytes, kind: str, header: str | None) -> str:
     found = header
     if not found:
         found = next((name for mark, name in _BOMS if data.startswith(mark)), None)
-    if not found and kind != "text/plain":
+    if not found and kind != "text/plain" and kind not in _MARKDOWN_TYPES:
         declared = _DECLARED.search(data[:_PRESCAN])
         found = declared.group(1).decode("ascii") if declared else None
     try:
@@ -453,6 +457,30 @@ def _main_text(trafilatura: ModuleType, source: object, url: str, *, precise: bo
     return str(text or "")
 
 
+_FENCE = re.compile(r"\s{0,3}(```|~~~)")
+_HEADING = re.compile(r"#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*")
+_BLANKS = re.compile(r"\n{3,}")
+# How far into a Markdown page its first heading is looked for.
+MAX_HEADING_LINES = 200
+
+
+def _markdown(text: str) -> tuple[str, str]:
+    """Return a Markdown page's title (its first `# ` heading, outside code) and its text as is.
+
+    Only the line endings and runs of blank lines are tidied. A Markdown answer has no markup to
+    hide text in, so it needs no trimming and goes through no extractor.
+    """
+    text = _BLANKS.sub("\n\n", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    fence = ""
+    for line in islice(text.split("\n"), MAX_HEADING_LINES):
+        opening = _FENCE.match(line)
+        if opening:
+            fence = "" if fence == opening.group(1) else fence or opening.group(1)
+        elif not fence and (heading := _HEADING.fullmatch(line)):
+            return " ".join(heading.group(1).split())[:MAX_TITLE], text
+    return "", text
+
+
 def _extract(html: str, url: str) -> tuple[str, str, str]:
     """Return the page's title, main text and picture (trafilatura, imported on first use)."""
     trafilatura = _trafilatura()
@@ -472,6 +500,11 @@ def _extract(html: str, url: str) -> tuple[str, str, str]:
         # to keep, though it shows plenty; recall keeps its entries, from the same shown tree.
         text = _main_text(trafilatura, tree if tree is not None else html, url, precise=False)
     title = meta.title or ""
+    if not text.strip():
+        # Nothing shown to read: a page built by scripts often keeps its content as data for
+        # search engines or for its own framework (`jarvis.web.structured`).
+        data_title, text = structured.read(html)
+        title = title or data_title
     image = _picture_address(str(meta.image or ""), url)
     return " ".join(title.split())[:MAX_TITLE], text or "", image
 
@@ -512,6 +545,12 @@ class PageReader:
         text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
         if body.kind == "text/plain":
             return Page(body.url, "", " ".join(text.split()))
+        if body.kind in _MARKDOWN_TYPES:
+            title, main = _markdown(text)
+            if not main:
+                msg = "the page has no readable text"
+                raise NoTextError(msg)
+            return Page(body.url, title, main)
         title, main, image = _extract(text, body.url)
         if not main.strip():
             msg = "the page has no readable text"

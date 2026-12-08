@@ -266,7 +266,7 @@ def _ops(
         Clients(
             Searxng("http://127.0.0.1:8888", client),
             OpenMeteo(client),
-            ArcticShift(client),
+            ArcticShift(client, gap=0.0),  # the pacing has its own tests
             PageReader(client),
         ),
         clock=lambda: now,
@@ -1482,9 +1482,10 @@ def test_a_failing_archive_is_not_asked_about_another_thread_for_a_while() -> No
 def test_a_thread_that_fails_both_ways_says_why_each_did() -> None:
     net = Net()
     ops = _ops(net)
-    _run(ops, "reddit_search", query="kettle")
+    # Before the search, which would otherwise leave the post in the archive client's cache.
     net.busy["/posts/ids"] = 20
     net.broken.add("/comments/tree")
+    _run(ops, "reddit_search", query="kettle")
 
     with pytest.raises(OperationError) as failed:
         _run(ops, "reddit_read", post_id="abc123")

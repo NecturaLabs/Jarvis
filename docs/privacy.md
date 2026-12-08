@@ -210,6 +210,11 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   is fetched from the site that holds it, which sees your IP address, and only when an image search or a
   read page in the same conversation offered it. The chat keeps the newest 50 shown pictures, 0600, in
   `~/.local/state/jarvis/chat-pictures/`; delete the folder to remove them.
+- **Markdown pages**: `web_read` asks a site for Markdown first (`Accept: text/markdown, text/html;q=0.9,
+  text/plain;q=0.8`). That header names no one and sends nothing about you; the site sees the same address,
+  IP address and generic user agent as for any read, and a site that has Markdown gives it instead of HTML.
+  Jarvis reads such a page's text as it is, and a page's structured data (JSON-LD, Next.js data) only
+  as data, never running it.
 - **The headless browser** (when agent-browser is installed; [ADR 0016](adr/0016-headless-browser.md)): it
   opens the same pages `web_read` may, and the links they show. Each site sees what any visit by Chrome shows
   it (your public IP address, the browser and what the page itself loads), and gets words only when Jarvis
@@ -217,7 +222,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   own (never your Downloads), its own profile is deleted once it has ended, and it reaches nothing on this PC
   or your network.
 - **Reddit**: thread searches go through SearXNG the same way, with `site:reddit.com` added; the
-  `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads.
+  `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads, at most about two requests a
+  second, and a thread read in the last 30 minutes is answered from memory without asking it again.
 - **Downloads** (`media_download`): only from an address you wrote or said yourself in that request (never
   one in a page, a file, PC audio or a scheduled job). `yt-dlp` runs in a sandbox with no network of its own
   and none of your files, and reaches only public addresses on ports 80 and 443, through a proxy of the

@@ -1726,7 +1726,7 @@ def test_two_reads_refused_side_by_side_share_one_short_wait() -> None:
         other_refused.wait(timeout=2)
         clock.sleep(seconds)
 
-    arctic = ArcticShift(_mock(handler), clock=clock, sleep=sleep)
+    arctic = ArcticShift(_mock(handler), clock=clock, sleep=sleep, gap=0.0)  # no pacing here
 
     def read() -> str:
         try:
