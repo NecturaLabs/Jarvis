@@ -413,7 +413,8 @@ def test_an_installed_handler_uses_no_cpu_and_starts_nothing_while_idle(root: Pa
     idle_cpu = time.process_time() - started
 
     assert idle_cpu < 0.05
-    assert {t.ident for t in threading.enumerate()} == threads
+    # Nothing new: a thread another test left behind may end meanwhile; the handler started none.
+    assert {t.ident for t in threading.enumerate()} - threads == set()
     handler.close()
 
 

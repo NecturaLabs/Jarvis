@@ -255,7 +255,10 @@ seconds before the wake). Say the phrase as you do in daily use for a week or tw
    phrase: a sung line, a video or a call scores the same. Keep as positives the ones where you said the phrase
    to Jarvis. A `wake` clip whose `outcome` is `no_request` or that you did not mean is a hard negative, as the
    ADR says. Tries heard in the wake clip's own audio are also in it.
-4. **Train** as above, adding the labelled clips to the trainer's positives and negatives for the phrase, and
+4. **Train** as above with the labelled clips. The trainer (livekit-wakeword 2.1.3 and 2.1.4) has no setting
+   for extra audio: its config forbids unknown keys and its only negatives are TTS phrases (`hard_negatives`).
+   The clips go in as a dataset in the trainer's own clip format (parquet, `positive`, `adversarial` or
+   `speech`), which its `load_clipsets` merges; no Jarvis tool writes one yet (#103). Then
    **benchmark** the result as below, on the synthetic and media sets too: your clips are not a test set for the
    model trained on them. Keep some aside to check it at your own threshold.
 

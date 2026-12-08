@@ -145,7 +145,8 @@ enforced in code before any tool runs.
 - `voxtype transcribe` output (decided 2026-11-22, #29 item 7): it has no documented format, so
   `parse_transcript` keeps filtering its header and log lines, and the pinned-version tests stay; no upstream
   issue is filed.
-- Media: during capture Jarvis lowers Spotify through MPRIS volume itself and restores the volume it saved, unless
+- Media (not built, #127): during capture Jarvis lowers Spotify's own playback stream on this PC through PipeWire and
+  restores the volume it saved, unless
   the command changed volume or playback (then the command's result wins). Voxtype's `pause_media` is the owner's
   setting; path A inherits it, path B does not touch it.
 
@@ -234,8 +235,8 @@ enforced in code before any tool runs.
 - Operations: play (track / album / playlist / artist context), pause, resume, next, previous, seek, volume,
   shuffle, repeat, queue, like, now playing, my playlists, transfer to device. Preferred device chosen in setup;
   if Spotify isn't running, say so and ask whether to open it and where (`open_app`), never open it unasked.
-- MPRIS only for local transport operations on the Spotify player. A Web API mutation with an uncertain result is
-  never replayed through MPRIS. Quota errors (`429`) are reported, not retried in a loop.
+- MPRIS is not used (decided 2026-12-03, #7): the Web API covers every built operation. A Web API mutation with an
+  uncertain result is never replayed. Quota errors (`429`) are reported, not retried in a loop.
 
 ### Research (later phase)
 - SearXNG in docker compose, pinned image, JSON enabled, limiter off, bound to 127.0.0.1; `web.search` and
@@ -295,7 +296,7 @@ enforced in code before any tool runs.
 3. **Boundaries, setup and voice** (partly built) — config + migrations, policy engine with a full decision table, provenance,
    confirmation (removed by ADR 0041), audit log, the wizard, Piper output, the agent loop with fake-model tests. MVP: "Hey Jarvis, what
    time is it?" spoken back, and a denied action refused correctly.
-4. **Spotify** (built) — client, PKCE login in the wizard, MPRIS transport, device handling. Milestone: play artist / song
+4. **Spotify** (built) — client, PKCE login (`jarvis spotify-login`), device handling; no MPRIS. Milestone: play artist / song
    / playlist, skip, volume, now playing, queue, like, all by voice, with recorded-fixture tests.
 5. **PC operations** (partly built) — PC stats, files, process stop, the optional strong-class shell and os_skill built; app, workspace, volume and Omarchy commands to come.
 6. **Research** (mostly built) — SearXNG, search/fetch, URL policy, sourced answers.
@@ -323,7 +324,7 @@ enforced in code before any tool runs.
 - Memory and CPU under games — fixed VRAM cap, mapped experts, an idle unload after 24 hours (`strata.idle_unload_s`), `jarvis unload`, load
   refusal below a reserve. Under RAM pressure the kernel drops cached experts and the next reply is slower.
 - Voxtype contention with the owner's dictation — ownership rule or file path B.
-- Spotify policy and quota changes — clear errors; MPRIS transport still works.
+- Spotify policy and quota changes — clear errors.
 - Prompt injection from web pages, files or metadata — provenance and the boundaries; since ADR 0041 nothing
   asks first, so injected text can steer an action within them (accepted by the owner).
 - Piper is GPL-3.0-or-later, so Jarvis is published under GPL-3.0-or-later (`docs/adr/0006-gpl-licence.md`).

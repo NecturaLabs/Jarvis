@@ -499,7 +499,7 @@ and listens on `127.0.0.1`. Remote and backend setup are described below.
 | `expert_vram_gib` | `1.0` | 0 to 64 | Expert weights kept in VRAM, for an engine that takes a size: passed as `--expert-vram` or `--vram-experts-gb`, whichever the run config has; the planner keeps the other experts in RAM (Jarvis drops the run config's `--ram-experts-gb`). An engine whose expert cache fills the card (`--expert-cache auto`, Qwen3.8-Flash-Next) ignores it: limit that one with `vram_reserve_mib`. |
 | `idle_unload_s` | `86400` | 30 to 86400 | Seconds without a request before Strata frees the model. The default, 24 hours, keeps it loaded through the day; a lower value gives the RAM back sooner. |
 | `reasoning_budget_tokens` | `512` | 1 to 8192 | Thinking-token cap in the profile, for a request that names none; Jarvis's own requests name theirs (`thinking_tokens` in `[agent]` and `[chat]`). |
-| `effort_position` | `""` | `""`, `start`, `end` | Where Strata writes a request's thinking effort, as its `effort_position` in the profile; empty keeps the run config's own (Strata's default is `start`). With `end`, a `low` or `medium` effort goes into a short turn before the answer, so a request whose model raised its effort (`think_harder`) reuses the pinned prompt instead of reading it all again; `high` stays at the start. How well the model follows an effort written there is not measured yet ([models.md](models.md#thinking)), so it is not the default. |
+| `effort_position` | `""` | `""`, `start`, `end` | Where Strata writes a request's thinking effort, as its `effort_position` in the profile; empty keeps the run config's own (Strata's default is `start`). With `end`, a `low` or `medium` effort goes into a short turn before the answer, so a request whose model raised its effort (`think_harder`) reuses the pinned prompt instead of reading it all again; `high` stays at the start. How well the model follows an effort written there is not measured yet ([models.md](models.md#thinking)), so it is not the default. Strata ignores it for Qwen4-35B-A3B, whose template always writes the effort first. |
 | `memory_max` | `40G` | digits and optional `K`, `M`, `G` or `T` | `MemoryHigh` of the Strata unit. `MemoryMax` is derived from it, 10% above (44G for 40G; a size that does not divide evenly is rounded up and written in bytes), so there is no second key. Past `MemoryHigh` the kernel throttles the unit and reclaims its memory; past `MemoryMax` it kills the unit. The size depends on the model: Qwen3.8-Flash-Next IQ2_XS needs `44G` ([models.md](models.md)). |
 | `keep_in_ram` | `true` | `true` or `false` | Keep the model server's memory in RAM: its unit gets `MemorySwapMax=0`, so the kernel never swaps it out, and `LimitMEMLOCK=infinity`, so the engine can lock its model as it asks to. Off, a PC short of memory swaps part of the model out between requests and back in on the next one; while it does, the graphics driver pauses the GPU ([Keeping the model in RAM](#keeping-the-model-in-ram)). Turn it off only with swap on a disk and a game that needs that memory more than Jarvis needs a quick answer. |
 | `min_free_ram_mib` | `4096` | 0 to 1048576 | Memory in MiB that must stay available after the model loads into RAM. Before the model server starts, restarts or loads its model, Jarvis compares the model file's size (`--native` in the run config) with `MemAvailable` in `/proc/meminfo` (free memory plus the page cache the kernel can reclaim; the memory a running model server holds counts as free, since a restart gives it back) and refuses when the load would leave less than this. 4 GiB is room for the context, the picture reader and the desktop, and keeps the load clear of the kernel's emergency reserve, where page allocations fail and a running program is killed ([Refusing a load that does not fit](#refusing-a-load-that-does-not-fit)). |
@@ -1708,9 +1708,17 @@ is that command for Jarvis.
 If you already set up the module, replace both click commands with the ones above. Remove the entry and link
 to take the module away.
 
-Left click runs `jarvis pause` and right click runs `jarvis resume`. Each click checks Jarvis's current status
-and skips the action if Jarvis is stopped or unavailable, or if the status check fails. The tooltip says
-pause and resume are disabled when the bar detects any of these conditions.
+Left click runs `jarvis pause` and right click runs `jarvis resume`. A bar module takes no keyboard input; to pause
+and resume from the keyboard, bind keys in `~/.config/hypr/bindings.lua` (pick keys that are free; check before you
+bind, and use `o.rebind` for one that is taken):
+
+```lua
+o.bind("SUPER + ALT + J", "Pause Jarvis", "jarvis pause")
+o.bind("SUPER + ALT + SHIFT + J", "Resume Jarvis", "jarvis resume")
+```
+
+Each click checks Jarvis's current status and skips the action if Jarvis is stopped or unavailable, or if the
+status check fails. The tooltip says pause and resume are disabled when the bar detects any of these conditions.
 
 What the bar shows comes from one reading of Jarvis's control socket, the same `status` request `jarvis status`
 sends, which never loads the model or generates a token. The script does not start `jarvis` (see the cost below).

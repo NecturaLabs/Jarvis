@@ -73,6 +73,61 @@ def failing(error: Exception) -> Callable[[], str]:
     return source
 
 
+# What each glyph must draw, by its name in the Nerd Font Omarchy ships (JetBrainsMono Nerd Font's
+# cmap, read 2026-12-08): the not-running face once drew a calendar with a padlock.
+GLYPH_NAMES = {
+    "\U000f06a9": "md-robot",
+    "\U000f167a": "md-robot_outline",
+    "\U000f16a7": "md-robot_off",
+    "\U000f169f": "md-robot_confused",
+    "\U000f051f": "md-timer_sand",
+    "\U000f057e": "md-volume_high",
+    "\U000f03e4": "md-pause",
+    "\U000f0996": "md-progress_clock",
+    "\U000f0026": "md-alert",
+}
+
+
+def _timed_out() -> str:
+    raise TimeoutError
+
+
+@pytest.mark.parametrize(
+    ("shown", "name"),
+    [
+        *(
+            (FACES[state].glyph, name)
+            for state, name in (
+                ("idle", "md-robot_outline"),
+                ("listening", "md-robot"),
+                ("thinking", "md-timer_sand"),
+                ("speaking", "md-volume_high"),
+                ("paused", "md-pause"),
+                ("model loading", "md-progress_clock"),
+                ("unavailable", "md-alert"),
+            )
+        ),
+        (render(NOT_RUNNING).text, "md-robot_off"),
+        (render("not a reading").text, "md-robot_confused"),
+        (show(_timed_out).text, "md-robot_confused"),
+    ],
+    ids=[
+        "idle",
+        "listening",
+        "thinking",
+        "speaking",
+        "paused",
+        "loading",
+        "unavailable",
+        "not-running",
+        "malformed",
+        "timeout",
+    ],
+)
+def test_each_glyph_draws_the_icon_its_name_says(shown: str, name: str) -> None:
+    assert GLYPH_NAMES.get(shown) == name
+
+
 def test_every_public_state_has_a_face() -> None:
     assert set(FACES) == set(control.STATES)
 

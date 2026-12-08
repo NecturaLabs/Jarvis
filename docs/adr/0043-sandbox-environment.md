@@ -1,6 +1,6 @@
 # ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
 
-**Status:** proposed; amended 2026-12-03 (below): a persona set from PC audio in the sandbox
+**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox
 **Date:** 2026-12-03
 **Amends:** [ADR 0031](0031-pc-audio-authority.md)
 

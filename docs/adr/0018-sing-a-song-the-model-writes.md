@@ -1,6 +1,6 @@
 # ADR: Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one
 
-**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service
+**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service; amended 2026-12-08 (below): SoulX-Singer is the singer
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -275,3 +275,11 @@ file the chat names, which the checks above confine to one folder of the owner's
 service, by choice; the chat's request carries about 1.9 K characters (1,934) more of tools, and its cached
 prompt start is rebuilt once when the voice service starts or stops. Not measured: how long a song takes to start from the chat on the owner's PC, and the router
 benchmark with `sing` in the chat's tool list (the benchmark's `sing` cases now run in both channels).
+
+## Amendment (2026-12-08): SoulX-Singer is the singer
+
+The owner chose SoulX-Singer as Jarvis's singer (#105). It is installed with `uv run tools/get_singer.py`, and
+`[sing] engine = auto` picks it once its files are in the data folder; the speaking-voice singer stays the
+fallback when they are not. Not chosen: keeping the speaking-voice singer, whose stretched vowels sound
+synthetic on long notes, and a WORLD vocoder for long vowels, not shown to sound better. SoulX's VRAM use
+beside Strata on the current model is still to be measured (#105).

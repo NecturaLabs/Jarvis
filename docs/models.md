@@ -140,7 +140,9 @@ raise to `low` costs no full read (`high` stays at the start). Jarvis passes it 
 ([configuration](configuration.md#strata-how-the-jarvis-strata-service-runs-the-model)). It is not the default: whether the model follows an
 effort written there as well as at the start is not measured. Measuring it means running the 27 requests below
 with `think_harder` raises at `"end"` against `"start"`, on a Strata that serves only that run; not run as of
-2026-11-25.
+2026-11-25. On Qwen4-35B-A3B the setting does nothing: its template writes the effort as the first line of
+the system turn at every level, so Strata (Control 0.1.77, `effort_end_args`) leaves it there whatever
+`effort_position` says, and a raise reads the whole prompt again unless Strata parked that effort's prompt.
 
 Measured on 2026-11-23, with a game running, through Jarvis's own agent, prompt and tool schemas (27
 spoken requests: Spotify, time and weather, sums, PC state, files, programs, reminders, research,
@@ -703,8 +705,8 @@ which has to listen. See
 
 #### Prompt chunk size and the shared prefix
 
-The prompt chunk (`--prefill`) is whatever Strata's setup wrote into the run config (`auto` for
-Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-23, used 512, a size
+The prompt chunk (`--prefill`) is whatever Strata's setup wrote into the run config (4096 for
+Qwen4-35B-A3B UD-Q4_K_XL on the reference machine; `auto` for Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-23, used 512, a size
 Strata's own tuner avoids for that model family (smaller chunks read long prompts 11% to 75% slower in its
 tests).
 
