@@ -19,6 +19,7 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.app import build
+from jarvis.efforts import KNOWN, Routing
 from jarvis.memory import Turn
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
@@ -372,8 +373,14 @@ def main() -> None:
     request = json.loads(sys.stdin.readline())
     steers = SteerInbox(sys.stdin, lambda count: print(json.dumps({"steered": count}), flush=True))
     # A web chat has many conversations: no pinned prefix, so Strata can evict the idle ones
+    words = request.get("efforts")
+    known = tuple(w for w in KNOWN if isinstance(words, list) and w in words)
+    routing = Routing(known) if known else Routing()
     model = StrataModel(
-        config.ModelConfig.model_validate(request["model"]), request["key"], pin_prefix=False
+        config.ModelConfig.model_validate(request["model"]),
+        request["key"],
+        pin_prefix=False,
+        efforts=routing,  # the server's, from the run config its Strata serves (#158)
     )
     stats: dict[str, object] = {}
     found = restore_web_state(request.get("web_state", ""))

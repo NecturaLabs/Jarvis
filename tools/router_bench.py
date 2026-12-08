@@ -58,7 +58,7 @@ from unittest import mock
 
 from first_audio import percentile
 
-from jarvis import app, config, paths, replyguard
+from jarvis import app, config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
@@ -1625,6 +1625,15 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"router_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    if isinstance(model, StrataModel):
+        # Each effort goes out as Jarvis sends it to this model (#158): from the tokenizer's
+        # template, else from the run config the config names.
+        routing = (
+            efforts.routing_in(args.tokenizer)
+            if args.tokenizer is not None
+            else efforts.routing_of(base)
+        )
+        model = replace(model, efforts=routing)
     if args.tokenizer is not None:
         model = with_opener_bias(model, args.tokenizer, args.opener_bias)
     context = args.context or status.context or 0

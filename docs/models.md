@@ -126,6 +126,16 @@ thought, the model raises its own effort for the rest of that request with `thin
 `thinking_max` (`high` by default), and each call after it thinks up to `thinking_raised_tokens` (768 for
 speech, 1024 in the chat); the next request starts at `thinking` again.
 
+The owner picks from these four words for every model; what goes to the model is its own (#158). The client
+reads the model's thinking efforts from the chat template in the tokenizer folder the run config names (a
+template that checks the effort against a list of words, `src/jarvis/efforts.py`) and sends `low`, `medium` and
+`high` as its least, middle and most: Qwen4-35B-A3B's template names `low`, `high` and `xhigh`, so they go out
+as those three, where Strata's own map would send both `medium` and `high` as `high` and never `xhigh`. With
+another number of efforts they spread from the least to the most. A template that names none (Qwen3.8's), no
+run config or a remote Strata sends the words as they are. `jarvis doctor` says how they run. On Qwen4 the
+template writes the effort as the first line of the system prompt at every effort, so each change of effort
+reads the whole prompt again unless Strata still holds that effort's copy.
+
 Where the effort goes in the prompt is the model's chat template's choice. Qwen3.8-Flash-Next's (in its
 pack's `tokenizer/chat_template.jinja`, read on 2026-11-25) writes a sentence for `low` and for `high`
 (which it calls `xhigh`) at the very start of the system prompt, before the tools, and nothing for
@@ -187,14 +197,16 @@ tools. Second, 12 invented word problems with known answers, asked straight of t
 |---|---|---|---|---|---|---|
 | `none` | 71 of 79 | 5 | 3.63 | 1.3 / 2.7 s | 12 of 12 | 2.1 / 5.3 s |
 | `low` | 72 of 79 | 2 | 2.16 | 1.7 / 4.8 s | 12 of 12 | 1.3 / 1.8 s |
-| `medium` | 69 of 79 | 6 | 2.83 | 1.8 / 5.6 s | 12 of 12 | 2.8 / 9.7 s |
+| `medium` (ran as `high`) | 69 of 79 | 6 | 2.83 | 1.8 / 5.6 s | 12 of 12 | 2.8 / 9.7 s |
 | `high` | 72 of 79 | 3 | 2.49 | 1.8 / 6.0 s | 12 of 12 | 2.1 / 6.0 s |
 
 No effort was more accurate: every share of the tool cases lies inside the others' 95% intervals (about
 78% to 96%), and the word problems were too easy to tell the efforts apart. `low` made the fewest extra
 calls and model calls and answered the word problems fastest; without thinking, the model wrote its
 working into the reply instead, which took longer. It costs about 0.4 s more per tool request than
-`none`. `medium` and `high` were slower for nothing. The spoken requests keep `none` (above).
+`none`. Strata then sent `medium` as `high`, so those two rows are one effort measured twice and their
+spread is run-to-run noise; Jarvis now sends `high` as Qwen4's `xhigh`, which was not measured. The spoken
+requests keep `none` (above).
 
 ### Router benchmark
 

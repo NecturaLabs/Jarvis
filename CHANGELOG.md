@@ -42,6 +42,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Each thinking effort reaches the model as one of its own (#158). The owner still picks `none`, `low`,
+  `medium` or `high`; the client reads the model's efforts from the chat template its run config names and
+  sends the three thinking ones as its least, middle and most. On Qwen4 `medium` now runs as `high` and
+  `high` as `xhigh`, which could not be reached before (Strata sent both as `high`). `jarvis doctor` says how
+  they run; a model whose template names no efforts gets the words as they are.
 - The shipped defaults now match the reference setup. Settings that changed: `model.temperature`
   0.7; `agent.max_steps` 16, `max_tool_calls` 24, `memory_tokens` 12000;
   `chat.verbosity` `steps`; `coding.chat.memory_tokens` 40000; `coding.context` 49152,

@@ -144,6 +144,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess an unmeasured time. |
 | `modes.py` | Coding mode: the saved mode and the switch (ADR 0017). | Run `systemctl` itself or two model servers. |
+| `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
 | `control.py` | The control socket of `jarvis run`, same-user peers only. | Take a command outside its list. |
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |
 | `rvc.py` | Optional speech conversion of synthesized PCM. | Choose text; listen; train. |

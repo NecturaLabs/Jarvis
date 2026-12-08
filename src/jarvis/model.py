@@ -17,6 +17,7 @@ import httpx
 
 from jarvis import ramguard
 from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN, private_endpoint
+from jarvis.efforts import Routing
 from jarvis.jsonutil import obj, objs, unbroken_json
 
 if TYPE_CHECKING:
@@ -467,6 +468,10 @@ class StrataModel:
     # tokenizer (`replyguard.opener_bias`), and as it is now where the model changes (a mode)
     logit_bias: Mapping[str, float] = field(default_factory=dict[str, float])
     bias_of: Callable[[], Mapping[str, float]] | None = None
+    # Which of the served model's thinking efforts each of Jarvis's is sent as (#158), from its
+    # chat template, and as it is now where the model changes (a mode)
+    efforts: Routing = field(default_factory=Routing)
+    efforts_of: Callable[[], Routing] | None = None
     # Says whether the model fits in the memory free now, for the file the server loads; asked
     # before any load, and by a local server's request that must load it or finds it down.
     ram_guard: Callable[[Path | None], Verdict] | None = None
@@ -739,7 +744,8 @@ class StrataModel:
             body["reasoning_effort"] = "none"
             body["chat_template_kwargs"] = {"enable_thinking": False}
         else:
-            body["reasoning_effort"] = thinking.effort
+            routing = self.efforts if self.efforts_of is None else self.efforts_of()
+            body["reasoning_effort"] = routing.route(thinking.effort)
             body["reasoning_budget_tokens"] = thinking.tokens
             body["max_tokens"] += thinking.tokens
         if tools:

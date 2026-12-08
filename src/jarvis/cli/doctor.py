@@ -15,6 +15,7 @@ from jarvis import (
     cliout,
     config,
     control,
+    efforts,
     models,
     modes,
     paths,
@@ -421,6 +422,25 @@ def _greedy_notes(cfg: config.Config) -> list[str]:
     return notes
 
 
+def effort_notes(cfg: config.Config) -> list[str]:
+    """Say which of the model's thinking efforts each of Jarvis's is sent as, where they differ.
+
+    The owner picks Jarvis's own words for every model; each mode's model gets its own (#158).
+    """
+    notes: list[str] = []
+    for mode in modes.MODES:
+        routing = efforts.routing_of(modes.effective(cfg, mode))
+        if routing == efforts.CLASSIC:
+            continue
+        sent = list(routing.table().values())
+        where = "the normal mode" if mode == "normal" else "coding mode"
+        notes.append(
+            f"thinking efforts: the model of {where} takes {', '.join(routing.words)}; "
+            f"Jarvis's low, medium and high run as its {sent[0]}, {sent[1]} and {sent[2]}"
+        )
+    return notes
+
+
 def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the local checks shared by doctor and the update health check."""
     from jarvis.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
@@ -667,7 +687,15 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     if cfg.strata.mode == "local":
         ram_checks, ram_notes = _ram_report(cfg, essential=args.essential)
         checks.extend(ram_checks)
-        notes.extend([*ram_notes, *_memlock_notes(cfg), *_greedy_notes(cfg), _cache_note(cfg)])
+        notes.extend(
+            [
+                *ram_notes,
+                *_memlock_notes(cfg),
+                *_greedy_notes(cfg),
+                *effort_notes(cfg),
+                _cache_note(cfg),
+            ]
+        )
     else:
         notes.extend(_remote_notes(cfg, no_service=args.no_service))
     notes.extend([*_t3_notes(cfg), *update.doctor_notes(cfg, launch_for_update)])

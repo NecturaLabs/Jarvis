@@ -13,6 +13,7 @@ from jarvis import (
     __version__,
     askowner,
     calc,
+    efforts,
     handoff,
     osskills,
     paths,
@@ -1250,6 +1251,7 @@ def strata_model(config: Config, key: str) -> StrataModel:
         model_file=model_file if model_file != Path() else None,
         ram_guard=lambda file: ramguard.server_verdict(file, config.strata),
         logit_bias=replyguard.opener_bias(tokenizer),
+        efforts=efforts.routing_in(tokenizer),
     )
 
 
@@ -1268,6 +1270,7 @@ def mode_model(config: Config, key: str) -> StrataModel:
         strata_model(config, key),
         file_of=lambda: clients[mode_state.current()].model_file,
         bias_of=lambda: clients[mode_state.current()].logit_bias,
+        efforts_of=lambda: clients[mode_state.current()].efforts,
     )
 
 

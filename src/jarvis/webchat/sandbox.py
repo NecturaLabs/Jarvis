@@ -109,6 +109,7 @@ class Sandbox:
             {
                 "model": model.config.model_dump(mode="json"),
                 "key": model.api_key,
+                "efforts": list(model.efforts.words),  # the served model's own, least first
                 "history": history,
                 "words": words,
                 "shell": True,
