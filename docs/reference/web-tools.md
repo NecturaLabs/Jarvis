@@ -66,6 +66,12 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 **Must not.** Take free text from a forecast: it words numbers, codes and checked names only.
 
+### `web/outgoing.py`
+
+**Owns.** `refusal`: whether a search query may go to the engines ([ADR 0009](../adr/0009-lookups-without-a-yes-and-searxng-idle.md), amended 2026-12-08). Secret-shaped text (`looks_secret`) never; after outside text in the request or the conversation it remembers, no e-mail address, phone number (nine digits or more written as one: a leading plus, a dash, dot or bracket, one run, or space-split groups starting with 0), address on this PC or a private network (a private, loopback or link-local IP; `localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`) or owner detail (`[owner]` name, birthday or about, whole or four words of it in plain form). `WebOps._may_send` runs it before `web_search`, `image_search` and `reddit_search` (query and subreddit) send anything; a look-up outside any request counts as one after outside text.
+
+**Must not.** Name the refused text in its reason, or rewrite a query instead of refusing it.
+
 ### `web/searxng.py`
 
 **Owns.** The client of the local SearXNG (`deploy/searxng/`): JSON results, broken and repeated links dropped; `find` adds up to two of SearXNG's direct answers (an answer box, an infobox), each one line of at most 300 characters, which `web_search` lists before the results; `images` for its image category (each picture once, on a standard port, with the size the engine reported). Each search logs, at INFO, the names of the engines that gave results and of those that did not answer, never the query or what an engine said.

@@ -112,16 +112,16 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `web/zones.py` | A country's clocks from the PC's time zone files. | Send anything off the PC. |
-| `web/regions.py` | States and provinces with their main city and zone. | Send anything off the PC. |
+| `web/zones.py` | A country's clocks from the PC's zone files. | Send anything off the PC. |
+| `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
 | `web/ops.py`, `web/forecast.py` | `WebOps`: time, weather (worded in `forecast`), web and Reddit look-ups. | Open what no search returned; trust outside text. |
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py` | `PageReader`: one checked hop at a time, capped and timed. | Read past the cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
-| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type into a password field. |
-| `web/browserops.py` | `browser_open`, `browser_act`, `browser_screenshot`, `browser_preview`. | Open an address `web_read` would not. |
+| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
+| `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
-| `web/searxng.py` | The local SearXNG client. | Reach beyond `research.searxng_url`. |
+| `web/searxng.py`, `web/outgoing.py` | The SearXNG client; what a query may carry. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text from the answer. |
 | `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for ids that are not plain. |
 | `media/download.py` | `media_download`: yt-dlp through its own `EgressProxy`. | Take an address the owner did not give. |

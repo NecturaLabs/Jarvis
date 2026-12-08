@@ -113,7 +113,7 @@ from jarvis.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, OwnerConfig, PrivacyConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -612,8 +612,9 @@ def web_ops(
     found: Found | None = None,
     *,
     spoken: bool = False,
+    owner: Callable[[], OwnerConfig] | None = None,
 ) -> WebOps:
-    """Build the channel's web tools with lazy clients, shared findings, pictures and speech."""
+    """Build the channel's web tools: lazy clients, shared findings, pictures, speech, `owner`."""
     return WebOps(
         config,
         Clients(
@@ -625,6 +626,7 @@ def web_ops(
         shown=shown,
         found=found,
         spoken=spoken,
+        owner=owner,
     )
 
 
@@ -960,7 +962,8 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         return skills.skill_operation(found, max_chars=limits.tool_text_chars, values=skill_values)
 
     shown = chat_pictures() if channel == "chat" else None
-    online = web_ops(web, shown, found, spoken=channel == "voice")
+    details = owner.details if owner is not None else None
+    online = web_ops(web, shown, found, spoken=channel == "voice", owner=details)
     browsing = browser_ops(
         config,
         online,

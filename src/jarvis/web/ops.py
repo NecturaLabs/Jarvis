@@ -48,6 +48,7 @@ from jarvis.web.forecast import (
     weather_result,
 )
 from jarvis.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
+from jarvis.web.outgoing import refusal
 from jarvis.web.page import (
     REFUSED_EARLIER,
     NoTextError,
@@ -64,7 +65,7 @@ from jarvis.web.zones import Zone, clocks, find_country
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from jarvis.config import Config
+    from jarvis.config import Config, OwnerConfig
     from jarvis.pictures import PictureCache
 
 REMEMBERED = 60
@@ -364,6 +365,7 @@ class WebOps:
         found: Found | None = None,
         browser_offered: bool = False,
         spoken: bool = False,
+        owner: Callable[[], OwnerConfig] | None = None,
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
@@ -372,7 +374,9 @@ class WebOps:
         `browser_offered` says the channel offers `browser_open` (the registry sets it once it has
         its tools), which a page that builds its text with scripts is pointed to. A `spoken`
         channel's web and Reddit look-ups take the model's line about its work, and its searches
-        a depth (`Operation.narrated`, `Operation.deepens`, #120).
+        a depth (`Operation.narrated`, `Operation.deepens`, #120). `owner` gives the owner's
+        details as they are set now (`OwnerDetails.details`; the config's when not given), which
+        no search may carry once outside text came in (`_may_send`).
         """
         super().__init__()
         self._clock_config = config.clock
@@ -391,6 +395,7 @@ class WebOps:
         self._found = found or Found()
         self.browser_offered = browser_offered
         self._spoken = spoken
+        self._owner = owner or (lambda: config.owner)
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
@@ -636,6 +641,29 @@ class WebOps:
 
     # --- web --------------------------------------------------------------------------------
 
+    def _may_send(self, query: str) -> None:
+        """Refuse a query the search engines may not be sent (`jarvis.web.outgoing`).
+
+        Outside text counts when it came into the request or the conversation it remembers; a
+        look-up made outside any request counts as one after outside text.
+
+        Raises:
+            OperationRefusedError: the query holds a secret, or private details after outside text.
+        """
+        request = current_request()
+        owner = self._owner()
+        why = refusal(
+            query,
+            mine=(owner.name, owner.birthday, owner.about),
+            outside=request is None or bool(request.outside),
+        )
+        if why:
+            msg = (
+                f"the search was not sent, because {why} and it would go to the public search "
+                "engines. Search again without it"
+            )
+            raise OperationRefusedError(msg)
+
     def _hits(self, query: str, count: int, site: str = "") -> list[Hit]:
         try:
             return self._search.search(query, limit=count, site=site)
@@ -657,6 +685,7 @@ class WebOps:
         A failing local search service raises `OperationError`.
         """
         query = str(args["query"])
+        self._may_send(query)
         searched = self._searched(query, int(args.get("count", self._research.results)))
         hits = searched.hits
         answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
@@ -894,6 +923,7 @@ class WebOps:
             OperationError: the local search service failed.
         """
         query = str(args["query"])
+        self._may_send(query)
         try:
             found = self._search.images(query, limit=int(args.get("count", self._research.results)))
         except SearchUnavailableError as exc:
@@ -986,6 +1016,7 @@ class WebOps:
         """
         query = str(args["query"])
         subreddit = str(args.get("subreddit", "")).strip().removeprefix("r/")
+        self._may_send(f"{query} {subreddit}")
         widened = ""
         if subreddit and not SUBREDDIT.fullmatch(subreddit):
             words = " ".join(re.findall(r"[A-Za-z0-9]+", subreddit))

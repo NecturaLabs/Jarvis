@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -61,3 +61,25 @@ Accepted on 2026-11-21: lookups stay free of a yes, and SearXNG keeps running.
 ## Amendment (2026-12-02): nothing asks before an action
 
 Nothing asks before any call now, side effect or not (ADR 0041): the yes this record kept for side effects after web text is gone with the rest.
+
+## Amendment (2026-12-08): a search may not carry a secret or private details
+
+The condition this record set for revisiting the lookups now holds: the owner's details (ADR 0039) and
+long-term memories (ADR 0040) are in the conversation. The fix it named, a spoken yes, is gone (ADR 0041), so
+the channel is narrowed in code instead (#162). Before `web_search`, `image_search` or `reddit_search` sends
+anything, `jarvis.web.outgoing.refusal` checks the query (and a Reddit search's subreddit):
+
+- **Always refused:** text shaped like a secret (`looks_secret`, as for memories: a key, a token, a password in
+  an address, a long code, a card number). No search needs one.
+- **Refused while outside text is in the request or the conversation it remembers:** an e-mail address, a
+  phone number, an address on this PC or a private network, and the owner's details as set in `[owner]`
+  (name, birthday, about), whole or as a run of four of their words, in the plain form of ADR 0042.
+- **Before outside text comes in** these go through: the owner may search their own name, number or router on
+  purpose, and only outside text can steer a query.
+
+The refusal names the kind of text, never the text, and tells the model to search again without it. It is an
+`OperationRefusedError`, so the audit log records it as `tool_failed` with that reason.
+
+Left out on purpose: the home place in `[weather]` (the engines already see the public IP address, which
+places the city, and refusing it would break ordinary local searches after any page was read), and a
+memory quoted in a query (#162 asks for it to be measured for false refusals on the router benchmark first).
