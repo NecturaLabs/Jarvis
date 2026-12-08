@@ -10,6 +10,7 @@ import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC
 from http import HTTPStatus
@@ -33,6 +34,14 @@ COMMENT_FETCH = 40
 SHORT_BUSY_S = 3.0
 BUSY_UNSAID_S = 30.0  # how long one that does not say, or one that failed, is left alone
 MAX_BUSY_S = 300.0
+# The archive is shared and sets its limits by its own load; its README says a couple of requests
+# a second is nothing to worry about. Requests, whichever threads they come from, start at least
+# this far apart, and wait at most `SHORT_BUSY_S` for the reset of a limit that is used up.
+REQUEST_GAP_S = 0.5
+# A thread read once is read again (a follow-up question, a second search that lists it) without
+# a request for this long; at most this many posts and this many comment lists are kept.
+CACHE_S = 1800.0
+MAX_CACHED = 64
 
 
 class RedditUnavailableError(Exception):
@@ -69,6 +78,15 @@ def _busy_for(headers: httpx.Headers, now: float) -> float:
         if math.isfinite(seconds) and seconds >= 0:
             return min(seconds, MAX_BUSY_S)
     return BUSY_UNSAID_S
+
+
+def _seconds(headers: httpx.Headers, name: str) -> float | None:
+    """Return a header's value as seconds (a number that is not negative), or None."""
+    try:
+        seconds = float(headers.get(name, ""))
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _date(value: str) -> float | None:
@@ -128,7 +146,7 @@ def _text(value: object) -> str:
 class ArcticShift:
     """The archive's read-only API."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments] - the clock, sleep and wall are test seams
         self,
         http: httpx.Client | None = None,
         *,
@@ -136,11 +154,12 @@ class ArcticShift:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], object] = time.sleep,
         wall: Callable[[], float] = time.time,
+        gap: float = REQUEST_GAP_S,
     ) -> None:
         """Use `http` (tests) or a client `factory` makes on first use (no socket while idle).
 
-        `clock` and `sleep` time a busy or failing archive and `wall` reads the dates it names
-        (tests).
+        `clock` and `sleep` time a busy or failing archive and the pause between requests (`gap`
+        seconds), and `wall` reads the dates it names (tests).
         """
         super().__init__()
         self._http = http
@@ -152,6 +171,14 @@ class ArcticShift:
         # By path, each look-up on its own: until when it is left alone, and the failure that
         # is why ("" for one the archive said it is busy for).
         self._left_alone: dict[str, tuple[float, str]] = {}
+        self._gap = gap
+        # When the next request may start, whichever thread asks (its own lock: a wait for it
+        # never holds up the other state).
+        self._pace_lock = threading.Lock()
+        self._next_at = float("-inf")
+        # By post id: until when the entry stands, and what the archive said.
+        self._posts_seen: OrderedDict[str, tuple[float, Post]] = OrderedDict()
+        self._comments_seen: OrderedDict[str, tuple[float, list[Comment]]] = OrderedDict()
 
     def _get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Return the `data` of the archive's answer, waiting once for one busy only for a moment.
@@ -193,8 +220,8 @@ class ArcticShift:
         status, body, wait = self._fetch(http, path, params)
         busy = status == HTTPStatus.TOO_MANY_REQUESTS
         if busy and wait <= SHORT_BUSY_S and self._claim(path, wait):
-            self._sleep(wait)
-            status, body, wait = self._fetch(http, path, params)
+            self._sleep(wait)  # the wait the archive asked for is the pause before this one
+            status, body, wait = self._fetch(http, path, params, paced=False)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             raise RedditBusyError(wait)
         if status != HTTPStatus.OK:
@@ -221,17 +248,47 @@ class ArcticShift:
             if until > self._left_alone.get(path, (float("-inf"), ""))[0]:
                 self._left_alone[path] = until, why
 
+    def _pace(self) -> None:
+        """Wait until this request may start: `gap` seconds after the one before it."""
+        with self._pace_lock:
+            now = self._clock()
+            at = max(now, self._next_at)
+            self._next_at = at + self._gap
+        if at > now:
+            self._sleep(at - now)
+
+    def _spent(self, headers: httpx.Headers) -> None:
+        """Hold the next request back until the limit resets when an answer says none is left.
+
+        Never for longer than `SHORT_BUSY_S`: a limit that resets later is met as a 429 would be.
+        """
+        remaining = _seconds(headers, "x-ratelimit-remaining")
+        reset = _seconds(headers, "x-ratelimit-reset")
+        if remaining is None or remaining >= 1 or reset is None:
+            return
+        with self._pace_lock:
+            self._next_at = max(self._next_at, self._clock() + min(reset, SHORT_BUSY_S))
+
     def _fetch(
-        self, http: httpx.Client, path: str, params: dict[str, Any]
+        self, http: httpx.Client, path: str, params: dict[str, Any], *, paced: bool = True
     ) -> tuple[int, bytes, float]:
         """Return the status, the body of an OK answer, and how long a 429 asks to wait.
+
+        Requests are paced (`_pace`), except the one that follows the wait an answer asked for,
+        which only counts toward the next one's pause.
 
         Raises:
             RedditUnavailableError: the archive did not answer, or its answer was too large.
         """
+        if paced:
+            self._pace()
+        else:
+            with self._pace_lock:
+                self._next_at = max(self._next_at, self._clock() + self._gap)
         try:
             with http.stream("GET", f"{API}{path}", params=params) as response:
                 status = response.status_code
+                self._spent(response.headers)
                 body = read_capped(response) if status == HTTPStatus.OK else b""
                 wait = (
                     _busy_for(response.headers, self._wall())
@@ -246,21 +303,47 @@ class ArcticShift:
             raise RedditUnavailableError(msg) from exc
         return status, body, wait
 
+    def _remembered[T](self, seen: OrderedDict[str, tuple[float, T]], key: str) -> T | None:
+        """Return what `seen` holds for `key` when it is not older than `CACHE_S`."""
+        with self._lock:
+            entry = seen.get(key)
+            if entry is None:
+                return None
+            if self._clock() >= entry[0]:
+                del seen[key]
+                return None
+            return entry[1]
+
+    def _remember[T](self, seen: OrderedDict[str, tuple[float, T]], key: str, value: T) -> None:
+        """Keep `value` for `key` for `CACHE_S`, the oldest entries out first past `MAX_CACHED`."""
+        with self._lock:
+            seen[key] = self._clock() + CACHE_S, value
+            seen.move_to_end(key)
+            while len(seen) > MAX_CACHED:
+                seen.popitem(last=False)
+
     def posts(self, ids: list[str]) -> dict[str, Post]:
         """Return the archived posts among `ids` (base-36 post ids), keyed by id.
 
-        A failing archive raises `RedditUnavailableError`.
+        A post read in the last `CACHE_S` is not asked for again. A failing archive raises
+        `RedditUnavailableError`.
         """
         wanted = [i for i in dict.fromkeys(ids) if POST_ID.fullmatch(i)][:MAX_IDS]
         if not wanted:
             return {}
         found: dict[str, Post] = {}
-        for item in self._get("/posts/ids", {"ids": ",".join(wanted)}):
+        for post_id in wanted:
+            if (known := self._remembered(self._posts_seen, post_id)) is not None:
+                found[post_id] = known
+        missing = [i for i in wanted if i not in found]
+        if not missing:
+            return found
+        for item in self._get("/posts/ids", {"ids": ",".join(missing)}):
             post_id = str(item.get("id") or "")
             subreddit = str(item.get("subreddit") or "")
-            if post_id not in wanted or not SUBREDDIT.fullmatch(subreddit):
+            if post_id not in missing or not SUBREDDIT.fullmatch(subreddit):
                 continue
-            found[post_id] = Post(
+            found[post_id] = post = Post(
                 post_id,
                 subreddit,
                 _text(item.get("title")),
@@ -268,15 +351,20 @@ class ArcticShift:
                 _int(item.get("num_comments")),
                 _text(item.get("selftext")),
             )
+            self._remember(self._posts_seen, post_id, post)
         return found
 
     def top_comments(self, post_id: str, limit: int) -> list[Comment]:
         """Return the post's `limit` highest-scored top-level comments, best first.
 
-        A failing archive raises `RedditUnavailableError`.
+        One `/comments/tree` request reads the whole thread (it is the archive's own call for it),
+        and its comments are not asked for again for `CACHE_S`. A failing archive raises
+        `RedditUnavailableError`.
         """
         if not POST_ID.fullmatch(post_id):
             return []
+        if (known := self._remembered(self._comments_seen, post_id)) is not None:
+            return known[:limit]
         tree = self._get("/comments/tree", {"link_id": post_id, "limit": COMMENT_FETCH})
         comments = [
             Comment(_int(data.get("score")), _text(data.get("body")))
@@ -284,4 +372,5 @@ class ArcticShift:
             if _text(data.get("body")) not in {"", "[deleted]", "[removed]"}
         ]
         comments.sort(key=lambda c: c.score, reverse=True)
+        self._remember(self._comments_seen, post_id, comments)
         return comments[:limit]

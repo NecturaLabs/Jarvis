@@ -116,7 +116,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
 | `web/ops.py`, `web/forecast.py` | `WebOps`: time, weather (worded in `forecast`), web and Reddit look-ups. | Open what no search returned; trust outside text. |
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
-| `web/page.py` | `PageReader`: one checked hop at a time, capped and timed. | Read past the cap or deadline. |
+| `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
 | `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
