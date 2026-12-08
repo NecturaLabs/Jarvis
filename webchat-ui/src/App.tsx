@@ -47,16 +47,20 @@ import {
   nextTheme,
   readPrefs,
 } from "@/lib/preferences";
+import { DEFAULT_EFFORT, chatEffort } from "@/lib/effort";
+import { markSteersTaken, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
   AccessData,
   AccessibilityPrefs,
   ActiveView,
+  BusySendMode,
   ChatDetail,
   ChatListItem,
   ChatMessage,
   ChatSummary,
   ContextState,
   DiagnosticsData,
+  EffortLevel,
   ExpandedVisualPayload,
   LightboxState,
   MemoryItem,
@@ -64,8 +68,10 @@ import type {
   PendingImage,
   Profile,
   ProfileSettingsData,
+  QueuedMessage,
   ServiceStatus,
   SlashCommand,
+  SteerNote,
   TurnTimings,
   WorkspaceDirData,
   WorkspaceFileData,
@@ -190,9 +196,17 @@ export function App() {
   const [assistantName, setAssistantName] = React.useState("Jarvis");
 
   const [inputValue, setInputValue] = React.useState("");
-  const [queuedMessage, setQueuedMessage] = React.useState<string | null>(null);
-  const queuedRef = React.useRef<string | null>(null);
-  const steerDraftRef = React.useRef<string | null>(null);
+  // Messages typed while a reply runs: queued ones wait for it to finish; steers join it.
+  const [queue, setQueue] = React.useState<QueuedMessage[]>([]);
+  const queueRef = React.useRef<QueuedMessage[]>([]);
+  const updateQueue = React.useCallback((change: (current: QueuedMessage[]) => QueuedMessage[]) => {
+    queueRef.current = change(queueRef.current);
+    setQueue(queueRef.current);
+  }, []);
+  const liveUserMsgRef = React.useRef<string | null>(null);
+  const liveSteersRef = React.useRef<SteerNote[]>([]);
+  // Each chat keeps the thinking effort it was last set to; a new chat starts at the default.
+  const [effort, setEffort] = React.useState<EffortLevel>(DEFAULT_EFFORT);
   const submitOverrideRef = React.useRef<((overrideText?: string) => Promise<void>) | null>(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
@@ -823,6 +837,7 @@ export function App() {
       revokeSentBlobs();
       setActiveChatId(chat?.id);
       setLoadedChatTitle(chat?.title || "");
+      setEffort(chatEffort(chat?.effort));
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
@@ -1732,6 +1747,20 @@ export function App() {
 
   /* --- Send & Stream Message --------------------------------------------------------- */
 
+  /** Set the effort for this chat's next messages, kept with the chat once it is saved. */
+  const changeEffort = React.useCallback((level: EffortLevel) => {
+    setEffort(level);
+    const id = activeChatIdRef.current;
+    const saved = id ? chatCacheRef.current.get(id) : undefined;
+    if (saved) chatCacheRef.current.set(saved.id, { ...saved, effort: level });
+    if (!id || chats.find((chat) => chat.id === id)?.unsaved) return;
+    api("/api/chats/effort", { chat: id, effort: level }).catch((err: unknown) => {
+      if (!(err instanceof SessionEndedError)) {
+        setErrorText(failureText(err, "Could not keep this chat's thinking effort."));
+      }
+    });
+  }, [api, chats]);
+
   const handleStop = React.useCallback(async () => {
     const reqId = requestIdRef.current;
     if (!reqId) return;
@@ -1744,30 +1773,71 @@ export function App() {
     }
   }, [api]);
 
-  const handleSubmit = React.useCallback(async (overrideText?: string) => {
+  /** Show the live request's steers in its message, as `liveSteersRef` holds them. */
+  const showSteers = React.useCallback((steers: SteerNote[]) => {
+    const userMsgId = liveUserMsgRef.current;
+    if (!userMsgId) return;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === userMsgId ? { ...m, steers: steers.length ? steers : undefined } : m)),
+    );
+  }, []);
+
+  /**
+   * Add words to the running request, read before Jarvis's next step. Words it can't take
+   * (it ended, or runs without the agent) go to the front of the queue instead.
+   */
+  const steerReply = React.useCallback(async (text: string) => {
+    const reqId = requestIdRef.current;
+    if (!reqId || !liveUserMsgRef.current) {
+      updateQueue((q) => [queuedMessage(text), ...q]);
+      return;
+    }
+    const note: SteerNote = { text, taken: false };
+    liveSteersRef.current = [...liveSteersRef.current, note];
+    showSteers(liveSteersRef.current);
+    let joined = false;
+    try {
+      const res = await api("/api/steer", { request: reqId, message: text });
+      joined = ((await res.json()) as { steered?: unknown }).steered === true;
+    } catch (err) {
+      if (err instanceof SessionEndedError) return;
+    }
+    // The request may have ended meanwhile and settled this note already (`settleSteers`).
+    if (joined || !liveSteersRef.current.includes(note)) return;
+    liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
+    showSteers(liveSteersRef.current);
+    updateQueue((q) => [queuedMessage(text), ...q]);
+  }, [api, showSteers, updateQueue]);
+
+  const handleSubmit = React.useCallback(async (overrideText?: string, action?: BusySendMode) => {
     const trimmed = (overrideText !== undefined ? overrideText : inputValue).trim();
     if (pendingImages.some((i) => i.uploading)) return;
     const attached = overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
     if (!trimmed && !attached.length) return;
+    const isSlashCommand =
+      Boolean(trimmed) && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
 
     if (busy && overrideText === undefined) {
       if (!trimmed) return;
       setInputValue("");
-      if (prefs.busySendMode === "queue") {
-        queuedRef.current = trimmed;
-        setQueuedMessage(trimmed);
+      // A command runs once the reply is done, never as words for it.
+      if (isSlashCommand || (action ?? prefs.busySendMode) === "queue") {
+        updateQueue((q) => [...q, queuedMessage(trimmed)]);
       } else {
-        steerDraftRef.current = trimmed;
-        queuedRef.current = null;
-        setQueuedMessage(null);
-        void handleStop();
+        void steerReply(trimmed);
       }
       return;
     }
 
-    if (trimmed && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n")) {
-      setInputValue("");
+    if (isSlashCommand) {
+      if (overrideText === undefined) setInputValue("");
       await runSlashCommand(trimmed);
+      // A command taken from the queue makes no reply, so the next queued message follows it.
+      const next = overrideText !== undefined ? queueRef.current[0] : undefined;
+      if (next) {
+        updateQueue((q) => q.filter((item) => item.id !== next.id));
+        window.setTimeout(() => void submitOverrideRef.current?.(next.text), 0);
+      }
       return;
     }
 
@@ -1781,6 +1851,8 @@ export function App() {
 
     const userMsgId = `u-${reqId}`;
     const asstMsgId = `a-${reqId}`;
+    liveUserMsgRef.current = userMsgId;
+    liveSteersRef.current = [];
     const sentUrls = attached.map((i) => i.url);
     for (const u of sentUrls) {
       if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
@@ -1911,6 +1983,7 @@ export function App() {
         request: reqId,
         coding,
         clip: sentClip,
+        effort,
         ...(wantStreamSpeak ? { speak: true } : {}),
         ...(imageIds.length ? { images: imageIds } : {}),
       });
@@ -1924,6 +1997,9 @@ export function App() {
               ? `In line behind ${ahead} ${ahead === 1 ? "request" : "requests"}…`
               : "You’re next in line…",
           );
+        } else if (event.type === "steered" && typeof event.count === "number") {
+          liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
+          if (isSameView()) showSteers(liveSteersRef.current);
         } else if (event.type === "waiting") {
           setStatusText("Waiting for the model to start…");
         } else if (event.type === "started" && event.id) {
@@ -2041,9 +2117,14 @@ export function App() {
       setLiveChatId(undefined);
       setStatusText(outcome);
 
-      const nextSteer = sameSession() ? steerDraftRef.current : null;
-      const nextQueued = sameSession() && !nextSteer ? queuedRef.current : null;
-      const hasFollowUp = Boolean(nextSteer || (outcome === "Reply ready." && nextQueued));
+      // Words the request never read are not part of it: they go first in the queue.
+      const { taken: takenSteers, left: unreadSteers } = settleSteers(liveSteersRef.current);
+      if (isSameView()) showSteers(takenSteers);
+      liveSteersRef.current = [];
+      liveUserMsgRef.current = null;
+      if (sameSession() && unreadSteers.length) updateQueue((q) => requeueFirst(q, unreadSteers));
+      const nextQueued = isSameView() ? queueRef.current[0] : undefined;
+      const hasFollowUp = outcome === "Reply ready." && Boolean(nextQueued);
 
       if (outcome === "Reply ready.") {
         if (sameSession() && !hasFollowUp) {
@@ -2078,7 +2159,11 @@ export function App() {
       } else {
         if (isSameView()) {
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
-          if (!nextSteer) setInputValue(trimmed);
+          // The request is gone, so its steers are too: they wait first in the queue.
+          if (takenSteers.length) updateQueue((q) => requeueFirst(q, takenSteers.map((n) => n.text)));
+          // Words typed meanwhile stay in the box; the failed message then waits in the queue.
+          if (!(inputRef.current?.value ?? "").trim()) setInputValue(trimmed);
+          else updateQueue((q) => [queuedMessage(trimmed), ...q]);
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
             setPendingImages(attached);
@@ -2097,16 +2182,10 @@ export function App() {
         }
       }
 
-      if (nextSteer) {
-        steerDraftRef.current = null;
+      if (outcome === "Reply ready." && nextQueued) {
+        updateQueue((q) => q.filter((item) => item.id !== nextQueued.id));
         window.setTimeout(() => {
-          if (sameSession()) void submitOverrideRef.current?.(nextSteer);
-        }, 0);
-      } else if (outcome === "Reply ready." && nextQueued) {
-        queuedRef.current = null;
-        setQueuedMessage(null);
-        window.setTimeout(() => {
-          if (sameSession()) void submitOverrideRef.current?.(nextQueued);
+          if (sameSession()) void submitOverrideRef.current?.(nextQueued.text);
         }, 0);
       }
     }
@@ -2125,7 +2204,10 @@ export function App() {
     effectiveReduceMotion,
     speakReplies,
     togglePlayTurn,
-    handleStop,
+    steerReply,
+    showSteers,
+    updateQueue,
+    effort,
   ]);
 
   submitOverrideRef.current = handleSubmit;
@@ -2288,22 +2370,28 @@ export function App() {
             slashCommands={slashCommands}
             responseMode={prefs.responseMode}
             busySendMode={prefs.busySendMode}
-            queuedMessage={queuedMessage}
+            queue={queue}
+            effort={effort}
+            onEffortChange={changeEffort}
             reduceMotion={effectiveReduceMotion}
             onInputChange={setInputValue}
-            onSubmit={() => void handleSubmit()}
+            onSubmit={(action) => void handleSubmit(undefined, action)}
             onStop={() => void handleStop()}
-            onCancelQueued={() => {
-              queuedRef.current = null;
-              setQueuedMessage(null);
+            onRemoveQueued={(id) => updateQueue((q) => q.filter((item) => item.id !== id))}
+            onEditQueued={(id) => {
+              const item = queueRef.current.find((q) => q.id === id);
+              if (!item) return;
+              updateQueue((q) => q.filter((other) => other.id !== id));
+              setInputValue(inputValue.trim() ? `${inputValue}\n${item.text}` : item.text);
+              inputRef.current?.focus();
             }}
-            onPromoteQueued={() => {
-              const q = queuedRef.current;
-              if (!q) return;
-              queuedRef.current = null;
-              setQueuedMessage(null);
-              steerDraftRef.current = q;
-              void handleStop();
+            onSendQueued={(id) => {
+              const item = queueRef.current.find((q) => q.id === id);
+              if (!item) return;
+              updateQueue((q) => q.filter((other) => other.id !== id));
+              // While a reply runs, the words join it; otherwise they go as the next request.
+              if (busy) void steerReply(item.text);
+              else void handleSubmit(item.text);
             }}
             onNewChat={startNewChat}
             onAttachFiles={attachFiles}

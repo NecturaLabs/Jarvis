@@ -218,6 +218,23 @@ generation speed, the buttons also appear on the timing line beneath the reply, 
 `Done in 4m 20s · 91.2 TPS` (tokens per second). Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
+### Steer, queue and effort
+
+While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
+the reply Jarvis is working on: they wait above the box until Jarvis reads them before its next
+step, then join your message in the conversation and in the saved chat. **Queue** (Ctrl+Enter, or
+⌘+Enter on a Mac) holds a message until the reply finishes; queued messages are sent one at a
+time, in order. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
+now** otherwise), edited or removed, and ↑ in an empty box takes the last one back to edit. Words
+Jarvis could not read before the reply ended, and commands typed while it runs, wait first in the
+queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarvis replies.
+
+The gauge button beside the message box sets the chat's **thinking effort**: **Off**, **Low**,
+**Medium** or **High**. It sets how hard Jarvis thinks at the start of each request in that chat, as
+`chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat
+keeps its own effort; a new chat starts at the default chosen by measurement (see
+[Thinking](models.md#thinking)).
+
 ### What Jarvis did
 
 Above the reply, each step Jarvis took is one line, in order, as a coding agent's log shows it:
@@ -301,8 +318,8 @@ stacked legends on narrow viewports, while tables and diagrams scroll horizontal
 breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), sending
-while replying (**Steer** to interrupt immediately by default, or **Queue** to send next), higher
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
+does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), higher
 contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. When typing an RTL

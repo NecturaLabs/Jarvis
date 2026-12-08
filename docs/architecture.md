@@ -226,9 +226,9 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. |  |
-| `webchat/__main__.py`, `webchat/server.py`, `webchat/transport.py`, `webchat/auth.py`, `webchat/chat.py`, `webchat/titles.py`, `webchat/store.py`, `webchat/web_state.py`, `webchat/memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/sandbox.py`, `webchat/worker.py`, `webchat/steps.py`, `webchat/workspaces.py`, `webchat/shell.py`, `webchat/usrview.py`, `webchat/profile.py` | Isolated workers. | |
-| `webchat/speech.py`, `webchat/images.py`, `webchat/reply_images.py`, `webchat/terms.py` | Speech, images, terms. | |
+| `webchat/`: `__main__.py`, `server.py`, `transport.py`, `auth.py`, `chat.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `usrview.py`, `profile.py` | Isolated workers. | |
+| `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py` | Speech, images, terms. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |

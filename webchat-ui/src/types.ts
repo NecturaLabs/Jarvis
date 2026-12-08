@@ -2,6 +2,19 @@ export type ThemeMode = "system" | "dark" | "light";
 export type TextSizeMode = "default" | "lg" | "xl";
 export type ResponseMode = "streamed" | "blocks";
 export type BusySendMode = "steer" | "queue";
+export type EffortLevel = "none" | "low" | "medium" | "high";
+
+/** Words typed into a running reply: shown in its request until the request takes them. */
+export interface SteerNote {
+  text: string;
+  taken: boolean;
+}
+
+/** A message waiting to be sent once the current reply finishes. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
 export type ActiveView = "chat" | "files" | "memory" | "voices";
 
 export interface AccessibilityPrefs {
@@ -112,6 +125,7 @@ export interface ChatMessage {
   content: string;
   turn?: number;
   thumbs?: string[];
+  steers?: SteerNote[];
   replyImages?: ReplyImageRef[];
   timings?: TurnTimings | null;
   streaming?: boolean;
@@ -123,6 +137,7 @@ export interface ChatMessage {
 export interface ChatDetail {
   id: string;
   title: string;
+  effort?: EffortLevel;
   messages: {
     role: "user" | "assistant";
     content: string;
@@ -311,10 +326,13 @@ export interface StreamEvent {
     | "text"
     | "audio"
     | "done"
+    | "steered"
     | "stopped"
     | "error"
     | "ping";
   place?: number;
+  count?: number;
+  steered?: number;
   id?: string;
   title?: string;
   text?: string;

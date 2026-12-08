@@ -1155,8 +1155,8 @@ export function AccessibilityDialog({
     { value: "blocks", label: "Blocks (section by section)", shortLabel: "Blocks" },
   ];
   const busySendChoices: { value: AccessibilityPrefs["busySendMode"]; label: string; shortLabel: string }[] = [
-    { value: "steer", label: "Steer (interrupt)", shortLabel: "Steer" },
-    { value: "queue", label: "Queue (send next)", shortLabel: "Queue" },
+    { value: "steer", label: "Steer (join this reply)", shortLabel: "Steer" },
+    { value: "queue", label: "Queue (send after it)", shortLabel: "Queue" },
   ];
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">(() =>
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
@@ -1251,7 +1251,7 @@ export function AccessibilityDialog({
 
           <div className="grid gap-1.5">
             <span id="a11y-busy-send-label" className="text-xs font-semibold text-muted-foreground">
-              Sending while replying
+              Enter while replying
             </span>
             <SlidingSegmentGroup
               ariaLabelledBy="a11y-busy-send-label"
@@ -1261,8 +1261,8 @@ export function AccessibilityDialog({
             />
             <p className="text-xs text-muted-foreground">
               {prefs.busySendMode === "queue"
-                ? "New messages wait in a queue and send automatically once the current reply finishes."
-                : "New messages stop the current reply and redirect Jarvis immediately."}
+                ? "Enter queues your message to send once the reply finishes. Ctrl+Enter adds it to the reply instead."
+                : "Enter adds your message to the reply; Jarvis reads it before its next step. Ctrl+Enter queues it for after the reply."}
             </p>
           </div>
 

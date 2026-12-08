@@ -125,6 +125,10 @@ class Chats:
                             chat TEXT PRIMARY KEY, session TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS chat_effort (
+                            chat TEXT PRIMARY KEY, effort TEXT NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
                         """)
                 info = resolved.stat()
                 with _READY_LOCK:
@@ -305,6 +309,20 @@ class Chats:
             row = db.execute("SELECT session FROM chat_session WHERE chat = ?", (key,)).fetchone()
         return str(row[0])
 
+    def effort(self, key: str) -> str:
+        """Return the thinking effort this chat's requests start at, "" when none was chosen."""
+        with self._open() as db:
+            row = db.execute("SELECT effort FROM chat_effort WHERE chat = ?", (key,)).fetchone()
+        return str(row[0]) if row is not None else ""
+
+    def set_effort(self, key: str, effort: str) -> bool:
+        """Keep the thinking effort for a saved chat's next requests; False if it is not saved."""
+        with self._open() as db:
+            if db.execute("SELECT 1 FROM chat WHERE id = ?", (key,)).fetchone() is None:
+                return False
+            _keep_effort(db, key, effort)
+        return True
+
     def web_state(self, key: str) -> str:
         """Return admitted link state for this profile and chat, or an empty start."""
         with self._open() as db:
@@ -326,8 +344,12 @@ class Chats:
         images: Sequence[Picture] = (),
         title_until: int = 0,
         activity: str = "",
+        effort: str = "",
     ) -> list[ReplyImage]:
-        """Save a completed turn as one transaction and bound how much each profile keeps."""
+        """Save a completed turn as one transaction and bound how much each profile keeps.
+
+        `effort`, when given, is kept as the chat's thinking effort (`set_effort`).
+        """
         with self._open() as db:
             db.execute(
                 "INSERT INTO chat VALUES (?, ?, ?) "
@@ -344,6 +366,8 @@ class Chats:
                     "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
                     (key, session),
                 )
+            if effort:
+                _keep_effort(db, key, effort)
             if web_state is not None:
                 db.execute(
                     "INSERT INTO chat_web_state VALUES (?, ?) "
@@ -381,3 +405,11 @@ class Chats:
                 (MAX_CHATS,),
             )
         return refs
+
+
+def _keep_effort(db: sqlite3.Connection, key: str, effort: str) -> None:
+    db.execute(
+        "INSERT INTO chat_effort VALUES (?, ?) "
+        "ON CONFLICT(chat) DO UPDATE SET effort = excluded.effort",
+        (key, effort),
+    )

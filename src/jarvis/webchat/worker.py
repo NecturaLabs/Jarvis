@@ -3,8 +3,10 @@
 import base64
 import binascii
 import json
+import queue
 import sys
-from typing import TYPE_CHECKING
+import threading
+from typing import IO, TYPE_CHECKING
 
 from jarvis import config, paths
 from jarvis.activity import progress_parts
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent import Agent
+    from jarvis.config import Effort
     from jarvis.web.ops import Found
     from jarvis.webchat.store import Message
 
@@ -150,12 +153,83 @@ def _emit_progress_step(info: Progress, on_step: Callable[[dict[str, object]], N
     on_step(payload)
 
 
+class SteerInbox:
+    """Words the server sends while the request runs, one JSON line each (`{"steer": "..."}`).
+
+    A reader thread takes them from `source` as they come; the agent takes them before its next
+    model call (`take`), and `taken` hears how many it has taken in all, so the server knows which
+    joined the request. A line that is not such an object ends the reading.
+    """
+
+    def __init__(
+        self, source: IO[str] | None = None, taken: Callable[[int], None] | None = None
+    ) -> None:
+        """Start reading `source` (None: words come only through `put`)."""
+        self._words: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._taken = taken
+        self._count = 0
+        if source is not None:
+            threading.Thread(
+                target=self.read, args=(source,), name="jarvis-web-steer", daemon=True
+            ).start()
+
+    def read(self, source: IO[str]) -> None:
+        """Take steer lines from `source` until it ends or sends something else."""
+        for line in source:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            text = event.get("steer") if isinstance(event, dict) else None
+            if not isinstance(text, str):
+                return
+            self.put(text)
+
+    def put(self, text: str) -> None:
+        """Add words for the agent to take."""
+        self._words.put(text)
+
+    def waiting(self) -> bool:
+        """Whether words wait to be taken."""
+        return not self._words.empty()
+
+    def take(self) -> list[str]:
+        """Return the words waiting, in order, and tell `taken` the new total."""
+        words: list[str] = []
+        while True:
+            try:
+                words.append(self._words.get_nowait())
+            except queue.Empty:
+                break
+        if words:
+            self._count += len(words)
+            if self._taken is not None:
+                self._taken(self._count)
+        return words
+
+
+def effort_limits(chat: config.ChatConfig, effort: str) -> dict[str, Effort]:
+    """Return the chat limits that start each request at `effort`; {} keeps the config's.
+
+    As the terminal chat's effort setting does, a ceiling below it is raised to it, and a higher
+    ceiling stays, so the model may still think harder for a hard request.
+    """
+    level = next((known for known in config.EFFORTS if known == effort), None)
+    if level is None:
+        return {}
+    ceiling = chat.thinking_max
+    if config.EFFORTS.index(ceiling) < config.EFFORTS.index(level):
+        ceiling = level
+    return {"thinking": level, "thinking_max": ceiling}
+
+
 def build_hooks(
     preview: Callable[[str], None],
     shown: ShownImages | None,
     on_step: Callable[[dict[str, object]], None] | None,
+    steers: SteerInbox | None = None,
 ) -> Hooks:
-    """Build agent hooks that relay drafts, shown images, and live step/progress events."""
+    """Build agent hooks that relay drafts, shown images, live step/progress events and steers."""
     operations = OperationSteps()
 
     def _recorded(entry: dict[str, object]) -> None:
@@ -182,6 +256,8 @@ def build_hooks(
         progress=_progress if on_step is not None else None,
         call_shown=(lambda info: _relayed(operations.call(info))) if on_step is not None else None,
         thought=(lambda text: _relayed(operations.thought(text))) if on_step is not None else None,
+        steer=steers.take if steers is not None else tuple,
+        steering=steers.waiting if steers is not None else lambda: False,
     )
 
 
@@ -204,13 +280,16 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     web_owner: bool = False,
     shown: ShownImages | None = None,
     on_step: Callable[[dict[str, object]], None] | None = None,
+    effort: str = "",
+    steers: SteerInbox | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
     `session` is the chat's transcript session: every turn of one chat is kept in one
     transcript, which the terms of use say is always kept. `sent_pictures` counts the pictures
     the request carried; when any of them could not be read, the reply says so instead of
-    answering as if the model had seen them.
+    answering as if the model had seen them. `effort` is the thinking effort the request starts
+    at ("" for the config's, `effort_limits`), and `steers` the words typed while it runs.
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
@@ -222,6 +301,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         if not coding and spotify and TokenStore(spotify, paths.spotify_token_file()).has_login()
         else ""
     )
+    thinking = effort_limits(saved.chat, effort)
     cfg = saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
@@ -233,6 +313,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
                             "max_steps": 18,
                             "max_tool_calls": 36,
                             "max_seconds": 170.0,
+                            **({"thinking": thinking["thinking"]} if thinking else {}),
                         }
                     ),
                 }
@@ -242,7 +323,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
             ),
             "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
             "chat": saved.chat.model_copy(
-                update={"tools": "all", "browser": True, "max_seconds": 90.0}
+                update={"tools": "all", "browser": True, "max_seconds": 90.0, **thinking}
             ),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "plugins": config.PluginsConfig(),
@@ -275,7 +356,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    hooks = build_hooks(preview, shown, on_step)
+    hooks = build_hooks(preview, shown, on_step, steers)
     try:
         reply = agent.handle(words, hooks, pictures=pictures)
     finally:
@@ -287,7 +368,9 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
 
 def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply."""
-    request = json.loads(sys.stdin.read())
+    # The request is the first line; words typed while it runs follow, one line each.
+    request = json.loads(sys.stdin.readline())
+    steers = SteerInbox(sys.stdin, lambda count: print(json.dumps({"steered": count}), flush=True))
     # A web chat has many conversations: no pinned prefix, so Strata can evict the idle ones
     model = StrataModel(
         config.ModelConfig.model_validate(request["model"]), request["key"], pin_prefix=False
@@ -312,6 +395,8 @@ def main() -> None:
         web_owner=request.get("web_owner") is True,
         shown=ShownImages(),
         on_step=lambda info: print(json.dumps({"step": info}, ensure_ascii=False), flush=True),
+        effort=str(request.get("effort", "")),
+        steers=steers,
     )
     print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
     payload: dict[str, object] = {"done": reply}

@@ -2,15 +2,19 @@ import * as React from "react";
 import {
   ArrowDown,
   ArrowUp,
+  CornerDownRight,
   ImagePlus,
   Lightbulb,
   ListChecks,
+  ListPlus,
   Mic,
   PencilLine,
   Plus,
   Square,
   X,
 } from "lucide-react";
+import { EffortPanel, EffortTrigger } from "@/components/EffortPanel";
+import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
@@ -28,10 +32,12 @@ import type {
   BusySendMode,
   ChatMessage,
   ContextState,
+  EffortLevel,
   ExpandedVisualPayload,
   LightboxState,
   PendingImage,
   Profile,
+  QueuedMessage,
   ResponseMode,
   SlashCommand,
 } from "@/types";
@@ -63,13 +69,17 @@ interface ChatViewProps {
   slashCommands: SlashCommand[];
   responseMode: ResponseMode;
   busySendMode: BusySendMode;
-  queuedMessage: string | null;
+  queue: QueuedMessage[];
+  effort: EffortLevel;
+  onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
   onInputChange: (val: string) => void;
-  onSubmit: () => void;
+  /** Send; while a reply runs, `action` says whether the words steer it or wait in the queue. */
+  onSubmit: (action?: BusySendMode) => void;
   onStop: () => void;
-  onCancelQueued: () => void;
-  onPromoteQueued: () => void;
+  onSendQueued: (id: string) => void;
+  onEditQueued: (id: string) => void;
+  onRemoveQueued: (id: string) => void;
   onNewChat: () => void;
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
@@ -226,6 +236,11 @@ export const MessageRow = React.memo(function MessageRow({
             {msg.content}
           </p>
         ) : null}
+        {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
+          <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
+            {steer.text}
+          </p>
+        ))}
       </li>
     );
   }
@@ -277,6 +292,12 @@ export const MessageRow = React.memo(function MessageRow({
   );
 });
 
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">{children}</kbd>
+  );
+}
+
 export function ChatView({
   profile,
   assistantName,
@@ -296,13 +317,16 @@ export function ChatView({
   slashCommands,
   responseMode,
   busySendMode,
-  queuedMessage,
+  queue,
+  effort,
+  onEffortChange,
   reduceMotion,
   onInputChange,
   onSubmit,
   onStop,
-  onCancelQueued,
-  onPromoteQueued,
+  onSendQueued,
+  onEditQueued,
+  onRemoveQueued,
   onNewChat,
   onAttachFiles,
   onRemoveImage,
@@ -328,6 +352,14 @@ export function ChatView({
   const [slashIndex, setSlashIndex] = React.useState(0);
   const [slashDismissed, setSlashDismissed] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
+  const [effortOpen, setEffortOpen] = React.useState(false);
+  const effortPanelId = React.useId();
+  const effortTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const otherSend: BusySendMode = busySendMode === "queue" ? "steer" : "queue";
+  const modKey = React.useMemo(
+    () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
+    [],
+  );
   const [isNarrow, setIsNarrow] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches,
   );
@@ -386,6 +418,9 @@ export function ChatView({
   const uploadingImages = pendingImages.some((i) => i.uploading);
   const hasReadyImages = pendingImages.some((i) => Boolean(i.id));
   const sendLooksEmpty = (!inputValue.trim() && !hasReadyImages) || uploadingImages;
+  // Steers the running reply has not read yet wait above the box, as queued words do.
+  const liveRequest = busy ? [...messages].reverse().find((m) => m.role === "user") : undefined;
+  const pendingSteers = (liveRequest?.steers ?? []).filter((s) => !s.taken).map((s) => s.text);
   const inputDir = React.useMemo(() => detectTextDir(inputValue), [inputValue]);
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
@@ -520,9 +555,21 @@ export function ChatView({
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !busy) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSubmit();
+      // While a reply runs, Enter does the chosen action and Ctrl/⌘+Enter the other one.
+      onSubmit(busy ? (e.ctrlKey || e.metaKey ? otherSend : busySendMode) : undefined);
+      return;
+    }
+    if (e.key === "Escape" && busy && !effortOpen) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
+    if (e.key === "ArrowUp" && !inputValue && queue.length) {
+      e.preventDefault();
+      onEditQueued(queue[queue.length - 1].id);
     }
   };
 
@@ -605,34 +652,31 @@ export function ChatView({
           </div>
         ) : null}
 
-        {queuedMessage ? (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-1.5 text-xs">
-            <span className="shrink-0 font-semibold text-muted-foreground">Queued</span>
-            <span dir="auto" className="min-w-0 flex-1 truncate text-start text-foreground">
-              {queuedMessage}
-            </span>
-            <button
-              type="button"
-              onClick={onPromoteQueued}
-              className="hit-expand-sm min-h-7 shrink-0 rounded-md px-2 font-semibold text-accent-text transition-colors hover:bg-hover"
-            >
-              Steer now
-            </button>
-            <button
-              type="button"
-              aria-label="Cancel queued message"
-              onClick={onCancelQueued}
-              className="hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
+        {effortOpen ? (
+          <EffortPanel
+            id={effortPanelId}
+            effort={effort}
+            onChange={onEffortChange}
+            onClose={() => {
+              setEffortOpen(false);
+              effortTriggerRef.current?.focus();
+            }}
+          />
         ) : null}
+
+        <FollowUpQueue
+          queue={queue}
+          pendingSteers={pendingSteers}
+          busy={busy}
+          onSend={onSendQueued}
+          onEdit={onEditQueued}
+          onRemove={onRemoveQueued}
+        />
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit();
+            onSubmit(busy ? busySendMode : undefined);
           }}
         >
           <div
@@ -741,8 +785,7 @@ export function ChatView({
               />
 
               <div className={cn("flex items-center justify-between gap-1.5 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
-                {profile.vision || canMic ? (
-                  <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                     {profile.vision ? (
                       <button
                         type="button"
@@ -750,7 +793,11 @@ export function ChatView({
                         title="Attach image"
                         aria-label="Attach image"
                         onClick={() => fileInputRef.current?.click()}
-                        className="hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl"
+                        className={cn(
+                          "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          // Unusable during a reply: on a phone, its room goes to Steer, Queue and Stop.
+                          busy && "max-sm:hidden",
+                        )}
                       >
                         <ImagePlus className="size-4" aria-hidden="true" />
                       </button>
@@ -765,6 +812,7 @@ export function ChatView({
                         onClick={onToggleMic}
                         className={cn(
                           "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          busy && "max-sm:hidden",
                           recording
                             ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
                             : "composer-control",
@@ -773,26 +821,59 @@ export function ChatView({
                         <Mic className="size-4" aria-hidden="true" />
                       </button>
                     ) : null}
+
+                    <EffortTrigger
+                      effort={effort}
+                      open={effortOpen}
+                      iconOnly={isNarrow && busy}
+                      controlsId={effortPanelId}
+                      triggerRef={effortTriggerRef}
+                      onToggle={() => setEffortOpen((open) => !open)}
+                    />
                   </div>
-                ) : null}
 
                 <div className={cn("ms-auto flex items-center sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                   {busy ? (
                     <>
                       {!sendLooksEmpty ? (
-                        <button
-                          type="submit"
-                          dir="ltr"
-                          aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
-                          className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
-                        >
-                          <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                          <ArrowUp className="size-3.5 sm:size-4" aria-hidden="true" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            dir="ltr"
+                            onClick={() => onSubmit(otherSend)}
+                            aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                            title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
+                            className="hit-expand composer-control inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-full border text-xs font-semibold motion-safe:active:scale-[0.96] sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3 sm:text-sm"
+                          >
+                            {otherSend === "queue" ? (
+                              <ListPlus className="size-4" aria-hidden="true" />
+                            ) : (
+                              <CornerDownRight className="size-4" aria-hidden="true" />
+                            )}
+                            <span className="hidden sm:inline">{otherSend === "queue" ? "Queue" : "Steer"}</span>
+                          </button>
+                          <button
+                            type="submit"
+                            dir="ltr"
+                            aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                            title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
+                            className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                          >
+                            <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
+                            <ArrowUp className="size-3.5 sm:size-4" aria-hidden="true" />
+                          </button>
+                        </>
                       ) : null}
-                      <Button variant="destructive" dir="ltr" onClick={onStop} className="hit-expand min-h-9 rounded-full px-3 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm">
+                      <Button
+                        variant="destructive"
+                        dir="ltr"
+                        onClick={onStop}
+                        aria-label="Stop reply"
+                        title="Stop reply (Esc)"
+                        className="hit-expand min-h-9 rounded-full px-3 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                      >
                         <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
-                        <span>Stop</span>
+                        <span className={cn(!sendLooksEmpty && "sr-only sm:not-sr-only")}>Stop</span>
                       </Button>
                     </>
                   ) : (
@@ -825,24 +906,16 @@ export function ChatView({
           isCenteredEmpty ? "pt-2.5" : "pt-0.5 md:pt-1.5",
         )}
       >
-        <span className="hidden lg:inline">
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Enter
-          </kbd>{" "}
-          send ·{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Shift
-          </kbd>{" "}
-          +{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Enter
-          </kbd>{" "}
-          line ·{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            /
-          </kbd>{" "}
-          commands
-        </span>
+        {busy ? (
+          <span className="hidden lg:inline">
+            <Kbd>Enter</Kbd> {busySendMode === "queue" ? "queue" : "steer"} · <Kbd>{modKey}</Kbd> + <Kbd>Enter</Kbd>{" "}
+            {otherSend === "queue" ? "queue" : "steer"} · <Kbd>Esc</Kbd> stop
+          </span>
+        ) : (
+          <span className="hidden lg:inline">
+            <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> line · <Kbd>/</Kbd> commands
+          </span>
+        )}
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
           {inputValue.length >= 8000 ? (

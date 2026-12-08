@@ -13,12 +13,13 @@ from uuid import uuid4
 
 from jarvis import config
 from jarvis.agent.constants import MAINTENANCE
-from jarvis.model import ModelCancelledError, ModelError, ModelStatus
+from jarvis.model import ModelCancelledError, ModelError, ModelStatus, Thinking
 from jarvis.personaprompt import browser_audience, identity_line, persona_block
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.profile import settings_path
+from jarvis.webchat.steering import Steering
 from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
 from jarvis.webchat.web_state import WebTurn
@@ -76,6 +77,7 @@ class _Ticket:
     request: str
     stop: threading.Event
     session: str = ""
+    steering: Steering = field(default_factory=Steering)
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +331,24 @@ class ChatService:
                     ticket.stop.set()
             self._turn.notify_all()
 
+    def steer(self, profile: str, request: str, words: str) -> bool:
+        """Add `words` to the running request this profile names, before its next model call.
+
+        False when they cannot join it: the request is not running (still in line, ended or
+        stopped), it runs without the agent (no sandbox), or it holds as many added words as it
+        may. The browser then sends them as the next request.
+        """
+        with self._turn:
+            ticket = self._active.get(profile)
+            if (
+                self.sandbox is None
+                or ticket is None
+                or ticket.request != request
+                or ticket.stop.is_set()
+            ):
+                return False
+            return ticket.steering.add(words)
+
     def stop_profile(self, profile: str) -> None:
         """Cancel this profile's request when one of its integrations is disconnected."""
         with self._turn:
@@ -376,13 +396,16 @@ class ChatService:
         web_owner: bool = False,
         images: Sequence[str] = (),
         speak: bool = False,
+        effort: str = "",
     ) -> threading.Thread | None:
         """Stream reply text, then commit the turn before reporting completion.
 
         The chat's transcript session is the one it was saved with, or a new one; a spoken
         request's `clip` is kept with it. `waited` is the time the request spent in line.
-        Returns the thread still speaking the reply (to `send` too, with `speak`), so the
-        model's turn can end before it does.
+        `effort` is the thinking effort the request starts at ("" for the config's). Words
+        added while it runs (`steer`) that the agent took are kept with the request, each as
+        a paragraph of its own. Returns the thread still speaking the reply (to `send` too,
+        with `speak`), so the model's turn can end before it does.
         """
         previous = chats.get(key) if key else None
         if key and previous is None:
@@ -415,6 +438,9 @@ class ChatService:
             chats.file.parent, session, cancelled, send, speak=speak
         )
         speaking: threading.Thread | None = None
+        with self._turn:
+            ticket = self._active.get(chats.file.parent.name)
+        steering = ticket.steering if ticket is not None else Steering(closed=True)
         try:
             reply = self._run_turn(
                 chats,
@@ -430,11 +456,17 @@ class ChatService:
                 timings=timings,
                 began=began,
                 speaker=stream_speaker,
+                effort=effort,
+                steering=steering,
             )
+            steered = steering.close()
             reply = self._finish_reply(reply, cancelled, send, stream_speaker)
             if reply is None:
                 return None
             extra: dict[str, object] = {}
+            if steered:
+                display_words = "\n\n".join((display_words, *steered))
+                extra["steered"] = len(steered)
             stamp = time.time_ns()
             until = self._title_until(chats) if previous is None else 0
             if shown := chats.add(
@@ -448,6 +480,7 @@ class ChatService:
                 images=web_turn.images,
                 title_until=until,
                 activity=web_turn.steps.saved(),
+                effort=effort,
             ):
                 extra["reply_images"] = shown
             if isinstance(stats.get("context"), dict):
@@ -526,6 +559,8 @@ class ChatService:
         timings: dict[str, float],
         began: float,
         speaker: StreamSpeaker | None = None,
+        effort: str = "",
+        steering: Steering | None = None,
     ) -> object:
         try:
             self._ready(cancelled, send)
@@ -542,6 +577,8 @@ class ChatService:
                 stats=stats,
                 web_turn=web_turn,
                 speaker=speaker,
+                effort=effort,
+                steering=steering,
             )
         except ChatStoppedError, ModelCancelledError:
             send("stopped")
@@ -600,6 +637,8 @@ class ChatService:
         stats: dict[str, object],
         web_turn: WebTurn,
         speaker: StreamSpeaker | None = None,
+        effort: str = "",
+        steering: Steering | None = None,
     ) -> object:
         if cancelled():
             raise ChatStoppedError
@@ -636,6 +675,9 @@ class ChatService:
                 stats=stats,
                 web_turn=web_turn,
                 step=relay_step,
+                effort=effort,
+                steering=steering,
+                steered=lambda count: send("steered", count=count),
             )
         else:
             began = self.clock()
@@ -654,6 +696,7 @@ class ChatService:
                 pictures=pictures,
                 web_owner=web_turn.web_owner,
                 speaker=speaker,
+                effort=effort,
             )
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
@@ -673,6 +716,7 @@ class ChatService:
         pictures: Sequence[Picture] = (),
         web_owner: bool = False,
         speaker: StreamSpeaker | None = None,
+        effort: str = "",
     ) -> object:
         acc = ""
 
@@ -692,16 +736,24 @@ class ChatService:
             else "Strata has not reported a model ID. Say it is unavailable if asked."
         )
         prompt = f"{_persona_prompt(persona, web_owner=web_owner)} {backend}"
+        thinking = _preview_thinking(effort)
         result = self.model.chat(
             _messages(history, words, prompt, pictures),
             [],
             on_delta=delta,
-            max_tokens=1024,
+            max_tokens=1024 + (thinking.tokens if thinking is not None else 0),
             timeout_s=90,
             cancelled=cancelled,
+            thinking=thinking,
         )
         stats.update(_preview_stats(result, status.context, len(history) // 2 + 1))
         return result.get("content")
+
+
+def _preview_thinking(effort: str) -> Thinking | None:
+    """Return how much a preview reply thinks at `effort`: none for "" and "none"."""
+    level = next((known for known in ("low", "medium", "high") if known == effort), None)
+    return None if level is None else Thinking(level, config.ChatConfig().thinking_tokens)
 
 
 def _positive_float(value: object) -> float | None:

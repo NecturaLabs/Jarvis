@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
+    from jarvis.webchat.steering import Steering
     from jarvis.webchat.store import Message
     from jarvis.webchat.web_state import WebTurn
     from jarvis.webchat.workspaces import Workspaces
@@ -87,12 +89,17 @@ class Sandbox:
         stats: dict[str, object] | None = None,
         web_turn: WebTurn | None = None,
         step: Callable[[dict[str, object]], None] | None = None,
+        effort: str = "",
+        steering: Steering | None = None,
+        steered: Callable[[int], None] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
         `pictures` were checked and re-encoded by the server; their bytes go to the agent with
         the request, so no copy of them is written where the sandbox can reach before the
-        agent's transcript keeps one.
+        agent's transcript keeps one. `effort` is the thinking effort the request starts at
+        ("" for the config's). Words added to `steering` while it runs go to the worker as they
+        come; `steered` hears how many the agent has taken.
 
         Raises:
             WorkspaceError: the workspace or worker pipes are unavailable.
@@ -112,6 +119,7 @@ class Sandbox:
                 "coding": coding,
                 "session": session,
                 "vision": vision,
+                "effort": effort,
                 "pictures": [
                     {
                         "mime": pic.mime,
@@ -133,16 +141,34 @@ class Sandbox:
         ) as process:
             if process.stdin is None or process.stdout is None:
                 raise WorkspaceError
+            stdin = process.stdin
+
+            def feed() -> None:
+                if steering is None:
+                    return
+                if words := steering.pending():
+                    with suppress(OSError):  # the worker has ended: its words were not taken
+                        stdin.write(
+                            b"".join(json.dumps({"steer": w}).encode() + b"\n" for w in words)
+                        )
+                        stdin.flush()
+
             try:
-                process.stdin.write(request)
-                process.stdin.close()
+                # The request is one line; the input stays open for the words added while it runs.
+                stdin.write(request + b"\n")
+                stdin.flush()
                 return _reply(
                     process.stdout.fileno(),
                     cancelled,
-                    WorkerEvents(draft, stats, web_turn, step=step),
+                    WorkerEvents(
+                        draft, stats, web_turn, step=step, steering=steering, steered=steered
+                    ),
                     timeout=180 if coding else 100,
+                    feed=feed,
                 )
             finally:
+                with suppress(OSError):
+                    stdin.close()
                 if process.poll() is None:
                     try:
                         process.wait(timeout=0.2)
@@ -323,6 +349,8 @@ class WorkerEvents:
     step: Callable[[dict[str, object]], None] | None = None
     step_events: int = 0
     progress_events: int = 0
+    steering: Steering | None = None
+    steered: Callable[[int], None] | None = None
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -343,6 +371,9 @@ class WorkerEvents:
             return None
         if "step" in event:
             self._step(event["step"])
+            return None
+        if "steered" in event:
+            self._steered(event["steered"])
             return None
         if "web_state" in event:
             self.web_state = clean_web_state(event["web_state"])
@@ -373,6 +404,12 @@ class WorkerEvents:
             self.step_events += 1
         self.step(cleaned)
 
+    def _steered(self, count: object) -> None:
+        if self.steering is None or (taken := self.steering.took(count)) is None:
+            return
+        if self.steered is not None:
+            self.steered(taken)
+
     def _image(self, event: dict[str, object]) -> None:
         if self.web_turn is None or self.image_events >= MAX_REPLY_IMAGES:
             return
@@ -382,12 +419,20 @@ class WorkerEvents:
             self.web_turn.images.append(picture)
 
 
-def _reply(fd: int, cancelled: Callable[[], bool], events: WorkerEvents, *, timeout: int) -> str:
+def _reply(
+    fd: int,
+    cancelled: Callable[[], bool],
+    events: WorkerEvents,
+    *,
+    timeout: int,
+    feed: Callable[[], None] = lambda: None,
+) -> str:
     end = time.monotonic() + timeout
     pending = b""
     while time.monotonic() < end:
         if cancelled():
             raise ModelCancelledError
+        feed()
         if not select.select([fd], [], [], 0.2)[0]:
             continue
         chunk = os.read(fd, 16384)

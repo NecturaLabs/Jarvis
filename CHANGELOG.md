@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web chat can steer a reply and queue messages while Jarvis works. Enter adds your words to
+  the reply: Jarvis reads them before its next step, and they are saved with your message.
+  Ctrl+Enter queues a message to send once the reply finishes. Queued messages go one at a time,
+  in order, and each can be sent at once, edited or removed. Steering used to stop the reply and
+  send your words as a new request; a steer that arrives too late now waits first in the queue. A
+  **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
+  thinks in that chat. Each chat keeps its own effort, and new chats start at the default.
+
 - Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
   instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one
   command to the next; what goes unused for a day is cleared, then the oldest while it holds more

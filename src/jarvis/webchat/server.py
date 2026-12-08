@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, voices
-from jarvis.config import ConfigError
+from jarvis.config import EFFORTS, ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
 from jarvis.sysinfo import Sampler, short_cpu_name
 from jarvis.webchat.auth import (
@@ -43,6 +43,7 @@ from jarvis.webchat.images import (
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
+from jarvis.webchat.steering import chat_effort_reply, steer_reply
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.titles import rename_chat
@@ -623,7 +624,10 @@ class Handler(BaseHTTPRequestHandler):
         if found is None:
             return None
         title, messages = found
-        return {"id": key, "title": title, "messages": messages}
+        detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
+        if effort := history.effort(key):
+            detail["effort"] = effort
+        return detail
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
         history = self._history(self._profile(user))
@@ -1102,6 +1106,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
             "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),
+            "/api/chats/effort": lambda: self._json(
+                *chat_effort_reply(self._history(profile), body)
+            ),
             "/api/chats/delete": lambda: self._delete_chat(profile, body),
             "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
             "/api/memories/forget": lambda: (
@@ -1149,6 +1156,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/send":
             self._note_activity(user, "Sent a message")
             self._reply(body, request, profile, web_owner=user.owner)
+        elif self.path == "/api/steer":
+            self._json(
+                *steer_reply(
+                    body, lambda words: site.chat.steer(profile, request, words), MAX_INPUT
+                )
+            )
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
 
@@ -1168,7 +1181,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _parse_reply(
         self, body: dict[str, object]
-    ) -> tuple[str | None, str, bool, str, tuple[str, ...], bool] | str:
+    ) -> tuple[str | None, str, bool, str, tuple[str, ...], bool, str] | str:
         """Validate `/api/send` fields, returning a tuple or a plain error message."""
         images = self._parse_images(body)
         if isinstance(images, str):
@@ -1183,16 +1196,20 @@ class Handler(BaseHTTPRequestHandler):
         coding = body.get("coding", False)
         if not isinstance(coding, bool) or (coding and self._site.chat.sandbox is None):
             return "Coding mode is unavailable."
-        speak = body.get("speak", False)
-        if not isinstance(speak, bool):
-            return "Invalid speech option."
+        speak, effort = body.get("speak", False), body.get("effort", "")
+        if (
+            not isinstance(speak, bool)
+            or not isinstance(effort, str)
+            or effort not in {"", *EFFORTS}
+        ):
+            return "Invalid speech or effort option."
         try:
             key = body.get("chat")
             chat = None if key is None else chat_id(key)
             clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
         except ValueError, TypeError:
             return "Invalid chat or recording."
-        return chat, words.strip(), coding, clip, images, speak
+        return chat, words.strip(), coding, clip, images, speak, str(effort)
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
@@ -1201,7 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
-        chat, words, coding, clip, images, speak = parsed
+        chat, words, coding, clip, images, speak, effort = parsed
         service = self._site.chat
         stop = threading.Event()
         check = self._check_session(stop, profile)
@@ -1225,6 +1242,7 @@ class Handler(BaseHTTPRequestHandler):
                     web_owner=web_owner,
                     images=images,
                     speak=speak,
+                    effort=effort,
                 )
             if speaking is not None:  # the model is free; the reply's last sentences go on
                 speaking.join()
@@ -1270,6 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
         web_owner: bool,
         images: tuple[str, ...] = (),
         speak: bool = False,
+        effort: str = "",
     ) -> threading.Thread | None:
         try:
             return self._site.chat.reply(
@@ -1284,6 +1303,7 @@ class Handler(BaseHTTPRequestHandler):
                 web_owner=web_owner,
                 images=images,
                 speak=speak,
+                effort=effort,
             )
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
