@@ -1245,8 +1245,13 @@ which did not answer, by name, so a refusing engine shows in the logs (`jarvis.w
 
 ```sh
 (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > deploy/searxng/.env)
+printf 'SEARXNG_CONTACT_URL=%s\n' 'mailto:search@example.org' >> deploy/searxng/.env
 docker compose -f deploy/searxng/compose.yaml up -d
 ```
+
+`SEARXNG_CONTACT_URL` is optional: Wikipedia, Wikidata and OpenStreetMap answer only when it is
+set, and see it in every request SearXNG sends them, so use any address that names no one. Without
+it the other engines still answer.
 
 It listens on `127.0.0.1:8888` only (`SEARXNG_PORT` in `.env` changes the port; change `searxng_url`
 with it) and restarts with Docker unless you stop it (`docker compose -f deploy/searxng/compose.yaml

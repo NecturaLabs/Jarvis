@@ -1,5 +1,7 @@
 # Jarvis's SearXNG: SearXNG's defaults, JSON answers for Jarvis, no limiter (only this PC reaches
-# it), no image proxy. The secret comes from SEARXNG_SECRET (compose.yaml).
+# it), no image proxy. The secret comes from SEARXNG_SECRET (compose.yaml). Wikipedia, Wikidata and
+# OpenStreetMap start only with a contact in SEARXNG_CONTACT_URL (`.env`), which SearXNG adds to
+# the User-Agent it sends them, as their usage policies ask; any address works.
 use_default_settings:
   engines:
     remove:
@@ -27,14 +29,6 @@ engines:
   # sent (searxng#7027, in 2026.12.6), though it still asks for a CAPTCHA after a burst of searches.
   - name: duckduckgo
     disabled: false
-  # Wikipedia, Wikidata and OpenStreetMap no longer start without `general.contact_url`, which the
-  # Wikimedia user-agent policy asks for: it would name whoever runs this instance, so they stay off.
-  - name: wikipedia
-    disabled: true
-  - name: wikidata
-    disabled: true
-  - name: openstreetmap
-    disabled: true
   # Its result links come back wrapped ("http:///go/v1/…") and cannot be opened.
   - name: brave
     disabled: true

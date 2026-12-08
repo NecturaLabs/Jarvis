@@ -11,6 +11,8 @@ services:
       - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in deploy/searxng/.env}
+      # The contact Wikipedia, Wikidata and OpenStreetMap see in the User-Agent (settings.yml).
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-}
     volumes:
       - ./settings.yml:/etc/searxng/settings.yml:ro
     # SearXNG's engine caches live in /tmp: kept in memory, gone when the container stops.

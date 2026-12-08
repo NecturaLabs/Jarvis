@@ -67,8 +67,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - SearXNG runs the 2026.12.6 image, which fixes the language header its requests sent and with it
   most of the engines' refusals. DuckDuckGo is on again beside Yahoo and Yandex. Wikipedia,
-  Wikidata and OpenStreetMap stay off: they now need a contact address that would name whoever
-  runs the instance. Recreate the container to take it:
+  Wikidata and OpenStreetMap now start only with a contact address, which SearXNG sends them in its
+  User-Agent: set `SEARXNG_CONTACT_URL` in `deploy/searxng/.env` (any address that names no one).
+  Recreate the container to take it:
   `docker compose -f deploy/searxng/compose.yaml up -d`.
 
 - Reading Reddit threads is gentler on the Arctic Shift archive and faster on a second read (#164).

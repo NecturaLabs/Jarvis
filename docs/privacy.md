@@ -201,7 +201,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
   or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
   Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search
-  and your public IP address. Jarvis logs which engines answered each search, by name only. A search is never
+  and your public IP address; Wikipedia, Wikidata and OpenStreetMap also see `SEARXNG_CONTACT_URL` from
+  `deploy/searxng/.env`, which turns them on. Jarvis logs which engines answered each search, by name only. A search is never
   sent when it holds something shaped like a key, a token or a card number; once text from outside (a page,
   a search result, PC audio) is in the conversation, nor when it holds an e-mail address, a phone number, an
   address on your network or the details you set in `[owner]` ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
