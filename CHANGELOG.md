@@ -65,6 +65,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply with a refrain is no longer cut short as a loop. Jarvis cut a reply at the third time
+  any sentence came back, so a poem's or a song's chorus, or a list where one line recurs, ended
+  in "I was repeating myself, so the rest is left out." A reply is now cut only where it writes
+  the same sentence, or the same group of up to 12 sentences, more than four times in a row, or
+  one sentence more than ten times in all. Finding where sentences end also no longer slows down
+  as a reply grows.
+
+- Jarvis's note on a cut reply ("I was repeating myself…", "That is as far as one reply
+  goes…") is set apart from the answer, in an italic paragraph of its own. It was joined to the
+  answer's last line, so it took that line's formatting and read as part of a quote, list or
+  code block. A code block the cut left open is closed before the note. Speech says it as before.
+
 - Web chat's browser opens pages again. Each profile's sandbox shows only the libraries its
   programs need, and it left out the ones NSS opens while Chromium runs, so Chromium stopped as it
   started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page

@@ -2330,7 +2330,7 @@ def test_a_reply_the_token_cap_ended_is_kept_whole_and_says_so() -> None:
 
     reply = agent.handle("search", NO_HOOKS)
 
-    assert reply == f"Here is the first half of a long answer {agent_module.CUT_SHORT}"
+    assert reply == f"Here is the first half of a long answer\n\n_{agent_module.CUT_SHORT}_"
     assert "reply_limit" in _events(audit)
 
 
@@ -2352,7 +2352,7 @@ def test_a_reply_call_the_token_cap_ended_mid_way_keeps_its_words() -> None:
 
     reply = agent.handle("tell me a story", NO_HOOKS)
 
-    assert reply == f"A long story about {agent_module.CUT_SHORT}"
+    assert reply == f"A long story about\n\n_{agent_module.CUT_SHORT}_"
 
 
 def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
@@ -3359,7 +3359,7 @@ def test_a_reply_call_the_token_cap_ended_keeps_its_words_without_a_copied_wrapp
 
     reply = agent.handle("how is it", NO_HOOKS)
 
-    assert reply == f"old new answer that goes on {agent_module.CUT_SHORT}"
+    assert reply == f"old new answer that goes on\n\n_{agent_module.CUT_SHORT}_"
 
 
 def _streamed(model: ScriptedModel) -> tuple[list[list[str]], list[str]]:

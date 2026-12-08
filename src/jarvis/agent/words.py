@@ -34,7 +34,13 @@ from jarvis.agent.constants import (
     WORDS_REMINDER,
 )
 from jarvis.agent.content import answer_chars, message_cost, message_text, part_chars
-from jarvis.agent.endings import missed_actions, nothing_said, too_many_steps, with_status
+from jarvis.agent.endings import (
+    missed_actions,
+    noted,
+    nothing_said,
+    too_many_steps,
+    with_status,
+)
 from jarvis.agent.usage import AgentUsage
 from jarvis.jsonutil import obj
 from jarvis.memory import tokens
@@ -286,7 +292,7 @@ class AgentWords(AgentUsage):
             reply = guarded.reply
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
-            reply = f"{reply[:at].rstrip()} {LOOPED}"
+            reply = noted(reply[:at], LOOPED)
         # The claim checks read English: a reply in another language passes them and gets
         # Jarvis's own word on what did not go through in that language instead (A-05).
         lines = STATUS_LINES.get(self._language())

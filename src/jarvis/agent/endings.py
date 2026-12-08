@@ -1,5 +1,6 @@
 """What a reply says of how its request went: each action's status and the words for a stop."""
 
+import re
 from typing import TYPE_CHECKING
 
 from jarvis.agent.constants import (
@@ -23,6 +24,28 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Hooks, Outcome
     from jarvis.agent.turn import TurnState
     from jarvis.operations import Result
+
+
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})", re.MULTILINE)
+
+
+def noted(reply: str, note: str) -> str:
+    """Return `reply` with Jarvis's own `note` after it, set apart from the answer's words.
+
+    The note is a paragraph of its own in italics, so it never reads as part of a quote, list or
+    table the answer ended in; a code block the answer left open is closed first. Speech says
+    it as plain words.
+    """
+    body = reply.rstrip()
+    fence = ""
+    for mark in _FENCE.findall(body):
+        if not fence:
+            fence = mark
+        elif mark[0] == fence[0] and len(mark) >= len(fence):
+            fence = ""
+    if fence:
+        body = f"{body}\n{fence}"
+    return f"{body}\n\n_{note}_" if body else f"_{note}_"
 
 
 def tally(turn: TurnState, name: str, result: Result, *, known: bool) -> None:

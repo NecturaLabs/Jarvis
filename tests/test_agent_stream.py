@@ -22,12 +22,19 @@ from jarvis.agent import (
     own_words,
     partial_reply,
 )
+from jarvis.agent.constants import LOOPED
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound, UncertainOutcomeError
 from jarvis.replyguard import trimmed
-from jarvis.sentences import first_clause_end, sentence_end, split_sentences
+from jarvis.sentences import (
+    MAX_SAME_RUN,
+    MAX_SAME_SENTENCE,
+    first_clause_end,
+    sentence_end,
+    split_sentences,
+)
 from jarvis.shortcuts import Reach, Shortcut
 
 
@@ -906,9 +913,86 @@ def test_a_reply_that_loops_on_one_sentence_is_cut_aloud_and_in_writing() -> Non
     reply = agent.handle("what's the weather?", ear.hooks())
 
     assert reply.startswith("The weather is mild. It might rain later. It might rain later.")
-    assert reply.count("It might rain later.") == 2
-    assert ear.heard.count("It might rain later.") <= 2
+    assert reply.count("It might rain later.") == MAX_SAME_RUN
+    assert reply.endswith(f"\n\n_{LOOPED}_")
+    assert " ".join(ear.heard).count("It might rain later.") <= MAX_SAME_RUN
     assert "reply_repeated" in _events(audit)
+
+
+def test_a_reply_with_a_refrain_between_other_lines_is_left_whole() -> None:
+    # Words with a refrain (a poem, a song, a list where one line comes back) repeat a line
+    # between others; only a run of copies is a loop.
+    refrain = "The lantern keeps the harbour bright\nAnd every boat comes home tonight"
+    verses = [
+        "Grey gulls circle over the pier\nThe fishermen are counting the year",
+        "Salt winds rattle the shutters wide\nThe children wait at the turning tide",
+        "Old ropes creak in the evening air\nA fiddle plays by the harbour stair",
+        "Morning comes with a silver light\nAnd still the lantern burns so bright",
+    ]
+    text = "\n\n".join(part for verse in verses for part in (verse, refrain))
+    model = ScriptedModel([_call("no_action", {"reply": text})])
+    ear = Ear(model)
+    agent, audit = _agent(model, [])
+
+    assert agent.handle("write me a poem with a refrain", ear.hooks()) == text
+    assert "reply_repeated" not in _events(audit)
+    assert " ".join(ear.heard).count("And every boat comes home tonight") == len(verses)
+
+
+def test_a_list_where_one_line_comes_back_is_left_whole() -> None:
+    text = "\n".join(
+        f"**{room}**\nNot available right now." for room in ("Kitchen", "Hall", "Attic", "Porch")
+    )
+    model = ScriptedModel([_call("no_action", {"reply": text})])
+    agent, audit = _agent(model, [])
+
+    assert agent.handle("which rooms are free?", Ear(model).hooks()) == text
+    assert "reply_repeated" not in _events(audit)
+
+
+def test_a_reply_that_loops_on_a_group_of_sentences_is_cut() -> None:
+    group = "Let me check the calendar. I see a meeting at noon. "
+    looped = "Here is your day. " + group * 9
+    model = ScriptedModel([_call("no_action", {"reply": looped.strip()})])
+    agent, audit = _agent(model, [])
+
+    reply = agent.handle("what's on today?", Ear(model).hooks())
+
+    assert reply.count("I see a meeting at noon.") == MAX_SAME_RUN
+    assert reply.endswith(f"\n\n_{LOOPED}_")
+    assert "reply_repeated" in _events(audit)
+
+
+def test_a_reply_that_keeps_coming_back_to_one_sentence_is_cut() -> None:
+    # A loop that changes a word between copies still repeats its fixed sentence.
+    looped = " ".join(f"Step {n} is done. The build is still running." for n in range(30))
+    model = ScriptedModel([_call("no_action", {"reply": looped})])
+    agent, audit = _agent(model, [])
+
+    reply = agent.handle("how is the build?", Ear(model).hooks())
+
+    assert reply.count("The build is still running.") == MAX_SAME_SENTENCE
+    assert reply.endswith(f"\n\n_{LOOPED}_")
+    assert "reply_repeated" in _events(audit)
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("> Quoted first line\n", ""), ("```\n", "\n```"), ("- an item\n", "")],
+)
+def test_the_loop_notice_is_set_apart_from_the_answer(opening: str, closing: str) -> None:
+    # The notice is Jarvis's own word on the reply, never part of a quote, list or code block.
+    looped = opening + "".join(
+        f"{'> ' if opening[0] == '>' else ''}Line again here\n" for _ in range(9)
+    )
+    model = ScriptedModel([_call("no_action", {"reply": looped.strip()})])
+    agent, _ = _agent(model, [])
+
+    reply = agent.handle("show me", Ear(model).hooks())
+
+    body, notice = reply.rsplit("\n\n", 1)
+    assert notice == f"_{LOOPED}_"
+    assert body.endswith(closing)
 
 
 def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> None:

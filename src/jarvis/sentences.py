@@ -18,7 +18,6 @@ _END = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSE_END = re.compile(r"[,;:](?=\s)|(?:\u2014|(?<=\s)\u2013(?=\s))(?=\s*[^\W\d_])")
 # A subtraction operand can end in emphasis or inline-code marks.
 _TERM_BEFORE_DASH = re.compile(r"(?:(?<![A-Za-z])[A-Za-z]|[\d)])[*_`]*\s*$")
-_WORD_BEFORE = re.compile(r"(\S+)$")
 _ABBREVIATIONS = frozenset(
     {
         "mr.",
@@ -55,8 +54,10 @@ def _real_end(text: str, end: int, *, line_end: bool) -> bool:
     """
     if text[end - 1] != ".":
         return True
-    found = _WORD_BEFORE.search(text, 0, end)
-    word = found.group(1).lower() if found else ""
+    begin = end
+    while begin > 0 and not text[begin - 1].isspace():
+        begin -= 1  # back to the word's start only: a search from 0 made long replies slow
+    word = text[begin:end].lower()
     word = word.lstrip("(\"'")
     if word in _ABBREVIATIONS:
         return line_end and word in _TIMES
@@ -127,25 +128,56 @@ def split_sentences(text: str) -> list[str]:
     return [*pieces, rest] if rest else pieces
 
 
-MAX_SAME_SENTENCE = (
-    2  # a sentence said this often is kept ("Knock knock. Knock knock."); more is a loop
-)
+# A model that loops writes one sentence, or one group of sentences, again and again until its
+# reply limit. Words with a refrain repeat lines too, between others or a few times in a row, so
+# a reply is cut only past these limits (#70).
+MAX_SAME_RUN = 4  # copies of a sentence or group kept in a row ("Knock knock. Knock knock.")
+MAX_RUN_SENTENCES = 12  # the longest group of sentences whose copies in a row are a loop
+MAX_SAME_SENTENCE = 10  # copies of one sentence kept anywhere in a reply: a refrain's are fewer
 MIN_LOOP_CHARS = 8  # shorter sentences ("Ha.", "No.") may come back on purpose
 
 
-def looped_at(text: str) -> int | None:
-    """Return where a sentence comes back once more than `MAX_SAME_SENTENCE` times, or None.
+def _run_past_limit(keys: list[str]) -> int:
+    """Return the size of the group the last sentence in `keys` copies once too often, or 0.
 
-    A small model can fall into writing one sentence again and again until its reply limit;
-    the reply is cut before the first sentence that repeats past the limit (#70).
+    The group is the last one to `MAX_RUN_SENTENCES` sentences, at least `MIN_LOOP_CHARS` long
+    together, and the copy too many is the one ending at the last sentence.
     """
+    last = len(keys) - 1
+    for size in range(1, min(MAX_RUN_SENTENCES, len(keys) // (MAX_SAME_RUN + 1)) + 1):
+        if keys[last] != keys[last - size]:
+            continue
+        group = keys[last - size + 1 :]
+        if len("".join(group)) < MIN_LOOP_CHARS:
+            continue
+        span = size * (MAX_SAME_RUN + 1)
+        if all(keys[last - n] == group[-1 - n % size] for n in range(span)):
+            return size
+    return 0
+
+
+def looped_at(text: str) -> int | None:
+    """Return where a reply starts to loop, or None.
+
+    It loops at the start of the copy that makes more than `MAX_SAME_RUN` copies in a row of a
+    sentence or a group of sentences (`MAX_RUN_SENTENCES`), and at a sentence said more than
+    `MAX_SAME_SENTENCE` times in all. Sentences shorter than `MIN_LOOP_CHARS` never count on their
+    own. The answer for a reply's start is the same as for the whole reply, so speech stopped
+    there agrees with the reply as written.
+    """
+    keys: list[str] = []
+    starts: list[int] = []
     counts: dict[str, int] = {}
     start, whole = 0, f"{text} "
     while (end := sentence_end(whole, start)) is not None:
         key = " ".join(whole[start:end].split()).casefold()
+        keys.append(key)
+        starts.append(start)
         if len(key) >= MIN_LOOP_CHARS:
             counts[key] = counts.get(key, 0) + 1
             if counts[key] > MAX_SAME_SENTENCE:
                 return len(whole[:start].rstrip())
+        if size := _run_past_limit(keys):
+            return len(whole[: starts[len(keys) - size]].rstrip())
         start = end
     return None

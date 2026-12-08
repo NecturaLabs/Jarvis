@@ -25,7 +25,13 @@ from jarvis.agent.constants import (
     WORDS_REMINDER,
 )
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
-from jarvis.agent.endings import missed_actions, out_of_time, stopped_words, too_many_steps
+from jarvis.agent.endings import (
+    missed_actions,
+    noted,
+    out_of_time,
+    stopped_words,
+    too_many_steps,
+)
 from jarvis.agent.hooks import Progress, Steer
 from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
@@ -328,7 +334,7 @@ class AgentSteps(AgentCalls):
             salvaged = self._salvage(calls)
             if salvaged is not None:
                 self._cut(stream)
-                return self._final(turn, f"{salvaged} {CUT_SHORT}")
+                return self._final(turn, noted(salvaged, CUT_SHORT))
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
         if not calls:
@@ -351,7 +357,7 @@ class AgentSteps(AgentCalls):
         if text and self._carry_on(turn, text):
             return None
         if cut and text:
-            text = f"{text} {CUT_SHORT}"
+            text = noted(text, CUT_SHORT)
         return self._final(turn, text) if text else self._wordless(turn)
 
     def _act(
