@@ -11,6 +11,9 @@ data came into the conversation; its amendment (2026-12-08) puts this check in i
   a phone number, an address on this PC or a private network, and the owner's own details as they
   set them (`[owner]`: name, birthday, about). The owner may search for any of these on purpose,
   so before outside text came in they go through.
+- Refused after outside text too: a query that repeats `MIN_QUOTE` characters or more of a kept
+  long-term memory word for word, unless the owner's own words of the request hold that run (they
+  asked for it). The memories checked are the few that share the most words with the query.
 
 Values are compared in the plain form of `jarvis.grounding`: case, accents and punctuation do not
 hide one. Never a list of phrasings: the query's content is checked, not how it was asked.
@@ -28,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 MIN_PHONE_DIGITS = 9
+MIN_QUOTE = 20  # characters of a kept memory a query may not repeat, in plain form
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
 _DIGITS = re.compile(r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d){8,15}(?![\w])")
@@ -93,11 +97,32 @@ def _carries(query: str, value: str) -> bool:
     )
 
 
-def refusal(query: str, *, mine: Iterable[str], outside: bool) -> str:
+def quotes(query: str, kept: str, said: str = "") -> bool:
+    """Whether `query` repeats `MIN_QUOTE` characters or more of `kept` word for word.
+
+    In plain form, so case and punctuation hide nothing. A run that the owner's own words `said`
+    also hold doesn't count.
+    """
+    asked, held, own = plain(query), plain(kept), plain(said)
+    return any(
+        (run := asked[start : start + MIN_QUOTE]) in held and run not in own
+        for start in range(len(asked) - MIN_QUOTE + 1)
+    )
+
+
+def refusal(
+    query: str,
+    *,
+    mine: Iterable[str],
+    outside: bool,
+    kept: Iterable[str] = (),
+    said: str = "",
+) -> str:
     """Return why `query` may not be sent to the search engines, or "" when it may.
 
     `mine` are the owner's own details as they set them; `outside` says outside text is in the
-    request or the conversation it remembers. The reason names the kind of text, never the text.
+    request or the conversation it remembers; `kept` are long-term memories, and `said` the owner's
+    own words of the request (`quotes`). The reason names the kind of text, never the text.
     """
     query = _shown(query)
     if looks_secret(query):
@@ -110,5 +135,6 @@ def refusal(query: str, *, mine: Iterable[str], outside: bool) -> str:
         (_local_address(query), "it holds an address on this PC or a private network"),
         (_phone(query), "it holds a phone number"),
         (any(_carries(query, v) for v in mine if v), "it holds the owner's own details"),
+        (any(quotes(query, text, said) for text in kept), "it quotes a kept memory"),
     )
     return next((why for found, why in checks if found), "")

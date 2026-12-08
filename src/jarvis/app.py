@@ -113,7 +113,7 @@ from jarvis.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, OwnerConfig, PrivacyConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -606,15 +606,16 @@ def voice_busy() -> bool:
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
-def web_ops(
+def web_ops(  # ruff: ignore[too-many-arguments] - the config; the rest are optional, three keyword-only
     config: Config,
     shown: PictureCache | None = None,
     found: Found | None = None,
     *,
     spoken: bool = False,
-    owner: Callable[[], OwnerConfig] | None = None,
+    owner: OwnerDetails | None = None,
+    memories: Callable[[str], list[str]] | None = None,
 ) -> WebOps:
-    """Build the channel's web tools: lazy clients, shared findings, pictures, speech, `owner`."""
+    """Build the channel's web tools: lazy clients, findings, pictures, speech, owner, memories."""
     return WebOps(
         config,
         Clients(
@@ -626,7 +627,8 @@ def web_ops(
         shown=shown,
         found=found,
         spoken=spoken,
-        owner=owner,
+        owner=owner.details if owner is not None else None,
+        memories=memories,
     )
 
 
@@ -962,8 +964,10 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         return skills.skill_operation(found, max_chars=limits.tool_text_chars, values=skill_values)
 
     shown = chat_pictures() if channel == "chat" else None
-    details = owner.details if owner is not None else None
-    online = web_ops(web, shown, found, spoken=channel == "voice", owner=details)
+    memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
+    online = web_ops(
+        web, shown, found, spoken=channel == "voice", owner=owner, memories=memory.like
+    )
     browsing = browser_ops(
         config,
         online,
@@ -1039,14 +1043,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         (
             notes or NotesStore(paths.notes_file(), person="user" if web_turn else "owner")
         ).operation(),
-        *(
-            memory
-            or MemoryOps(
-                MemoryStore(paths.memory_file()),
-                web=web_turn,
-                person="user" if web_turn else "owner",
-            )
-        ).operations(),
+        *memory.operations(),
         (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(

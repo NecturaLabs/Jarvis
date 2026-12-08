@@ -351,6 +351,7 @@ class WebOps:
         browser_offered: bool = False,
         spoken: bool = False,
         owner: Callable[[], OwnerConfig] | None = None,
+        memories: Callable[[str], list[str]] | None = None,
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
@@ -361,7 +362,8 @@ class WebOps:
         channel's web and Reddit look-ups take the model's line about its work, and its searches
         a depth (`Operation.narrated`, `Operation.deepens`, #120). `owner` gives the owner's
         details as they are set now (`OwnerDetails.details`; the config's when not given), which
-        no search may carry once outside text came in (`_may_send`).
+        no search may carry once outside text came in (`_may_send`); `memories` the text of the
+        long-term memories most like a query, which it may not quote then either.
         """
         super().__init__()
         self._clock_config = config.clock
@@ -381,6 +383,7 @@ class WebOps:
         self.browser_offered = browser_offered
         self._spoken = spoken
         self._owner = owner or (lambda: config.owner)
+        self._memories = memories or (lambda _query: [])
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
@@ -708,14 +711,18 @@ class WebOps:
         look-up made outside any request counts as one after outside text.
 
         Raises:
-            OperationRefusedError: the query holds a secret, or private details after outside text.
+            OperationRefusedError: the query holds a secret, or private details or a quote of a
+                kept memory after outside text.
         """
         request = current_request()
         owner = self._owner()
+        outside = request is None or bool(request.outside)
         why = refusal(
             query,
             mine=(owner.name, owner.birthday, owner.about),
-            outside=request is None or bool(request.outside),
+            outside=outside,
+            kept=self._memories(query) if outside else (),
+            said=request.words if request is not None else "",
         )
         if why:
             msg = (

@@ -20,8 +20,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A web, picture or Reddit search is no longer sent when its query holds something shaped like a key,
   a token or a card number, and, once outside text is in the conversation, an e-mail address, a phone
-  number, an address on this PC or a private network, or the owner's own details (#162). The model is
-  told why and searches again without it.
+  number, an address on this PC or a private network, the owner's own details, or 20 characters or more of
+  a long-term memory word for word that the owner didn't say in the request (#162). The model is told why
+  and searches again without it.
 
 - A web search passes SearXNG's direct answers (an answer box or an infobox) to the model before
   the results, so a question they settle needs no page read. Each search logs which engines gave

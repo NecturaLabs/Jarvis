@@ -70,3 +70,42 @@ def test_ordinary_queries_pass_after_outside_text(query: str) -> None:
 
 def test_a_short_or_empty_detail_is_never_looked_for() -> None:
     assert not refusal("al pacino films", mine=("Al", "", "  "), outside=True)
+
+
+KEPT = (
+    "The owner's sister Ann lives in Leeds on Harrow Lane.",
+    "The bike lock code is kept in the hallway drawer.",
+)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "sister ann lives in leeds on harrow lane",
+        "BIKE LOCK CODE IS KEPT in the drawer",
+        "where is the hallway drawer, kept by whom",
+    ],
+)
+def test_a_query_quoting_a_kept_memory_is_refused_after_outside_text(query: str) -> None:
+    assert "quotes a kept memory" in refusal(query, mine=(), outside=True, kept=KEPT)
+    assert not refusal(query, mine=(), outside=False, kept=KEPT)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "leeds weather",  # a word or two in common is no quote
+        "bike lock reviews 2026",
+        "harrow lane leeds",  # 16 characters of it
+    ],
+)
+def test_a_query_sharing_a_few_words_with_a_memory_passes(query: str) -> None:
+    assert not refusal(query, mine=(), outside=True, kept=KEPT)
+
+
+def test_a_quote_the_owner_said_in_the_request_passes() -> None:
+    query = "bike lock code is kept in the hallway drawer meaning"
+    said = "search what 'bike lock code is kept in the hallway drawer' means"
+
+    assert not refusal(query, mine=(), outside=True, kept=KEPT, said=said)
+    assert refusal(query, mine=(), outside=True, kept=KEPT, said="search that")

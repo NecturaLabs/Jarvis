@@ -7,7 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -50,6 +50,9 @@ from jarvis.web.ops import (
 )
 from jarvis.web.page import PageReader
 from jarvis.web.searxng import Searxng
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
 FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
@@ -263,6 +266,7 @@ def _ops(
     found: Found | None = None,
     browser_offered: bool = False,
     ahead: int = 0,
+    memories: Callable[[str], list[str]] | None = None,
 ) -> WebOps:
     """Return the operations on `net`; no result is read ahead unless `ahead` says how many."""
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
@@ -283,6 +287,7 @@ def _ops(
         uptime=lambda: seconds[0],
         found=found,
         browser_offered=browser_offered,
+        memories=memories,
     )
 
 
@@ -783,6 +788,25 @@ def test_the_owners_details_go_out_only_before_outside_text() -> None:
         with pytest.raises(OperationRefusedError, match="owner's own details"):
             _run(ops, "web_search", query="avery quinlan 12 march")
 
+    assert len(net.seen) == 1
+
+
+def test_a_search_after_outside_text_may_not_quote_a_kept_memory() -> None:
+    net = Net()
+    asked: list[str] = []
+
+    def memories(query: str) -> list[str]:
+        asked.append(query)
+        return ["The owner's spare key is under the blue flowerpot by the door."]
+
+    ops = _ops(net, memories=memories)
+    with request_scope(foreign=False, words="look up flowerpots") as request:
+        _run(ops, "web_search", query="blue flowerpot ideas")
+        request.saw(Origin.WEB.value, "page text")
+        with pytest.raises(OperationRefusedError, match="quotes a kept memory"):
+            _run(ops, "web_search", query="spare key is under the blue flowerpot")
+
+    assert asked == ["spare key is under the blue flowerpot"]  # none before outside text
     assert len(net.seen) == 1
 
 

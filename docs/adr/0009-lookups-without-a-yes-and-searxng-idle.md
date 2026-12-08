@@ -81,5 +81,10 @@ The refusal names the kind of text, never the text, and tells the model to searc
 `OperationRefusedError`, so the audit log records it as `tool_failed` with that reason.
 
 Left out on purpose: the home place in `[weather]` (the engines already see the public IP address, which
-places the city, and refusing it would break ordinary local searches after any page was read), and a
-memory quoted in a query (#162 asks for it to be measured for false refusals on the router benchmark first).
+places the city, and refusing it would break ordinary local searches after any page was read).
+
+Added the same day, once measured: after outside text, a query that repeats 20 characters or more of a
+long-term memory word for word (in plain form) is refused too, unless the owner's own words of the request
+hold that run. The memories checked are the few the store ranks closest to the query (`MemoryOps.like`), so a
+search costs no scan of every memory; a store that cannot be read gives none. Replayed over every search query
+of a router benchmark run against its invented memories, it refused none (#162).

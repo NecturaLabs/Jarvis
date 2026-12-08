@@ -205,7 +205,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   `deploy/searxng/.env`, which turns them on. Jarvis logs which engines answered each search, by name only. A search is never
   sent when it holds something shaped like a key, a token or a card number; once text from outside (a page,
   a search result, PC audio) is in the conversation, nor when it holds an e-mail address, a phone number, an
-  address on your network or the details you set in `[owner]` ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
+  address on your network, the details you set in `[owner]`, or 20 characters or more of a long-term memory
+  word for word that your own words of the request don't hold ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
 - **Web pages**: Jarvis opens only a page a search in the same conversation returned, or an address you wrote
   yourself in a request of the conversation, exactly as written (never one in a page, a file, or a long paste while Jarvis asks before acting),
   and only on a public address. Jarvis checks the PC's own addresses and connected networks before

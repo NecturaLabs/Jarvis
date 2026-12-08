@@ -141,14 +141,17 @@ class MemoryOps:
         *,
         zone: tzinfo | None = None,
         web: bool = False,
-        person: str = "owner",
+        person: str = "",
     ) -> None:
-        """Work on `store`; dates are written in `zone` (the PC's own when none is given)."""
+        """Work on `store`; dates are written in `zone` (the PC's own when none is given).
+
+        `person` is who the memories are of: the web chat's "user" with `web`, else the "owner".
+        """
         super().__init__()
         self._store = store
         self._zone = zone
         self._web = web
-        self._person = person
+        self._person = person or ("user" if web else "owner")
 
     def _line(self, memory: Memory) -> str:
         day = datetime.fromtimestamp(memory.changed, self._zone)
@@ -200,6 +203,18 @@ class MemoryOps:
             else RECALL_NOTE_OUTSIDE
         )
         return Recalled(f"\n\n{outside_note}\n{data}", ids, outside=True)
+
+    def like(self, words: str) -> list[str]:
+        """Return the text of the few memories that share the most words with `words`.
+
+        For the check that no search quotes one (`jarvis.web.outgoing`). A store that cannot be
+        read gives none and is logged: a search never fails over it.
+        """
+        try:
+            return [memory.text for memory in self._store.search(words)]
+        except StoreError:
+            log.warning("long-term memory could not be read for a search's check", exc_info=True)
+            return []
 
     # --- the tools --------------------------------------------------------------------------
 
