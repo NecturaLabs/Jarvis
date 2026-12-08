@@ -1,8 +1,10 @@
 """The long-term memory store: what is kept, found, refused and forgotten (ADR 0040)."""
 
+import os
 import sqlite3
 import stat
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
@@ -26,7 +28,6 @@ from jarvis.longterm.store import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from pathlib import Path
 
 DAY = 86_400.0
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
@@ -571,6 +572,33 @@ def test_a_file_swapped_after_its_check_is_not_used(
 
     with pytest.raises(StoreError, match="changed"):
         store.newest()
+
+
+def test_a_descriptor_another_thread_reuses_during_the_check_is_not_taken_for_a_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another thread's connection can close a descriptor on the memory file and open another
+    # file on the same number between reading the descriptor's name and its status.
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    path = tmp_path / "state" / "memory.sqlite"
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("another file")
+    theirs = os.open(path, os.O_RDONLY)
+    other = os.open(elsewhere, os.O_RDONLY)
+    stat_of = Path.stat
+
+    def reused(self: Path, **kwargs: bool) -> os.stat_result:
+        if str(self) == f"/proc/self/fd/{theirs}":
+            os.dup2(other, theirs)  # closed and opened on another file in one step
+        return stat_of(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", reused)
+    try:
+        assert _texts(store.newest()) == ["The owner's bike is red."]
+    finally:
+        os.close(theirs)
+        os.close(other)
 
 
 @pytest.mark.parametrize("through", ["link", "dots"])

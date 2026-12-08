@@ -395,7 +395,8 @@ class MemoryStore:
         The file is checked by its name and opened by SQLite by the same name; in between it
         could be replaced. The process's descriptors open on that name, as the kernel spells it
         (the folder's links and dots resolved: `/proc/self/fd`), must include one and all be the
-        checked file.
+        checked file. A descriptor whose name changed while it was read is another thread's, closed
+        and its number reused, and is passed over.
 
         Raises:
             StoreError: SQLite holds another file than the one checked, or none could be found.
@@ -412,6 +413,8 @@ class MemoryStore:
                 if str(entry.readlink()) != name:
                     continue
                 status = entry.stat()  # follows the descriptor to the open file
+                if str(entry.readlink()) != name:
+                    continue  # another thread closed it and opened another file on its number
             except OSError:
                 continue  # closed meanwhile, or the listing's own descriptor
             if (status.st_dev, status.st_ino) != (checked.st_dev, checked.st_ino):

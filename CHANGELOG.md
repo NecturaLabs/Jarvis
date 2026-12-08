@@ -77,6 +77,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answer's last line, so it took that line's formatting and read as part of a quote, list or
   code block. A code block the cut left open is closed before the note. Speech says it as before.
 
+- Long-term memory no longer refuses to open, now and then, while other front ends write it
+  at the same moment ("the memory file changed while it was opened"). Its check that SQLite
+  holds the right file took a descriptor that another thread had just closed and reused for
+  another file as a swapped memory file.
+
 - Web chat's browser opens pages again. Each profile's sandbox shows only the libraries its
   programs need, and it left out the ones NSS opens while Chromium runs, so Chromium stopped as it
   started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
