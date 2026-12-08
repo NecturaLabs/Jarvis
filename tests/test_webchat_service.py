@@ -1422,7 +1422,9 @@ def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> 
             assert [json.loads(line) for line in sent.text.splitlines() if line][-1][
                 "type"
             ] == "done"
-            assert "data:image/png;base64," in json.dumps(seen_requests[-1])
+            # A new chat's title is asked for on a thread of its own, which may come last.
+            asked = [r for r in seen_requests if "conversation title" not in json.dumps(r)]
+            assert "data:image/png;base64," in json.dumps(asked[-1])
             root = tmp_path / "profiles" / "local"
             assert not list(uploads_folder(root).iterdir())  # taken, not copied
             kept = list((transcript_folder(root) / "pictures").iterdir())
