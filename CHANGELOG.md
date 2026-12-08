@@ -65,6 +65,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The Omarchy bar module shows a robot with a slash when Jarvis is not running, and a confused robot when
+  the status check times out or reads something it cannot parse. The two glyphs were a calendar with a padlock
+  and an angry robot.
+
 - A reply with a refrain is no longer cut short as a loop. Jarvis cut a reply at the third time
   any sentence came back, so a poem's or a song's chorus, or a list where one line recurs, ended
   in "I was repeating myself, so the rest is left out." A reply is now cut only where it writes
