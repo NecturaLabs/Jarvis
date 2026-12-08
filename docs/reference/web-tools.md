@@ -78,6 +78,12 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 **Must not.** Name the refused text in its reason, or rewrite a query instead of refusing it.
 
+### `web/found.py`
+
+**Owns.** `Found`, what one conversation's look-ups found and every mode of a channel shares, behind its lock: the numbered results (`Numbered`), what each search said of them (`Listing`), the pages read and being read ahead (`Ahead`), the sites and pages that failed, and the count of forgettings; `REMEMBERED`, how many of each are kept. `WebOps` alone changes it.
+
+**Must not.** Keep any of it past the conversation's `reset`, or reach the network.
+
 ### `web/passages.py`
 
 **Owns.** `best`: a page longer than the read's room cut to its paragraphs that best match the search that listed it (BM25, k1 1.5, b 0.75, over the page's own paragraphs, words of two letters or more), kept in page order with the first paragraph when it takes at most a quarter of the room, `[…]` where paragraphs were left out. A page that fits, a one-paragraph page, or one sharing no word with the search is returned as it is, for the usual cut at its start.

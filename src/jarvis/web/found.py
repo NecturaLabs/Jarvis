@@ -1,0 +1,106 @@
+"""What a conversation's web look-ups found, shared by every mode of a channel (`Found`).
+
+Moved out of `jarvis.web.ops`, which imports it from here: the numbered results, what each search
+said of them, the pages read and being read ahead, and the sites and pages that failed.
+"""
+
+import threading
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from jarvis.web.page import Page, PageError
+from jarvis.web.searxng import ImageHit
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+REMEMBERED = 60
+
+
+@dataclass(eq=False, slots=True)
+class Numbered:
+    """What searches listed, each under a number no other result of the conversation has.
+
+    A search goes on from the number the last one stopped at, so a number names one result for as
+    long as it is kept, whichever search listed it, and is never given twice, not even after the
+    results were forgotten: a resumed conversation's remembered work still shows them. Only the
+    newest `REMEMBERED` are kept. The caller holds `Found.lock`.
+    """
+
+    items: dict[int, str] = field(default_factory=dict[int, str])
+    last: int = 0
+
+    def add(self, items: Sequence[str]) -> int:
+        """Keep `items` under the next numbers, and return the number the first one got."""
+        first = self.last + 1
+        self.items.update(enumerate(items, first))
+        self.last += len(items)
+        while len(self.items) > REMEMBERED:
+            del self.items[next(iter(self.items))]
+        return first
+
+    def clear(self) -> None:
+        """Forget every result but not the numbers: a resumed conversation still shows them."""
+        self.items.clear()
+
+
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """One result of a search as it was listed: someone else's title and snippet.
+
+    `search` is the number its search's first result got, so results of one search share it.
+    """
+
+    search: int
+    number: int
+    url: str
+    title: str
+    snippet: str
+    query: str = ""  # what the search that listed it asked for
+
+
+@dataclass(eq=False, slots=True)
+class Ahead:
+    """A page being read ahead: `done` once it is read or failed, with the failure in `error`."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    error: PageError | None = None
+
+
+@dataclass(eq=False, slots=True)
+class Found:
+    """What a conversation's searches found and its pages read, shared by every mode of a channel.
+
+    A mode switch keeps the conversation, so the next mode's operations must reach the same
+    results: one `Found` per channel, handed to each mode's `WebOps`. Resetting any of them
+    forgets it for all.
+    """
+
+    # Pages read in this conversation, so a follow-up that reads one again needs no network.
+    read: OrderedDict[str, tuple[float, Page]] = field(
+        default_factory=OrderedDict[str, tuple[float, Page]]
+    )
+    urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    owner_url_hashes: deque[str] | None = None  # browser turns may keep proofs without raw URLs
+    posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    # What a search listed for each post: "r/<subreddit>: <title>", for a read the archive's
+    # post look-up refuses while its comments still come.
+    post_heads: dict[str, str] = field(default_factory=dict[str, str])
+    # The addresses `web_search` and the post ids `reddit_search` listed, by number, so a read may
+    # name a result by its number instead of writing the address.
+    listed: Numbered = field(default_factory=Numbered)
+    listed_posts: Numbered = field(default_factory=Numbered)
+    # What each listed result's search said of it, by its number, for a page that cannot be read.
+    listings: dict[int, Listing] = field(default_factory=dict[int, Listing])
+    # Sites that answered 403 to a read, and the addresses that gave a 403 or no text: neither is
+    # tried again in the conversation, and a page that failed is not offered in place of another.
+    blocked: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    unreadable: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    images: dict[str, ImageHit] = field(default_factory=dict[str, ImageHit])
+    image_number: int = 0
+    # Pages being read ahead of a read (`WebOps._read_ahead`), by address, the newest `REMEMBERED`.
+    ahead: dict[str, Ahead] = field(default_factory=dict[str, Ahead])
+    # Look-ups of one request may run side by side; this guards what they remember.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
