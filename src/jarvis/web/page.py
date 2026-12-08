@@ -460,6 +460,7 @@ def _main_text(trafilatura: ModuleType, source: object, url: str, *, precise: bo
 _FENCE = re.compile(r"\s{0,3}(```|~~~)")
 _HEADING = re.compile(r"#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*")
 _BLANKS = re.compile(r"\n{3,}")
+_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)  # one left open runs to the end
 # How far into a Markdown page its first heading is looked for.
 MAX_HEADING_LINES = 200
 
@@ -467,9 +468,12 @@ MAX_HEADING_LINES = 200
 def _markdown(text: str) -> tuple[str, str]:
     """Return a Markdown page's title (its first `# ` heading, outside code) and its text as is.
 
-    Only the line endings and runs of blank lines are tidied. A Markdown answer has no markup to
-    hide text in, so it needs no trimming and goes through no extractor.
+    Only the line endings and runs of blank lines are tidied, and what a reader of the page never
+    sees is taken out: Markdown may carry HTML comments and raw HTML, which hides text by the same
+    rules as an HTML page's (`hidden_parts`). It goes through no extractor.
     """
+    if "<" in text:
+        text = without_hidden(_COMMENT.sub("", text), hidden_parts(text, 0))
     text = _BLANKS.sub("\n\n", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
     fence = ""
     for line in islice(text.split("\n"), MAX_HEADING_LINES):

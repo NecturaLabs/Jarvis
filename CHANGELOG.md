@@ -10,8 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `web_read` reads more pages that a plain fetch left empty (#164). It now asks sites for Markdown first
   (`Accept: text/markdown, text/html;q=0.9, text/plain;q=0.8`); a site that answers with Markdown, such as
-  one behind Cloudflare's "Markdown for Agents", gives its text as it is, with the first `# ` heading as the
-  title, and every other site answers as before. When a page has no text to extract, Jarvis reads the
+  one behind Cloudflare's "Markdown for Agents", gives its text as it is (less its HTML comments and any
+  text its raw HTML hides), with the first `# ` heading as the title, and every other site answers as before. When a page has no text to extract, Jarvis reads the
   page's structured data before giving up: its JSON-LD (the headline, description and text of articles,
   products, recipes, events and FAQs) and the long sentences in a Next.js page's data. Both are bounded
   (size, depth, number of items and text) and read as data, never run. A page with neither still fails with
