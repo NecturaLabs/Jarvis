@@ -228,7 +228,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   it (your public IP address, the browser and what the page itself loads), and gets words only when Jarvis
   types them there, which it does without asking first. It carries none of your browsers' cookies or logins, uses a home folder of its
   own (never your Downloads), its own profile is deleted once it has ended, and it reaches nothing on this PC
-  or your network.
+  or your network. Where it is offered, a page `web_read` found no text on is also read once in a
+  browser of the same kind that closes right after, so that site sees a Chrome visit too.
 - **Reddit**: thread searches go through SearXNG the same way, with `site:reddit.com` added; the
   `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads, at most about two requests a
   second, and a thread read in the last 30 minutes is answered from memory without asking it again.

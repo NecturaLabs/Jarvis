@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Where the browser is offered (the chat, by default), `web_read` reads a page it found no text on,
+  one built by scripts, in a headless browser of its own that closes right after (#164), and says so.
+  A site that refuses the browser stays refused, and nothing hides what the browser is. Pages that
+  answered 403 are not tried: the browser was refused too by eight of nine such sites, at about 2.5 s
+  and 0.7 GiB each.
+
 - A web search can read its first results too (`web_search`'s `read`, 1 to 3, #163): their pages are
   read side by side and their best parts come back with the list, after 2.5 s at most, so a question
   the snippets don't answer takes one model call fewer. The prompt also tells the model to make the

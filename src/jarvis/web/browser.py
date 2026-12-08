@@ -31,12 +31,21 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import urlsplit
 
 from jarvis.operations import current_request
-from jarvis.web.page import Hidden, PageError, check_url, hidden_parts, without_hidden
+from jarvis.web.page import (
+    Hidden,
+    NoTextError,
+    Page,
+    PageError,
+    check_url,
+    hidden_parts,
+    without_hidden,
+)
 from jarvis.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
@@ -69,6 +78,8 @@ _REF_LINE = re.compile(
     r" \[(?:[a-z]+(?:=[^,\]]*)?, )*ref=(e[0-9]+)(?=[,\]])"
 )
 _LINK_ADDRESS = re.compile(r"(?:, url=(\S*))?\]")
+# The HTTP status of the page's own document, as the browser received it (0 for none).
+_STATUS = 'performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0'
 # agent-browser's action names: only the commands this module sends, nothing else.
 ALLOWED_ACTIONS = (
     "navigate",
@@ -331,13 +342,16 @@ class Browser:
         timer: Callable[[float, Callable[[], None]], _Timer] | None = None,
         origin: str = "",
         on_close: Callable[[], None] | None = None,
+        actions: tuple[str, ...] = (),
     ) -> None:
         """Drive `program` (agent-browser's full path), keeping its throwaway files under `root`.
 
         With `origin` (`http://127.0.0.1:<port>`, a preview's), only addresses there are opened.
         `on_close` runs once `close` has closed the browser (a preview's server stops then).
+        `actions` are the ones its policy allows beyond `ALLOWED_ACTIONS` (`PageBrowser`'s).
         """
         super().__init__()
+        self._actions = (*ALLOWED_ACTIONS, *actions)
         self._origin = origin
         self._program = program
         self._root = root
@@ -379,7 +393,7 @@ class Browser:
         if self._dir is not None:
             return self._dir
         try:
-            folder = _new_folder(self._root)
+            folder = _new_folder(self._root, self._actions)
         except OSError as exc:
             msg = f"the browser's folder couldn't be made: {exc.strerror or type(exc).__name__}"
             raise BrowserError(msg) from exc
@@ -686,6 +700,27 @@ class Browser:
         with self._lock:
             return self._act([["open", address]], "open that page")
 
+    def read(self, url: str) -> tuple[View, int]:
+        """Open `url` and return what the page shows and the HTTP status of its document.
+
+        The status is 0 when the browser gives none. Only in a session whose policy allows
+        `evaluate` (`PageBrowser`'s, which nothing but Jarvis drives); a `BrowserError` otherwise,
+        and as `open` raises one.
+        """
+        address = self._checked(url)
+        with self._lock:
+            try:
+                look = [list(command) for command in self._LOOK]
+                batch = [["open", address], ["eval", _STATUS], ["wait", str(SETTLE_MS)], *look]
+                rows = self._batch(batch)
+                self._done(rows, len(batch), "read that page")
+                view = self._read(rows)
+            finally:
+                self._idle()
+        answer = rows[1].get("result")
+        status = answer.get("result") if isinstance(answer, dict) else None
+        return view, status if isinstance(status, int) and not isinstance(status, bool) else 0
+
     def _checked(self, url: str) -> str:
         """Return `url` when this session may open it: a plain web address, or the preview's.
 
@@ -872,6 +907,52 @@ class Browser:
             return data
 
 
+class PageBrowser:
+    """Reads, through a headless browser, a page `web_read` found no text on (#164).
+
+    A plain headless Chrome behind the egress proxy (ADR 0016), with nothing that hides what it
+    is: a site that refuses it (a status of 400 or more) stays refused. One read at a time, each
+    in a browser of its own that closes after it, so none runs between reads. The model never
+    drives it: its policy alone also allows `evaluate`, for the document's status.
+    """
+
+    def __init__(
+        self, program: str, root: Path, *, make: Callable[[], Browser] | None = None
+    ) -> None:
+        """Start `program` (agent-browser's full path) for each read, its files under `root`."""
+        super().__init__()
+        self._make = make or (
+            lambda: Browser(program, root, idle_close_s=CLOSE_LIMIT_S, actions=("evaluate",))
+        )
+        self._one = threading.Lock()
+
+    def read(self, url: str) -> Page:
+        """Return the page at `url` as the browser shows it.
+
+        Raises:
+            PageError: the browser could not read it, or the site answered it with an error
+                status (with that status).
+            NoTextError: the page shows no text.
+        """
+        with self._one:
+            browser = self._make()
+            try:
+                view, status = browser.read(url)
+            except BrowserError as exc:
+                msg = f"the browser couldn't read it either: {exc}"
+                raise PageError(msg) from exc
+            finally:
+                browser.close()
+        if status >= HTTPStatus.BAD_REQUEST:
+            msg = f"the site refused the browser too ({status})"
+            raise PageError(msg, status=status, url=view.url)
+        text = view.text.strip()
+        if not text or view.withheld:
+            msg = "the browser found no text on it either"
+            raise NoTextError(msg, url=view.url)
+        return Page(view.url, view.title, text)
+
+
 def _links(
     snapshot: Mapping[str, Any], elements: tuple[Element, ...]
 ) -> tuple[tuple[tuple[str, str], ...], set[str]]:
@@ -930,7 +1011,7 @@ def _rows(out: str) -> list[dict[str, Any]]:
     ]
 
 
-def _new_folder(root: Path) -> Path:
+def _new_folder(root: Path, actions: tuple[str, ...] = ALLOWED_ACTIONS) -> Path:
     """Make a session's folder: agent-browser's config and action policy, and its folders.
 
     The work folder is the browser's home and working folder; the download folder, and the
@@ -948,16 +1029,16 @@ def _new_folder(root: Path) -> Path:
         folder = Path(tempfile.mkdtemp(prefix=f"session-{os.getpid()}-", dir=root))
         _IN_USE.add(folder)
     try:
-        _fill_folder(folder)
+        _fill_folder(folder, actions)
     except OSError:
         _release(folder, remove=True)
         raise
     return folder
 
 
-def _fill_folder(folder: Path) -> None:
+def _fill_folder(folder: Path, actions: tuple[str, ...]) -> None:
     (folder / "config.json").write_text("{}\n", encoding="utf-8")
-    policy = {"default": "deny", "allow": list(ALLOWED_ACTIONS)}
+    policy = {"default": "deny", "allow": list(actions)}
     (folder / "policy.json").write_text(json.dumps(policy), encoding="utf-8")
     (folder / "s").mkdir(mode=0o700)
     downloads = folder / "downloads"

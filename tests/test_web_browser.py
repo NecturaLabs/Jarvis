@@ -27,9 +27,11 @@ from jarvis.web.browser import (
     BrowserError,
     BrowserTimeoutError,
     Element,
+    PageBrowser,
     Runner,
     UncertainActionError,
 )
+from jarvis.web.page import NoTextError, PageError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -95,9 +97,11 @@ class Page:
         *,
         html: str = "",
         base: str = "",
+        status: int = 200,
     ) -> None:
         super().__init__()
         self.url, self.title, self.text, self.html = url, title, text, html
+        self.status = status  # the document's HTTP status, as the page's own timing gives it
         self.refs = refs if refs is not None else {"e1": {"role": "link", "name": "More"}}
         self.attrs = attrs or {}
         self.base = base  # the document's base address (`<base href>`), when not its own
@@ -174,6 +178,8 @@ class FakeAgentBrowser:
             return {"value": page.attrs.get((command[2].lstrip("@"), command[3]), "")}
         if command[0] == "snapshot":
             return {"refs": page.refs, "snapshot": page.tree(urls="-u" in command)}
+        if command[0] == "eval":
+            return {"origin": page.url, "result": page.status}
         if command[0] == "screenshot":
             Path(command[1]).write_bytes(self.shot)
             return {"path": command[1]}
@@ -1316,3 +1322,84 @@ def test_the_browser_is_not_used_when_the_request_has_no_time_left(tmp_path: Pat
         made.open("https://site.example/")
 
     assert fake.calls == []
+
+
+# --- reading a page web_read could not (#164) ----------------------------------------------------
+
+
+def _reader(tmp_path: Path, fake: FakeAgentBrowser) -> tuple[PageBrowser, list[Browser]]:
+    made: list[Browser] = []
+
+    def make() -> Browser:
+        browser = Browser(
+            "/usr/bin/agent-browser",
+            tmp_path / "browser",
+            idle_close_s=60,
+            run=fake,
+            proxy=FakeProxy,  # a stand-in
+            timer=Timers(),  # a stand-in
+            actions=("evaluate",),
+        )
+        made.append(browser)
+        return browser
+
+    return PageBrowser("/usr/bin/agent-browser", tmp_path, make=make), made
+
+
+def test_a_page_read_in_the_browser_gives_its_text_and_closes_the_browser(tmp_path: Path) -> None:
+    fake = FakeAgentBrowser(Page(title="Rendered", text="Filled in by scripts."))
+    reader, made = _reader(tmp_path, fake)
+
+    page = reader.read("https://site.example/app")
+
+    assert (page.url, page.title, page.text) == (
+        "https://site.example/app",
+        "Rendered",
+        "Filled in by scripts.",
+    )
+    assert [c[0] for c in fake.commands()][:2] == ["open", "eval"]
+    assert fake.calls[-1][0][-1] == "close"
+    assert not made[0].running
+
+
+def test_only_the_reading_browser_may_ask_the_page_for_its_status(tmp_path: Path) -> None:
+    fake = FakeAgentBrowser()
+    seen: list[dict[str, Any]] = []
+    fake.on["open"] = lambda _command: seen.append(
+        json.loads(Path(_option(fake.calls[-1][0], "--action-policy")).read_text("utf-8"))
+    )  # while the session runs: its folder goes when it closes
+    reader, _ = _reader(tmp_path, fake)
+    reader.read("https://site.example/")
+
+    (policy,) = seen
+    assert policy["allow"] == [*ALLOWED_ACTIONS, "evaluate"]
+    assert "evaluate" not in ALLOWED_ACTIONS
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_a_site_that_refuses_the_browser_too_stays_refused(tmp_path: Path, status: int) -> None:
+    reader, _ = _reader(tmp_path, FakeAgentBrowser(Page(text="Access denied", status=status)))
+
+    with pytest.raises(PageError, match="refused the browser too") as refused:
+        reader.read("https://site.example/")
+
+    assert refused.value.status == status
+    assert "Access denied" not in str(refused.value)
+
+
+def test_a_page_the_browser_shows_no_text_on_is_no_text(tmp_path: Path) -> None:
+    reader, _ = _reader(tmp_path, FakeAgentBrowser(Page(text="  \n ")))
+
+    with pytest.raises(NoTextError):
+        reader.read("https://site.example/")
+
+
+def test_a_browser_that_fails_is_a_page_error_and_is_closed(tmp_path: Path) -> None:
+    fake = FakeAgentBrowser()
+    fake.fail = "eval"
+    reader, made = _reader(tmp_path, fake)
+
+    with pytest.raises(PageError, match="couldn't read it either"):
+        reader.read("https://site.example/")
+
+    assert not made[0].running

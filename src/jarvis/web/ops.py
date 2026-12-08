@@ -142,6 +142,15 @@ MIN_READ_ROOM = 400  # the fewest characters of each page a search that reads gi
 _RESULT = {"type": "integer", "minimum": 1}
 
 
+def _browsable(exc: PageError) -> bool:
+    """Whether a page that failed so is read in the browser: one with no text, built by scripts.
+
+    Not a 403: measured on 2026-12-08, the browser was refused too by eight of nine sites that
+    refused the plain read, and each try cost about 2.5 s and 0.7 GiB (#164).
+    """
+    return isinstance(exc, NoTextError)
+
+
 def _url_digest(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8", errors="surrogatepass")).hexdigest()
 
@@ -296,6 +305,8 @@ class WebOps:
         self._spoken = spoken
         self._owner = owner or (lambda: config.owner)
         self._memories = memories or (lambda _query: [])
+        # Where the channel offers the browser, what reads a page a plain read could not (#164).
+        self.browse: Callable[[str], Page] | None = None
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
@@ -309,6 +320,7 @@ class WebOps:
             self._found.listings.clear()
             self._found.blocked.clear()
             self._found.unreadable.clear()
+            self._found.browsed.clear()
             self._found.post_heads.clear()
             self._found.images.clear()
             self._found.read.clear()
@@ -316,6 +328,40 @@ class WebOps:
             self._found.conversation += 1
 
     def _page(self, url: str) -> Page:
+        """Return the page at `url`, through the headless browser when a plain read found no text.
+
+        Such a page is read once more in the browser (`browse`, `_browsable`), where the channel
+        offers it; that failing too, the plain read's failure stands.
+
+        Raises:
+            PageError: the page could not be read, or its site refused to be read earlier.
+        """
+        try:
+            return self._fetched(url)
+        except PageError as exc:
+            if self.browse is None or not _browsable(exc):
+                raise
+            return self._browsed(url, self.browse, exc)
+
+    def _browsed(self, url: str, browse: Callable[[str], Page], failed: PageError) -> Page:
+        """Return the page at `url` as the browser reads it, once per address in a conversation.
+
+        When the browser could not read it either, or tried it before, `failed` is raised again.
+        """
+        with self._found.lock:
+            if url in self._found.browsed:
+                raise failed
+            self._found.browsed.append(url)
+            conversation = self._found.conversation
+        try:
+            page = browse(url)
+        except PageError as exc:
+            log.info("the browser could not read a page either (%s)", exc.status or "no text")
+            raise failed from exc
+        self._keep(url, page, conversation)
+        return page
+
+    def _fetched(self, url: str) -> Page:
         """Return the page at `url`, read again only if this conversation has not read it lately.
 
         Raises:
@@ -857,7 +903,9 @@ class WebOps:
             raise OperationError(message, **fields) from exc
         host = urlsplit(page.url).hostname or ""
         title = f"{page.title} " if page.title else ""
-        head = f"Page {title}({host}):"
+        with self._found.lock:
+            browsed = url in self._found.browsed
+        head = f"Page {title}({host}){', read in the browser' if browsed else ''}:"
         if page.image and self._shown is not None and not self._refused(page.image):
             # Before the text, so cutting a long page never takes it. A picture on a site that
             # answered 403 is not offered, as a page of it is not read.
@@ -883,7 +931,7 @@ class WebOps:
         `url`: two searches may return one address.
         """
         msg = f"the page could not be read: {exc}"
-        if self.browser_offered and isinstance(exc, NoTextError):
+        if self.browser_offered and self.browse is None and isinstance(exc, NoTextError):
             msg += "; it may build its text with scripts, and browser_open can show it"
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return msg, {}

@@ -48,7 +48,8 @@ from jarvis.web.ops import (
     spoken_date,
     spoken_time,
 )
-from jarvis.web.page import PageReader
+from jarvis.web.page import NoTextError, PageError, PageReader
+from jarvis.web.page import Page as PageRead
 from jarvis.web.searxng import Searxng
 
 if TYPE_CHECKING:
@@ -922,6 +923,88 @@ def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
     assert "citric acid dissolved in warm water" in result.text
     assert "[…]" in result.text
     assert result.note == web_ops.PASSAGES_NOTE
+
+
+# --- the browser reads what a plain read could not (#164) --------------------------------------
+
+
+class Browsing:
+    """A stand-in for `PageBrowser.read`: a page it reads, or the error it fails with."""
+
+    def __init__(self, error: PageError | None = None) -> None:
+        super().__init__()
+        self.error = error
+        self.asked: list[str] = []
+
+    def __call__(self, url: str) -> PageRead:
+        self.asked.append(url)
+        if self.error is not None:
+            raise self.error
+        return PageRead(url, "Kettles", "Rendered: descale with citric acid every month.")
+
+
+NO_TEXT = b"<html><body><script>app()</script></body></html>"
+
+
+def test_a_page_without_text_is_read_in_the_browser() -> None:
+    net = Net()
+    net.bodies["kettles.example"] = NO_TEXT
+    ops, browsing = _ops(net), Browsing()
+    ops.browse = browsing
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", result=1)
+    again = _run(ops, "web_read", result=1)
+
+    assert browsing.asked == [KETTLES]  # once: the page is kept
+    assert result.origin is Origin.WEB
+    assert "read in the browser" in result.text
+    assert "Rendered: descale" in again.text
+    assert net.hosts().count("kettles.example") == 1
+
+
+def test_a_page_the_browser_cannot_read_either_fails_as_the_plain_read_did() -> None:
+    net = Net()
+    net.bodies["kettles.example"] = NO_TEXT
+    ops = _ops(net, browser_offered=True)
+    ops.browse = browsing = Browsing(NoTextError("the browser found no text on it either"))
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="no readable text") as failed:
+        _run(ops, "web_read", result=1)
+    with pytest.raises(OperationError):
+        _run(ops, "web_read", result=1)
+
+    assert browsing.asked == [KETTLES]  # not asked twice in the conversation
+    assert "browser_open" not in str(failed.value)
+
+
+def test_a_page_read_ahead_without_text_is_read_in_the_browser() -> None:
+    net, found = Net(), Found()
+    net.bodies["kettles.example"] = NO_TEXT
+    ops, browsing = _ops(net, found=found, ahead=1), Browsing()
+    ops.browse = browsing
+    _run(ops, "web_search", query="kettle")
+    _read_ahead(found)
+
+    result = _run(ops, "web_read", result=1)
+
+    assert "Rendered: descale" in result.text
+    assert net.hosts().count("kettles.example") == 1
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_page_that_failed_otherwise_is_not_read_in_the_browser(status: int) -> None:
+    net = Net()
+    net.statuses["kettles.example"] = status
+    ops, browsing = _ops(net), Browsing()
+    ops.browse = browsing
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError):
+        _run(ops, "web_read", result=1)
+
+    assert browsing.asked == []
 
 
 # --- a search that reads (#163) -------------------------------------------------------------------
@@ -2830,19 +2913,27 @@ def test_a_403_does_not_point_to_the_browser() -> None:
     ],
     ids=["chat-with-browser", "browser_open-off", "not-installed", "voice-without-browser"],
 )
-def test_the_channel_tells_web_read_whether_the_browser_is_offered(
+def test_the_channel_reads_in_the_browser_only_where_the_browser_is_offered(
     monkeypatch: pytest.MonkeyPatch,
     channel: app_module.Channel,
     off: tuple[str, ...],
     installed: bool,
     points: bool,
 ) -> None:
+    # Where the browser is offered, web_read reads a page with no text in it itself (#164), so
+    # it no longer points the model to browser_open; the browser failing here, the read fails.
     program = "/usr/bin/agent-browser" if installed else None
+    browsed: list[str] = []
 
     def which(_name: str) -> str | None:
         return program
 
+    def browse(_self: object, url: str) -> PageRead:
+        browsed.append(url)
+        raise NoTextError("the browser found no text on it either")
+
     monkeypatch.setattr("jarvis.app.shutil.which", which)
+    monkeypatch.setattr("jarvis.app.browser.PageBrowser.read", browse)
     net = Net()
     net.results = _snippets("app.example", "b.example")
     net.bodies["app.example"] = SCRIPT_PAGE
@@ -2852,7 +2943,8 @@ def test_the_channel_tells_web_read_whether_the_browser_is_offered(
     with pytest.raises(OperationError) as failed:
         _web_run(registry, "web_read", result=1)
 
-    assert ("browser_open" in str(failed.value)) is points
+    assert "browser_open" not in str(failed.value)
+    assert bool(browsed) is (installed and channel == "chat")
     assert (registry.get("browser_open") is not None) is points
 
 

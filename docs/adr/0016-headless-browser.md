@@ -203,3 +203,18 @@ path that exists as written, `?` or `#` and all, stays the path.
 ## Amendment (2026-12-02): nothing asks before an action
 
 `browser_act` runs without a yes (ADR 0041). The local proxy, the address checks and a serious act's refusal where the owner cannot be sure stay.
+
+## Amendment (2026-12-08): `web_read` reads a page with no text in the browser
+
+Where a channel offers the browser, a page `web_read` found no text on (built by scripts) is read once
+more in a headless browser of its own (`PageBrowser`, #164): one read at a time, the browser closed after
+it, the same proxy, profile, folder and address checks as `browser_open`, and once per address in a
+conversation. Its action policy alone also allows `evaluate`, which Jarvis uses for one fixed expression:
+the HTTP status of the page's own document, so a site that answers it with 400 or more stays refused. The
+model never drives this browser, so no page or model text reaches that expression. Nothing hides what the
+browser is: no fingerprint masking or other bot-detection evasion.
+
+A page that answered 403 is not tried there. Measured on 2026-12-08 beside the running model, the browser
+was refused too by eight of nine sites that refused the plain read; each read took about 2 to 6 seconds
+(one site that never finished loading took 30), with a peak of 0.5 to 1.0 GiB (PSS) that was all
+released once the browser closed.

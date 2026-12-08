@@ -665,6 +665,7 @@ def browser_ops(  # ruff: ignore[too-many-arguments] - what the browser is made 
         kept[program] = browser.Browser(
             program, paths.runtime_dir() / "browser", idle_close_s=config.browser.idle_close_s
         )
+    online.browse = browser.PageBrowser(program, paths.runtime_dir() / "browser").read
     return browserops.BrowserOps(
         kept[program],
         online.admit,
