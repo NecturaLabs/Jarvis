@@ -537,6 +537,69 @@ Notes and decision:
 - The refusal projection was tuned again for `UD-Q4_K_XL` on 2026-12-07 and now covers layers 13 to 25; how it was
   made and measured is in [the projection playbook](playbook/projection-vector.md#last-result-qwen4-35b-a3b-ud-q4_k_xl-2026-12-07).
 
+### Engine options for Qwen4-35B-A3B (Strata 0.1.77)
+
+Measured on 2026-12-08 on the reference machine (RX 7900 XT 20 GB, 60 GiB RAM, Gen4 NVMe) against the running
+server, with `UD-Q4_K_XL` and the profile Jarvis writes (`--resident-experts`, `--vram-reserve-mib 4096`, `--kv int8`,
+`--max-context 49152`, refusal projection on), Strata control 0.1.77 with the `q4_lite` HIP engine 0.1.76. Each row
+changes one thing from the row it names. `conv_bench` is three 12-turn spoken conversations after a warm-up (36 timed
+turns); decode and prompt-read speeds are the engine's own figures from its log.
+
+The options came from a community recipe for running this model in llama.cpp on an 8 GB laptop with 16 GB RAM. Most
+of it is already how Strata runs the model: one slot (`"parallel": 1`), an 8-bit KV cache, a prompt batch larger than
+2048 (`--prefill 4096`), the picture reader on the processor, and three memory tiers (experts on the card, the rest
+page-locked in RAM, the per-layer n-gram table, "engram", in RAM or read from the SSD).
+
+| Row | First sentence median / p90 | Decode | Drafts accepted | Cold prompt read | RAM free with everything loaded |
+|---|---|---|---|---|---|
+| A: as before (Qwen's first MTP weights) | 1.00 s / 1.52 s | 94.1 tok/s | 80% | 3,402 tok/s | 4.2 GiB |
+| B: A + Qwen's new MTP weights | 0.93 s / 1.24 s | **100.9 tok/s** | 84% | 3,380 tok/s | 5.4 GiB |
+| B with MTP drafting off | 1.15 s / 1.64 s | 70.3 tok/s | — | 3,562 tok/s | 7.0 GiB |
+| B + `--pcie-frac 0.10` (missed experts mostly on the CPU) | 0.91 s / 1.37 s | 100.2 tok/s | 84% | 3,359 tok/s | 5.8 GiB |
+| B + the packaged hipBLASLt table (`"hipblaslt_table": true`) | 0.91 s / 1.32 s | 100.6 tok/s | 82% | 3,317–3,385 tok/s | 5.9 GiB |
+| C: B + the `Q8_0` n-gram table read from the SSD | 0.96 s / 1.55 s | 101.1 tok/s | 83% | 3,148–3,353 tok/s | **16.5 GiB** |
+
+- **Qwen's new MTP weights** (revision `e45bb952`, 2026-12-07) draft better: 84% of drafts accepted instead of 80%
+  and 7% faster decode, matching Strata's own release figures. Strata 0.1.77 rebuilds an old draft layer only when its
+  folder carries the stamp its setup writes; a folder built before that stamp existed is left alone, so it was built
+  again into a new folder with setup's own `qwen4_gguf_mtp_rt` and the run config's `qwen4_mtp` pointed at it.
+- **The `Q8_0` n-gram table** has 14 times less error than the `IQ4_NL` table bundled with `UD-Q4_K_XL` (relative
+  RMSE 0.0053 against 0.0758, Unsloth's measurement). At 20.3 GiB it is too large for Strata's residency policy to lock
+  in RAM, so Strata reads its rows from the SSD (`--ple-io direct`, set in the run config so the choice never depends on
+  the RAM free at start). That freed about 11 GiB of RAM with no measurable cost: decode and prompt reads stayed
+  the same, also with the table dropped from the page cache first (3,283–3,423 tok/s). The same table is the second file
+  of every ISTA-DASLab GSQ-RCO build and of Unsloth's `UD-Q6_K_XL` and `UD-Q8_K_XL`.
+- **MTP off** cost 30% of decode speed. The recipe found MTP slower because its 16 GB of RAM could not hold the experts a
+  draft check touches; here 93% of routed experts are on the card.
+- **`--pcie-frac`** and **the hipBLASLt table** changed nothing measurable: only about 1% of routed experts miss the
+  card, and the prompt reads did not get faster.
+- **Decision (2026-12-08):** rows B and C together.
+
+#### Unsloth `UD-Q4_K_XL` against `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`
+
+Each build ran with row C's setup (Qwen's new MTP weights, the `Q8_0` n-gram table read from the SSD) and the same
+profile. ISTA-DASLab publishes no build above 3 bits for this model, so the larger builds are Unsloth's. The task
+columns are the held-out tool benchmark (`router_bench`, spoken channel, 111 cases, one run each; three runs for
+`UD-Q5_K_XL`) and a set of 39 competition-style questions with exact answers, answered at temperature 0. Quality is
+`llama-perplexity` on the wikitext-2 test set (100 chunks of 512 tokens, llama.cpp b12977) against the logits of
+`UD-Q8_K_XL`, the largest build. BF16 was not run.
+
+| Build | Tool cases right | Hard questions right | First sentence median / p90 | Decode | KL divergence from Q8 | Same top token as Q8 | Perplexity |
+|---|---|---|---|---|---|---|---|
+| `UD-Q4_K_XL` (live) | 98/111 | 38/39 | 0.96 s / 1.55 s | 101 tok/s | 0.0432 | 91.6% | 7.536 ± 0.127 |
+| `UD-Q5_K_XL` | 297/333 (89%) | 37/39 | 0.96 s / 1.31 s | 94 tok/s | 0.0342 | 92.5% | 7.525 ± 0.127 |
+| `UD-Q6_K_XL` | 95/111 | 37/39 | 1.05 s / 1.53 s | 87 tok/s | 0.0316 | 92.9% | 7.509 ± 0.126 |
+| `UD-Q8_K_XL` | 97/111 | 36/39 | 1.26 s / 1.83 s | 73 tok/s | — | — | 7.553 ± 0.128 |
+
+- The larger builds are closer to the full model: against Q8, Q5 drifts 21% less than Q4 and Q6 27% less. Unsloth's
+  own figures against BF16 agree (mean KL 0.0375, 0.0278, 0.0247 and 0.0171 for Q4, Q5, Q6 and Q8).
+- That closeness did not show up in finished answers. Tool choice, hard questions, perplexity and Unsloth's
+  task-accuracy figures (95.0%, 95.0%, 94.9% and 94.8%) are all the same within noise.
+- Each step up costs speed: Q8 is 28% slower to decode and 0.3 s later to its first sentence, because about 17% of its
+  routed experts miss the 20 GB card.
+- **Decision (2026-12-08):** `UD-Q4_K_XL` stays live. No larger build answered better on any measure that reaches a reply.
+  `UD-Q5_K_XL` is the cheapest step up if closeness to the full model is wanted (7% decode, same first sentence).
+
 ### Experts
 
 A mixture-of-experts model keeps some experts on the card and the rest in RAM. On an engine whose run
