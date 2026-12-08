@@ -60,6 +60,12 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 **Must not.** Serve anything outside the folder, or let a preview reach the internet or another local port.
 
+### `web/forecast.py`
+
+**Owns.** How `time_now` and `weather` put their answers into words: `spoken_time` and `spoken_date`, `place_named` (a place with its country, and the city a region is answered at), `spoken_list`, `weather_result` (now, today, tomorrow or the week, for the model and as one spoken sentence) and `hour_result` (one hour of today or tomorrow); the wind and the rain are said only when strong or likely enough, or asked for.
+
+**Must not.** Take free text from a forecast: it words numbers, codes and checked names only.
+
 ### `web/searxng.py`
 
 **Owns.** The client of the local SearXNG (`deploy/searxng/`): JSON results, broken and repeated links dropped; `images` for its image category (each picture once, on a standard port, with the size the engine reported).

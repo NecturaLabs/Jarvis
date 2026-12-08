@@ -32,6 +32,7 @@ from jarvis.operations import (
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.shortcuts import match
+from jarvis.web import forecast
 from jarvis.web import ops as web_ops
 from jarvis.web.arctic import ArcticShift, RedditBusyError
 from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
@@ -2077,7 +2078,7 @@ def test_every_condition_reads_well_in_both_spoken_forms(condition: str) -> None
     now = Forecast(Now(7.0, 7.0, condition, 1.0, 0.0), (), "celsius", "kmh")
 
     said = web_ops.weather_result(now, "now", "Berlin").spoken
-    will = web_ops._will_be(condition)
+    will = forecast._will_be(condition)
 
     assert said.startswith("It's 7 degrees")
     assert said.endswith(f"{condition}.")
