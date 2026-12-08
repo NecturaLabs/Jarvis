@@ -51,6 +51,8 @@ from jarvis.web.ops import (
 from jarvis.web.page import PageReader
 from jarvis.web.searxng import Searxng
 
+# Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
+FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 NOW = datetime(2026, 11, 21, 14, 5, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
 GEO = {
@@ -749,7 +751,7 @@ def _owned_ops(net: Net) -> WebOps:
 @pytest.mark.parametrize(
     ("op", "args"),
     [
-        ("web_search", {"query": "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"}),
+        ("web_search", {"query": FAKE_KEY}),
         (
             "reddit_search",
             {"query": "help", "subreddit": "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"},

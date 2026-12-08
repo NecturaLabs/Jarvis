@@ -4,13 +4,15 @@ import pytest
 
 from jarvis.web.outgoing import refusal
 
+# Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
+FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 OWNER = ("Avery Quinlan", "12 March", "I build robots and fly gliders on weekends")
 
 
 @pytest.mark.parametrize(
     "query",
     [
-        "api key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+        "api key " + FAKE_KEY,
         "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB leaked",
         "ghp_0123456789abcdefghij\u200bklmnopqrstuvwxyzAB split",
         "https://user:hunter2@example.com/login",
