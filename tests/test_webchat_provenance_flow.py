@@ -114,7 +114,9 @@ def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
     _run_worker(
         monkeypatch, capsys, WebTurn(first.current), ("web_read", {"url": f"{_PAGE}?invented=1"})
     )
-    assert reads == [_PAGE]
+    # The search reads its first result ahead (#163), in its own worker, which keeps no page for
+    # the next turn's; the read by number reads it again; the other two are refused unread.
+    assert reads == [_PAGE, _PAGE]
 
 
 def test_an_exact_link_typed_and_read_by_the_user_is_remembered_without_storing_it(

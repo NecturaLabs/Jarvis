@@ -209,7 +209,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   yourself in a request of the conversation, exactly as written (never one in a page, a file, or a long paste while Jarvis asks before acting),
   and only on a public address. Jarvis checks the PC's own addresses and connected networks before
   opening a connection. If it cannot read that information, it refuses the connection. The site sees
-  your IP address and a generic user agent.
+  your IP address and a generic user agent. A web search also reads its first two results' pages ahead
+  (`[research] read_ahead`, `0` turns it off), so those sites see a visit even when the page is not used.
 - **Pictures in the chat**: a picture search goes through SearXNG like a web search. A picture Jarvis shows
   is fetched from the site that holds it, which sees your IP address, and only when an image search or a
   read page in the same conversation offered it. The chat keeps the newest 50 shown pictures, 0600, in

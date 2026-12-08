@@ -121,9 +121,9 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
-| `web/searxng.py`, `web/outgoing.py` | The SearXNG client; what a query may carry. | Reach beyond `research.searxng_url`. |
-| `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text from the answer. |
-| `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for ids that are not plain. |
+| `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
+| `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
+| `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for odd ids. |
 | `media/download.py` | `media_download`: yt-dlp through its own `EgressProxy`. | Take an address the owner did not give. |
 
 ### Services and CLI

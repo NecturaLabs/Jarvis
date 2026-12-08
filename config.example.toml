@@ -292,6 +292,7 @@ searxng_url = "http://127.0.0.1:8888"
 results = 5
 page_chars = 2800
 reddit_comments = 6
+read_ahead = 2
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
 # box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has

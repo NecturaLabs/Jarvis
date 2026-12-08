@@ -1235,6 +1235,7 @@ With neither set, Jarvis asks you to name a place.
 | `results` | `5` | 1 to 8 | Results per search when the model does not ask for a number. |
 | `page_chars` | `2800` | 500 to 50000 | Most characters of a page or Reddit thread passed to the model for a spoken request, within `agent.tool_text_chars`, counting each `<` or `>` as the four characters it is sent as. The chat reads up to its own `tool_text_chars`. |
 | `reddit_comments` | `6` | 1 to 10 | Top comments read from a Reddit thread. |
+| `read_ahead` | `2` | 0 to 3 | Results of a web search whose pages are read while the model reads the results, so a `web_read` of one needs no wait. Reddit threads are not read ahead. `0` turns it off. |
 
 Search needs the SearXNG container running; without it Jarvis says search isn't running, and everything
 else keeps working. Search engines sometimes refuse a PC for a while (a CAPTCHA, a rate limit). When every

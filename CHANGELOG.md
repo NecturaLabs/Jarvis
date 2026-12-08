@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A long web page gives the model its parts that best match the search that found it, in page
+  order, instead of only its start (#163), so an answer further down a page is read. A web search
+  also reads its first two results' pages while the model reads the results, so the read that
+  usually follows needs no wait (`[research] read_ahead`, 0 to 3, `0` turns it off).
+
 - A web, picture or Reddit search is no longer sent when its query holds something shaped like a key,
   a token or a card number, and, once outside text is in the conversation, an e-mail address, a phone
   number, an address on this PC or a private network, or the owner's own details (#162). The model is

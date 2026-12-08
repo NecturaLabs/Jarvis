@@ -260,11 +260,15 @@ def _ops(
     *,
     found: Found | None = None,
     browser_offered: bool = False,
+    ahead: int = 0,
 ) -> WebOps:
+    """Return the operations on `net`; no result is read ahead unless `ahead` says how many."""
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
     seconds = uptime if uptime is not None else [0.0]
+    config = config or Config(weather=WeatherConfig(coordinates=[52.52, 13.41], place="Berlin"))
+    research = config.research.model_copy(update={"read_ahead": ahead})
     return WebOps(
-        config or Config(weather=WeatherConfig(coordinates=[52.52, 13.41], place="Berlin")),
+        config.model_copy(update={"research": research}),
         Clients(
             Searxng("http://127.0.0.1:8888", client),
             OpenMeteo(client),
@@ -790,6 +794,125 @@ def test_a_picture_search_after_outside_text_may_not_carry_an_e_mail_address() -
             _run(ops, "image_search", query="someone@mail.example photos")
 
     assert net.seen == []
+
+
+# --- reading ahead (#163) -------------------------------------------------------------------------
+
+KETTLES = "https://kettles.example/descale"
+
+
+def _read_ahead(found: Found, url: str = KETTLES) -> None:
+    """Wait for the search's read of `url` ahead to finish."""
+    assert found.ahead[url].done.wait(5)
+
+
+def _held(net: Net, host: str) -> threading.Event:
+    """Hold every answer from `host` until the event returned is set."""
+    release = threading.Event()
+    handle = net.handle
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if request.url.host == host:
+            assert release.wait(5)
+        return handle(request)
+
+    net.handle = slow
+    return release
+
+
+def test_a_search_reads_its_first_results_ahead_so_the_read_asks_no_one() -> None:
+    net, found = Net(), Found()
+    ops = _ops(net, found=found, ahead=2)
+
+    _run(ops, "web_search", query="kettle")
+    _read_ahead(found)
+    asked = net.hosts()
+    result = _run(ops, "web_read", result=1)
+
+    assert asked == ["127.0.0.1", "kettles.example"]  # the second result is a Reddit thread
+    assert "citric acid" in result.text
+    assert net.hosts() == asked
+
+
+def test_a_page_that_refused_to_be_read_ahead_is_not_asked_again() -> None:
+    net, found = Net(), Found()
+    net.statuses["kettles.example"] = 403
+    ops = _ops(net, found=found, ahead=1)
+    _run(ops, "web_search", query="kettle")
+    _read_ahead(found)
+
+    with pytest.raises(OperationError, match="answered 403"):
+        _run(ops, "web_read", result=1)
+
+    assert net.hosts().count("kettles.example") == 1
+
+
+def test_a_read_of_a_page_still_being_read_ahead_waits_for_it() -> None:
+    net, found = Net(), Found()
+    release = _held(net, "kettles.example")
+    ops = _ops(net, found=found, ahead=1)
+    _run(ops, "web_search", query="kettle")
+    reading = threading.Thread(
+        target=lambda: _run(ops, "web_read", result=1), name="t", daemon=True
+    )
+    reading.start()
+    release.set()
+    reading.join(5)
+
+    assert not reading.is_alive()
+    assert net.hosts().count("kettles.example") == 1
+
+
+def test_a_page_read_ahead_for_a_forgotten_conversation_is_not_kept() -> None:
+    net, found = Net(), Found()
+    release = _held(net, "kettles.example")
+    ops = _ops(net, found=found, ahead=1)
+    _run(ops, "web_search", query="kettle")
+    ahead = found.ahead[KETTLES]
+
+    ops.reset()
+    release.set()
+
+    assert ahead.done.wait(5)
+    assert KETTLES not in found.read
+
+
+def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
+    filler = "".join(
+        f"<p>Section {n} covers the history of the brand and the people who founded it.</p>"
+        for n in range(60)
+    )
+    answer = "<p>Descale the kettle with citric acid dissolved in warm water every month.</p>"
+    net = Net()
+    net.bodies["kettles.example"] = (
+        f"<html><body><article><h1>Kettles</h1>{filler[:3000]}{answer}{filler[3000:]}"
+        "</article></body></html>"
+    ).encode()
+    ops = _ops(net, Config(research=ResearchConfig(page_chars=600)))
+    _run(ops, "web_search", query="descale kettle citric acid")
+
+    result = _run(ops, "web_read", result=1)
+
+    assert "citric acid dissolved in warm water" in result.text
+    assert "[…]" in result.text
+    assert result.note == web_ops.PASSAGES_NOTE
+
+
+def test_a_page_the_owner_wrote_is_cut_at_its_start_as_before() -> None:
+    net = Net()
+    net.bodies["kettles.example"] = (
+        "<html><body><article>"
+        + "".join(f"<p>Paragraph {n} about descaling a kettle with vinegar.</p>" for n in range(80))
+        + "</article></body></html>"
+    ).encode()
+    ops = _ops(net, Config(research=ResearchConfig(page_chars=600)))
+
+    with request_scope(foreign=False, words="read https://kettles.example/descale"):
+        result = _run(ops, "web_read", url="https://kettles.example/descale")
+
+    assert "Paragraph 0 about" in result.text
+    assert "[…]" not in result.text
+    assert not result.note
 
 
 def test_a_page_from_the_search_is_read() -> None:

@@ -13,6 +13,7 @@ When the conversation is forgotten (`reset`), so is what its searches returned.
 """
 
 import hashlib
+import logging
 import re
 import string
 import threading
@@ -58,6 +59,7 @@ from jarvis.web.page import (
     check_url,
     site_of,
 )
+from jarvis.web.passages import best
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
@@ -67,6 +69,8 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config, OwnerConfig
     from jarvis.pictures import PictureCache
+
+log = logging.getLogger(__name__)
 
 REMEMBERED = 60
 PAGES_KEPT = 8  # pages read in a conversation kept for a follow-up
@@ -127,6 +131,11 @@ SEARCH_NOTE = (
     "what you read and say where it came from."
 )
 REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
+# What a long page's read says when only its parts that best match the search are given.
+PASSAGES_NOTE = (
+    "Only the parts of the page that best match the search are given; […] marks what was left out."
+)
+AHEAD_WAIT_S = 20.0  # a read waits this long at most for the same page being read ahead
 _RESULT = {"type": "integer", "minimum": 1}
 
 
@@ -302,6 +311,15 @@ class Listing:
     url: str
     title: str
     snippet: str
+    query: str = ""  # what the search that listed it asked for
+
+
+@dataclass(eq=False, slots=True)
+class Ahead:
+    """A page being read ahead: `done` once it is read or failed, with the failure in `error`."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    error: PageError | None = None
 
 
 @dataclass(eq=False, slots=True)
@@ -335,6 +353,8 @@ class Found:
     unreadable: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     images: dict[str, ImageHit] = field(default_factory=dict[str, ImageHit])
     image_number: int = 0
+    # Pages being read ahead of a read (`WebOps._read_ahead`), by address, the newest `REMEMBERED`.
+    ahead: dict[str, Ahead] = field(default_factory=dict[str, Ahead])
     # Look-ups of one request may run side by side; this guards what they remember.
     lock: threading.Lock = field(default_factory=threading.Lock)
     conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
@@ -412,6 +432,7 @@ class WebOps:
             self._found.post_heads.clear()
             self._found.images.clear()
             self._found.read.clear()
+            self._found.ahead.clear()
             self._found.conversation += 1
 
     def _page(self, url: str) -> Page:
@@ -420,13 +441,10 @@ class WebOps:
         Raises:
             PageError: the page could not be read, or its site refused to be read earlier.
         """
-        now = self._uptime()
+        if (ahead := self._read_already(url)) is not None:
+            return ahead
         host = _hostname(url)
         with self._found.lock:
-            kept = self._found.read.get(url)
-            if kept is not None and now - kept[0] <= PAGE_KEPT_S:
-                self._found.read.move_to_end(url)
-                return kept[1]
             if host in self._found.blocked:
                 # Not the site's name: that is outside text, and this message is Jarvis's own.
                 raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN)
@@ -436,13 +454,90 @@ class WebOps:
         except PageError as exc:
             self._note_unreadable(url, host, exc, conversation)
             raise
+        self._keep(url, page, conversation)
+        return page
+
+    def _kept(self, url: str) -> Page | None:
+        """Return the page this conversation read at `url` lately, or None; the lock is held."""
+        kept = self._found.read.get(url)
+        if kept is None or self._uptime() - kept[0] > PAGE_KEPT_S:
+            return None
+        self._found.read.move_to_end(url)
+        return kept[1]
+
+    def _read_already(self, url: str) -> Page | None:
+        """Return the page at `url` when this conversation read it lately or is reading it ahead.
+
+        A read of a page being read ahead waits for that read (at most `AHEAD_WAIT_S`) instead of
+        asking the site twice, and fails as it failed when the site refused or the page had no
+        text (that `PageError` is raised again); after any other failure (a timeout, say) the read
+        tries itself.
+        """
+        with self._found.lock:
+            if (page := self._kept(url)) is not None:
+                return page
+            ahead = self._found.ahead.get(url)
+        if ahead is None or not ahead.done.wait(AHEAD_WAIT_S):
+            return None
+        if ahead.error is not None:
+            raise ahead.error
+        with self._found.lock:
+            return self._kept(url)
+
+    def _read_ahead(self, hits: list[Hit]) -> None:
+        """Start reading the first `research.read_ahead` results a search listed, in the background.
+
+        Only addresses the search returned, as a read would; not a Reddit thread (read from the
+        archive), a page read lately or being read, nor one on a site that refused or a page that
+        failed. A read of one of them then waits for this one (`_read_already`).
+        """
+        for hit in hits[: self._research.read_ahead]:
+            url, host = hit.url, _hostname(hit.url)
+            if _reddit_thread(url) is not None:
+                continue
+            with self._found.lock:
+                found = self._found
+                if (
+                    self._kept(url) is not None
+                    or url in found.ahead
+                    or url in found.unreadable
+                    or host in found.blocked
+                ):
+                    continue
+                ahead = found.ahead[url] = Ahead()
+                while len(found.ahead) > REMEMBERED:
+                    del found.ahead[next(iter(found.ahead))]
+                conversation = found.conversation
+            threading.Thread(
+                target=self._fetch_ahead,
+                args=(url, ahead, conversation),
+                name="jarvis-read-ahead",
+                daemon=True,
+            ).start()
+
+    def _fetch_ahead(self, url: str, ahead: Ahead, conversation: int) -> None:
+        """Read `url` ahead and keep it as a read would (`_page`), then mark `ahead` done."""
+        try:
+            page = self._pages.read(url, refuse=self._refused)
+        except PageError as exc:
+            self._note_unreadable(url, _hostname(url), exc, conversation)
+            if exc.status == HTTPStatus.FORBIDDEN or isinstance(exc, NoTextError):
+                ahead.error = exc  # what a read would not try again; any other, it does
+        except Exception:
+            log.exception("reading a search result ahead failed")  # the read itself tries again
+        else:
+            self._keep(url, page, conversation)
+        finally:
+            ahead.done.set()
+
+    def _keep(self, url: str, page: Page, conversation: int) -> None:
+        """Keep a page read in `conversation`, unless it was forgotten meanwhile."""
         with self._found.lock:
             if conversation != self._found.conversation:
-                return page  # the conversation was forgotten while the page was read
-            self._found.read[url] = (now, page)
+                return
+            self._found.read[url] = (self._uptime(), page)
             while len(self._found.read) > PAGES_KEPT:
                 self._found.read.popitem(last=False)
-        return page
 
     def _refused(self, url: str) -> bool:
         """Return whether the site of `url` answered 403 earlier in this conversation."""
@@ -695,7 +790,7 @@ class WebOps:
             return Result("The search found nothing.")
         with self._found.lock:
             first = self._found.listed.add([hit.url for hit in hits])
-            self._list(first, hits)
+            self._list(first, hits, query)
         lines: list[str] = []
         for number, hit in enumerate(hits, first):
             self._remember(self._found.urls, hit.url)
@@ -703,13 +798,14 @@ class WebOps:
                 f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
                 f"   {hit.snippet}"
             )
+        self._read_ahead(hits)
         return Result(f"Results for {query!r}:{answers}\n" + "\n".join(lines), Origin.WEB)
 
-    def _list(self, first: int, hits: list[Hit]) -> None:
+    def _list(self, first: int, hits: list[Hit], query: str) -> None:
         """Keep what a search said of each result, the newest `REMEMBERED`; the lock is held."""
         listings = self._found.listings
         for number, hit in enumerate(hits, first):
-            listings[number] = Listing(first, number, hit.url, hit.title, hit.snippet)
+            listings[number] = Listing(first, number, hit.url, hit.title, hit.snippet, query)
         while len(listings) > REMEMBERED:
             del listings[next(iter(listings))]
 
@@ -836,8 +932,12 @@ class WebOps:
             # answered 403 is not offered, as a page of it is not read.
             found = ImageHit(page.title or host, page.image, page.url, 0, 0)
             head += f"\nPicture: [image_id {self._remember_image(found)}]"
-        body = cut_inert(page.text, self._research.page_chars)
-        return Result(f"{head}\n{body}", Origin.WEB)
+        with self._found.lock:
+            own = self._listing_of(url, args.get("result"))
+        room = self._research.page_chars
+        text = best(page.text, own.query, room) if own is not None else page.text
+        note = PASSAGES_NOTE if text is not page.text else ""
+        return Result(f"{head}\n{cut_inert(text, room)}", Origin.WEB, note=note)
 
     def _unreadable(
         self, url: str, exc: PageError, number: object = None

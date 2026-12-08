@@ -888,6 +888,7 @@ class ResearchConfig(_Section):
     results: int = Field(default=5, ge=1, le=8)
     page_chars: int = Field(default=2800, ge=500, le=50000)  # within the channel's tool_text_chars
     reddit_comments: int = Field(default=6, ge=1, le=10)
+    read_ahead: int = Field(default=2, ge=0, le=3)  # top results fetched as a search answers
 
 
 class BrowserConfig(_Section):
