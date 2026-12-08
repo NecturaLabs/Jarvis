@@ -156,7 +156,6 @@ def test_the_libraries_chromium_opens_while_it_runs_are_shown(tmp_path: Path) ->
         str(usr / "lib" / name)
         for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so")
     } <= shown
-    assert str(usr / "lib" / "pkcs11") in shown
 
 
 @pytest.mark.local

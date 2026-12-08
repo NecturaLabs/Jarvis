@@ -13,8 +13,7 @@ How to reply (written):
 - [[todo_write]] Work of several steps: keep a todo list with todo_write, and update it as you go.
 - [[ask_owner]] To have the owner choose between two to four real options, ask with ask_owner; any other question
   is a plain question in the reply.
-- {sing_rule}
-- Report what the tool results say happened: a failure or refusal with its reason; if unsure it went through,
+{sing_rule}- Report what the tool results say happened: a failure or refusal with its reason; if unsure it went through,
   say so.
 
 How that reads. These show the register, not words to reuse:

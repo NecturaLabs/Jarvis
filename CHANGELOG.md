@@ -70,8 +70,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
   `web_read` can't read now falls back to the browser as intended.
 
-- Asked for a song's lyrics in web chat, Jarvis no longer answers that it can't sing. It says so
-  only when asked to sing.
+- Web chat's prompt no longer speaks of singing, which web chat never offers. Its rule about not
+  singing made Jarvis answer people asking for a song's lyrics that it can't sing.
 
 - Web chat steering and queueing work with **Speak replies** on. A reply used to count as running
   until its speech was made, often 10 to 20 seconds after its text was done: words steered then

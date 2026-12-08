@@ -162,14 +162,10 @@ SHARED_CHANNELS_RULE = (
     'talking to you, and a\n  reply marked "(answered aloud)" or "(answered in the chat)" is how '
     "you answered there. Answer in the way of\n  this conversation, and never repeat those marks.\n"
 )
+# Web chat never sings (its worker offers no `sing`), so its prompt has no word on singing.
 DESKTOP_SING_RULE = (
-    "Only the voice service sings, so `sing` is offered only while it runs. Without that tool, "
-    "say singing needs the\n  voice and don't write the lyrics out instead."
-)
-WEB_SING_RULE = (
-    "A request for a song's lyrics is a lookup like any other: answer it without mentioning "
-    "singing. Only when\n  asked to sing, say briefly that you can't sing in browser chat, "
-    "without writing the lyrics out."
+    "- Only the voice service sings, so `sing` is offered only while it runs. Without that tool, "
+    "say singing needs the\n  voice and don't write the lyrics out instead.\n"
 )
 DESKTOP_ABOUT_RULE = (
     "- About yourself (your model, version, voice, wake word, settings, limits, where your files "
@@ -207,5 +203,5 @@ def channel_prompt_fill(
         "about_rule": WEB_ABOUT_RULE if web else DESKTOP_ABOUT_RULE,
         "undo_rule": undo_rule(web=web, offered=offered),
         "shared_channels": SHARED_CHANNELS_RULE if shared_channels else "",
-        "sing_rule": WEB_SING_RULE if web else DESKTOP_SING_RULE,
+        "sing_rule": "" if web else DESKTOP_SING_RULE,
     }

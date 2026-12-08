@@ -1532,6 +1532,20 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
     assert earlier not in desktop
 
 
+def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
+    from jarvis.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+
+    # Web chat never sings, and a rule there about not singing made the model tell people asking
+    # for a song's lyrics that it can't sing.
+    web = system_prompt(Config(), "chat", via="web")
+    desktop = system_prompt(Config(), "chat", via="chat")
+
+    assert not re.search(r"\bsing", web, re.IGNORECASE)
+    assert "sing" in UNAVAILABLE  # nor is the tool offered there
+    assert "- Only the voice service sings, so `sing` is offered only while it runs." in desktop
+    assert "lyrics out instead.\n- Report what the tool results say" in desktop
+
+
 def test_the_prompt_names_its_version_and_model_only_when_asked() -> None:
     prompt = system_prompt(Config(), "chat")
     assert "served by Strata. Name these only when asked." in " ".join(prompt.split())
