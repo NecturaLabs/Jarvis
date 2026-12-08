@@ -18,7 +18,7 @@ run config that names a file that is gone. The reference machine for every numbe
 
 | Model | Engine | Files | Licence | Beside a game (8 GiB of VRAM) |
 |---|---|---|---|---|
-| **Qwen4-35B-A3B** UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 36.2 / 32.0 / 28.7 GB (two shards incl. shared 11.5 GB PLE), plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works (`UD-Q4_K_XL` chosen 2026-12-06, `UD-Q8_K_XL` since 2026-12-08; measured below) |
+| **Qwen4-35B-A3B** UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 36.2 / 32.0 / 28.7 GB (two shards incl. shared 11.5 GB PLE), plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works (`UD-Q4_K_XL` chosen 2026-12-06, `UD-Q8_K_XL` and then `UD-Q6_K_XL` on 2026-12-08; measured below) |
 | **Qwen3.8-Flash-Next** IQ2_XS (ISTA-DASLab), 512 experts, about 6B active per token | `strata-engine` | 68 GB, plus its picture reader and DFlash2 drafter | Qwen Community License 1.0 | Works: measured below |
 | **Inkling 2 Mini** SQ-15 (Thinking Machines), 128 experts, 3.4B active | `strata-inkling` | 15 GB with its picture reader | Apache-2.0 | Too slow: measured below |
 | **Qwen3.6-35B-A3B** UD-Q4_K_XL (Unsloth), 256 experts, 3B active | `strata-engine` | 22.9 GB, plus `mmproj-F16.gguf` | Apache-2.0 | Works: the figures under Latency |
@@ -590,8 +590,8 @@ columns are the held-out tool benchmark (`router_bench`, spoken channel, 111 cas
 |---|---|---|---|---|---|---|---|
 | `UD-Q4_K_XL` | 98/111 | 38/39 | 0.96 s / 1.55 s | 101 tok/s | 0.0432 | 91.6% | 7.536 ± 0.127 |
 | `UD-Q5_K_XL` | 297/333 (89%) | 37/39 | 0.96 s / 1.31 s | 94 tok/s | 0.0342 | 92.5% | 7.525 ± 0.127 |
-| `UD-Q6_K_XL` | 95/111 | 37/39 | 1.05 s / 1.53 s | 87 tok/s | 0.0316 | 92.9% | 7.509 ± 0.126 |
-| `UD-Q8_K_XL` (live) | 97/111 | 36/39 | 1.26 s / 1.83 s | 73 tok/s | — | — | 7.553 ± 0.128 |
+| `UD-Q6_K_XL` (live) | 95/111 | 37/39 | 1.05 s / 1.53 s | 87 tok/s | 0.0316 | 92.9% | 7.509 ± 0.126 |
+| `UD-Q8_K_XL` | 97/111 | 36/39 | 1.26 s / 1.83 s | 73 tok/s | — | — | 7.553 ± 0.128 |
 
 - The larger builds are closer to the full model: against Q8, Q5 drifts 21% less than Q4 and Q6 27% less. Unsloth's
   own figures against BF16 agree (mean KL 0.0375, 0.0278, 0.0247 and 0.0171 for Q4, Q5, Q6 and Q8).
@@ -605,7 +605,9 @@ columns are the held-out tool benchmark (`router_bench`, spoken channel, 111 cas
   off: JMMLU, where `Q8_0` scored 5.9 points above a plain `Q4_K_M` that drifts about twice as far as `UD-Q4_K_XL`.
 - **Decision (2026-12-08):** the owner chose **`UD-Q8_K_XL`** for the reference machine, trading 28% of decode speed
   and 0.3 s before the first sentence for the build closest to the full model. Its run config carries the same
-  refusal projection and `--ple-io direct` as the `UD-Q4_K_XL` one; `strata.memory_max = "44G"` holds it.
+  refusal projection and `--ple-io direct` as the `UD-Q4_K_XL` one; `strata.memory_max = "44G"` holds it. Later
+  the same day the owner moved to **`UD-Q6_K_XL`**, 27% less drift from Q8 than Q4 at 87 tok/s against Q8's 73. Its run
+  config carries the same projection and `--ple-io direct`, and it loaded in about 20 s.
 
 ### Experts
 
