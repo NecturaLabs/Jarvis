@@ -38,6 +38,10 @@ export class StreamAudioPlayer {
       this.resolveFinished = resolve;
     });
     this.chain = before ? before.finished : Promise.resolve();
+    // Once heard, the reply before is let go, so a run of queued replies is not all kept.
+    void before?.finished.then(() => {
+      if (this.before === before) this.before = null;
+    });
   }
 
   get isStopped(): boolean {
@@ -84,8 +88,9 @@ export class StreamAudioPlayer {
     });
   }
 
-  stop(): void {
-    this.before?.stop();
+  /** Stop this reply's audio and, unless `withBefore` is false, the reply it waits for. */
+  stop(withBefore = true): void {
+    if (withBefore) this.before?.stop();
     this.before = null;
     if (this.stopped) return;
     this.stopped = true;
@@ -124,12 +129,6 @@ export class StreamAudioPlayer {
     source.buffer = buffer;
     source.connect(ctx.destination);
     const startAt = Math.max(ctx.currentTime + 0.01, this.nextTime);
-    this.nextTime = startAt + buffer.duration;
-    this.active.add(source);
-    if (!this.hasStarted) {
-      this.hasStarted = true;
-      this.onPlayingChange?.(true);
-    }
     source.onended = () => {
       this.active.delete(source);
       source.disconnect();
@@ -140,5 +139,12 @@ export class StreamAudioPlayer {
       }
     };
     source.start(startAt);
+    // Counted only once it plays: a sentence that fails to start must not hold `finished` back.
+    this.nextTime = startAt + buffer.duration;
+    this.active.add(source);
+    if (!this.hasStarted) {
+      this.hasStarted = true;
+      this.onPlayingChange?.(true);
+    }
   }
 }

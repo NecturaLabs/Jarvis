@@ -2018,7 +2018,8 @@ export function App() {
         speakReplies &&
         doneTurn !== undefined &&
         streamedAudioChunks === 0 &&
-        sendSeqRef.current === sendSeq
+        sendSeqRef.current === sendSeq &&
+        !queueRef.current.length
       ) {
         void togglePlayTurn(doneTurn);
       }
@@ -2140,11 +2141,11 @@ export function App() {
           replyOver();
         } else if (event.type === "stopped") {
           stopPacer();
-          streamPlayer?.stop();
+          streamPlayer?.stop(false);
           outcome = "Reply stopped.";
         } else if (event.type === "error") {
           stopPacer();
-          streamPlayer?.stop();
+          streamPlayer?.stop(false);
           if (event.reattach) imagesTaken = true;
           throw new Error(event.error || "Jarvis couldn’t finish that reply.");
         }
@@ -2157,7 +2158,7 @@ export function App() {
       if (!outcome) throw new Error("The connection ended before Jarvis finished. Try again.");
     } catch (err) {
       stopPacer();
-      streamPlayer?.stop();
+      streamPlayer?.stop(false);
       if (sameSession() && !(err instanceof SessionEndedError)) {
         const errMsg = failureText(err, "Could not send message.");
         setErrorText(errMsg);

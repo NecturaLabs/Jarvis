@@ -695,11 +695,14 @@ class StreamSpeaker:
         """
         if self._cancelled() or self._failed:
             return
-        if self._cursor > 0 and not full_text.startswith(self._accumulated[: self._cursor]):
-            self._answer += 1
+        said = self._accumulated[: self._cursor]
+        if said.startswith(full_text):
+            return  # a draft cut back within what was spoken says nothing new
+        if self._cursor > 0 and not full_text.startswith(said):
+            self._answer += 1  # the reply keeps one budget of spoken characters for all its answers
             self._cursor = 0
             self._first_sent = False
-            self._spoken_chars = 0
+            self._pcm_parts.clear()
         if self._spoken_chars >= MAX_SPOKEN_CHARS:
             return
         self._accumulated = full_text
