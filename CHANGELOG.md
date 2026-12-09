@@ -297,9 +297,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The web chat's queue is kept by the server, per chat, and sends itself when a reply ends, whoever
   is watching (ADR 0055). It lived in the open page: a message queued in a chat you then left, or
-  in a tab you reloaded or closed, was never sent. As in Claude Code, Stop no longer pauses what is
-  queued: the next message starts. After an error the chat's queue waits for **Send now**. Words a
-  reply never read, and a steer it could not take, are sent first.
+  in a tab you reloaded or closed, was never sent. Stop no longer pauses the queue: the next message
+  starts, as in Claude Code. After an error the chat's queue waits for **Send now**. Steers a reply
+  never read or refused go to the front of the queue.
 
 - Stop in the web chat's "Jarvis is working in …" line works again: it named the chat alone, and
   the server refused every stop without a request ID ("Invalid request."), so the run went on.
@@ -341,15 +341,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - On a phone, the message box shows **Queue** or **Steer** and **Stop** as words while a reply
   runs. They were icons alone once you typed.
 
-- A steer typed in the web chat no longer throws away the answer being written. It stopped the
-  answer as a word spoken over a voice reply does, and the reply started again, twice in a row in a
-  live test. As in Claude Code, a typed steer now stops only what has not been shown (thinking, or a
-  tool call being written); an answer already showing is finished and the words are sent next.
+- A steer typed in the web chat no longer throws away the answer being written. It cut off the
+  answer, as a word spoken over a voice reply does, and the reply started over. This happened twice
+  in a row in a live test. As in Claude Code, a typed steer now stops only what has not been shown
+  (thinking, or a tool call being written); an answer already showing is finished and the words are
+  sent next.
 
 - A correct answer that tells what someone else did ("By the 1700s, the game had taken shape in
   England") is no longer replaced with "That was not done." The claim guard read "<thing> had taken"
-  as Jarvis reporting a deed; a person, a pronoun or an auxiliary verb in the subject now makes it a
-  story.
+  as Jarvis reporting a deed. A person ("he", "she", "who") or an auxiliary verb ("had") in the
+  subject now marks the sentence as someone else's deed; "They are sent." still counts as Jarvis's.
 
 - The web chat's spoken replies no longer arrive long after their text or take as long to play
   again. Speech went to the page as base64 WAV, about 115 KB a second with the BlueTTS voices,

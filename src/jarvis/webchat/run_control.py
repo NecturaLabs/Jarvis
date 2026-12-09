@@ -52,6 +52,7 @@ INVALID = "Invalid request."
 WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
 FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and 40 in all."
 GONE = "That message is no longer waiting."
+NOT_STARTED = "Jarvis could not start that message. It waits first in the queue: try again."
 
 type Answer = tuple[dict[str, object], HTTPStatus]
 
@@ -156,14 +157,14 @@ def go_on(  # ruff: ignore[too-many-arguments] - the run's end and how its words
 ) -> None:
     """Start what the chat's queue holds next, as the way its run ended allows.
 
-    Words the request never took wait first in the chat's queue, unless a sign-out or a revoked
-    profile stopped it. After `done`, or `stopped` by the person (`asked`), the chat's next
-    message starts, else the oldest waiting elsewhere. After `error` the message the run sent
-    goes back first in the chat's queue, which is held, and another chat's goes on. After a stop
-    that was a sign-out, a revoked profile or a restart, nothing starts.
+    Words the request never took wait first in the chat's queue; `ended.left` holds none when a
+    sign-out or a revoked profile stopped it. After `done`, or `stopped` by the person (`asked`),
+    the chat's next message starts, else the oldest waiting elsewhere. After `error` the message
+    the run sent goes back first in the chat's queue, which is held, and another chat's goes on.
+    After a stop that was a sign-out, a revoked profile or a restart, nothing starts.
     """
     root, chat, outcome = ended.chats.file.parent, ended.run.chat, ended.run.outcome
-    for words in () if outcome == "stopped" and not asked else reversed(ended.left):
+    for words in reversed(ended.left):
         item = Queued(
             words, speak=speak, opus=opus, effort=effort, web_owner=web_owner, session=ended.session
         )
@@ -392,6 +393,14 @@ def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: S
         busy = {"busy_chat": other.chat} if other is not None else {}
         return {"error": BUSY_ELSEWHERE, **busy}, HTTPStatus.CONFLICT
     if (run := _start(service, chats, chat, item, sender.alive)) is None:
-        return {"error": BUSY_ELSEWHERE}, HTTPStatus.CONFLICT
+        return _not_started(service, chats, chat)
     view = service.queues.view(root, chat)
     return {"run": {"chat": run.chat, "request": run.request}, "queue": view}, HTTPStatus.OK
+
+
+def _not_started(service: ChatService, chats: Chats, chat: str) -> Answer:
+    """Say why a message sent now did not start; it is first in its chat's queue again."""
+    if (other := service.run_of(chats.file.parent.name)) is not None:  # another chat won the start
+        return {"error": BUSY_ELSEWHERE, "busy_chat": other.chat}, HTTPStatus.CONFLICT
+    view = _tell(service, chats, chat)
+    return {"error": NOT_STARTED, "queue": view}, HTTPStatus.SERVICE_UNAVAILABLE

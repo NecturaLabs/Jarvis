@@ -106,6 +106,7 @@ class _Ticket:
     ready: bool = False  # a turn it holds was asked for by its worker: grant it
     cut: bool = False  # the service is restarting: its run is kept to resume
     asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
+    signed_out: bool = False  # its session signed out: nothing of it is kept for later
 
 
 class _TicketTurns:
@@ -602,6 +603,7 @@ class ChatService:
         with self._turn:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile and ticket.session == session:
+                    ticket.signed_out = True
                     ticket.stop.set()
             self._stop_titles(profile, session)
             self._turn.notify_all()
@@ -775,7 +777,12 @@ class ChatService:
 
         ticket, meta = job.ticket, job.meta
         try:
-            gone = request.key is not None and request.chats.get(request.key) is None  # deleted
+            # Unread words are dropped with a deleted chat, a sign-out or a revoked profile.
+            gone = (
+                (request.key is not None and request.chats.get(request.key) is None)
+                or ticket.signed_out
+                or (request.alive is not None and not request.alive())
+            )
             left = () if gone else ticket.steering.left()
             ended = Ended(request.chats, request.alive, job.run, left, ticket.session)
             go_on(

@@ -236,6 +236,39 @@ def test_nothing_starts_after_a_disconnect_ended_the_run(
     assert _texts(_chat(origin, chat)["queue"]) == ["Later."]
 
 
+def test_steers_a_disconnect_left_unread_wait_first_in_the_queue(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."})
+    # The stand-in worker never takes steers: the run ends with this one unread.
+    assert _post(origin, "/api/steer", {"chat": chat, "message": "Steered."}).json()["steered"]
+    service.stop_profile("local")  # an integration disconnected: the person still wants their words
+    _until(lambda: service.run_of("local") is None)
+    _until(lambda: _texts(_chat(origin, chat)["queue"]) == ["Steered.", "Later."], "the steer kept")
+    assert worker.words == ["Long."]
+
+
+def test_steers_a_signed_out_run_left_unread_are_not_kept(
+    tmp_path: Path, signed_in: tuple[ChatService, _Worker, str, dict[str, str]]
+) -> None:
+    service, worker, origin, ids = signed_in
+    profile = ids["owner_profile"]
+    chat = _start(origin, "Long.", "a" * 32, token=ids["owner_a"])
+    _until(worker.running.is_set)
+    steer = {"chat": chat, "message": "Steered."}
+    assert _post(origin, "/api/steer", steer, ids["owner_a"]).json()["steered"]
+    assert _post(origin, "/auth/logout", {}, ids["owner_a"]).status_code == 204
+    _until(lambda: service.run_of(profile) is None, "the signed-out run ending")
+    other = _start(origin, "Other.", "b" * 32, token=ids["owner_b"])
+    worker.gate("Other.").set()
+    _until(lambda: _saved_of(tmp_path, profile, other)[-1:] == ["Answered: Other."])
+    assert _texts(service.queues.view(tmp_path / "profiles" / profile, chat)) == []
+    assert worker.words == ["Long.", "Other."]
+
+
 def test_words_the_request_never_read_wait_first_and_send_next(
     tmp_path: Path, site: tuple[ChatService, _Worker, str]
 ) -> None:
@@ -530,6 +563,24 @@ def test_a_message_whose_run_fails_to_start_unexpectedly_is_put_back(
     monkeypatch.setattr(ChatService, "start_run", boom)
     _post(origin, "/api/queue/send", {"chat": chat, "id": key})
     assert _texts(service.queues.view(root, chat)) == ["Keep me."]
+
+
+def test_a_send_now_that_cannot_start_says_so_and_not_that_another_chat_is_busy(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _worker, origin = site
+    root, chat = tmp_path / "profiles" / "local", "c" * 32
+    service.queues.add(root, chat, Queued("Keep me."))
+    key = service.queues.view(root, chat)["items"][0]["id"]
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(ChatService, "start_run", refused)
+    answer = _post(origin, "/api/queue/send", {"chat": chat, "id": key})
+    assert answer.status_code == 503
+    assert "busy_chat" not in answer.json()
+    assert _texts(answer.json()["queue"]) == ["Keep me."]
 
 
 def test_a_start_that_ends_does_not_clear_another_starts_pending_flag(tmp_path: Path) -> None:

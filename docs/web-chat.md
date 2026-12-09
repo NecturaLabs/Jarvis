@@ -213,11 +213,11 @@ limits. The model keeps no prefix pinned for the run: Strata's own parking keeps
 A request is a **run** the server owns, for one profile and one chat. Every event it makes gets a
 number (`seq`, from 1). The newest events are kept in memory, up to 4 MiB, and every one is also
 written to a file in `runs/<profile>/` of the service's state folder, outside the profile's
-workspace, so a closed tab, a sleeping phone or a lost connection does not end the run. Each run
-has its own files, named by its chat and its request, so a chat's next request never writes into
-or removes the files of the one before it, whose speech may still be going on. The page
+workspace, so a closed tab, a sleeping phone or a lost connection does not end the run. The page
 joins it again with `POST /api/run/follow` (`{"chat": id, "after": seq}`): it gets the events
-after `seq`, then the live ones, until the run ends. Only **Stop**, signing out of the browser
+after `seq`, then the live ones, until the run ends. Each run's files are named by its chat and its
+request, so a chat's next request never touches the files of the one before it, whose speech may
+still be playing. Only **Stop**, signing out of the browser
 session that sent it, or a revoked profile ends a run. `POST /api/stop` and `POST /api/steer`
 name the run by its request (`request`) or, from a page that did not send it (after a reload, in
 another tab or on another device), by its chat (`chat`). Stop answers `{"stopped": true}` when it
@@ -233,24 +233,21 @@ to its profile: another profile's follow, stop or chat load finds nothing. A str
 than 8 MiB behind is let go; the page follows again from the last number it read.
 
 Messages typed to wait for a run are the server's too, kept per chat (ADR 0055) in
-`queues/<profile>.json` of the service's state folder (mode 0600), so a reload, another tab or
-device, or a closed page sees the same queue and the messages still send. `POST /api/queue/add`
-queues a message in a chat (`chat`), in the chat of the running request (`request`), or in a new
-chat, whose ID it returns; `/api/queue/edit`, `/api/queue/remove` and `/api/queue/send` take the
-chat and the message's `id`. Send now steers the message into the chat's running request, or starts
-it when nothing runs. A chat holds at most 20 queued messages and a profile 40, each up to 10,000
-characters. `GET /api/chat` returns the chat's queue (`queue: {items, held}`), and while a run goes
-on each change reaches every page following it as a `queue` event. When a run ends with `done`, or
-is stopped with **Stop**, the server starts the chat's next message as a new run of that chat, or
-else the one that has waited longest in another chat; as in Claude Code, Stop does not pause the
-queue. Words the request never read, and a steer it refused, wait first in its chat's queue. After
-an error the chat's queue is held (`held`), with the message whose reply failed first in it again,
-until **Send now** or a new message there; nothing starts after a sign-out, a revoked profile or a
-restart. Signing out drops the messages that browser session queued and, as a restart leaves no
-record of who queued a message, those too; revoking a profile deletes its whole queue and its file.
-Words a request never read are dropped with it when a sign-out or a revoked profile stopped it. A
-page that follows a chat whose queue is about to send waits up to five seconds for that run.
-Deleting a chat deletes its queue.
+`queues/<profile>.json` of the service's state folder (mode 0600), so every tab and device sees the
+same queue and the messages send with no page open. `POST /api/queue/add` queues a message in a chat
+(`chat`), in the running request's chat (`request`), or in a new chat, whose ID it returns;
+`/api/queue/edit`, `/api/queue/remove` and `/api/queue/send` take the chat and the message's `id`.
+Send now steers the message into the chat's running request, or starts it when nothing runs. A chat
+holds at most 20 queued messages and a profile 40. `GET /api/chat` returns the chat's queue
+(`queue: {items, held}`); while a run goes on, each change reaches the pages following it as a
+`queue` event. When a run ends with `done` or **Stop**, the server starts the chat's next message,
+or else the one that has waited longest in another chat. Steers the request never read or refused
+go to the front of its chat's queue. After an error the queue is held (`held`), the failed message
+first again, until **Send now** or a new message there. Nothing starts after a sign-out, a revoked
+profile or a restart. Signing out drops what that browser session queued, the words its runs never
+read, and messages kept over a restart, which records no session; revoking a profile deletes its
+queue file. A page following a chat whose queue is about to send waits up to five seconds for that
+run. Deleting a chat deletes its queue.
 
 The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`
