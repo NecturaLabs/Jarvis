@@ -43,6 +43,11 @@ export function queueLine({ workedSeconds, elsewhere }: { workedSeconds?: number
     : "Sends when Jarvis finishes";
 }
 
+/** The queue's line after a reply failed: the server holds the messages until one is sent. */
+export function pausedLine(): string {
+  return "Paused: the last reply failed";
+}
+
 /** What another chat of the profile is doing, said before anything is sent from this one. */
 export function otherRunLine(title: string, workedSeconds: number): string {
   return `Jarvis is working in ${title.trim() || "another chat"}, ${elapsedWords(workedSeconds)}`;

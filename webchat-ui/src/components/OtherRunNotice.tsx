@@ -1,7 +1,7 @@
 import { Square } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { elapsedWords } from "@/lib/runWords";
+import { useNow } from "@/lib/useNow";
 
 /**
  * Said before anything is sent from a chat while Jarvis works in another one of the profile: where
@@ -15,12 +15,7 @@ export function OtherRunNotice({ chat, title, startedAt, onOpen, onStop }: {
   onOpen: () => void;
   onStop: () => void;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 15000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useNow(startedAt);
   const worked = Math.max(0, (now - startedAt) / 1000);
   const label = title.trim() || "another chat";
   return (

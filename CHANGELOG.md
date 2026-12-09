@@ -319,6 +319,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   you stopped it there. This deliberately changes the earlier rule that nothing of a stopped
   request is saved; a request stopped before it wrote or did anything still saves nothing.
 
+- The web chat page shows the server's queue instead of keeping its own. Queued messages are
+  still there after a reload, in another tab and on a phone, and when a reply ends the page follows
+  the next one the server starts. After a failed reply the queue says `Paused: the last reply
+  failed` with **Send now** on each message, and a message whose reply failed before it made
+  anything comes back to the box. A command typed while a reply runs (`/new`, `/theme`) runs at
+  once instead of waiting in the queue.
+
+- A web chat reply that was stopped stays on the page with its steps, in its chat, marked
+  **Stopped** under the reply, and still has the mark when the chat is opened again. A stop before
+  the reply made anything still gives your words back to the box. Stop from another tab or after a
+  reload says `Nothing was running.` when the run had already ended.
+
+- Esc stops a running reply in the web chat from anywhere on the page, not only from the message box.
+  A dialog, a menu or another text field keeps its own Esc.
+
+- The "Jarvis is working in …" line in the web chat counts every second for the first minute, and
+  then every 15 seconds. It used to redraw every 15 seconds, so it showed `3 s` for a run 8 seconds
+  old.
+
+- On a phone, the message box shows **Queue** or **Steer** and **Stop** as words while a reply
+  runs. They were icons alone once you typed.
+
 - A steer typed in the web chat no longer throws away the answer being written. It stopped the
   answer as a word spoken over a voice reply does, and the reply started again, twice in a row in a
   live test. As in Claude Code, a typed steer now stops only what has not been shown (thinking, or a

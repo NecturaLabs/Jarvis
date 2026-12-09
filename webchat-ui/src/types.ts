@@ -10,14 +10,16 @@ export interface SteerNote {
   taken: boolean;
 }
 
-/** A message waiting to be sent once the current reply finishes. */
-export interface QueuedMessage {
+/** A message waiting on the server to be sent once its chat's reply finishes. */
+export interface QueueItem {
   id: string;
   text: string;
-  /** The chat it was typed in (none: a new chat): it sends there, and shows only there. */
-  chat?: string;
-  /** Held because Jarvis works in another chat of the profile: it sends itself when that ends. */
-  blocked?: boolean;
+}
+
+/** A chat's queue as the server keeps it: in order, and held after the chat's last reply failed. */
+export interface QueueView {
+  items: QueueItem[];
+  held: boolean;
 }
 
 /** One task of a run's todo list, as `todo_write` keeps it. */
@@ -150,6 +152,8 @@ export interface ChatMessage {
   turn?: number;
   thumbs?: string[];
   steers?: SteerNote[];
+  /** A reply stopped before it finished: what it made is kept and marked. */
+  stopped?: boolean;
   /** When a request was sent, in Unix milliseconds. */
   sent?: number;
   replyImages?: ReplyImageRef[];
@@ -174,9 +178,12 @@ export interface ChatDetail {
   running?: { started_at: number; seq: number; request?: string; message?: string };
   /** The context window use the chat's last request measured, for the meter on opening it. */
   context?: { used: number; window: number };
+  /** The messages waiting in this chat's queue. */
+  queue?: QueueView;
   messages: {
     role: "user" | "assistant";
     content: string;
+    stopped?: boolean;
     sent?: number;
     images?: string[];
     reply_images?: ReplyImageRef[];
@@ -380,6 +387,7 @@ export interface StreamEvent {
     | "todos"
     | "model_wait"
     | "resumed"
+    | "queue"
     | "run";
   place?: number;
   count?: number;
@@ -424,6 +432,11 @@ export interface StreamEvent {
   /** `model_wait`: whether the run waits for the model, and the requests ahead of it. */
   waiting?: boolean;
   ahead?: number;
+  /** `queue`: the chat's waiting messages, and whether they are held. */
+  items?: QueueItem[];
+  held?: boolean;
+  /** `stopped`: the stopped turn was saved with the chat. */
+  saved?: boolean;
   /** `resumed`: seconds the run had gone when it was picked up again. */
   after_s?: number;
   /** `run`: the run being followed. */

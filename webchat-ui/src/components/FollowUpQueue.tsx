@@ -1,10 +1,11 @@
-import { CornerDownRight, PencilLine, X } from "lucide-react";
-import { queueHeading, queueLine } from "@/lib/runWords";
+import { CornerDownRight, Pause, PencilLine, X } from "lucide-react";
+import { pausedLine, queueHeading, queueLine } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
-import type { QueuedMessage } from "@/types";
+import type { QueueView } from "@/types";
 
 interface FollowUpQueueProps {
-  queue: QueuedMessage[];
+  /** The open chat's queue as the server keeps it. */
+  queue: QueueView;
   pendingSteers: string[];
   busy: boolean;
   /** How long the run has worked, in seconds: a long run says so. */
@@ -18,13 +19,18 @@ interface FollowUpQueueProps {
 
 /**
  * What waits on the running reply: steers Jarvis reads at its next step, then the user's next
- * messages, which send in order once it finishes (in this chat, or when the run in another chat
- * ends), each still changeable. Its words are its own: the working line says what the run waits for.
+ * messages, which the server sends in order once it finishes (in this chat, or when the run in
+ * another chat ends), each still changeable. After a reply that failed the queue is paused: each
+ * message can be sent now. Its words are its own: the working line says what the run waits for.
  */
 export function FollowUpQueue({
   queue, pendingSteers, busy, workedSeconds, elsewhere, onSend, onEdit, onRemove,
 }: FollowUpQueueProps) {
-  if (!queue.length && !pendingSteers.length) return null;
+  const items = queue.items;
+  if (!items.length && !pendingSteers.length) return null;
+  const paused = queue.held && !busy;
+  // Another chat's run cannot take it as a steer: it waits for that run to end.
+  const canSend = elsewhere === undefined;
   return (
     <section
       aria-label="Waiting messages"
@@ -50,7 +56,7 @@ export function FollowUpQueue({
           </ul>
         </>
       ) : null}
-      {queue.length ? (
+      {items.length ? (
         <>
           <h2
             className={cn(
@@ -59,15 +65,20 @@ export function FollowUpQueue({
             )}
           >
             {queueHeading()}
-            <span className="ms-1.5 font-normal tabular-nums">{queue.length}</span>
+            <span className="ms-1.5 font-normal tabular-nums">{items.length}</span>
           </h2>
-          {busy || elsewhere !== undefined ? (
+          {paused ? (
+            <p className="m-0 flex items-center gap-1.5 px-3 pb-1 text-xs font-medium text-warn">
+              <Pause className="size-3 shrink-0 fill-current" aria-hidden="true" />
+              <span>{pausedLine()}</span>
+            </p>
+          ) : busy || elsewhere !== undefined ? (
             <p className="m-0 px-3 pb-1 text-xs text-muted-foreground">{queueLine({ workedSeconds, elsewhere })}</p>
           ) : (
             <div className="pb-1" />
           )}
           <ol className="m-0 list-none p-0">
-            {queue.map((item, i) => (
+            {items.map((item, i) => (
               <li
                 key={item.id}
                 className="flex items-center gap-1.5 border-t border-border py-1 pe-1.5 ps-3 first:border-t-0"
@@ -78,8 +89,7 @@ export function FollowUpQueue({
                 <span dir="auto" className="min-w-0 flex-1 truncate text-start text-foreground">
                   {item.text}
                 </span>
-                {/* Another chat's run cannot take it as a steer: it waits for that run to end. */}
-                {elsewhere === undefined ? (
+                {canSend ? (
                   <button
                     type="button"
                     onClick={() => onSend(item.id)}

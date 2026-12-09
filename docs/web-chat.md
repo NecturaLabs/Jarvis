@@ -360,13 +360,29 @@ the answer is finished and your words are sent next, first in the queue.
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
 now** otherwise), edited or removed, and ↑ in an empty box takes the last one back to edit. Words
-Jarvis could not read before the reply ended, and commands typed while it runs, wait first in the
-queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarvis replies.
+Jarvis could not read before the reply ended wait first in the queue. A steer the server could not
+hand to a reply (it had ended, or the reply was in another tab) is put first in the queue too, and
+words steered when no reply runs are sent as a new message. A command (`/new`, `/theme`) typed
+while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
+anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
+Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
+**Steer** are written out on a phone too, next to **Stop**.
+
+The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
+on another device, and each message is sent when the reply before it ends, even when the chat is not
+open. When a reply ends, the page follows the run the server starts next, and with **Speak
+replies** on its speech is heard after the reply before it. Stop keeps the queue going, as in Claude
+Code.
 
 The queue is headed **Your next messages** and says when they send: `Sends when Jarvis finishes`,
 with the working time added once a run has gone on for a minute (`Sends when Jarvis finishes,
 working 42 min`). Steers stay under **Joins at the next step**. The working line
 about waiting for the model uses other words, so the two are never mixed up.
+
+After a reply failed, the queue is paused: it says `Paused: the last reply failed` in the warning
+colour and each message has **Send now**, which sends it and lets the rest go on behind it. A
+message whose reply failed before it made anything returns to the message box, ahead of what you
+typed meanwhile.
 
 ### A run that goes on
 
@@ -375,8 +391,11 @@ sleep or a lost connection does not stop it: the page asks for the run again fro
 it has (`POST /api/run/follow`, each event carries a `seq`), waits longer between tries while the
 server cannot be reached, and shows no error. Opening a chat whose run is still going shows the
 working line with its time (`Working, 42 min`) and follows it the same way. **Stop** still works
-while following. When a run ends while the tab is hidden, the tab's title says so
-(`● Done · Jarvis Chat`).
+while following. A reply you stop stays on the page with its steps, in its chat, and is marked
+**Stopped** under it, also when the chat is opened again; one stopped before it made anything is not
+kept and its words return to the message box. **Stop** from a tab or after a reload that did not
+send the run says `Nothing was running.` when it had already ended. When a run ends while the tab is
+hidden, the tab's title says so (`● Done · Jarvis Chat`).
 
 The working line says what is waited for. A request that has had no model turn yet reads
 `Waiting for the model: Jarvis is finishing a step for someone else`, and adds `N requests
@@ -385,9 +404,11 @@ may wait for the model while another profile's request has a turn; the line adds
 moment)` only if that lasts more than a few seconds, and drops it by itself.
 
 Jarvis works in one chat of a profile at a time. In another chat of the same profile, a line
-says `Jarvis is working in <chat title>, 42 min`, with a link to that chat and **Stop**. What
-you type there waits in that chat's queue (`Sends when Jarvis finishes in <chat title>`) and
-sends itself when the run ends. The server's `busy_chat` refusal is handled the same way.
+says `Jarvis is working in <chat title>, 42 min`, with a link to that chat and **Stop**; the time
+counts every second for the first minute and every 15 seconds after. What
+you type there waits in that chat's queue (`Sends when Jarvis finishes in <chat title>`), kept by the
+server, which sends it when the run ends; in a new chat that is a new chat made for it. The server's
+`busy_chat` refusal is handled the same way.
 
 The context meter (header, the phone's options sheet and `/context`) moves while a model call
 writes, from the last figure the server reported plus the tokens streamed so far, at most once a
