@@ -367,8 +367,10 @@ through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the l
 A long run's step log keeps its newest 30 steps in view and folds older ones into groups
 (`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
 
-The gauge button beside the message box sets the chat's **thinking effort**: **Off**, **Low**,
-**Medium** or **High**. It sets how hard Jarvis thinks at the start of each request in that chat, as
+The effort button beside the message box shows the level as three bars and its name. It opens a
+menu of the chat's **thinking effort**: **Off**, **Low**, **Medium** or **High**, each with a line
+on what it does and a check on the current one. Choose one with a click, or open the menu with
+Enter, Space, Up or Down, move with the arrow keys and choose with Enter; Escape closes it. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat
 keeps its own effort, including one chosen while a reply runs; a new chat starts at **Low**,
 chosen by measurement (see

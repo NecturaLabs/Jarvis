@@ -13,7 +13,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { EffortPanel, EffortTrigger } from "@/components/EffortPanel";
+import { EffortPicker } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { TodoList } from "@/components/TodoList";
 import { replyTodos, runTodos } from "@/lib/todos";
@@ -438,8 +438,6 @@ export function ChatView({
   const [slashDismissed, setSlashDismissed] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
   const [effortOpen, setEffortOpen] = React.useState(false);
-  const effortPanelId = React.useId();
-  const effortTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const otherSend: BusySendMode = busySendMode === "queue" ? "steer" : "queue";
   const modKey = React.useMemo(
     () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
@@ -754,18 +752,6 @@ export function ChatView({
           </div>
         ) : null}
 
-        {effortOpen ? (
-          <EffortPanel
-            id={effortPanelId}
-            effort={effort}
-            onChange={onEffortChange}
-            onClose={() => {
-              setEffortOpen(false);
-              effortTriggerRef.current?.focus();
-            }}
-          />
-        ) : null}
-
         {otherRun ? (
           <OtherRunNotice
             chat={otherRun.chat}
@@ -941,13 +927,11 @@ export function ChatView({
                       </button>
                     ) : null}
 
-                    <EffortTrigger
+                    <EffortPicker
                       effort={effort}
-                      open={effortOpen}
+                      onChange={onEffortChange}
                       iconOnly={isNarrow && busy}
-                      controlsId={effortPanelId}
-                      triggerRef={effortTriggerRef}
-                      onToggle={() => setEffortOpen((open) => !open)}
+                      onOpenChange={setEffortOpen}
                     />
                   </div>
 
