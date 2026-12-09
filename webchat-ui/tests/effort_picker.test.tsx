@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EffortGlyph, EffortPicker, blurCloses, changedLevel, stepChoice } from "../src/components/EffortPicker";
 
@@ -17,7 +18,7 @@ describe("the effort picker", () => {
   test("on a crowded phone composer the trigger keeps its name for screen readers", () => {
     const html = renderToStaticMarkup(<EffortPicker effort="high" iconOnly onChange={() => {}} />);
     expect(html).toContain('aria-label="Thinking effort: High"');
-    expect(html).toMatch(/class="grid text-start sr-only"/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*\bsr-only\b[^"]*"/);
   });
 
   test("the trigger holds every level's name, only the current one visible, so its width never changes", () => {
@@ -64,5 +65,15 @@ describe("the effort picker", () => {
     expect(blurCloses(trigger, parts)).toBe(false);
     // Focus going nowhere (a click on the page) is left to the popover's own light dismiss.
     expect(blurCloses(null, parts)).toBe(false);
+  });
+
+  test("the menu stays anchored above its button in a short window", () => {
+    const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+    const menu = css.slice(css.indexOf("/* Thinking effort: a menu"), css.indexOf(".effort-item {"));
+    // It takes the room above its button and scrolls, instead of falling through to a fallback.
+    expect(menu).toMatch(/max-block-size:\s*calc\(100% - 1rem\)/);
+    // No fallback stretches it across the window (what a short window showed before).
+    expect(menu).not.toMatch(/inset-inline:\s*1rem/);
+    expect(menu).toMatch(/@media \(max-height: 34rem\)\s*\{\s*\.effort-about \{ display: none; \}/);
   });
 });

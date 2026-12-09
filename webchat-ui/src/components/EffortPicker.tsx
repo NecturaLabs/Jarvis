@@ -48,6 +48,13 @@ export function EffortGlyph({ level, className }: { level: EffortLevel; classNam
   );
 }
 
+/** Focus a row and, in a menu short enough to scroll, bring it into view inside the menu only. */
+function focusRow(row: HTMLElement | null | undefined) {
+  if (!row) return;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 /** Anchor positioning, where the browser has it; elsewhere the menu is placed from script. */
 const anchoredInCss = typeof CSS !== "undefined" && CSS.supports?.("position-area", "block-start");
 
@@ -56,6 +63,8 @@ function placeByScript(menu: HTMLElement, trigger: HTMLElement) {
   const gap = 8;
   const edge = 16;
   const t = trigger.getBoundingClientRect();
+  // Measure the menu at its full height, not the cap left by the last placement.
+  menu.style.maxHeight = "";
   // Layout size, not the box mid-way through the opening animation's scale.
   const width = menu.offsetWidth;
   const height = menu.offsetHeight;
@@ -123,7 +132,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
       if (enterRef.current) {
         enterRef.current = false;
         const index = Math.max(0, EFFORT_LEVELS.indexOf(currentEffort.current));
-        itemRefs.current[index]?.focus({ preventScroll: true });
+        focusRow(itemRefs.current[index]);
       }
     };
     menu.addEventListener("toggle", onToggle);
@@ -180,7 +189,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           const menu = menuRef.current;
           if (!menu) return;
           if (menu.matches(":popover-open")) {
-            itemRefs.current[chosen]?.focus({ preventScroll: true });
+            focusRow(itemRefs.current[chosen]);
           } else {
             enterRef.current = true;
             menu.showPopover();
@@ -228,7 +237,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           const next = stepChoice(at < 0 ? chosen : at, e.key, EFFORT_LEVELS.length);
           if (next === null) return;
           e.preventDefault();
-          itemRefs.current[next]?.focus({ preventScroll: true });
+          focusRow(itemRefs.current[next]);
         }}
         className="effort-menu animate-popover-enter w-[19rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border-strong bg-elevated p-1.5 text-start text-foreground shadow-dialog"
       >
