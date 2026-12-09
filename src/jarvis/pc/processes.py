@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 from jarvis import wording
 from jarvis.jsonutil import obj
 from jarvis.operations import (
-    REMEMBERED_LISTING,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -41,7 +40,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.hyprland import HYPR_TIMEOUT_S
-from jarvis.pc.ownerrequest import refuse_unless_owner
+from jarvis.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns
 from jarvis.policy import Origin
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
@@ -813,7 +812,7 @@ class ProcessOps:
             "stop a process",
             allow_delegated=True,
             allow_scheduled=True,
-            allowed_outside=frozenset({Origin.PROCESS.value, REMEMBERED_LISTING}),
+            allowed_outside=LISTING_OR_REMEMBERED,
         )
 
     def _listed(self, request: Request, pid: int, verb: str = "stop") -> tuple[str, int, str]:
@@ -910,7 +909,7 @@ class ProcessOps:
             current_request(),
             "watch a process",
             allow_delegated=True,
-            allowed_outside=frozenset({Origin.PROCESS.value, REMEMBERED_LISTING}),
+            allowed_outside=LISTING_OR_REMEMBERED,
         )
         program, start, _ = self._listed(request, pid, "watch")
         proc = self._read(pid)

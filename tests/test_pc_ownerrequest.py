@@ -100,7 +100,9 @@ def test_an_empty_allowed_outside_refuses_any_outside_text() -> None:
     request = _owner(outside={"process"})
 
     assert wording.READ_OUTSIDE in _refusal(request, allowed_outside=frozenset())
-    assert not_owner_because(request, allowed_outside=frozenset()) == wording.READ_OUTSIDE
+    assert not_owner_because(request, allowed_outside=frozenset()) == (
+        f"{wording.READ_OUTSIDE} (a program list)"  # what was read is named, never guessed
+    )
     assert refuse_unless_owner(_owner(), ACTION, allowed_outside=frozenset()) is not None
 
 
@@ -111,7 +113,9 @@ def test_a_set_of_allowed_origins_refuses_only_other_outside_text() -> None:
 
     assert refuse_unless_owner(only_listing, ACTION, allowed_outside=allowed) is only_listing
     assert wording.READ_OUTSIDE in _refusal(also_a_page, allowed_outside=allowed)
-    assert not_owner_because(also_a_page, allowed_outside=allowed) == wording.READ_OUTSIDE
+    assert not_owner_because(also_a_page, allowed_outside=allowed) == (
+        f"{wording.READ_OUTSIDE} (a web page)"
+    )
 
 
 def test_pc_audio_is_named_before_outside_text_and_a_schedule() -> None:
