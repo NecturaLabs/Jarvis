@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close and the process stop no longer count text only remembered from earlier turns
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -230,4 +230,12 @@ text". The model, told the owner "can ask for it themselves", guessed where the 
 - **Bad, accepted:** the gap above now covers them too. A page an earlier turn read that asked to
   close a window or stop a program, followed by "do what it says", is acted on. The owner's rule is
   that their own words act; a request heard in PC audio keeps its own refusals.
+- **The web chat's Bash, the same day.** `run_command` in a web chat profile's workspace
+  (`webchat/shell.py`) allowed only its own command output and workspace files, so a chat that had
+  read one page or search result refused every later command as "earlier turns of the
+  conversation" until it was forgotten. The owner asked for it to run for the web chat's users.
+  It now allows text the request only remembers too; a page read in the request itself still
+  refuses it. The gap above covers it the same way: "do what it says" after a page an earlier turn
+  read runs a command that page asked for, inside the workspace sandbox (its own namespaces, the
+  seccomp filter, public-only egress), which is the limit ADR 0041 set for `run_command`.
 
