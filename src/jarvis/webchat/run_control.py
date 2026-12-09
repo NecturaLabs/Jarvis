@@ -1,0 +1,369 @@
+"""What a page asks of its profile's running request and of a chat's queue (ADR 0055).
+
+Stop and steer name the run by its request or, from a page that did not send it, by its chat.
+The queue's routes add, edit, remove and send now a chat's waiting messages; when a run ends,
+`go_on` starts the next one by itself, whoever follows the chat.
+"""
+
+import sqlite3
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from jarvis import config
+from jarvis.transcript import SUFFIX, thaw_transcript
+from jarvis.webchat.chat import (
+    ChatBusyError,
+    ChatDrainingError,
+    ChatStoppedError,
+    transcript_folder,
+)
+from jarvis.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView
+from jarvis.webchat.run_meta import MAX_INPUT
+from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN
+from jarvis.webchat.speech import audio_format
+from jarvis.webchat.store import chat_id
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.webchat.chat import ChatService
+    from jarvis.webchat.runs import Run
+    from jarvis.webchat.store import Chats
+
+ROUTES = frozenset(
+    {
+        "/api/stop",
+        "/api/steer",
+        "/api/queue/add",
+        "/api/queue/edit",
+        "/api/queue/remove",
+        "/api/queue/send",
+    }
+)
+FOLLOW_WAIT_S = 5.0  # how long a follow waits for the run a chat's queue is starting
+INVALID = "Invalid request."
+WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
+FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and 40 in all."
+GONE = "That message is no longer waiting."
+
+type Answer = tuple[dict[str, object], HTTPStatus]
+
+
+@dataclass(frozen=True, slots=True)
+class Sender:
+    """Who asks: whether they are the owner, their browser session, and if the profile may go on."""
+
+    web_owner: bool
+    session: str
+    alive: Callable[[], bool] | None
+
+
+@dataclass(frozen=True, slots=True)
+class Ended:
+    """A run whose model turn was let go, and the words its request never took."""
+
+    chats: Chats
+    alive: Callable[[], bool] | None
+    run: Run
+    left: tuple[str, ...]
+    session: str
+
+
+def answer(
+    service: ChatService, chats: Chats, path: str, body: dict[str, object], sender: Sender
+) -> Answer:
+    """Answer one of `ROUTES` for the profile `chats` belongs to."""
+    handlers: dict[str, Callable[[ChatService, Chats, dict[str, object], Sender], Answer]] = {
+        "/api/stop": _stop,
+        "/api/steer": _steer,
+        "/api/queue/add": _add,
+        "/api/queue/edit": _edit,
+        "/api/queue/remove": _remove,
+        "/api/queue/send": _send,
+    }
+    return handlers[path](service, chats, body, sender)
+
+
+def chat_detail(service: ChatService, history: Chats, raw_key: str) -> dict[str, object] | None:
+    """Return a chat as the page opens it: its messages and settings, its run and its queue."""
+    try:
+        key = chat_id(raw_key)
+        found = history.get(key, with_images=True)
+    except ValueError, TypeError:
+        return None
+    run = service.run_of(history.file.parent.name, key)
+    queue = service.queues.view(history.file.parent, key)
+    if found is None:  # a new chat's first request is not saved until it ends
+        if run is None and not queue["items"]:
+            return None
+        shown = {"running": run.info()} if run is not None else {}
+        return {
+            "id": key,
+            "title": run.title if run else "",
+            "messages": [],
+            **shown,
+            "queue": queue,
+        }
+    title, messages = found
+    # Opening a quiet chat restores its transcript first, ready for the next request.
+    thaw_transcript(transcript_folder(history.file.parent) / f"{history.session(key)}{SUFFIX}")
+    detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
+    if effort := history.effort(key):
+        detail["effort"] = effort
+    detail["mode"] = history.mode(key)
+    if (context := history.context(key)) is not None:
+        detail["context"] = context
+    if run is not None:
+        detail["running"] = run.info(chat=False)
+    detail["queue"] = queue
+    return detail
+
+
+def await_run(service: ChatService, chats: Chats, chat: str) -> Run | None:
+    """Return the run going on in `chat`, waiting a moment for one its queue is starting."""
+    root, end = chats.file.parent, time.monotonic() + FOLLOW_WAIT_S
+    while (run := service.run_of(root.name, chat)) is None and time.monotonic() < end:
+        if not service.queues.expects(root, chat):
+            break
+        time.sleep(0.05)
+    return run
+
+
+def go_on(  # ruff: ignore[too-many-arguments] - the run's end and how its words were to be sent
+    service: ChatService,
+    ended: Ended,
+    *,
+    asked: bool,
+    web_owner: bool,
+    speak: bool,
+    opus: bool,
+    effort: str,
+) -> None:
+    """Start what the chat's queue holds next, as the way its run ended allows.
+
+    Words the request never took wait first in the chat's queue. After `done`, or `stopped` by
+    the person (`asked`), the chat's next message starts, else the oldest waiting elsewhere.
+    After `error` the chat's queue is held and another chat's goes on. After a stop that was a
+    sign-out, a revoked profile or a restart, nothing starts.
+    """
+    root, chat, outcome = ended.chats.file.parent, ended.run.chat, ended.run.outcome
+    for words in reversed(ended.left):
+        item = Queued(
+            words, speak=speak, opus=opus, effort=effort, web_owner=web_owner, session=ended.session
+        )
+        with suppress(QueueFullError):
+            service.queues.add(root, chat, item, front=True)
+    if outcome == "error":
+        service.queues.hold(root, chat, held=True)
+    if outcome == "done" or (outcome == "stopped" and asked):
+        start_next(service, ended.chats, ended.alive, prefer=chat)
+    elif outcome == "error":
+        start_next(service, ended.chats, ended.alive)
+
+
+def start_next(
+    service: ChatService,
+    chats: Chats,
+    alive: Callable[[], bool] | None,
+    prefer: str = "",
+) -> Run | None:
+    """Start the next queued message when the profile has nothing running.
+
+    It is `prefer`'s first, else the one that waits longest in a chat whose queue is not held.
+    """
+    root = chats.file.parent
+    if service.draining or service.holds(root.name) or (alive is not None and not alive()):
+        return None
+    chat = prefer if prefer and service.queues.has(root, prefer) else service.queues.oldest(root)
+    item = service.queues.pop(root, chat) if chat else None
+    if chat is None or item is None:
+        return None
+    return _start(service, chats, chat, item, alive)
+
+
+def _start(
+    service: ChatService,
+    chats: Chats,
+    chat: str,
+    item: Queued,
+    alive: Callable[[], bool] | None,
+) -> Run | None:
+    """Start a queued message as a run of its chat; put it back first when it cannot start."""
+    root = chats.file.parent
+    try:
+        return service.start_run(
+            chats,
+            chat if chats.get(chat) is not None else None,
+            item.text,
+            request=uuid4().hex,
+            session=item.session,
+            alive=alive,
+            web_owner=item.web_owner,
+            speak=item.speak,
+            opus=item.opus,
+            effort=item.effort,
+            new_chat=chat,
+            before_start=lambda run: run.emit("queue", **service.queues.view(root, chat)),
+        )
+    except ChatBusyError, ChatDrainingError, ChatStoppedError, sqlite3.Error, OSError:
+        with suppress(QueueFullError):
+            service.queues.add(root, chat, item, front=True)
+        return None
+    finally:
+        service.queues.started(root)
+
+
+def _named(body: dict[str, object]) -> tuple[str, str] | None:
+    """Return the `(request, chat)` a stop or steer names ("" for one not given), or None."""
+    try:
+        request = "" if body.get("request") is None else chat_id(body.get("request"))
+        chat = "" if body.get("chat") is None else chat_id(body.get("chat"))
+    except ValueError, TypeError:
+        return None
+    return (request, chat) if request or chat else None
+
+
+def _words(body: dict[str, object]) -> str | None:
+    words = body.get("message")
+    if not isinstance(words, str) or not words.strip() or len(words) > MAX_INPUT:
+        return None
+    return words.strip()
+
+
+def _run_chat(service: ChatService, profile: str, request: str, chat: str) -> str:
+    """Return the chat of the profile's running request that `request` or `chat` names, or ""."""
+    run = service.run_of(profile)
+    if run is not None and ((request and run.request == request) or run.chat == chat):
+        return run.chat
+    return ""
+
+
+def _tell(service: ChatService, chats: Chats, chat: str) -> QueueView:
+    """Return the chat's queue, and give it to every page following the chat's run."""
+    view = service.queues.view(chats.file.parent, chat)
+    if (run := service.run_of(chats.file.parent.name, chat)) is not None:
+        run.emit("queue", **view)
+    return view
+
+
+def _stop(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
+    if (named := _named(body)) is None:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    return {"stopped": service.stop(chats.file.parent.name, *named)}, HTTPStatus.OK
+
+
+def _steer(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
+    """Add words to the running request; words it cannot take wait first in its chat's queue."""
+    named, words = _named(body), _words(body)
+    if named is None:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if words is None:
+        return {"error": WORDS}, HTTPStatus.BAD_REQUEST
+    profile = chats.file.parent.name
+    chat = _run_chat(service, profile, *named)
+    if service.steer(profile, named[0], words, named[1]):
+        return {"steered": True}, HTTPStatus.OK
+    chat = chat or named[1]
+    if not chat:
+        return {"steered": False}, HTTPStatus.OK
+    try:
+        service.queues.add(chats.file.parent, chat, _queued(words, body, sender), front=True)
+    except QueueFullError:
+        return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
+    view = _tell(service, chats, chat)
+    start_next(service, chats, sender.alive)  # the run may have ended meanwhile
+    return {"steered": False, "chat": chat, "queue": view}, HTTPStatus.OK
+
+
+def _queued(words: str, body: dict[str, object], sender: Sender) -> Queued:
+    """A message to wait, sent the way the page asks: speech, its format and thinking effort."""
+    speak, effort = body.get("speak") is True, body.get("effort")
+    return Queued(
+        words,
+        speak=speak,
+        opus=speak and audio_format(body.get("audio", "wav")) == "opus",
+        effort=effort if isinstance(effort, str) and effort in config.EFFORTS else "",
+        web_owner=sender.web_owner,
+        session=sender.session,
+    )
+
+
+def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
+    """Queue a message in a chat named by its ID, by its running request, or in a new chat."""
+    words, profile = _words(body), chats.file.parent.name
+    if words is None:
+        return {"error": WORDS}, HTTPStatus.BAD_REQUEST
+    try:
+        chat = "" if body.get("chat") is None else chat_id(body.get("chat"))
+        request = "" if body.get("request") is None else chat_id(body.get("request"))
+    except ValueError, TypeError:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if not chat and request and not (chat := _run_chat(service, profile, request, "")):
+        return {"error": NO_RUN}, HTTPStatus.CONFLICT
+    chat = chat or uuid4().hex  # a new chat: its first message waits for a run elsewhere
+    try:
+        service.queues.add(chats.file.parent, chat, _queued(words, body, sender))
+    except QueueFullError:
+        return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
+    view = _tell(service, chats, chat)
+    started = start_next(service, chats, sender.alive)  # nothing ran by the time it came
+    return {
+        "chat": chat,
+        "queue": service.queues.view(chats.file.parent, chat) if started else view,
+        **({"run": {"chat": started.chat, "request": started.request}} if started else {}),
+    }, HTTPStatus.OK
+
+
+def _item(body: dict[str, object]) -> tuple[str, str] | None:
+    try:
+        return chat_id(body.get("chat")), chat_id(body.get("id"))
+    except ValueError, TypeError:
+        return None
+
+
+def _edit(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
+    named, words = _item(body), _words(body)
+    if named is None:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if words is None:
+        return {"error": WORDS}, HTTPStatus.BAD_REQUEST
+    if not service.queues.edit(chats.file.parent, *named, words):
+        return {"error": GONE}, HTTPStatus.NOT_FOUND
+    return {"queue": _tell(service, chats, named[0])}, HTTPStatus.OK
+
+
+def _remove(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
+    if (named := _item(body)) is None:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if (item := service.queues.remove(chats.file.parent, *named)) is None:
+        return {"error": GONE}, HTTPStatus.NOT_FOUND
+    return {"item": item.shown(), "queue": _tell(service, chats, named[0])}, HTTPStatus.OK
+
+
+def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
+    """Send a queued message now: steer it into the chat's run, or start it when none runs."""
+    if (named := _item(body)) is None:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    root, (chat, key) = chats.file.parent, named
+    profile = root.name
+    if (item := service.queues.remove(root, chat, key)) is None:
+        return {"error": GONE}, HTTPStatus.NOT_FOUND
+    if service.run_of(profile, chat) is not None:
+        joined = service.steer(profile, "", item.text, chat)
+        if not joined:
+            with suppress(QueueFullError):
+                service.queues.add(root, chat, item, front=True)
+        return {"steered": joined, "queue": _tell(service, chats, chat)}, HTTPStatus.OK
+    if (other := service.run_of(profile)) is not None or service.holds(profile):
+        service.queues.add(root, chat, item, front=True)
+        busy = {"busy_chat": other.chat} if other is not None else {}
+        return {"error": BUSY_ELSEWHERE, **busy}, HTTPStatus.CONFLICT
+    service.queues.hold(root, chat, held=False)
+    if (run := _start(service, chats, chat, item, sender.alive)) is None:
+        return {"error": BUSY_ELSEWHERE}, HTTPStatus.CONFLICT
+    view = service.queues.view(root, chat)
+    return {"run": {"chat": run.chat, "request": run.request}, "queue": view}, HTTPStatus.OK

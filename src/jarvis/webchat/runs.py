@@ -100,6 +100,7 @@ class Run:
         self.seq = 0
         self.finished = False  # a terminal event was made: the request is over
         self.closed = False  # nothing more will come (its reply may still be spoken after `done`)
+        self.outcome = ""  # the terminal event it made: "done", "stopped" or "error"
         self.checkpoint: dict[str, object] | None = None
         self._lock = threading.Lock()
         self._events: deque[tuple[int, bytes]] = deque()
@@ -148,8 +149,9 @@ class Run:
                 line = _line({"type": kind, "seq": self.seq, **values})
                 self._keep(self.seq, line)
                 self._persist(line, kind)
-                if kind in TERMINAL:
+                if kind in TERMINAL and not self.finished:
                     self.finished = True
+                    self.outcome = kind
             for sub in self._subscribers:
                 self._offer(sub, line)
 

@@ -38,6 +38,7 @@ class Message(TypedDict):
     steps: NotRequired[list[StepRow]]
     todos: NotRequired[list[dict[str, str]]]  # the todo list the reply ended with
     memory: NotRequired[dict[str, Any]]  # a reply's: the turn its worker kept (`turn_memory`)
+    stopped: NotRequired[bool]  # a reply's: the owner stopped its request; it is what was made
 
 
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
@@ -165,6 +166,10 @@ class Chats:
                             turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS turn_stopped (
+                            turn INTEGER PRIMARY KEY,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
                         CREATE TABLE IF NOT EXISTS turn_sent (
                             turn INTEGER PRIMARY KEY, at INTEGER NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
@@ -273,6 +278,7 @@ class Chats:
             todos: dict[int, list[dict[str, str]]] = {}
             sent: dict[int, int] = {}
             memory = _kept_turns(db, key) if with_memory else {}
+            stopped = _stopped_turns(db, key)
             if with_images:
                 for seq, image, caption in db.execute(
                     "SELECT i.turn, i.id, i.caption FROM reply_image i "
@@ -299,8 +305,7 @@ class Chats:
                     answer["steps"] = activity[seq]
                 if seq in todos:
                     answer["todos"] = todos[seq]
-                if seq in memory:
-                    answer["memory"] = memory[seq]
+                _mark(answer, memory.get(seq), stopped=seq in stopped)
                 asked = Message(role="user", content=str(message))
                 if type(at := sent.get(seq)) is int and at > 0:
                     asked["sent"] = at
@@ -447,6 +452,7 @@ class Chats:
         todos: Sequence[dict[str, str]] = (),
         memory: dict[str, Any] | None = None,
         context: object = None,
+        stopped: bool = False,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
@@ -454,6 +460,7 @@ class Chats:
         the turn the worker kept of it (`turn_memory`), which the chat's next request reads.
         `context` is the window use its request measured (`{"used", "window"}`), which the page
         shows when the chat is opened again; a turn without one keeps the chat's last.
+        `stopped` marks a request the owner stopped: its reply is what it made before that.
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
         yet: one chosen while the turn ran (`set_effort`) stays. `mode` is the one the turn ended
@@ -501,6 +508,8 @@ class Chats:
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
             ).lastrowid
             _keep_turn_extras(db, turn, activity=activity, todos=todos, sent=sent)
+            if stopped:
+                db.execute("INSERT INTO turn_stopped VALUES (?)", (turn,))
             if memory is not None:
                 db.execute(
                     "INSERT INTO turn_memory VALUES (?, ?)",
@@ -532,6 +541,25 @@ class Chats:
                 (MAX_CHATS,),
             )
         return refs
+
+
+def _mark(answer: Message, memory: dict[str, Any] | None, *, stopped: bool) -> None:
+    """Add to a reply what only the next request reads, and whether its request was stopped."""
+    if memory is not None:
+        answer["memory"] = memory
+    if stopped:
+        answer["stopped"] = True
+
+
+def _stopped_turns(db: sqlite3.Connection, key: str) -> set[int]:
+    """Return the chat's turns whose request the owner stopped."""
+    return {
+        seq
+        for (seq,) in db.execute(
+            "SELECT s.turn FROM turn_stopped s JOIN turn t ON t.seq = s.turn WHERE t.chat = ?",
+            (key,),
+        )
+    }
 
 
 def _keep_turn_extras(

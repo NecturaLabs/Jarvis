@@ -146,6 +146,7 @@ class WebTurn:
         default_factory=list[dict[str, str]]
     )  # the list it ends with
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
+    partial: str = ""  # the reply as far as it was written: kept when the request is stopped
 
 
 def _parse(raw: object) -> _Snapshot | None:

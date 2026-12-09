@@ -623,6 +623,10 @@ class StepTrace:
         if self.size > _MAX_LIVE:
             self.size = _lighten(list(self.rows.values()), _MAX_LIVE * 3 // 4)
 
+    def acted(self) -> bool:
+        """Whether a step other than a thought was shown: the request did some work."""
+        return any(row["action"] != "thought" for row in self.rows.values())
+
     def saved(self) -> str:
         """Save confirmed outcomes, label unfinished attempts honestly, and stay within bounds.
 

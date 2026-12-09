@@ -42,7 +42,7 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
         and int(str(raw["resumes"])) >= 0
         and isinstance(raw["web_owner"], bool)
         and isinstance(raw["existing"], bool)
-        and file.stem == chat
+        and file.stem in {chat, f"{chat}.{request}"}  # one run's files; once, the chat's
     )
     if not valid:
         return None

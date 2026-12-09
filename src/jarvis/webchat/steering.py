@@ -61,6 +61,11 @@ class Steering:
             self.taken = count
             return count
 
+    def left(self) -> tuple[str, ...]:
+        """Return the words the agent never took: they wait first in the chat's queue."""
+        with self._lock:
+            return tuple(self.words[self.taken :])
+
     def close(self) -> tuple[str, ...]:
         """End the request's steering and return the words the agent took."""
         with self._lock:

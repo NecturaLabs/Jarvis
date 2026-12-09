@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__, voices
 from jarvis.config import EFFORTS, ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.transcript import SUFFIX, thaw_transcript
+from jarvis.webchat import run_control
 from jarvis.webchat.auth import (
     FLOW_AGE,
     GOOGLE_AVATAR_ORIGIN,
@@ -34,7 +34,7 @@ from jarvis.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
-    transcript_folder,
+    ChatStoppedError,
 )
 from jarvis.webchat.hardware import HARDWARE
 from jarvis.webchat.images import (
@@ -48,6 +48,7 @@ from jarvis.webchat.images import (
 )
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
+from jarvis.webchat.run_control import Sender
 from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import (
@@ -57,7 +58,7 @@ from jarvis.webchat.speech import (
     audio_format,
     clip_id,
 )
-from jarvis.webchat.steering import chat_effort_reply, steer_reply
+from jarvis.webchat.steering import chat_effort_reply
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.titles import rename_chat
@@ -573,28 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(payload)
 
     def _load_chat(self, history: Chats, raw_key: str) -> dict[str, object] | None:
-        try:
-            key = chat_id(raw_key)
-            found = history.get(key, with_images=True)
-        except ValueError, TypeError:
-            return None
-        run = self._site.chat.run_of(history.file.parent.name, key)
-        if found is None:
-            if run is None:  # a new chat's first request is not saved until its reply is
-                return None
-            return {"id": key, "title": run.title, "messages": [], "running": run.info()}
-        title, messages = found
-        # Opening a quiet chat restores its transcript first, ready for the next request.
-        thaw_transcript(transcript_folder(history.file.parent) / f"{history.session(key)}{SUFFIX}")
-        detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
-        if effort := history.effort(key):
-            detail["effort"] = effort
-        detail["mode"] = history.mode(key)
-        if (context := history.context(key)) is not None:
-            detail["context"] = context
-        if run is not None:
-            detail["running"] = run.info(chat=False)
-        return detail
+        return run_control.chat_detail(self._site.chat, history, raw_key)
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
         history = self._history(self._profile(user))
@@ -1109,34 +1089,22 @@ class Handler(BaseHTTPRequestHandler):
             site.spotify.disconnect(self._history(profile).file.parent)
             self._json({})
             return
+        if self.path in run_control.ROUTES:
+            asker = Sender(user.owner, self._session_key(), self._profile_alive(profile))
+            self._json(
+                *run_control.answer(site.chat, self._history(profile), self.path, body, asker)
+            )
+            return
         try:
             request = chat_id(body.get("request"))
         except ValueError, TypeError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
-        if self.path == "/api/stop":
-            self._stop(profile, request, body)
-        elif self.path == "/api/send":
+        if self.path == "/api/send":
             self._note_activity(user, "Sent a message")
             self._reply(body, request, profile, web_owner=user.owner)
-        elif self.path == "/api/steer":
-            self._json(
-                *steer_reply(
-                    body, lambda words: site.chat.steer(profile, request, words), MAX_INPUT
-                )
-            )
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
-
-    def _stop(self, profile: str, request: str, body: dict[str, object]) -> None:
-        """Stop the profile's request; a page that came back names the chat it runs in instead."""
-        try:
-            chat = "" if body.get("chat") is None else chat_id(body.get("chat"))
-        except ValueError, TypeError:
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
-            return
-        self._site.chat.stop(profile, request, chat)
-        self._json({})
 
     def _parse_images(self, body: dict[str, object]) -> tuple[str, ...] | str:
         raw_images = body.get("images")
@@ -1218,6 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         except ChatDrainingError:
             self._finished("error", error=RESTARTING)
+        except ChatStoppedError:  # Stop came first, over a slow link: nothing runs
+            self._finished("stopped")
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._finished("error", error="Could not save this reply. Try again.")
@@ -1235,7 +1205,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        run = self._site.chat.run_of(profile, chat)
+        run = run_control.await_run(self._site.chat, self._history(profile), chat)
         if run is None:
             self._finished("error", error=NO_RUN)
             return
@@ -1344,6 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
             LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete that chat.")
             return
+        self._site.chat.queues.drop(self._history(profile).file.parent, key)
         if not deleted:
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
             return
@@ -1368,6 +1339,8 @@ class Handler(BaseHTTPRequestHandler):
             LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete those chats.")
             return
+        for key in keys:
+            self._site.chat.queues.drop(self._history(profile).file.parent, key)
         self._json({"deleted": deleted})
 
     def _answer(self, answer: Answer) -> None:

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 
+from jarvis.agent.constants import STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.webchat import runs
@@ -19,7 +20,7 @@ from jarvis.webchat.store import Chats
 from jarvis.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
 
 
@@ -466,7 +467,7 @@ def test_stop_ends_the_run_by_its_request_or_by_its_chat_after_the_page_came_bac
         _until(lambda: run.finished, "the run stopping")
         assert _events(run)[-1]["type"] == "stopped"
         _until(lambda: service.run_of("local") is None)
-        assert _chats(tmp_path).get(chat) is None  # nothing was saved for a stopped run
+        assert _chats(tmp_path).get(chat) is None  # stopped before it wrote or did anything
     finally:
         sandbox.gate.set()
         server.shutdown()
@@ -543,7 +544,7 @@ def test_a_drained_restart_resumes_the_run_and_a_follow_replays_across_the_gap(
     assert run.cut
     assert not run.finished
     assert first.run_of("mine") is None
-    assert (tmp_path / "runs" / "mine" / f"{chat}.json").exists()
+    assert (tmp_path / "runs" / "mine" / f"{chat}.{'a' * 32}.json").exists()
     assert _chats(tmp_path, "mine").get(chat) is None
 
     # The next start finds it and takes it up in a new worker, with its checkpoint.
@@ -600,7 +601,7 @@ def test_a_run_that_was_cut_too_often_or_whose_profile_is_gone_is_given_up(
     run = first.start_run(_chats(tmp_path, "mine"), None, "Long.", request="a" * 32)
     assert sandbox.started.wait(5)
     first.drain(wait_s=10)
-    meta_file = tmp_path / "runs" / "mine" / f"{run.chat}.json"
+    meta_file = tmp_path / "runs" / "mine" / f"{run.chat}.{'a' * 32}.json"
     meta = json.loads(meta_file.read_text())
     meta["resumes"] = 3
     meta_file.write_text(json.dumps(meta))
@@ -656,3 +657,214 @@ def test_signing_out_ends_only_the_run_that_session_started(tmp_path: Path) -> N
         assert _events(run)[-1]["type"] == "stopped"
     finally:
         sandbox.gate.set()
+
+
+# --- stop, steer and the files of runs in one chat -------------------------------------------
+
+
+def _post(origin: str, path: str, body: Mapping[str, object]) -> httpx.Response:
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        return client.post(path, json=body, headers={"Origin": origin})
+
+
+def test_stop_and_steer_name_the_chat_alone_from_a_page_that_did_not_start_the_run(
+    tmp_path: Path,
+) -> None:
+    service, sandbox = _open()
+    server, origin = _site(tmp_path, service)
+    try:
+        seen = _send_and_leave(origin, {"message": "Long.", "request": "a" * 32}, read=1)
+        chat = seen[0]["id"]
+        assert sandbox.started.wait(5)
+        run = service.run_of("local", chat)
+        assert run is not None
+        # Another tab, or the page after a reload, knows the run only by its chat.
+        steered = _post(origin, "/api/steer", {"chat": chat, "message": "Also this."})
+        assert steered.status_code == 200
+        assert steered.json()["steered"] is True
+        stopped = _post(origin, "/api/stop", {"chat": chat})
+        assert stopped.status_code == 200
+        assert stopped.json() == {"stopped": True}
+        _until(lambda: run.finished, "the run stopping")
+        assert _events(run)[-1]["type"] == "stopped"
+        for body in ({}, {"chat": "x"}, {"request": 5}):
+            assert _post(origin, "/api/stop", body).status_code == 400
+    finally:
+        sandbox.gate.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_stop_that_arrives_before_its_send_stops_the_send_when_it_comes(tmp_path: Path) -> None:
+    service, sandbox = _open()
+    sandbox.gate.set()
+    server, origin = _site(tmp_path, service)
+    try:
+        # Over a slow link Stop can reach the server before the message it stops.
+        early = _post(origin, "/api/stop", {"request": "a" * 32})
+        assert early.json() == {"stopped": False}  # nothing was running yet
+        sent = _post(origin, "/api/send", {"message": "Never mind.", "request": "a" * 32})
+        events = [json.loads(line) for line in sent.content.splitlines()]
+        assert [e["type"] for e in events] == ["stopped"]
+        assert sandbox.words == []  # no worker started
+        assert service.run_of("local") is None
+        assert not _chats(tmp_path).recent()
+        # Another request is not touched by it.
+        again = _post(origin, "/api/send", {"message": "Now.", "request": "b" * 32})
+        assert json.loads(again.content.splitlines()[-1])["type"] == "done"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class _Scripted:
+    """A worker per request: each call runs the next script; a script may wait for its gate."""
+
+    def __init__(self, *scripts: Callable[..., str]) -> None:
+        self.scripts = list(scripts)
+        self.words: list[str] = []
+        self.histories: list[list[dict[str, Any]]] = []
+        self.started = [threading.Event() for _ in scripts]
+
+    def reply(
+        self,
+        _profile: object,
+        _model: object,
+        history: list[dict[str, Any]],
+        words: str,
+        **kw: object,
+    ) -> str:
+        n = len(self.words)
+        self.words.append(words)
+        self.histories.append(history)
+        self.started[n].set()
+        return self.scripts[n](**kw)
+
+
+def _answers(text: str) -> Callable[..., str]:
+    return lambda **_kw: text
+
+
+def _waits(gate: threading.Event, text: str = "Finished.") -> Callable[..., str]:
+    def script(*, cancelled: Callable[[], bool], **_kw: object) -> str:
+        while not gate.wait(0.02):
+            if cancelled():
+                raise ModelCancelledError
+        return text
+
+    return script
+
+
+class _Speaking:
+    """A reply's speech that goes on after its text is done, until the test lets it end."""
+
+    ends = threading.Event()
+
+    def feed(self, _text: str) -> None: ...
+    def abort(self) -> None: ...
+    def close(self) -> None: ...
+
+    def finish_later(self, _reply: str) -> threading.Thread:
+        thread = threading.Thread(target=self.ends.wait, args=(10,), daemon=True)
+        thread.start()
+        return thread
+
+
+def test_runs_one_after_another_in_one_chat_keep_their_own_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speaking = _Speaking()
+    speaking.ends = threading.Event()
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: speaking)
+    second_gate = threading.Event()
+    sandbox = _Scripted(_answers("First."), _waits(second_gate, "Second."))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    first = service.start_run(chats, None, "One.", request="a" * 32, speak=True)
+    _until(lambda: first.finished, "the first reply")
+    # Its speech goes on; the next message of the chat starts meanwhile.
+    second = service.start_run(chats, first.chat, "Two.", request="b" * 32)
+    assert sandbox.started[1].wait(5)
+    folder = tmp_path / "runs" / "mine"
+
+    def own_files() -> tuple[Path, Path]:
+        metas = [
+            m for m in folder.glob("*.json") if json.loads(m.read_text())["request"] == "b" * 32
+        ]
+        assert len(metas) == 1, "the second run keeps its own request file"
+        return metas[0], metas[0].with_suffix(".ndjson")
+
+    meta, events = own_files()
+    lines = [json.loads(line) for line in events.read_text().splitlines()]
+    assert [e["seq"] for e in lines] == list(range(1, second.seq + 1))  # none of the first's
+    speaking.ends.set()  # the first run's speech ends and it forgets its files
+    _until(lambda: service.run_of("mine") is second and not first.going())
+    time.sleep(0.2)
+    assert meta.exists()
+    assert events.exists()
+    assert [json.loads(line)["seq"] for line in second.backlog(0, second.seq)] == list(
+        range(1, second.seq + 1)
+    )
+    second_gate.set()
+    _until(lambda: service.run_of("mine") is None, "the second reply")
+    _until(lambda: not list(folder.glob("*")), "the second run forgetting its files")
+
+
+def _partial(
+    *,
+    draft: Callable[[str], None],
+    step: Callable[[dict[str, object]], None],
+    cancelled: Callable[[], bool],
+    **_kw: object,
+) -> str:
+    step({"kind": "tool", "step_id": 1, "op": "web_search", "detail": "checkers history"})
+    draft("Checkers is older than")
+    while not cancelled():
+        time.sleep(0.02)
+    raise ModelCancelledError
+
+
+def test_a_stopped_request_keeps_its_words_partial_reply_and_steps_for_the_next(
+    tmp_path: Path,
+) -> None:
+    sandbox = _Scripted(_partial, _answers("Fine."))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Tell me about checkers.", request="a" * 32)
+    _until(lambda: any(e["type"] == "draft" for e in _events(run)), "the partial reply")
+    service.stop("mine", "a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    assert _events(run)[-1]["type"] == "stopped"
+    found = chats.get(run.chat, with_images=True)
+    assert found is not None, "a stopped request with output is saved"
+    asked, answer = found[1]
+    assert asked["content"] == "Tell me about checkers."
+    assert answer["content"] == "Checkers is older than"
+    assert answer.get("stopped") is True
+    assert [s["action"] for s in answer.get("steps", [])] == ["search"]
+    # The next request reads it, told that the owner stopped it there.
+    service.start_run(chats, run.chat, "Go on.", request="b" * 32)
+    _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)
+    told = sandbox.histories[1][-1]["content"]
+    assert told.startswith("Checkers is older than")
+    assert told.endswith(STOPPED)
+
+
+def test_a_run_cut_before_its_files_were_named_by_request_is_still_resumed(
+    tmp_path: Path,
+) -> None:
+    first, sandbox = _open()
+    sandbox.snapshot = _snapshot()
+    _chats(tmp_path, "mine").recent()
+    run = first.start_run(_chats(tmp_path, "mine"), None, "Long.", request="a" * 32)
+    assert sandbox.started.wait(5)
+    first.drain(wait_s=10)
+    folder = tmp_path / "runs" / "mine"
+    for suffix in (".json", ".ndjson"):  # as the version before kept them: by chat alone
+        (folder / f"{run.chat}.{'a' * 32}{suffix}").rename(folder / f"{run.chat}{suffix}")
+    second, sandbox2 = _open()
+    sandbox2.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
+    _until(lambda: second.run_of("mine") is None, "the resumed run ending")
+    assert sandbox2.words == ["Long."]
+    assert not list(folder.glob("*"))

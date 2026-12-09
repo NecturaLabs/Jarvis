@@ -295,7 +295,31 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- The web chat's spoken replies no longer arrive long after their text or take as long to play
+- The web chat's queue is kept by the server, per chat, and sends itself when a reply ends, whoever
+  is watching (ADR 0055). It lived in the open page: a message queued in a chat you then left, or
+  in a tab you reloaded or closed, was never sent. As in Claude Code, Stop no longer pauses what is
+  queued: the next message starts. After an error the chat's queue waits for **Send now**. Words a
+  reply never read, and a steer it could not take, are sent first.
+
+- Stop in the web chat's "Jarvis is working in …" line works again: it named the chat alone, and
+  the server refused every stop without a request ID ("Invalid request."), so the run went on.
+  Stop and steer now name the run by its request or by its chat, from any tab or device.
+
+- A web chat Stop pressed right after Send is no longer lost. Over a slow link it could reach the
+  server before the message, find nothing running and let the message run to its end; the server
+  now keeps such a stop for a minute and ends that message at once.
+
+- A web chat's next request no longer writes into or deletes the run files of the one before it.
+  Both runs used files named by the chat, so a queued message's run appended to the last run's
+  events and lost its own files when that run's speech ended, which broke following it again and
+  resuming it after a restart. Each run's files are now named by its request too.
+
+- A stopped web chat request no longer vanishes. Your words, the steers it read, the reply as far as
+  it was written and its steps are saved with the chat, marked stopped, and the next request knows
+  you stopped it there. This deliberately changes the earlier rule that nothing of a stopped
+  request is saved; a request stopped before it wrote or did anything still saves nothing.
+
+- The web chat s spoken replies no longer arrive long after their text or take as long to play
   again. Speech went to the page as base64 WAV, about 115 KB a second with the BlueTTS voices,
   often more than one connection of the public link carried (90 to 130 KB/s measured): the audio
   fell behind and held back the reply's text in the same stream, and each **Play** fetched the
