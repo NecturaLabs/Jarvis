@@ -893,6 +893,7 @@ class ResearchConfig(_Section):
     page_chars: int = Field(default=2800, ge=500, le=50000)  # within the channel's tool_text_chars
     reddit_comments: int = Field(default=6, ge=1, le=10)
     read_ahead: int = Field(default=2, ge=0, le=3)  # top results fetched as a search answers
+    read_first: int = Field(default=0, ge=0, le=3)  # read by a search whose call gives no `read`
 
 
 class BrowserConfig(_Section):

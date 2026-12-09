@@ -707,7 +707,7 @@ class WebOps:
         A failing local search service raises `OperationError`.
         """
         query = str(args["query"])
-        reading = min(max(int(args.get("read", 0)), 0), MAX_READ)
+        reading = min(max(int(args.get("read", self._research.read_first)), 0), MAX_READ)
         self._may_send(query)
         searched = self._searched(query, int(args.get("count", self._research.results)))
         hits = searched.hits

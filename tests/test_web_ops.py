@@ -1025,6 +1025,18 @@ def test_a_search_that_reads_gives_its_first_page_even_with_reading_ahead_off() 
     assert net.hosts() == ["127.0.0.1", "kettles.example"]
 
 
+def test_a_search_reads_the_set_number_of_results_when_the_call_does_not_say() -> None:
+    ops = _ops(Net(), Config(research=ResearchConfig(read_first=1)))
+
+    assert "Result 1, " in _run(ops, "web_search", query="kettle").text
+    # The call's own number wins, none included.
+    assert "Result 1, " not in _run(ops, "web_search", query="kettle", read=0).text
+
+
+def test_a_search_reads_nothing_by_default_unless_the_call_asks() -> None:
+    assert "Result 1, " not in _run(_ops(Net()), "web_search", query="kettle").text
+
+
 def test_a_search_that_reads_passes_over_reddit_threads_and_a_later_read_asks_no_one() -> None:
     net = Net()
     ops = _ops(net)

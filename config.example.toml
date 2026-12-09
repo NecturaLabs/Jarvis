@@ -304,6 +304,7 @@ results = 5
 page_chars = 2800
 reddit_comments = 6
 read_ahead = 2
+read_first = 0  # results a search reads when the call does not say (up to 3)
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
 # box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `[research] read_first`: how many of its top results a web search reads when the model does
+  not say (0 to 3; 0, as before, by default).
+
 - Jarvis can work for hours in the written channels (desktop chat, ACP, the web chat). Coding mode and a
   thorough written research request now run up to four hours (`[coding.chat] max_seconds`, `[chat]
   thorough_seconds`, settable up to 24 hours); time is their ceiling, and the step, tool-call and
