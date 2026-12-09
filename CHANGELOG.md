@@ -18,7 +18,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `tools/plugin_preview.py` captures the plugin in each state without touching the desktop.
 
 - The control socket's `subscribe` takes `"status": true` and then streams the status as it changes,
-  rung by the voice loop, a pause or resume and a model load or unload, instead of being polled. The
+  rung by the voice loop, a pause or resume and a model load or unload, instead of being polled. A
+  quiet stream says `{"alive": true}` every 30 s, so a follower can tell a hung Jarvis. The
   status also says the mode (`normal` or `coding`), and `jarvis --agent speed` and `--agent voice` say
   which speed and voice are the defaults.
 

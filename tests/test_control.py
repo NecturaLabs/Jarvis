@@ -1393,6 +1393,41 @@ def test_a_model_server_that_is_down_is_probed_only_at_the_refresh_interval(
         server.close()
 
 
+def test_a_quiet_status_stream_says_it_is_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing changes for a while: the stream still says so, so a follower can tell a quiet
+    # Jarvis from one that stopped answering with its socket open.
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+
+        assert json.loads(_read_line(conn)) == {"alive": True}
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_stream_without_status_says_nothing_to_keep_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    hub, bell = announce.Hub(), statusbell.Bell()
+    server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
+    server.start()
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(3 * control.STREAM_POLL_S)
+    try:
+        conn.connect(str(server.path))
+        conn.sendall(b'{"command": "subscribe"}\n')
+        assert json.loads(_read_line(conn)) == {"ok": True, "subscribed": True}
+        with pytest.raises(TimeoutError):
+            _read_line(conn)
+    finally:
+        conn.close()
+        server.close()
+
+
 def test_a_stream_without_status_neither_listens_for_the_bell_nor_sends_one() -> None:
     hub, bell = announce.Hub(), statusbell.Bell()
     server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)

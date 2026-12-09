@@ -58,6 +58,7 @@ Panel {
   property string pending: ""
   property string pendingMode: ""
   property string failure: ""
+  property bool silent: false
   property bool stopArmed: false
 
   function sync(st) {
@@ -76,6 +77,7 @@ Panel {
     pending = st.pending
     pendingMode = st.pendingMode
     failure = st.failure
+    silent = st.silent === true
   }
 
   readonly property bool running: link === "up" && status !== null
@@ -83,11 +85,11 @@ Panel {
   readonly property bool restarting: !running && starting && status !== null
   readonly property bool laidOut: running || restarting
   // Restart is the way out when Jarvis cannot work or a unit failed: then it is the primary button.
-  readonly property bool needsRestart: running && (status.state === "unavailable" || status.state === "unreadable"
+  readonly property bool needsRestart: running && (silent || status.state === "unavailable" || status.state === "unreadable"
     || units.some(function(u) { return u.health === "failed" }))
   // The service turned the bar away: another profile's Jarvis, or too many followers.
   readonly property bool refused: link === "refused"
-  readonly property string shownState: running ? status.state
+  readonly property string shownState: running ? (silent ? "silent" : status.state)
     : starting ? "starting" : refused ? "refused" : "not running"
   readonly property var face: Model.face(shownState)
   readonly property bool paused: running && status.paused
@@ -103,6 +105,9 @@ Panel {
   // ---- Following Jarvis (the leading widget only) ---------------------------
   property int attempts: 0
   property bool turnedAway: false // the last connection was refused, not lost
+  // A Jarvis that sends `alive` lines says something at least every 30 s; one that
+  // falls silent for longer has stopped answering with its socket still open.
+  property bool heartbeats: false
 
   function lead() { retryNow() }
 
@@ -119,7 +124,10 @@ Panel {
     var keep = Store.state.starting ? Store.state.status : null
     var link = turnedAway ? "refused" : "down"
     turnedAway = false
-    if (Store.state.link !== link || Store.state.status !== keep) Store.update({ link: link, status: keep })
+    heartbeats = false
+    aliveWait.stop()
+    if (Store.state.link !== link || Store.state.status !== keep || Store.state.silent)
+      Store.update({ link: link, status: keep, silent: false })
     if (!retry.running && !stream.connected) {
       // While a start or restart is under way, look every 2 s: it is coming.
       retry.interval = Model.reconnectDelay(Store.state.starting ? 0 : attempts) * 1000
@@ -130,6 +138,9 @@ Panel {
 
   function streamLine(line) {
     var read = Model.parseLine(line)
+    if (read.kind === "alive") heartbeats = true
+    if (heartbeats) aliveWait.restart()
+    if (Store.state.silent) Store.update({ silent: false })
     switch (read.kind) {
     case "subscribed":
       attempts = 0
@@ -206,6 +217,14 @@ Panel {
         flush()
       }
     }
+  }
+
+  property int silentAfterMs: 75000 // two and a half of Jarvis's 30 s
+
+  Timer {
+    id: aliveWait
+    interval: root.silentAfterMs
+    onTriggered: if (Store.isLeader(root) && stream.connected) Store.update({ silent: true })
   }
 
   Timer {
@@ -559,6 +578,7 @@ Panel {
   function explanation() {
     if (!running) return starting ? strings.t("explain.starting")
       : refused ? strings.t("explain.refused") : strings.t("explain.notRunning")
+    if (silent) return strings.t("explain.silent")
     switch (status.state) {
     case "paused": return strings.t("explain.paused")
     case "model loading": return strings.t("explain.loading")
@@ -626,7 +646,9 @@ Panel {
   // The rows the cursor walks are the rows the panel shows.
   readonly property bool showsStart: !running && !refused
   readonly property var cursorRows: (laidOut ? ["listen"] : showsStart ? ["start"] : [])
-    .concat(["actions", "service"], laidOut ? ["mode"] : [], ["voice", "speed"])
+    .concat(["actions"], laidOut ? shownAnnouncements.map(function(a, i) { return "said" + i }) : [],
+      ["service"], laidOut ? ["mode"] : [], ["voice", "speed"])
+  readonly property var shownAnnouncements: announcements.slice(0, 4)
   onCursorRowsChanged: {
     if (cursorRows.indexOf(cursorRow) < 0) cursorRow = cursorRows[0]
     clampCursor()
@@ -805,6 +827,27 @@ Panel {
     }
   }
 
+  // Every button in the panel: the kit's Button with three changes. Border and fill
+  // change together (the kit snaps the border but fades the fill, so a hover read as
+  // two changes and a quick swipe left a trail of lit buttons); a disabled button keeps
+  // its resting look under the pointer (the kit lights it); and it is named for
+  // assistive technology.
+  component PanelButton: Button {
+    color: !enabled ? (selected ? Style.selectedFillFor(foreground, accent) : background)
+      : pressing.active ? Style.pressedFillFor(foreground, accent)
+      : hot ? Style.hoverFillFor(foreground, accent)
+      : selected || active ? Style.selectedFillFor(foreground, accent)
+      : background
+    borderSpec: enabled ? _borderSpec : _normalBorderSpec
+    Behavior on color { enabled: false; ColorAnimation {} }
+    PointHandler { id: pressing; acceptedButtons: Qt.LeftButton }
+
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.description: tooltipText
+    Accessible.onPressAction: if (enabled) clicked()
+  }
+
   // Equal-width buttons in one row, each a cursor stop.
   component ButtonRow: Row {
     id: buttons
@@ -822,7 +865,7 @@ Panel {
     // buttons, with their hover and tooltip, instead of making new ones.
     Repeater {
       model: buttons.items.length
-      delegate: Button {
+      delegate: PanelButton {
         id: rowButton
         required property int index
         readonly property var modelData: buttons.items[index] || ({})
@@ -836,7 +879,8 @@ Panel {
         enabled: modelData.enabled !== false
         opacity: enabled || modelData.busy ? 1 : 0.4
         bordered: true
-        selected: modelData.primary === true || modelData.danger === true
+        // An armed Stop is red on the plain fill: on the selected fill red reads 4.47:1.
+        selected: modelData.primary === true
         hasCursor: buttons.hasCursor && root.cursorCol === index
         foreground: modelData.danger ? root.urgent : root.foreground
         background: root.background
@@ -847,11 +891,6 @@ Panel {
           if (isHovered) root.setCursor(buttons.rowKey, index)
           else if (modelData.danger) root.stopArmed = false // an armed Stop the pointer leaves disarms
         }
-
-        // The kit snaps a button's border to the hover colour but fades its fill, so a
-        // hover read as two changes, and a quick swipe left a trail of lit buttons. Here
-        // border and fill change together, at once.
-        Behavior on color { enabled: false; ColorAnimation {} }
 
         CursorRing { shown: rowButton.hasCursor }
 
@@ -1014,6 +1053,8 @@ Panel {
             iconComponent: Component {
               Text {
                 id: heroGlyph
+                Accessible.role: Accessible.StaticText
+                Accessible.name: strings.t(root.face.key)
                 textFormat: Text.PlainText
                 text: root.face.glyph
                 color: root.faceColor
@@ -1050,6 +1091,10 @@ Panel {
                 accent: root.accent
                 onHovered: function(isHovered) { if (isHovered) root.setCursor("listen") }
                 onToggled: root.toggleListening()
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: strings.t("listen.label")
+                Accessible.checked: checked
+                Accessible.onToggleAction: root.toggleListening()
 
                 CursorRing { shown: listenSwitch.hasCursor }
 
@@ -1089,7 +1134,7 @@ Panel {
           }
 
           // ---- Not running: one way forward -------------------------------------
-          Button {
+          PanelButton {
             id: startButton
             visible: root.showsStart
             x: root.rowInset
@@ -1107,8 +1152,6 @@ Panel {
             fontFamily: root.fontFamily
             onClicked: root.start()
             onHovered: function(isHovered) { if (isHovered) root.setCursor("start") }
-
-            Behavior on color { enabled: false; ColorAnimation {} } // as the row buttons
 
             CursorRing { shown: startButton.hasCursor }
           }
@@ -1150,10 +1193,16 @@ Panel {
             }
 
             Repeater {
-              model: root.announcements.slice(0, 4)
+              model: root.shownAnnouncements
               delegate: Item {
                 id: said
                 required property var modelData
+                required property int index
+                // A cursor stop, so the keyboard reaches a long one's whole text too.
+                readonly property bool hasCursor: root.showCursor && root.cursorRow === "said" + index
+                onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(said)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: modelData.text
                 x: root.rowInset
                 width: column.width - root.rowInset * 2
                 implicitHeight: Math.max(kindGlyph.implicitHeight, saidText.implicitHeight)
@@ -1179,7 +1228,7 @@ Panel {
 
                   HoverHandler { id: saidHover }
                   PanelToolTip {
-                    visible: saidText.truncated && saidHover.hovered
+                    visible: saidText.truncated && (saidHover.hovered || said.hasCursor)
                     text: said.modelData.text
                     fontFamily: root.fontFamily
                   }
@@ -1195,6 +1244,8 @@ Panel {
                   font.pixelSize: Style.font.caption
                   font.features: { "tnum": 1 }
                 }
+
+                CursorRing { shown: said.hasCursor }
               }
             }
           }
@@ -1214,6 +1265,8 @@ Panel {
               delegate: Item {
                 id: unitRow
                 required property int index
+                Accessible.role: Accessible.StaticText
+                Accessible.name: strings.t("access.service").arg(strings.t(modelData.key)).arg(strings.t(modelData.word))
                 readonly property var modelData: serviceList.rows[index] || ({ health: "off", key: "", word: "" })
                 x: root.rowInset
                 width: column.width - root.rowInset * 2
@@ -1403,14 +1456,15 @@ Panel {
                     { value: "normal", label: strings.t("mode.normal") },
                     { value: "coding", label: strings.t("mode.coding") }
                   ]
-                  delegate: Button {
+                  delegate: PanelButton {
                     id: modeChip
                     required property var modelData
                     required property int index
                     width: index === 1 ? modeChips.width - modeChips.chipWidth - modeChips.spacing : modeChips.chipWidth
                     readonly property bool going: root.pendingMode === modelData.value
                     text: modelData.label
-                    iconText: going ? Model.GLYPH.loading : ""
+                    // The mode in force carries a check: hovered, the other chip looks much the same.
+                    iconText: going ? Model.GLYPH.loading : selected ? Model.GLYPH.selected : ""
                     iconSpinning: going
                     enabled: root.running && !root.busy
                     opacity: enabled || going || selected ? 1 : 0.4
@@ -1426,8 +1480,6 @@ Panel {
                     fontSize: Style.font.bodySmall
                     onClicked: root.setMode(modelData.value)
                     onHovered: function(isHovered) { if (isHovered) root.setCursor("mode") }
-
-                    Behavior on color { enabled: false; ColorAnimation {} } // as the row buttons
 
                     CursorRing { shown: modeChip.hasCursor }
                   }
@@ -1460,6 +1512,8 @@ Panel {
                 accent: root.accent
                 fontFamily: root.fontFamily
                 hasCursor: voiceRow.hasCursor
+                Accessible.role: Accessible.ComboBox
+                Accessible.name: strings.t("voice.label")
                 onHovered: function(h) { if (h) root.setCursor("voice") }
                 onChanged: function(v) { root.setVoice(v) }
                 onPopupOpenChanged: {
@@ -1506,6 +1560,8 @@ Panel {
                 value: root.pendingSpeed >= 0 ? root.pendingSpeed : (root.speed !== null ? root.speed : 1.0)
                 enabled: root.speed !== null
                 onReleased: function(v) { root.setSpeed(v) }
+                Accessible.role: Accessible.Slider
+                Accessible.name: strings.t("speed.label")
                 onRightClicked: if (root.speedDefault !== null) root.setSpeed(root.speedDefault)
               }
 

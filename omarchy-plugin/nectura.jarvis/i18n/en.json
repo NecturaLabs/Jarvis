@@ -12,6 +12,8 @@
   "state.starting": "Starting",
   "state.notRunning": "Not running",
   "state.refused": "Turned the bar away",
+  "state.silent": "Not answering",
+  "access.service": "%1: %2",
   "state.unreadable": "Not answering clearly",
 
   "step.wake": "Wake word",
@@ -29,6 +31,7 @@
   "explain.noMic": "The microphone is gone. Jarvis listens again as soon as it's back.",
   "explain.unreadable": "Jarvis answered with something this panel can't read. Restarting it usually helps.",
   "explain.notRunning": "Start Jarvis to talk to it by voice.",
+  "explain.silent": "Jarvis has stopped answering. Restart it, or open the log to see why.",
   "explain.refused": "Jarvis is running for another profile, or too many windows follow it. The bar tries again every few seconds.",
   "explain.starting": "Jarvis is starting. This takes a few seconds.",
 

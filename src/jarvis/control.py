@@ -13,7 +13,9 @@ come first. With `"status": true`, the stream also carries the status, `{"status
 what a `status` request answers: once at the start, then each time it changes. The voice loop and
 the model client ring `jarvis.statusbell` when it may have changed, so the stream asks the model
 server only then, every `STATUS_REFRESH_S` to notice what nobody rang for (a server that went
-down) and every `STATUS_LOADING_S` while a model loads. A subscriber that cannot keep up loses
+down) and every `STATUS_LOADING_S` while a model loads. A status stream that has sent nothing for
+`STATUS_ALIVE_S` sends `{"alive": true}`, from the loop that reads the status, so a follower can
+tell a quiet Jarvis from one that stopped answering. A subscriber that cannot keep up loses
 its oldest lines (a `{"dropped": n}` line says how many) and never slows the voice loop; at most
 `MAX_SUBSCRIBERS` stream at once. The same same-user rule as every request applies.
 
@@ -65,6 +67,7 @@ MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is t
 STREAM_POLL_S = 1.0  # how often a stream looks whether its client has gone
 STATUS_REFRESH_S = 10.0  # how often a status stream reads the status with nothing rung
 STATUS_LOADING_S = 1.0  # ... and while the model loads
+STATUS_ALIVE_S = 30.0  # how long a status stream stays quiet before it says it is alive
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
@@ -769,15 +772,23 @@ class ControlServer:
         self, conn: socket.socket, feed: announce.Subscription, watch: _StatusWatch | None
     ) -> None:
         conn.sendall(json.dumps({"ok": True, "subscribed": True}).encode() + b"\n")
+        sent_at = time.monotonic()
         while not self._closed.is_set() and not _client_gone(conn):
+            lines: list[dict[str, Any]] = []
             if watch is not None and (changed := watch.changed()) is not None:
-                conn.sendall(json.dumps({"status": changed}).encode() + b"\n")
+                lines.append({"status": changed})
             if lost := feed.take_dropped():
-                conn.sendall(json.dumps({"dropped": lost}).encode() + b"\n")
+                lines.append({"dropped": lost})
+            if watch is not None and not lines and time.monotonic() - sent_at >= STATUS_ALIVE_S:
+                lines.append({"alive": True})
+            for line in lines:
+                conn.sendall(json.dumps(line).encode() + b"\n")  # a client that stalls times out
+            if lines:
+                sent_at = time.monotonic()
             item = feed.get(STREAM_POLL_S)
             if item is not None:
-                line = json.dumps({"announcement": item.to_json()})
-                conn.sendall(line.encode() + b"\n")  # a client that stalls times out
+                conn.sendall(json.dumps({"announcement": item.to_json()}).encode() + b"\n")
+                sent_at = time.monotonic()
 
     def close(self) -> None:
         """Stop answering and remove the socket."""

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Capture the Omarchy plugin's bar icon and open panel in each state, off the owner's screen.
 
-    tools/plugin_preview.py [--out DIR] [--hidpi] [SCENARIO ...]
+    tools/plugin_preview.py [--out DIR] [--hidpi] [--hover] [SCENARIO ...]
 
 Each scenario (`SCENARIOS`; all by default) becomes `DIR/<scenario>.png` (the open panel) and
-`DIR/<scenario>-bar.png` (the bar icon). The plugin runs in its own Quickshell inside a headless
-sway, so nothing opens on the desktop and the running Omarchy shell and Jarvis are untouched. A
-fake control socket in a private runtime folder plays the scenario's status and announcements (the
-lines `src/jarvis/control.py` streams), and a fake `jarvis` on the PATH answers `--agent voice`
-and `--agent speed`, so the panel reads nothing of the owner's setup but the Omarchy theme.
+`DIR/<scenario>-bar.png` (the bar icon). With `--hover`, a virtual mouse then swipes quickly back
+and forth over the panel's two rows of buttons while the top of the panel is captured as fast as
+it can be, into `DIR/<scenario>-hover.mp4` (played at 8 frames a second, so slowed down): one lit
+button at a time, and none left lit, is what to see. That needs `ffmpeg`.
+
+The plugin runs in its own Quickshell inside a headless sway, so nothing opens on the desktop and
+the running Omarchy shell and Jarvis are untouched. A fake control socket in a private runtime
+folder plays the scenario's status and announcements (the lines `src/jarvis/control.py` streams),
+and a fake `jarvis` on the PATH answers `--agent voice` and `--agent speed`, so the panel reads
+nothing of the owner's setup but the Omarchy theme.
 
 The runtime folder holds Unix sockets, whose paths are short (108 bytes): it is made under
 `$JARVIS_PREVIEW_TMP` when set, else the system's temporary folder. Needs `sway`, `grim` and
@@ -21,6 +26,7 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -110,6 +116,7 @@ class Scenario:
     sets: Line = field(default_factory=dict[str, object])
     units: list[Line] = field(default_factory=_units)
     refuses: bool = False  # the fake Jarvis turns the subscription away
+    alive: bool = False  # the fake Jarvis says it is alive once, then nothing more
 
 
 SCENARIOS = {
@@ -131,6 +138,14 @@ SCENARIOS = {
     "checked": Scenario(_status("idle"), _SAID[:1], {"__call": "runChecks"}),
     "not-running": Scenario(None, units=_units(voice="failed")),
     "refused": Scenario(_status("idle"), refuses=True),
+    "silent": Scenario(_status("idle"), _SAID, {"silentAfterMs": 300}, alive=True),
+    "stop-armed": Scenario(_status("unavailable", "unreachable"), _SAID, {"stopArmed": True}),
+    "keyboard-said": Scenario(
+        _status("idle"),
+        _HOSTILE,
+        {"cursorActive": True, "keyboardCursor": True, "cursorRow": "said0"},
+    ),
+    "coding": Scenario(_status("idle", mode="coding")),
 }
 
 _VOICES = {
@@ -206,14 +221,22 @@ class FakeJarvis:
     """Serves the control socket the way the running Jarvis does, for one scenario."""
 
     def __init__(
-        self, path: Path, status: Line, said: list[Line], *, refuses: bool = False
+        self,
+        path: Path,
+        status: Line,
+        said: list[Line],
+        *,
+        refuses: bool = False,
+        alive: bool = False,
     ) -> None:
         """Listen on `path`; a subscriber gets `status`, then `said` oldest first.
 
-        With `refuses`, a subscriber is turned away as another profile's would be.
+        With `refuses`, a subscriber is turned away as another profile's would be; with
+        `alive`, it is told once that Jarvis is alive, and then nothing more.
         """
         super().__init__()
         self.refuses = refuses
+        self.alive = alive
         self.status = status
         self.said = said
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -242,6 +265,8 @@ class FakeJarvis:
             lines: list[Line] = [{"ok": True, "subscribed": True}]
             lines.append({"status": {"ok": True, **self.status}})
             lines += [{"announcement": item} for item in reversed(self.said)]
+            if self.alive:
+                lines.append({"alive": True})
             conn.sendall(b"".join(json.dumps(item).encode() + b"\n" for item in lines))
             self.closed.wait()
 
@@ -365,7 +390,151 @@ def _shell_config(folder: Path, sets: Line) -> Path:
     return folder
 
 
-def capture(name: str, out: Path, scale: int) -> list[str]:
+class VirtualPointer:
+    """A mouse for the headless desktop: `zwlr_virtual_pointer_v1` spoken over the raw socket.
+
+    The headless sway has no input device, so nothing hovers without one; Python has no
+    Wayland client in the dependencies, and the few requests this needs are simple to write.
+    """
+
+    def __init__(self, display: Path) -> None:
+        """Connect to the Wayland `display` socket and make a pointer on its seat.
+
+        Raises:
+            RuntimeError: the compositor has no virtual pointer manager.
+        """
+        super().__init__()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.connect(str(display))
+        self._last = 1  # object 1 is the display
+        self._buffer = b""
+        registry = self._new()
+        self._send(1, 1, struct.pack("<I", registry))  # wl_display.get_registry
+        found = self._roundtrip(registry)
+        interface = "zwlr_virtual_pointer_manager_v1"
+        if interface not in found:
+            msg = "the compositor has no virtual pointer"
+            raise RuntimeError(msg)
+        name, version = found[interface]
+        manager = self._new()
+        bind = struct.pack("<I", name) + _wl_string(interface)
+        self._send(registry, 0, bind + struct.pack("<II", min(version, 2), manager))
+        self._pointer = self._new()
+        self._send(manager, 0, struct.pack("<II", 0, self._pointer))  # on the default seat
+        self._roundtrip(None)
+        self._started = time.monotonic()
+
+    def move(self, x: float, y: float) -> None:
+        """Put the pointer at logical (`x`, `y`) of the output."""
+        extent = (WIDTH * 100, HEIGHT * 100)
+        motion = struct.pack("<IIIII", self._ms(), round(x * 100), round(y * 100), *extent)
+        self._send(self._pointer, 1, motion)  # motion_absolute
+        self._send(self._pointer, 4, struct.pack("<I", self._ms()))  # frame
+
+    def close(self) -> None:
+        """Let the pointer go."""
+        self._sock.close()
+
+    def _new(self) -> int:
+        self._last += 1
+        return self._last
+
+    def _ms(self) -> int:
+        return int((time.monotonic() - self._started) * 1000)
+
+    def _send(self, target: int, opcode: int, args: bytes) -> None:
+        header = struct.pack("<II", target, ((8 + len(args)) << 16) | opcode)
+        self._sock.sendall(header + args)
+
+    def _roundtrip(self, registry: int | None) -> dict[str, tuple[int, int]]:
+        """Wait until the compositor has answered; return the globals `registry` announced.
+
+        Raises:
+            RuntimeError: the compositor sent an error.
+        """
+        done = self._new()
+        self._send(1, 0, struct.pack("<I", done))  # wl_display.sync
+        found: dict[str, tuple[int, int]] = {}
+        while True:
+            target, opcode, body = self._event()
+            if target == 1 and opcode == 0:
+                msg = f"Wayland error: {body!r}"
+                raise RuntimeError(msg)
+            if target == registry and opcode == 0:  # wl_registry.global
+                name, length = struct.unpack("<II", body[:8])
+                interface = body[8 : 8 + length - 1].decode()
+                (version,) = struct.unpack("<I", body[8 + _padded(length) :][:4])
+                found[interface] = (name, version)
+            if target == done:
+                return found
+
+    def _event(self) -> tuple[int, int, bytes]:
+        while len(self._buffer) < _HEADER:
+            self._buffer += self._sock.recv(65536)
+        target, word = struct.unpack("<II", self._buffer[:8])
+        size = word >> 16
+        while len(self._buffer) < size:
+            self._buffer += self._sock.recv(65536)
+        body, self._buffer = self._buffer[8:size], self._buffer[size:]
+        return target, word & 0xFFFF, body
+
+
+_HEADER = 8  # bytes of a Wayland message's header: object, then size and opcode
+
+
+def _padded(length: int) -> int:
+    return length + (4 - length % 4) % 4
+
+
+def _wl_string(text: str) -> bytes:
+    data = text.encode() + b"\0"
+    return struct.pack("<I", len(data)) + data.ljust(_padded(len(data)), b"\0")
+
+
+# Where the buttons are, in logical pixels, in the idle panel: the quick actions, then
+# Check, Restart and Stop.
+_BUTTON_ROWS = (182, 634)
+_BUTTON_COLUMNS = (107, 257, 408)
+
+
+def hover(desktop: Desktop, out: Path) -> None:
+    """Swipe a virtual mouse over the buttons quickly, capturing as it goes, into `out` (mp4)."""
+    frames = out.with_suffix("")
+    shutil.rmtree(frames, ignore_errors=True)
+    frames.mkdir()
+    pointer = VirtualPointer(desktop.runtime / "wayland-1")
+    stop = threading.Event()
+    count = 0
+
+    def grab_until_stopped() -> None:
+        nonlocal count
+        while not stop.is_set():
+            desktop.grab(frames / f"{count:04d}.png", f"0,140 {WIDTH}x540")
+            count += 1
+
+    grabber = threading.Thread(target=grab_until_stopped)
+    try:
+        pointer.move(20, 400)
+        grabber.start()
+        for y in _BUTTON_ROWS:
+            for _ in range(3):
+                for x in (*_BUTTON_COLUMNS, *reversed(_BUTTON_COLUMNS)):
+                    pointer.move(x, y)
+                    time.sleep(0.06)  # a quick swipe
+            pointer.move(20, y + 60)  # off the row: nothing may stay lit
+            time.sleep(0.8)
+    finally:
+        stop.set()
+        if grabber.is_alive():
+            grabber.join()
+        pointer.close()
+    pattern = str(frames / "%04d.png")
+    encode = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", "8", "-i", pattern]
+    subprocess.run([*encode, "-pix_fmt", "yuv420p", str(out)], check=True)
+    shutil.rmtree(frames, ignore_errors=True)
+
+
+def capture(name: str, out: Path, scale: int, *, swipe: bool = False) -> list[str]:
     """Capture one scenario into `out`; return the warnings the plugin's QML logged.
 
     Raises:
@@ -384,6 +553,7 @@ def capture(name: str, out: Path, scale: int) -> list[str]:
                 scenario.status,
                 scenario.said,
                 refuses=scenario.refuses,
+                alive=scenario.alive,
             )
         cli = _fake_cli(runtime / "bin", scenario.units)
         desktop.open()
@@ -406,6 +576,8 @@ def capture(name: str, out: Path, scale: int) -> list[str]:
         found = _wait_for(log, "PREVIEW_READY")
         time.sleep(0.8)  # the panel's open animation
         desktop.grab(out / f"{name}.png")
+        if swipe:
+            hover(desktop, out / f"{name}-hover.mp4")
         return [line for line in found.splitlines() if "nectura.jarvis" in line]
     finally:
         desktop.close()
@@ -420,11 +592,14 @@ def main() -> int:
     parser.add_argument("scenarios", nargs="*", metavar="SCENARIO", help=", ".join(SCENARIOS))
     parser.add_argument("--out", type=Path, default=Path.cwd() / "plugin-preview")
     parser.add_argument("--hidpi", action="store_true", help="capture at scale 2")
+    parser.add_argument(
+        "--hover", action="store_true", help="record a quick swipe over the buttons"
+    )
     args = parser.parse_args()
     unknown = [name for name in args.scenarios if name not in SCENARIOS]
     if unknown:
         parser.error(f"no scenario {', '.join(unknown)}; there are {', '.join(SCENARIOS)}")
-    for tool in ("sway", "grim", "quickshell"):
+    for tool in ("sway", "grim", "quickshell", *(["ffmpeg"] if args.hover else [])):
         if shutil.which(tool) is None:
             print(f"plugin_preview: {tool} is not installed", file=sys.stderr)
             return 3
@@ -432,7 +607,7 @@ def main() -> int:
     failed = 0
     for name in args.scenarios or list(SCENARIOS):
         try:
-            warnings = capture(name, args.out, 2 if args.hidpi else 1)
+            warnings = capture(name, args.out, 2 if args.hidpi else 1, swipe=args.hover)
         except (RuntimeError, subprocess.CalledProcessError) as exc:
             print(exc, file=sys.stderr)
             failed += 1

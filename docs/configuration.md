@@ -1707,11 +1707,15 @@ happens, and a panel for everything you would otherwise type a `jarvis` command 
 2. If you set up the older command module (`"id": "jarvis"`, `"type": "command"` in `~/.config/omarchy/shell.json`),
    remove that entry and its `~/.config/omarchy/bar/scripts/jarvis-status` link: the script it ran is gone.
 
+3. After an update that changes the plugin, run `omarchy-restart-shell`. Omarchy's own plugin reload logs
+   "Local plugin changed" but keeps running the code it first loaded
+   ([omarchy#14459](https://github.com/omacom/omarchy/issues/14459)).
+
 To take the plugin away, `omarchy bar remove nectura.jarvis` and delete the link.
 
 **The icon.** Lit in the theme's accent while Jarvis listens, thinks, speaks or loads the model; in the urgent colour
 when it cannot work or answers with something unreadable; dimmed while paused or stopped. The tooltip says the state.
-Left click opens the panel, right click pauses or resumes, middle click hushes Jarvis while it speaks.
+Left click opens the panel, right click pauses or resumes, middle click hushes Jarvis while it thinks or speaks.
 
 **The panel.**
 
@@ -1726,7 +1730,9 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 
 With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
 settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
-instead of offering a start, and tries again every few seconds.
+instead of offering a start, and tries again every few seconds. A Jarvis that stops answering with its socket still open
+(nothing on its status stream for 75 seconds, where it says it is alive every 30) shows as **Not answering**, with
+Restart as the main button.
 
 Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
 Enter or Space acts, `p` pauses or resumes, `s` hushes, `c` opens the chat, `o` the log, Escape closes. To open

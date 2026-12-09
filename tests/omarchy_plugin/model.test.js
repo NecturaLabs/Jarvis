@@ -42,6 +42,9 @@ eq("a status that is not an object is unreadable", M.normalizeStatus([1]).state,
 for (const state of M.STATES) eq(`every state of control.STATES has a face: ${state}`, M.face(state) === M.FACES.unreadable, false);
 eq("an unknown state gets the unreadable face", M.face("weird"), M.FACES.unreadable);
 eq("a refused follow has its own face", M.face("refused").key, "state.refused");
+eq("a Jarvis that stopped answering has its own face", M.face("silent").key, "state.silent");
+eq("the alive line is read", M.parseLine('{"alive": true}'), { kind: "alive" });
+eq("a selected choice is marked with a check, not the checks' stethoscope", M.GLYPH.selected !== M.GLYPH.check, true);
 
 eq("a one-off status answer", M.statusReply('{"ok": true, "state": "speaking", "paused": false, "model": "loaded", "profile": "live"}'),
   { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live" });

@@ -38,7 +38,8 @@ var GLYPH = {
   restart: "\u{F0709}",
   stop: "\u{F04DB}",
   play: "\u{F040A}",
-  check: "\u{F04D9}",
+  check: "\u{F04D9}", // md-stethoscope: `jarvis doctor`'s checks
+  selected: "\u{F012C}", // md-check: the choice in force
   loading: "\u{F0772}"
 }
 
@@ -56,6 +57,7 @@ var FACES = {
   "starting": { glyph: GLYPH.timerSand, key: "state.starting", tone: "quiet" },
   "not running": { glyph: GLYPH.robotOff, key: "state.notRunning", tone: "quiet" },
   "refused": { glyph: GLYPH.robotConfused, key: "state.refused", tone: "alert" },
+  "silent": { glyph: GLYPH.robotConfused, key: "state.silent", tone: "alert" },
   "unreadable": { glyph: GLYPH.robotConfused, key: "state.unreadable", tone: "alert" }
 }
 
@@ -135,6 +137,7 @@ function parseLine(line) {
     return item ? { kind: "announcement", item: item } : { kind: "unknown" }
   }
   if (typeof value.dropped === "number") return { kind: "dropped", count: value.dropped }
+  if (value.alive === true) return { kind: "alive" }
   return { kind: "unknown" }
 }
 
