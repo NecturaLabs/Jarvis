@@ -711,15 +711,20 @@ class _Clock:
 
 
 def _stuck_then_recorded(
-    pid_file: Path, folder: Path
+    pid_file: Path, folder: Path, take: int = 0
 ) -> tuple[Callable[[int], list[str]], list[Path]]:
-    """A player that takes nothing the first time it starts, then records what it is given."""
+    """A player that the first time it starts takes `take` bytes, marks `<pid_file>.got`, then
+    takes nothing more; after that, a player that records what it is given."""
     record, files = _recorder(folder)
     started = [0]
 
+    def stuck_after(_rate: int) -> list[str]:
+        taken = f"head -c {take} > /dev/null; touch {pid_file}.got; " if take else ""
+        return ["sh", "-c", f"echo $$ > {pid_file}; {taken}exec sleep 600"]
+
     def player(rate: int) -> list[str]:
         started[0] += 1
-        return _stuck(pid_file)(rate) if started[0] == 1 else record(rate)
+        return stuck_after(rate) if started[0] == 1 else record(rate)
 
     return player, files
 
@@ -729,7 +734,13 @@ def _held(
 ) -> tuple[Speaker, list[Path], Path]:
     """A speaker held `at` seconds into sentences of `seconds` and `second_s`."""
     pid_file = tmp_path / "pid"
-    player, files = _stuck_then_recorded(pid_file, tmp_path)
+    # The speaker hands a sentence to the player before writing it, so once the player has taken
+    # every sentence that has begun by `at`, a hold finds them handed over: without that wait, on
+    # a slow runner the hold came first and none was heard yet.
+    begun = len(_sound(1000 + len("first"), seconds))
+    if seconds <= at:
+        begun += len(_sound(1000 + len("second"), second_s))
+    player, files = _stuck_then_recorded(pid_file, tmp_path, take=begun)
     clock = _Clock()
     lengths = {"first": seconds, "second": second_s, "third": 0.3}
     speaker = Speaker(
@@ -738,6 +749,7 @@ def _held(
     speaker.queue("first", track_reply=True)
     speaker.queue("second", track_reply=True)
     _until(pid_file.exists)
+    _until(pid_file.with_name(pid_file.name + ".got").exists)
     clock.now = at
     speaker.hold()
     return speaker, files, pid_file

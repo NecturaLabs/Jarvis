@@ -367,14 +367,16 @@ through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the l
 A long run's step log keeps its newest 30 steps in view and folds older ones into groups
 (`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
 
-The effort button beside the message box shows the level as three bars and its name. It opens a
-menu of the chat's **thinking effort**: **Off**, **Low**, **Medium** or **High**, each with a line
-on what it does and a check on the current one. Choose one with a click, or open the menu with
-Enter, Space, Up or Down, move with the arrow keys and choose with Enter; Escape closes it. It sets how hard Jarvis thinks at the start of each request in that chat, as
-`chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat
-keeps its own effort, including one chosen while a reply runs; a new chat starts at **Low**,
-chosen by measurement (see
-[Thinking in the web chat](models.md#thinking-in-the-web-chat)).
+The effort button beside the message box shows the level as three bars and its name (Med for
+Medium). It opens a small panel with a slider for the chat's **thinking effort**: **Off**, **Low**,
+**Medium** or **High**, with a line on what the current level does. Drag the slider or click a
+level's name; from the keyboard, open the panel with Enter, Space, Up or Down, set the level with
+the arrow keys, Home or End, and close it with Enter, Escape or Tab. In a short window the panel
+leaves out the line on what the level does. It sets how hard Jarvis thinks at the start of each
+request in that chat, as `chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on
+a hard request. Each chat keeps its own effort, including one chosen while a reply runs; a new chat
+starts at **Low**, chosen by measurement (see [Thinking in the web
+chat](models.md#thinking-in-the-web-chat)).
 
 ### What Jarvis did
 

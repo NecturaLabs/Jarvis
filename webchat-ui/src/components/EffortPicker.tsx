@@ -1,26 +1,16 @@
 import * as React from "react";
-import { Check, ChevronDown } from "lucide-react";
 import { DEFAULT_EFFORT, EFFORT_ABOUT, EFFORT_LABELS, EFFORT_LEVELS } from "@/lib/effort";
 import { cn } from "@/lib/utils";
 import type { EffortLevel } from "@/types";
 
-/** Where a key moves the focus in the vertical menu of `count` items, wrapping at either end. */
-export function stepChoice(index: number, key: string, count: number): number | null {
-  if (key === "ArrowUp") return (index + count - 1) % count;
-  if (key === "ArrowDown") return (index + 1) % count;
-  if (key === "Home") return 0;
-  if (key === "End") return count - 1;
-  return null;
-}
-
-/** The level a choice changes the chat to, or null when it is the level already set. */
-export function changedLevel(current: EffortLevel, picked: EffortLevel): EffortLevel | null {
-  return picked === current ? null : picked;
+/** The level a slider position or a stop's name stands for, or null when it is the level already set. */
+export function changedLevel(current: EffortLevel, picked: EffortLevel | undefined): EffortLevel | null {
+  return picked === undefined || picked === current ? null : picked;
 }
 
 /**
- * Whether focus leaving the trigger or a row (for `next`, or nowhere) closes the menu: it stays
- * open while focus moves between the trigger and the rows, and a click outside closes it anyway.
+ * Whether focus leaving the trigger or the panel (for `next`, or nowhere) closes the panel: it
+ * stays open while focus moves between them, and a click outside closes it anyway.
  */
 export function blurCloses(next: Node | null, picker: { contains: (node: Node) => boolean }[]): boolean {
   return next !== null && !picker.some((part) => part.contains(next));
@@ -48,35 +38,35 @@ export function EffortGlyph({ level, className }: { level: EffortLevel; classNam
   );
 }
 
-/** Focus a row and, in a menu short enough to scroll, bring it into view inside the menu only. */
-function focusRow(row: HTMLElement | null | undefined) {
-  if (!row) return;
-  row.focus({ preventScroll: true });
-  row.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
+/**
+ * The trigger's names: "Medium" is twice the length of the others, so a button sized for it
+ * leaves the rest overly padded. The short forms are near one width; the full name stays in the
+ * button's label and in the panel.
+ */
+export const EFFORT_SHORT: Record<EffortLevel, string> = { none: "Off", low: "Low", medium: "Med", high: "High" };
 
-/** Anchor positioning, where the browser has it; elsewhere the menu is placed from script. */
+/** Anchor positioning, where the browser has it; elsewhere the panel is placed from script. */
 const anchoredInCss = typeof CSS !== "undefined" && CSS.supports?.("position-area", "block-start");
 
 /** Above the trigger, its end edge on the trigger's (left to right or right to left), inside the window. */
-function placeByScript(menu: HTMLElement, trigger: HTMLElement) {
+function placeByScript(panel: HTMLElement, trigger: HTMLElement) {
   const gap = 8;
   const edge = 16;
   const t = trigger.getBoundingClientRect();
-  // Measure the menu at its full height, not the cap left by the last placement.
-  menu.style.maxHeight = "";
+  // Measure the panel at its full height, not the cap left by the last placement.
+  panel.style.maxHeight = "";
   // Layout size, not the box mid-way through the opening animation's scale.
-  const width = menu.offsetWidth;
-  const height = menu.offsetHeight;
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
   const rtl = getComputedStyle(trigger).direction === "rtl";
   const start = rtl ? t.left : t.right - width;
   const left = Math.min(Math.max(edge, start), window.innerWidth - width - edge);
-  // A short window: the menu takes the room above the trigger and scrolls within it.
+  // A short window: the panel takes the room above the trigger and scrolls within it.
   const room = Math.max(0, t.top - gap - edge);
-  menu.style.maxHeight = `${Math.round(room)}px`;
+  panel.style.maxHeight = `${Math.round(room)}px`;
   const top = t.top - gap - Math.min(height, room);
-  menu.style.left = `${Math.round(left)}px`;
-  menu.style.top = `${Math.round(top)}px`;
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
 }
 
 interface EffortPickerProps {
@@ -88,32 +78,31 @@ interface EffortPickerProps {
 }
 
 /**
- * The composer's thinking-effort selector: a button that shows the level the next message
- * starts at, and a menu of the four levels anchored above it, one choice each.
+ * The composer's thinking-effort control: a button that shows the level the next message starts
+ * at, and above it a small panel with a stepped slider from Off to High.
  */
 export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange }: EffortPickerProps) {
-  const menuId = React.useId();
+  const panelId = React.useId();
   const titleId = React.useId();
-  const noteId = React.useId();
-  const anchorName = `--effort-${menuId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const aboutId = React.useId();
+  const anchorName = `--effort-${panelId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const menuRef = React.useRef<HTMLDivElement | null>(null);
-  const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
-  /** Set when the keyboard opens the menu, so the chosen level takes the focus once it shows. */
-  const enterRef = React.useRef(false);
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+  const sliderRef = React.useRef<HTMLInputElement | null>(null);
+  /** Set when the keyboard opens the panel, so the slider shows its focus ring once it has it. */
+  const byKeyRef = React.useRef(false);
   const [open, setOpen] = React.useState(false);
-  const chosen = Math.max(0, EFFORT_LEVELS.indexOf(effort));
-  const currentEffort = React.useRef(effort);
-  currentEffort.current = effort;
+  const index = Math.max(0, EFFORT_LEVELS.indexOf(effort));
+  const last = EFFORT_LEVELS.length - 1;
   const openChangeRef = React.useRef(onOpenChange);
   openChangeRef.current = onOpenChange;
   const openRef = React.useRef(false);
 
   React.useEffect(() => {
-    const menu = menuRef.current;
-    if (!menu) return;
+    const panel = panelRef.current;
+    if (!panel) return;
     const place = () => {
-      if (triggerRef.current) placeByScript(menu, triggerRef.current);
+      if (triggerRef.current) placeByScript(panel, triggerRef.current);
     };
     const onToggle = (event: Event) => {
       const isOpen = (event as ToggleEvent).newState === "open";
@@ -125,19 +114,19 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         else window.removeEventListener("resize", place);
       }
       if (!isOpen) {
-        enterRef.current = false;
+        byKeyRef.current = false;
         return;
       }
       if (!anchoredInCss) place();
-      if (enterRef.current) {
-        enterRef.current = false;
-        const index = Math.max(0, EFFORT_LEVELS.indexOf(currentEffort.current));
-        focusRow(itemRefs.current[index]);
-      }
+      // The slider is the panel's one control: it takes the focus however the panel opened, so
+      // the arrow keys move the level at once; a pointer open draws no ring. Chromium ignores
+      // focusVisible and reaches the same result by its own heuristic; Firefox needs it.
+      sliderRef.current?.focus({ preventScroll: true, focusVisible: byKeyRef.current });
+      byKeyRef.current = false;
     };
-    menu.addEventListener("toggle", onToggle);
+    panel.addEventListener("toggle", onToggle);
     return () => {
-      menu.removeEventListener("toggle", onToggle);
+      panel.removeEventListener("toggle", onToggle);
       window.removeEventListener("resize", place);
       // Unmounted while open: the composer must not go on treating Escape as closing it.
       if (openRef.current) openChangeRef.current?.(false);
@@ -145,21 +134,20 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
   }, []);
 
   const close = (refocus: boolean) => {
-    const menu = menuRef.current;
-    if (menu?.matches(":popover-open")) menu.hidePopover();
+    const panel = panelRef.current;
+    if (panel?.matches(":popover-open")) panel.hidePopover();
     if (refocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
-  const choose = (level: EffortLevel) => {
+  const pick = (level: EffortLevel | undefined) => {
     const next = changedLevel(effort, level);
     if (next) onChange(next);
-    close(true);
   };
 
-  /** Tab away from the trigger or a row closes the menu, so Escape in the composer stops a reply again. */
+  /** Tab away from the trigger or the panel closes it, so Escape in the composer stops a reply again. */
   const closeOnLeave = (e: React.FocusEvent) => {
     const parts: HTMLElement[] = [];
-    if (menuRef.current) parts.push(menuRef.current);
+    if (panelRef.current) parts.push(panelRef.current);
     if (triggerRef.current) parts.push(triggerRef.current);
     if (openRef.current && blurCloses(e.relatedTarget as Node | null, parts)) close(false);
   };
@@ -171,116 +159,129 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
       <button
         ref={triggerRef}
         type="button"
-        popoverTarget={menuId}
-        aria-haspopup="menu"
+        popoverTarget={panelId}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={panelId}
         aria-label={`Thinking effort: ${label}`}
         title="Thinking effort for this chat"
         onBlur={closeOnLeave}
         style={{ "--effort-anchor": anchorName } as React.CSSProperties}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
-            enterRef.current = !open;
+            // A held key's repeats would toggle the panel shut and open again.
+            if (e.repeat) e.preventDefault();
+            else byKeyRef.current = !open;
             return;
           }
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
           e.preventDefault();
-          const menu = menuRef.current;
-          if (!menu) return;
-          if (menu.matches(":popover-open")) {
-            focusRow(itemRefs.current[chosen]);
+          const panel = panelRef.current;
+          if (!panel) return;
+          if (panel.matches(":popover-open")) {
+            sliderRef.current?.focus({ preventScroll: true });
           } else {
-            enterRef.current = true;
-            menu.showPopover();
+            byKeyRef.current = true;
+            panel.showPopover();
           }
         }}
         className={cn(
           "effort-trigger composer-control hit-expand inline-flex h-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold motion-safe:active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:rounded-xl",
-          iconOnly ? "w-9 sm:w-9.5" : "gap-1.5 ps-2.5 pe-2",
+          iconOnly ? "w-9 sm:w-9.5" : "px-3",
           open && "effort-trigger-open",
         )}
       >
-        <EffortGlyph level={effort} />
-        {/* Every name in one cell, only the current one shown: the button is as wide as the longest,
-            so changing the level never resizes it. The button's own label names the level. */}
-        <span aria-hidden="true" className={cn("grid text-start", iconOnly && "sr-only")}>
-          {EFFORT_LEVELS.map((level) => (
-            <span key={level} className={cn("[grid-area:1/1]", level !== effort && "invisible")}>
-              {EFFORT_LABELS[level]}
+        {iconOnly ? (
+          <EffortGlyph level={effort} />
+        ) : (
+          // The bars, then every short name stacked in one cell with only the current one shown:
+          // the widest sets the width, so changing the level never resizes the button. The
+          // button's own label names the level in full.
+          <span aria-hidden="true" className="inline-flex items-center gap-1.5">
+            <EffortGlyph level={effort} />
+            <span className="grid justify-items-center">
+              {EFFORT_LEVELS.map((level) => (
+                <span key={level} className={cn("[grid-area:1/1]", level !== effort && "invisible")}>
+                  {EFFORT_SHORT[level]}
+                </span>
+              ))}
             </span>
-          ))}
-        </span>
-        {iconOnly ? null : (
-          <ChevronDown
-            aria-hidden="true"
-            className={cn("size-3.5 shrink-0 opacity-60 motion-safe:transition-transform motion-safe:duration-150", open && "rotate-180")}
-          />
+          </span>
         )}
       </button>
 
       <div
-        ref={menuRef}
-        id={menuId}
+        ref={panelRef}
+        id={panelId}
         popover="auto"
+        role="dialog"
+        aria-labelledby={titleId}
         style={{ "--effort-anchor": anchorName } as React.CSSProperties}
         onBlur={closeOnLeave}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          if (e.key === "Escape" || (e.key === "Enter" && e.target === sliderRef.current)) {
+            // Escape, or Enter on the slider once the level is set, closes the panel. A held
+            // Enter's repeats are swallowed, or they would reopen it from the refocused button.
+            if (e.repeat) {
+              e.preventDefault();
+              return;
+            }
             e.preventDefault();
             e.stopPropagation();
             close(true);
-            return;
           }
-          if (e.key === "Tab") return;
-          const at = itemRefs.current.findIndex((item) => item === document.activeElement);
-          const next = stepChoice(at < 0 ? chosen : at, e.key, EFFORT_LEVELS.length);
-          if (next === null) return;
-          e.preventDefault();
-          focusRow(itemRefs.current[next]);
         }}
-        className="effort-menu animate-popover-enter w-[19rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border-strong bg-elevated p-1.5 text-start text-foreground shadow-dialog"
+        className="effort-panel animate-popover-enter grid w-[17.5rem] max-w-[calc(100vw-2rem)] gap-2.5 rounded-xl border border-border-strong bg-elevated px-4 pb-3.5 pt-3 text-start text-foreground shadow-dialog"
       >
-        <p id={titleId} className="m-0 px-2.5 pb-1 pt-1 text-xs font-semibold text-muted-foreground">
+        {/* The level shows once: on the slider and in its stop's name, not again in a heading. */}
+        <label id={titleId} htmlFor={`${panelId}-slider`} className="text-xs font-semibold text-muted-foreground">
           Thinking effort
-        </p>
-        <div role="menu" aria-labelledby={titleId} aria-describedby={noteId} className="grid gap-0.5">
-          {EFFORT_LEVELS.map((level, i) => {
-            const checked = level === effort;
-            return (
+        </label>
+
+        <div className="grid gap-1">
+          <input
+            ref={sliderRef}
+            id={`${panelId}-slider`}
+            type="range"
+            min={0}
+            max={last}
+            step={1}
+            value={index}
+            aria-valuetext={label}
+            aria-describedby={aboutId}
+            onChange={(e) => pick(EFFORT_LEVELS[Number(e.target.value)])}
+            className="effort-range"
+            style={{ "--slider-progress": `${(index / last) * 100}%` } as React.CSSProperties}
+          />
+          {/* Each stop's name sits under it and sets it with a click; the slider itself carries
+              the level for keyboards and screen readers. */}
+          <div aria-hidden="true" className="effort-stops relative h-6 text-xs text-muted-foreground">
+            {EFFORT_LEVELS.map((level, i) => (
               <button
                 key={level}
-                ref={(el) => { itemRefs.current[i] = el; }}
                 type="button"
-                role="menuitemradio"
-                aria-checked={checked}
-                aria-labelledby={`${menuId}-${level}`}
-                aria-describedby={`${menuId}-${level}-about`}
                 tabIndex={-1}
-                onClick={() => choose(level)}
-                onPointerMove={(e) => {
-                  // Pointing focuses the row, so the keyboard carries on from it; a pointer never draws the ring.
-                  if (e.pointerType === "mouse" && document.activeElement !== e.currentTarget) {
-                    e.currentTarget.focus({ preventScroll: true, focusVisible: false });
-                  }
+                onClick={() => {
+                  pick(level);
+                  sliderRef.current?.focus({ preventScroll: true, focusVisible: false });
                 }}
-                className="effort-item grid w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-start gap-x-2.5 rounded-lg px-2.5 py-1.5 text-start"
+                style={{ "--stop": i / last } as React.CSSProperties}
+                data-edge={i === 0 ? "start" : i === last ? "end" : undefined}
+                className={cn(
+                  "effort-stop absolute top-0 min-h-6 whitespace-nowrap rounded px-0.5 transition-colors hover:text-foreground",
+                  level === effort && "font-semibold text-foreground",
+                )}
               >
-                <EffortGlyph level={level} className={cn("mt-px", checked ? "text-accent-text" : "text-muted-foreground")} />
-                <span className="grid gap-0.5">
-                  <span id={`${menuId}-${level}`} className={cn("text-sm leading-tight text-foreground", checked ? "font-semibold" : "font-medium")}>
-                    {EFFORT_LABELS[level]}
-                  </span>
-                  <span id={`${menuId}-${level}-about`} className="effort-about text-xs leading-snug text-muted-foreground">
-                    {EFFORT_ABOUT[level]}
-                  </span>
-                </span>
-                {checked ? <Check aria-hidden="true" className="mt-px size-4 text-accent-text" /> : <span aria-hidden="true" />}
+                {EFFORT_LABELS[level]}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
-        <p id={noteId} className="m-0 mt-1.5 border-t border-border px-2.5 pb-1 pt-2 text-xs text-muted-foreground">
+
+        <p id={aboutId} className="effort-about m-0 text-xs leading-snug text-muted-foreground">
+          {EFFORT_ABOUT[effort]}
+        </p>
+        <p className="m-0 border-t border-border pt-2.5 text-xs text-muted-foreground">
           Kept with this chat. New chats start at {EFFORT_LABELS[DEFAULT_EFFORT]}.
         </p>
       </div>
