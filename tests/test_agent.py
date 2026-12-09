@@ -383,6 +383,34 @@ def test_a_claim_after_only_a_look_up_is_challenged() -> None:
     assert "claimed_without_action" in _events(audit)
 
 
+def test_research_that_opens_with_done_is_answered_not_challenged() -> None:
+    # A web chat request, 2026-12-09: the answer to "do due diligence" opened with "Done -", was
+    # challenged as a claim of an action, said again, and replaced with "That was not done."
+    counter = Counter()
+    answer = "The patch notes list three changes to the mage's skills."
+    replies = [_call("now_playing"), _say(f"Done \u2014 here's what the notes say. {answer}")]
+    model = ScriptedModel(replies)
+    agent, audit = _agent(model, [counter.op("now_playing", side_effect=False)])
+
+    said = agent.handle("look into the patch notes properly", NO_HOOKS)
+
+    assert said == f"Done \u2014 here's what the notes say. {answer}"
+    assert "claimed_without_action" not in _events(audit)
+    assert len(model.seen) == 2
+
+
+def test_a_bare_done_after_only_a_look_up_is_still_challenged() -> None:
+    counter = Counter()
+    replies = [_call("now_playing"), _say("Done."), _say("Jazz is playing.")]
+    model = ScriptedModel(replies)
+    agent, audit = _agent(
+        model, [counter.op("now_playing", side_effect=False), counter.op("pause")]
+    )
+
+    assert agent.handle("pause it", NO_HOOKS) == "Jazz is playing."
+    assert "claimed_without_action" in _events(audit)
+
+
 def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
     counter = Counter()
     replies = [_call("now_playing"), _call("pause", call_id="c2"), _say("Paused it for you.")]
@@ -7029,3 +7057,21 @@ def test_a_front_end_is_shown_each_call_in_full_around_its_audit_events() -> Non
     # Arguments come before the call's audit event; thinking with its answer.
     assert told.index(shown[0]) < told.index("tool_call")
     assert ("thought", "Look it up first.") in told
+
+
+@pytest.mark.parametrize(
+    ("reply", "claims"),
+    [
+        ("Done — here's what the official notes say. Three skills changed.", False),
+        ("All set: the forecast says rain at noon.", False),
+        ("Done, with Bravo.", False),
+        ("Done.", True),  # nothing after it: the word is the whole report
+        ("Done, anything else?", True),
+        ("Done — I paused it.", True),  # the deed after it still claims
+    ],
+)
+def test_finished_before_an_answer_claims_nothing_once_a_call_worked(
+    reply: str, claims: bool
+) -> None:
+    assert claims_action(reply, worked=True) is claims
+    assert claims_action(reply)  # with nothing done, each of them still claims

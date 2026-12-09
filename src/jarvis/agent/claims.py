@@ -180,8 +180,21 @@ def call_markup(text: str) -> int | None:
     return found.start() if found else None
 
 
-def claims_action(reply: str) -> bool:
+# "Done -", "All set." before an answer: a report that the work is finished, not of a deed.
+_FINISHED_LEAD = re.compile(
+    r"\A\s*(?:(?:ok|okay|alright|right)[,.!]? +)?(?:all )?(?:done|finished|set)"
+    r"\s*(?:[\u2012\u2013\u2014\u2015-]+|[.!:,])\s+",
+    re.IGNORECASE,
+)
+
+
+def claims_action(reply: str, *, worked: bool = False) -> bool:
     """Return True when a reply says that something was done.
+
+    With `worked` (a call of the request succeeded, a look-up included), "Done" or "All set"
+    opening an answer only says that work finished, which is true: the answer after it is read
+    instead (a web chat research answer, 2026-12-09, was replaced for its "Done -"). A reply
+    that is only that word, or that word and a question, still claims.
 
     Only a sentence or clause that opens with the deed counts ("Paused.", "Sure thing, playing
     it now.", "I set the volume to thirty.", "Sure - I muted it."), or a past deed after a joining
@@ -192,6 +205,10 @@ def claims_action(reply: str) -> bool:
     question, what comes before it still counts ("Done, anything else?"). So an honest "I
     couldn't find that, so nothing was saved" or "Playing music is my specialty" is left alone.
     """
+    if worked and (lead := _FINISHED_LEAD.match(reply)) is not None:
+        rest = reply[lead.end() :].strip()
+        if rest and not rest.endswith("?"):
+            reply = rest
     return claimed_deeds(reply) > 0
 
 

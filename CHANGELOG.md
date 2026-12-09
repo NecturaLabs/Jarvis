@@ -246,6 +246,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- An answer that opened with "Done -" is no longer thrown away for "That was not done.". The
+  guard against claiming an action that never ran read "Done" as such a claim when only look-ups
+  had run: it asked the model again, then replaced a researched answer with that line. Once a
+  call of the request worked, a look-up included, "Done" or "All set" opening an answer is read
+  as saying the work finished, and the answer after it is what is checked; a reply that is only
+  "Done." is still checked as a claim.
+
 - Pages open in the browser again where they failed with "the browser couldn't open that page".
   Two causes: the web chat's sandbox allowed 256 tasks, and the headless browser with its proxy
   needs about 500 while a page loads, so the proxy could not start a thread for a connection; and
