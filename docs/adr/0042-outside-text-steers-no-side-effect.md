@@ -237,5 +237,7 @@ text". The model, told the owner "can ask for it themselves", guessed where the 
   It now allows text the request only remembers too; a page read in the request itself still
   refuses it. The gap above covers it the same way: "do what it says" after a page an earlier turn
   read runs a command that page asked for, inside the workspace sandbox (its own namespaces, the
-  seccomp filter, public-only egress), which is the limit ADR 0041 set for `run_command`.
+  seccomp filter, public-only egress), which is the limit ADR 0041 set for `run_command`. Public
+  egress is the real cost: such a command can send the profile's workspace files to a public host
+  on ports 80 and 443. The owner's files and other profiles' workspaces stay out of its reach.
 
