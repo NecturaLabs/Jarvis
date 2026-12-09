@@ -3,7 +3,7 @@ import { ServiceUnavailableError } from "../src/lib/connection";
 
 // The API module reads the page's meta tags when it loads.
 Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
-const { KEPT_AUDIO_REPLIES, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
+const { KEPT_AUDIO_REPLIES, keptAudioKey, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
 Reflect.deleteProperty(globalThis, "document");
 
 function stream(lines: object[], dropAfter?: number): Response {
@@ -71,4 +71,9 @@ test("a page holds the newest kept replies' speech, the one played again countin
   expect(kept.has("c:1")).toBe(false); // the oldest
   expect(kept.has("c:0")).toBe(true);
   expect(kept.has("c:new")).toBe(true);
+});
+
+test("a reply's speech is held by its words, and not at all when they are not known", () => {
+  expect(keptAudioKey("c", 99, "Four.")).not.toBe(keptAudioKey("c", 99, "Five.")); // same turn, another reply
+  expect(keptAudioKey("c", 0, "")).toBeNull();
 });

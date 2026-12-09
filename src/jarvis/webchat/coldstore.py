@@ -34,6 +34,7 @@ SWEEP_EVERY_S = 6 * 3600
 FIRST_SWEEP_S = 300  # after the service starts, so starting stays quick
 OPUS_BITRATE = "32k"  # mono speech: near the original to the ear, about 1/12 of 24 kHz WAV
 FFMPEG_TIMEOUT_S = 120
+_ENCODING = threading.BoundedSemaphore(2)  # a page's speech encoded at once, beside games
 _OPUS = re.compile(r"(?P<stem>[\w.-]+)\.(?P<rate>[1-9]\d{3,5})\.opus")
 _BASE = ("-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1")
 _TO_OPUS = (
@@ -125,13 +126,14 @@ def opus_from_wav(wav: bytes) -> bytes | None:
     if ffmpeg is None or not wav:
         return None
     try:
-        done = subprocess.run(
-            [ffmpeg, *_BASE, "-f", "wav", "-i", "pipe:0", *_TO_OPUS, "pipe:1"],
-            input=wav,
-            capture_output=True,
-            timeout=FFMPEG_TIMEOUT_S,
-            check=False,
-        )
+        with _ENCODING:
+            done = subprocess.run(
+                [ffmpeg, *_BASE, "-f", "wav", "-i", "pipe:0", *_TO_OPUS, "pipe:1"],
+                input=wav,
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT_S,
+                check=False,
+            )
     except OSError, subprocess.TimeoutExpired:
         return None
     return done.stdout if done.returncode == 0 and done.stdout else None

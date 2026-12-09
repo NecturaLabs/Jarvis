@@ -406,7 +406,7 @@ def test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it(
     spoken = played("e" * 32, "opus")  # not kept: spoken piece by piece, each one as Opus
     assert [event["mime"] for event in spoken] == ["audio/ogg; codecs=opus"] * 2
     assert played("c" * 32, "wav")[0]["mime"] == "audio/wav"
-    for wrong in ("mp3", 1, True):
+    for wrong in ("mp3", 1, True, [], {}, ["opus"]):  # never a crash on a value that cannot hash
         body = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True, "audio": wrong}).encode()
         assert _call(origin, "POST", "/api/speak", body)[0] == 400
 
@@ -414,7 +414,7 @@ def test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it(
 def test_send_refuses_an_unknown_audio_format(site: tuple[Server, str]) -> None:
     _, origin = site
     _consent(origin)
-    for wrong in ("mp3", 1, None):
+    for wrong in ("mp3", 1, None, [], {}, ["opus"]):
         body = {"message": "Hi", "request": "a" * 32, "speak": True, "audio": wrong}
         assert _call(origin, "POST", "/api/send", json.dumps(body).encode())[0] == 400
 

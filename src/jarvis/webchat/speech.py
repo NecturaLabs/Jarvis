@@ -66,7 +66,7 @@ STREAM_WAIT_S = 180.0
 _CLIP = re.compile(r"[0-9a-f]{32}")
 WAV = "audio/wav"
 OPUS = "audio/ogg; codecs=opus"
-AUDIO_FORMATS = frozenset({"wav", "opus"})  # what a page may ask its reply speech in
+AUDIO_FORMATS = ("wav", "opus")  # what a page may ask its reply speech in, WAV when it names none
 
 
 class SpeechError(Exception):
@@ -75,6 +75,11 @@ class SpeechError(Exception):
 
 class SpeechBusyError(Exception):
     """This profile already has a transcription or speech request in flight."""
+
+
+def audio_format(value: object) -> str | None:
+    """Return the speech format a request's `audio` field asks for, or None for one not known."""
+    return value if isinstance(value, str) and value in AUDIO_FORMATS else None
 
 
 def audio_event(seq: int, wav: bytes, *, opus: bool, whole: bool = False) -> dict[str, object]:

@@ -49,7 +49,7 @@ import { streamRun } from "@/lib/runFollow";
 import { initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
 import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
-import { rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
+import { keptAudioKey, rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -1704,10 +1704,9 @@ export function App() {
       const abort = new AbortController();
       playAbortRef.current = abort;
       try {
-        // A long chat keeps its newest turns only, so a turn's number can come to name another reply.
         const reply = messagesRef.current.filter((m) => m.role === "assistant")[turn]?.content ?? "";
-        const cacheKey = `${targetChat}:${turn}:${reply}`;
-        let kept: Blob | null = keptAudioRef.current.get(cacheKey) ?? null;
+        const cacheKey = keptAudioKey(targetChat, turn, reply);
+        let kept: Blob | null = (cacheKey && keptAudioRef.current.get(cacheKey)) || null;
         if (!kept) {
           const audio = (await playsOpus()) ? { audio: "opus" } : {};
           await streamReplyAudio(
@@ -1717,7 +1716,7 @@ export function App() {
               else player.enqueueBase64(data);
             },
           );
-          if (kept) rememberKeptAudio(keptAudioRef.current, cacheKey, kept);
+          if (kept && cacheKey) rememberKeptAudio(keptAudioRef.current, cacheKey, kept);
         }
         if (req !== audioReqIdRef.current) return;
         if (kept) {

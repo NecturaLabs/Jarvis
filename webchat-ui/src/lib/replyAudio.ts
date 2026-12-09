@@ -39,6 +39,15 @@ export async function streamReplyAudio(
 /** How many kept replies' speech a page holds for playing again, the oldest let go first. */
 export const KEPT_AUDIO_REPLIES = 12;
 
+/**
+ * The key a kept reply's speech is held under: its chat, turn and words, as a long chat keeps only
+ * its newest turns and a turn's number can come to name another reply. None when the words are not
+ * known, so nothing is held that another reply could be played from.
+ */
+export function keptAudioKey(chat: string, turn: number, reply: string): string | null {
+  return reply ? `${chat}:${turn}:${reply}` : null;
+}
+
 /** Keep a kept reply's speech for playing it again, holding at most `KEPT_AUDIO_REPLIES`. */
 export function rememberKeptAudio(kept: Map<string, Blob>, key: string, audio: Blob): void {
   kept.delete(key);

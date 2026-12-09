@@ -51,10 +51,10 @@ from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, li
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import (
-    AUDIO_FORMATS,
     MAX_AUDIO_BYTES,
     SpeechBusyError,
     SpeechError,
+    audio_format,
     clip_id,
 )
 from jarvis.webchat.steering import chat_effort_reply, steer_reply
@@ -1167,12 +1167,12 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return f"Enter a message of up to {MAX_INPUT:,} characters."
         speak, effort = body.get("speak", False), body.get("effort", "")
-        audio = body.get("audio", "wav")
+        audio = audio_format(body.get("audio", "wav"))
         if (
             not isinstance(speak, bool)
             or not isinstance(effort, str)
             or effort not in {"", *EFFORTS}
-            or audio not in AUDIO_FORMATS
+            or audio is None
         ):
             return "Invalid speech or effort option."
         try:
@@ -1444,7 +1444,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
             return
         if body.get("stream") is True:
-            if (wanted := body.get("audio", "wav")) not in AUDIO_FORMATS:
+            if (wanted := audio_format(body.get("audio", "wav"))) is None:
                 self._error(HTTPStatus.BAD_REQUEST, "Invalid audio format.")
                 return
             root, session, opus = history.file.parent, history.session(key), wanted == "opus"
