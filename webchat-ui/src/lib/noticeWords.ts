@@ -1,7 +1,7 @@
 import { clipWords } from "@/lib/queueEdit";
 
-/** Said when a steer arrived after Jarvis had begun its answer: the server queued it instead. */
-export const STEER_QUEUED = "Jarvis is already writing its answer. Your message goes next.";
+/** Said when the reply could not take a steer (its answer had begun, or it was ending): it is queued. */
+export const STEER_QUEUED = "This reply can't take it now. Your message goes next.";
 
 /** How long the notice line stays, unless a control in it has the pointer or focus. */
 export const NOTICE_MS = 6000;

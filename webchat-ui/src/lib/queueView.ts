@@ -126,3 +126,20 @@ export function sendNowAnswer(raw: unknown): SendNowAnswer {
 export function stopNote(stopped: boolean, ownSend: boolean): string {
   return stopped || ownSend ? "" : "Nothing was running.";
 }
+
+/**
+ * Whether a followed reply that failed before it made anything gives its words back to the box. A
+ * message the queue started is first in the chat's paused queue again, so the box would hold it twice.
+ */
+export function restoresAfterFailedFollow(words: string, queue: QueueView): boolean {
+  return words.trim() !== "" && !queue.items.some((item) => item.text === words);
+}
+
+/**
+ * What a steer the server found no run for does. Once the page's own run is over it is sent as a new
+ * message; while the page still waits for its run's end, sending would steer again, so it goes back to
+ * the box.
+ */
+export function refusedSteer({ stillRunning }: { stillRunning: boolean }): "send" | "restore" {
+  return stillRunning ? "restore" : "send";
+}

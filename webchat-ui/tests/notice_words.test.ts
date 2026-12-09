@@ -34,7 +34,7 @@ describe("what the notice line says after a stop", () => {
 
 describe("the other notice words", () => {
   test("a steer the reply could not take explains where it went", () => {
-    expect(STEER_QUEUED).toBe("Jarvis is already writing its answer. Your message goes next.");
+    expect(STEER_QUEUED).toBe("This reply can't take it now. Your message goes next.");
   });
 
   test("a removed message is quoted, clipped", () => {

@@ -400,8 +400,9 @@ cannot be renamed.
 
 After a reply failed, the queue is paused: it says `Paused: the last reply failed` in the warning
 colour and each message has **Send now**, which sends it and lets the rest go on behind it. A
-message whose reply failed before it made anything returns to the message box, ahead of what you
-typed meanwhile.
+queued message whose reply failed is first in the paused queue again. A message you sent yourself
+whose reply failed before it made anything returns to the message box, ahead of what you typed
+meanwhile. **Undo** after removing the only message of a paused queue puts it back paused.
 
 ### A run that goes on
 
@@ -415,8 +416,8 @@ while following. A reply you stop stays on the page with its steps, in its chat,
 kept and its words return to the message box, and the line above the box says `Stopped before Jarvis
 wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
 else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
-`Stopped. Jarvis is now working in <chat title>.` A steer the reply could not take, because it was
-already writing its answer, says `Jarvis is already writing its answer. Your message goes next.`
+`Stopped. Jarvis is now working in <chat title>.` A steer the reply could not take (its answer had begun, or it was ending) says `This reply can't
+take it now. Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server
 which run is going, so the other chat's timer stops. When a run ends while the tab is

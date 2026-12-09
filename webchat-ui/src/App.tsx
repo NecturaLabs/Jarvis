@@ -70,6 +70,8 @@ import {
   queueFromEvent,
   queueTarget,
   readQueue,
+  refusedSteer,
+  restoresAfterFailedFollow,
   sameQueue,
   sendNowAnswer,
   steerAnswer,
@@ -2085,7 +2087,7 @@ export function App() {
         ...(speak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
       });
       const added = addAnswer(await res.json());
-      if (!added) throw new Error("Jarvis couldn’t queue that message. Try again.");
+      if (!added) throw new Error("Could not queue that message. Try again.");
       takeAdded(added, text);
     } catch (err) {
       if (err instanceof SessionEndedError) return;
@@ -2135,7 +2137,8 @@ export function App() {
       showSteers(liveSteersRef.current);
     }
     if (answer.kind === "send") {
-      void submitOverrideRef.current?.(text);
+      if (refusedSteer({ stillRunning: requestIdRef.current === reqId }) === "restore") restoreWords(text);
+      else void submitOverrideRef.current?.(text);
       return;
     }
     applyQueue(answer.chat, answer.queue);
@@ -2651,8 +2654,17 @@ export function App() {
           if (attach) {
             // A run that is gone by the time it is followed: the chat as saved is what there is to show.
             void openChat(attach.chat, false, end === "error");
-            // The reply failed before it made anything to keep: its words are not lost.
-            if (attach.words && end === "error") restoreWords(attach.words);
+            // The reply failed before it made anything to keep: its words are not lost. A message the
+            // queue started is first in the paused queue again instead, also when a reload follows it.
+            if (attach.words && end === "error" && !attach.queued) {
+              const { chat, words } = attach;
+              void api(`/api/chat?chat=${encodeURIComponent(chat)}`)
+                .then(async (res) => readQueue(((await res.json()) as ChatDetail).queue))
+                .catch(() => EMPTY_QUEUE)
+                .then((queue) => {
+                  if (restoresAfterFailedFollow(words, queue)) restoreWords(words);
+                });
+            }
           } else if (busyChat) {
             // Jarvis works in another chat: the message waits in the server's queue and sends when that run ends.
             void queueWords(trimmed, { chat: priorChat });

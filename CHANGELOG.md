@@ -324,8 +324,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The web chat page shows the server's queue instead of keeping its own. Queued messages are
   still there after a reload, in another tab and on a phone, and when a reply ends the page follows
   the next one the server starts. After a failed reply the queue says `Paused: the last reply
-  failed` with **Send now** on each message, and a message whose reply failed before it made
-  anything comes back to the box. A command typed while a reply runs (`/new`, `/theme`) runs at
+  failed` with **Send now** on each message, and a queued message whose reply failed is first in
+  it again; a message you sent whose reply failed before it made anything comes back to the box. A command typed while a reply runs (`/new`, `/theme`) runs at
   once instead of waiting in the queue. A new chat that only holds queued messages, because Jarvis
   works in another chat, stays in the sidebar after a reload with the number waiting, and opens to
   its queue. While Jarvis works in another chat, the send button and the hint say **Queue**.
