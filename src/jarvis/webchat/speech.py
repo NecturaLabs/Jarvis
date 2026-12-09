@@ -13,6 +13,7 @@ Each kind runs one at a time: Voxtype's model and Kokoro are loaded per run and 
 the PC runs the owner's own Jarvis and games beside them.
 """
 
+import base64
 import contextlib
 import hashlib
 import io
@@ -35,7 +36,7 @@ import numpy as np
 from jarvis import config, voices
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis.webchat.chat import state_folder, transcript_folder
-from jarvis.webchat.coldstore import restore_recording
+from jarvis.webchat.coldstore import opus_from_wav, restore_recording
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
@@ -63,6 +64,9 @@ MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already sh
 # reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.
 STREAM_WAIT_S = 180.0
 _CLIP = re.compile(r"[0-9a-f]{32}")
+WAV = "audio/wav"
+OPUS = "audio/ogg; codecs=opus"
+AUDIO_FORMATS = frozenset({"wav", "opus"})  # what a page may ask its reply speech in
 
 
 class SpeechError(Exception):
@@ -71,6 +75,19 @@ class SpeechError(Exception):
 
 class SpeechBusyError(Exception):
     """This profile already has a transcription or speech request in flight."""
+
+
+def audio_event(seq: int, wav: bytes, *, opus: bool, whole: bool = False) -> dict[str, object]:
+    """Return a page's `audio` event for spoken audio, as Ogg Opus when the page plays that.
+
+    Opus is about a twentieth of the WAV. Without FFmpeg, or when it fails, the WAV goes as it is.
+    `whole` marks a kept recording sent as one piece.
+    """
+    encoded = opus_from_wav(wav) if opus else None
+    data = base64.b64encode(wav if encoded is None else encoded).decode("ascii")
+    return {"seq": seq, "mime": WAV if encoded is None else OPUS, "data": data} | (
+        {"whole": True} if whole else {}
+    )
 
 
 def speech_folder(root: Path) -> Path:
@@ -272,6 +289,21 @@ class Speech:
             return _read_kept(root, session, self._reply_cache_name(root, text)[2])
         except OSError:
             return None
+
+    def reply_audio(
+        self, root: Path, session: str, text: str, *, opus: bool
+    ) -> Iterator[dict[str, object]]:
+        """Yield a saved reply's speech as the page's `audio` events, Ogg Opus with `opus`.
+
+        The page starts playing at the first, so a reply still being spoken plays at once. A kept
+        recording is one `whole` event, which the page plays in a media element (a phone keeps that
+        playing with its screen locked); any other reply comes piece by piece (`say_pieces`).
+        """
+        if (kept := self.kept_reply(root, session, text)) is not None:
+            yield audio_event(0, kept, opus=opus, whole=True)
+            return
+        for seq, piece in enumerate(self.say_pieces(root, session, text)):
+            yield audio_event(seq, piece, opus=opus)
 
     def say_pieces(self, root: Path, session: str, text: str) -> Iterator[bytes]:
         """Yield a saved reply spoken in the profile's voice, piece by piece, as soon as each is.

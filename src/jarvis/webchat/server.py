@@ -1,6 +1,5 @@
 """Loopback HTTP service for Jarvis Chat."""
 
-import base64
 import contextlib
 import hashlib
 import json
@@ -51,7 +50,13 @@ from jarvis.webchat.images import (
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
-from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
+from jarvis.webchat.speech import (
+    AUDIO_FORMATS,
+    MAX_AUDIO_BYTES,
+    SpeechBusyError,
+    SpeechError,
+    clip_id,
+)
 from jarvis.webchat.steering import chat_effort_reply, steer_reply
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
@@ -73,12 +78,11 @@ from jarvis.webchat.writes import write_in_pieces
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Iterator
 
     from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
     from jarvis.webchat.runs import Run, Subscription
-    from jarvis.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
 ASSET_DIR = Path(__file__).parent / "ui"
@@ -1150,7 +1154,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _parse_reply(
         self, body: dict[str, object]
-    ) -> tuple[str | None, str, str, tuple[str, ...], bool, str] | str:
+    ) -> tuple[str | None, str, str, tuple[str, ...], bool, bool, str] | str:
         """Validate `/api/send` fields, returning a tuple or a plain error message."""
         images = self._parse_images(body)
         if isinstance(images, str):
@@ -1163,10 +1167,12 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return f"Enter a message of up to {MAX_INPUT:,} characters."
         speak, effort = body.get("speak", False), body.get("effort", "")
+        audio = body.get("audio", "wav")
         if (
             not isinstance(speak, bool)
             or not isinstance(effort, str)
             or effort not in {"", *EFFORTS}
+            or audio not in AUDIO_FORMATS
         ):
             return "Invalid speech or effort option."
         try:
@@ -1175,7 +1181,7 @@ class Handler(BaseHTTPRequestHandler):
             clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
         except ValueError, TypeError:
             return "Invalid chat or recording."
-        return chat, words.strip(), clip, images, speak, str(effort)
+        return chat, words.strip(), clip, images, speak, audio == "opus", str(effort)
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
@@ -1184,7 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
-        chat, words, clip, images, speak, effort = parsed
+        chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         followed: list[Subscription] = []  # from before the run starts: audio is never kept
         try:
@@ -1199,6 +1205,7 @@ class Handler(BaseHTTPRequestHandler):
                 web_owner=web_owner,
                 images=images,
                 speak=speak,
+                opus=opus,
                 effort=effort,
                 before_start=lambda started: followed.append(started.subscribe(0)),
             )
@@ -1437,7 +1444,11 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
             return
         if body.get("stream") is True:
-            self._speak_pieces(speech, history.file.parent, history.session(key), replies[turn])
+            if (wanted := body.get("audio", "wav")) not in AUDIO_FORMATS:
+                self._error(HTTPStatus.BAD_REQUEST, "Invalid audio format.")
+                return
+            root, session, opus = history.file.parent, history.session(key), wanted == "opus"
+            self._speak_pieces(speech.reply_audio(root, session, replies[turn], opus=opus))
             return
         try:
             audio = speech.say(history.file.parent, history.session(key), replies[turn])
@@ -1452,29 +1463,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.OK, "audio/wav", audio)
 
-    def _speak_pieces(self, speech: Speech, root: Path, session: str, text: str) -> None:
-        """Stream a saved reply's speech as it is ready, one `audio` event per piece, then `done`.
-
-        The page starts playing at the first piece, so a reply still being spoken plays at once.
-        """
+    def _speak_pieces(self, events: Iterator[dict[str, object]]) -> None:
+        """Stream a saved reply's speech as it is ready (`Speech.reply_audio`), then `done`."""
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         try:
-            # A kept recording is sent whole: the page plays it in a media element, which a
-            # phone keeps playing with its screen locked.
-            if (kept := speech.kept_reply(root, session, text)) is not None:
-                self._event(
-                    "audio",
-                    seq=0,
-                    mime="audio/wav",
-                    data=base64.b64encode(kept).decode(),
-                    whole=True,
-                )
-                self._event("done")
-                return
-            for seq, piece in enumerate(speech.say_pieces(root, session, text)):
-                self._event(
-                    "audio", seq=seq, mime="audio/wav", data=base64.b64encode(piece).decode()
-                )
+            for event in events:
+                self._event("audio", **event)
             self._event("done")
         except SpeechBusyError:
             self._event("error", error="Wait for your previous reply audio to finish loading.")

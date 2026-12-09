@@ -2,7 +2,7 @@ import { readReplyStream } from "@/lib/api";
 import { MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 
 /**
- * Stream a saved reply's speech, handing each piece (base64 WAV) to `onPiece` as it arrives: the
+ * Stream a saved reply's speech, handing each piece (base64, of its `mime`) to `onPiece` as it arrives: the
  * server sends what is spoken already at once, then each piece as it is spoken, so playing
  * starts at the first. A reply already kept comes as one `whole` recording. A phone drops a connection when it suspends the page or changes network,
  * and the browser then rejects with its own words ("Load failed"): such a drop is tried once
@@ -11,7 +11,7 @@ import { MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
  */
 export async function streamReplyAudio(
   request: () => Promise<Response>,
-  onPiece: (data: string, whole: boolean) => void,
+  onPiece: (data: string, whole: boolean, mime: string) => void,
 ): Promise<void> {
   let given = 0;
   for (let attempt = 0; ; attempt++) {
@@ -22,7 +22,7 @@ export async function streamReplyAudio(
           const seq = typeof event.seq === "number" ? event.seq : given;
           if (seq < given) return;
           given = seq + 1;
-          onPiece(event.data, event.whole === true);
+          onPiece(event.data, event.whole === true, event.mime || "audio/wav");
         } else if (event.type === "error") {
           throw new Error(event.error || "Jarvis couldn’t speak this reply.");
         }
@@ -33,5 +33,18 @@ export async function streamReplyAudio(
       if (!dropped) throw error;
       if (attempt > 0) throw new ServiceUnavailableError(MAINTENANCE, { cause: error });
     }
+  }
+}
+
+/** How many kept replies' speech a page holds for playing again, the oldest let go first. */
+export const KEPT_AUDIO_REPLIES = 12;
+
+/** Keep a kept reply's speech for playing it again, holding at most `KEPT_AUDIO_REPLIES`. */
+export function rememberKeptAudio(kept: Map<string, Blob>, key: string, audio: Blob): void {
+  kept.delete(key);
+  kept.set(key, audio);
+  for (const oldest of kept.keys()) {
+    if (kept.size <= KEPT_AUDIO_REPLIES) break;
+    kept.delete(oldest);
   }
 }

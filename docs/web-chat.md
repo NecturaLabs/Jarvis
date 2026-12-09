@@ -269,6 +269,12 @@ text streams and kept with its chat. **Play** starts at once either way: a kept 
 spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything
 twice; speaking runs many times faster than playing, so playback never waits after the first
 sentence. A reply played in another voice is spoken and played sentence by sentence the same way.
+Speech goes to the page as Ogg Opus at 32 kbit/s, about a twentieth of the WAV, when the browser
+plays and decodes Opus (it checks once, with a 20 ms clip; Safari before 18.4 does not) and FFmpeg
+is installed; otherwise as WAV. A BlueTTS sentence as WAV is about 86 KB a second, more than the
+public link carried for one connection when measured (about 90 to 130 KB/s): speech fell behind
+the words and held the reply's text back with it in the same stream. A reply played once stays in
+the page (the last 12), so **Play** on it again starts at once.
 If a phone drops the connection while the audio arrives, the page asks once more for the rest. With **Speak replies** on, the sentences also
 play aloud over Web Audio as they are made. Either way the reply is over as soon as its text
 is done: the message box is free and the model takes the next request while the speech finishes.

@@ -40,7 +40,7 @@ const global = globalThis as { AudioContext?: unknown; window?: unknown };
 const original = global.AudioContext;
 global.AudioContext = FakeContext;
 global.window ??= globalThis; // the player decodes sentences with `window.atob`
-const { StreamAudioPlayer } = await import("../src/lib/streamAudio");
+const { StreamAudioPlayer, probeOpus } = await import("../src/lib/streamAudio");
 
 afterAll(() => {
   global.AudioContext = original;
@@ -106,5 +106,39 @@ describe("replies heard one after another", () => {
     player.enqueueBase64(sentence);
     await settle();
     expect(started.length).toBe(before);
+  });
+});
+
+describe("the format speech is asked in", () => {
+  const g = globalThis as { Audio?: unknown; OfflineAudioContext?: unknown };
+
+  function browser(canPlay: string, decode: () => Promise<{ length: number }>): void {
+    g.Audio = class {
+      canPlayType(): string {
+        return canPlay;
+      }
+    };
+    g.OfflineAudioContext = class {
+      decodeAudioData = decode;
+    };
+  }
+
+  afterAll(() => {
+    delete g.Audio;
+    delete g.OfflineAudioContext;
+  });
+
+  test("a browser that plays and decodes Ogg Opus is sent Opus", async () => {
+    browser("probably", async () => ({ length: 960 }));
+    expect(await probeOpus()).toBe(true);
+  });
+
+  test("one that cannot play it, or cannot decode it, is sent WAV", async () => {
+    browser("", async () => ({ length: 960 }));
+    expect(await probeOpus()).toBe(false);
+    browser("maybe", () => Promise.reject(new Error("EncodingError")));
+    expect(await probeOpus()).toBe(false);
+    delete g.OfflineAudioContext;
+    expect(await probeOpus()).toBe(false);
   });
 });

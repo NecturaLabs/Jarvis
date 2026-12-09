@@ -280,6 +280,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat's spoken replies no longer arrive long after their text or take as long to play
+  again. Speech went to the page as WAV, about 86 KB a second with the BlueTTS voices, more than
+  one connection of the public link carried (about 90 KB/s measured): the audio fell behind and
+  held back the reply's text in the same stream, and each **Play** fetched the whole recording
+  again. A browser that plays Ogg Opus now gets the speech as Opus at 32 kbit/s (about a
+  twentieth; FFmpeg encodes it, with the cold store's settings), any other still gets WAV, and the
+  page keeps the last 12 replies it played for playing again.
+
 - Closing a window or stopping a program on the owner's own request is no longer refused because an
   earlier turn of the conversation read a web page or Spotify's results: only outside text read in
   the request itself refuses them, as for every other action (ADR 0042, amended). That refusal now

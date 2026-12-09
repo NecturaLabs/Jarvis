@@ -1,5 +1,5 @@
 /**
- * Gapless Web Audio player for streamed base64 WAV sentence chunks.
+ * Gapless Web Audio player for streamed base64 sentence chunks (WAV or Ogg Opus, `playsOpus`).
  *
  * Every player plays through one AudioContext for the page: `prime()` during a user gesture
  * (e.g. submitting a message) unlocks it, and it stays unlocked for replies that start without
@@ -7,6 +7,37 @@
  */
 
 let sharedContext: AudioContext | null = null;
+
+/** 20 ms of silence as Ogg Opus: decoding it tells whether this browser plays speech as Opus. */
+const OPUS_PROBE = "T2dnUwACAAAAAAAAAAAuZ5AcAAAAAOOvOAABE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAC5nkBwBAAAAhbF2dQEuT3B1c1RhZ3MGAAAAZmZtcGVnAQAAABQAAABlbmNvZGVyPUxhdmMgbGlib3B1c09nZ1MABPgEAAAAAAAALmeQHAIAAABGynSsAg8ReAvkwTbsxY2MSUaZpCaweAfJcifhROpV8fDA1d3pUmA=";
+const OPUS_PROBE_MS = 2000;
+let opusProbe: Promise<boolean> | null = null;
+
+/**
+ * Whether this browser plays Ogg Opus both ways the page plays reply speech: decoded with Web Audio
+ * for the sentences as they stream, and in a media element for a kept reply. Asked once per page.
+ * The server then sends speech as Opus, about a twentieth of the WAV it sends otherwise (Safari
+ * before 18.4 plays no Ogg).
+ */
+export function playsOpus(): Promise<boolean> {
+  opusProbe ??= probeOpus();
+  return opusProbe;
+}
+
+/** `playsOpus` asked anew. */
+export async function probeOpus(): Promise<boolean> {
+  try {
+    if (typeof Audio === "undefined" || typeof OfflineAudioContext === "undefined") return false;
+    if (!new Audio().canPlayType('audio/ogg; codecs="opus"')) return false;
+    const bytes = Uint8Array.from(window.atob(OPUS_PROBE), (c) => c.charCodeAt(0));
+    const decoded = new OfflineAudioContext(1, 4800, 48000).decodeAudioData(bytes.buffer);
+    const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), OPUS_PROBE_MS));
+    const buffer = await Promise.race([decoded, late]);
+    return buffer !== null && buffer.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 function audioContext(): AudioContext | null {
   if (typeof AudioContext === "undefined") return null;

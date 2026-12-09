@@ -22,7 +22,7 @@ import { Sidebar } from "@/components/Sidebar";
 import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
-import { StreamAudioPlayer } from "@/lib/streamAudio";
+import { StreamAudioPlayer, playsOpus } from "@/lib/streamAudio";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGES,
@@ -49,7 +49,7 @@ import { streamRun } from "@/lib/runFollow";
 import { initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
 import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
-import { streamReplyAudio } from "@/lib/replyAudio";
+import { rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -407,6 +407,11 @@ export function App() {
   // Ends the request for a reply's speech when its playing stops, so the server stops speaking.
   const playAbortRef = React.useRef<AbortController | null>(null);
   const streamAudioRef = React.useRef<StreamAudioPlayer | null>(null);
+  // Kept replies' speech already fetched, by chat and turn, so playing one again starts at once.
+  const keptAudioRef = React.useRef(new Map<string, Blob>());
+  React.useEffect(() => {
+    void playsOpus(); // asked before the first reply is spoken
+  }, []);
   const audioReqIdRef = React.useRef(0);
   const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
   const filesDirReqRef = React.useRef(0);
@@ -1699,14 +1704,21 @@ export function App() {
       const abort = new AbortController();
       playAbortRef.current = abort;
       try {
-        let kept: Blob | null = null;
-        await streamReplyAudio(
-          () => api("/api/speak", { chat: targetChat, turn, stream: true }, abort.signal),
-          (data, whole) => {
-            if (whole) kept = new Blob([Uint8Array.from(window.atob(data), (c) => c.charCodeAt(0))], { type: "audio/wav" });
-            else player.enqueueBase64(data);
-          },
-        );
+        // A long chat keeps its newest turns only, so a turn's number can come to name another reply.
+        const reply = messagesRef.current.filter((m) => m.role === "assistant")[turn]?.content ?? "";
+        const cacheKey = `${targetChat}:${turn}:${reply}`;
+        let kept: Blob | null = keptAudioRef.current.get(cacheKey) ?? null;
+        if (!kept) {
+          const audio = (await playsOpus()) ? { audio: "opus" } : {};
+          await streamReplyAudio(
+            () => api("/api/speak", { chat: targetChat, turn, stream: true, ...audio }, abort.signal),
+            (data, whole, mime) => {
+              if (whole) kept = new Blob([Uint8Array.from(window.atob(data), (c) => c.charCodeAt(0))], { type: mime });
+              else player.enqueueBase64(data);
+            },
+          );
+          if (kept) rememberKeptAudio(keptAudioRef.current, cacheKey, kept);
+        }
         if (req !== audioReqIdRef.current) return;
         if (kept) {
           // A kept reply plays in a media element, which a phone keeps playing when it locks.
@@ -2179,6 +2191,7 @@ export function App() {
     try {
       const sentClip = clipRef.current;
       clipRef.current = null;
+      const opus = wantStreamSpeak && (await playsOpus());
       const res = attach
         ? null
         : await api("/api/send", {
@@ -2187,7 +2200,7 @@ export function App() {
             request: reqId,
             clip: sentClip,
             effort,
-            ...(wantStreamSpeak ? { speak: true } : {}),
+            ...(wantStreamSpeak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
             ...(imageIds.length ? { images: imageIds } : {}),
           }, driver.abort.signal);
 
@@ -2850,6 +2863,7 @@ export function App() {
             onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
             onSaveVoices={async (payload) => {
               await api("/api/profile", payload);
+              keptAudioRef.current.clear(); // a reply played in another voice is spoken again
               setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
             }}
           />
@@ -2943,6 +2957,7 @@ export function App() {
         }}
         onSave={async (payload) => {
           await api("/api/profile", payload);
+          keptAudioRef.current.clear(); // a reply played in another voice is spoken again
           setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
         }}
       />

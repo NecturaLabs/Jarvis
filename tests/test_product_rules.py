@@ -51,7 +51,8 @@ SUBPROCESS_FILES = {
     "webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's fixed-size "
     "workspace image (ADR 0046)",
     "webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's recordings "
-    "to Opus and restore one to WAV when it is played (the owner's request, 2026-12-09)",
+    "to Opus and restore one to WAV when it is played, and to send a reply's speech to a page "
+    "that plays Opus as Opus (the owner's request, 2026-12-09)",
     "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
     "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
     "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",

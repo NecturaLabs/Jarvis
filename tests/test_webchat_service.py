@@ -380,6 +380,45 @@ def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server
         assert _call(origin, "POST", "/api/speak", json.dumps(wrong).encode())[0] == 404
 
 
+def test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it(
+    site: tuple[Server, str], stub_program: Callable[..., Path]
+) -> None:
+    server, origin = site
+    _consent(origin)
+    stub_program("ffmpeg", script="printf 'OggS opus'")
+    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
+    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
+    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
+    assert (
+        _call(origin, "POST", "/api/speak", json.dumps({"chat": "c" * 32, "turn": 0}).encode())[0]
+        == 200
+    )  # now kept
+
+    def played(chat: str, audio: object) -> list[dict[str, object]]:
+        body = json.dumps({"chat": chat, "turn": 0, "stream": True, "audio": audio}).encode()
+        status, _, raw = _call(origin, "POST", "/api/speak", body)
+        assert status == 200
+        return [event for event in map(json.loads, raw.splitlines()) if event["type"] == "audio"]
+
+    (kept,) = played("c" * 32, "opus")
+    assert (kept["mime"], kept["whole"]) == ("audio/ogg; codecs=opus", True)
+    assert base64.b64decode(str(kept["data"])) == b"OggS opus"
+    spoken = played("e" * 32, "opus")  # not kept: spoken piece by piece, each one as Opus
+    assert [event["mime"] for event in spoken] == ["audio/ogg; codecs=opus"] * 2
+    assert played("c" * 32, "wav")[0]["mime"] == "audio/wav"
+    for wrong in ("mp3", 1, True):
+        body = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True, "audio": wrong}).encode()
+        assert _call(origin, "POST", "/api/speak", body)[0] == 400
+
+
+def test_send_refuses_an_unknown_audio_format(site: tuple[Server, str]) -> None:
+    _, origin = site
+    _consent(origin)
+    for wrong in ("mp3", 1, None):
+        body = {"message": "Hi", "request": "a" * 32, "speak": True, "audio": wrong}
+        assert _call(origin, "POST", "/api/send", json.dumps(body).encode())[0] == 400
+
+
 def test_a_post_from_another_site_is_refused(site: tuple[Server, str]) -> None:
     _, origin = site
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
@@ -2823,8 +2862,11 @@ def test_diagnostics_speech_model_never_exposes_host_paths() -> None:
     assert "/private/host" not in str(ready["transcribe_model"])
 
 
-def _send_spoken(tmp_path: Path) -> tuple[list[dict[str, object]], list[str]]:
-    """Send one spoken request whose reply is two sentences; return its audio events and pieces."""
+def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, object]], list[str]]:
+    """Send one spoken request whose reply is two sentences; return its audio events and pieces.
+
+    `options` go into the request's body beside the message (`audio`, the format the page plays).
+    """
     from jarvis.model import Delta, ModelStatus  # ruff: ignore[import-outside-top-level]
 
     spoken_pieces: list[str] = []
@@ -2868,7 +2910,7 @@ def _send_spoken(tmp_path: Path) -> tuple[list[dict[str, object]], list[str]]:
     thread.start()
     try:
         _consent(origin)
-        body = json.dumps({"message": "Hi", "request": "f" * 32, "speak": True}).encode()
+        body = json.dumps({"message": "Hi", "request": "f" * 32, "speak": True, **options}).encode()
         status, _, raw = _call(origin, "POST", "/api/send", body)
         assert status == 200
         events = [json.loads(line) for line in raw.splitlines()]
@@ -2884,6 +2926,37 @@ def test_send_streams_tts_audio_chunks_as_sentences_arrive(tmp_path: Path) -> No
 
     assert [e["seq"] for e in audio_events] == [0, 1]
     assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
+
+
+# A stand-in for FFmpeg encoding Opus: what it writes to standard output is the encoded audio.
+_OPUS_FFMPEG = "printf 'OggS opus'"
+
+
+def test_a_page_that_plays_opus_hears_the_reply_spoken_as_opus(
+    tmp_path: Path, stub_program: Callable[..., Path]
+) -> None:
+    # The page plays reply speech as it streams; WAV is many times the size of the words, and on a
+    # slow link it fell behind and held the reply's text back with it.
+    stub_program("ffmpeg", script=_OPUS_FFMPEG)
+
+    audio_events, _ = _send_spoken(tmp_path, audio="opus")
+
+    assert [e["mime"] for e in audio_events] == ["audio/ogg; codecs=opus"] * 2
+    assert {base64.b64decode(str(e["data"])) for e in audio_events} == {b"OggS opus"}
+
+
+def test_a_page_that_plays_no_opus_hears_wav_and_so_does_one_without_ffmpeg(
+    tmp_path: Path, stub_program: Callable[..., Path]
+) -> None:
+    audio_events, _ = _send_spoken(tmp_path / "no-opus")
+    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
+
+    audio_events, _ = _send_spoken(tmp_path / "no-ffmpeg", audio="opus")
+    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2  # nothing to encode with
+
+    stub_program("ffmpeg", code=1)
+    audio_events, _ = _send_spoken(tmp_path / "failed", audio="opus")
+    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
 
 
 def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(

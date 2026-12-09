@@ -6,6 +6,9 @@ speech folder `<name>.<rate>.opus` (Opus at 32 kbit/s, by FFmpeg, about a twelft
 Nothing is lost that the page or Jarvis needs: the transcript is read compressed and restored
 when the chat is opened or written to, and a recording is restored to WAV when it is played
 (`restore_recording`). Without FFmpeg the recordings stay as they are.
+
+A reply's speech goes to a page that plays Opus in the same format (`opus_from_wav`), so it keeps
+up on a slow link: WAV is many times the size, and the reply's text waits behind it there.
 """
 
 import contextlib
@@ -33,6 +36,10 @@ OPUS_BITRATE = "32k"  # mono speech: near the original to the ear, about 1/12 of
 FFMPEG_TIMEOUT_S = 120
 _OPUS = re.compile(r"(?P<stem>[\w.-]+)\.(?P<rate>[1-9]\d{3,5})\.opus")
 _BASE = ("-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1")
+_TO_OPUS = (
+    "-map_metadata", "-1", "-ac", "1", "-c:a", "libopus", "-b:a", OPUS_BITRATE,
+    "-application", "voip", "-f", "ogg",
+)  # fmt: skip
 
 
 def _newest(paths: list[Path]) -> float:
@@ -97,10 +104,7 @@ def _freeze_recording(ffmpeg: str, clip: Path) -> bool:
         return False
     opus = clip.with_name(f"{clip.stem}.{rate}.opus")
     temporary = clip.with_name(f".{clip.stem}.{os.getpid()}.opus.tmp")
-    encoded = _ffmpeg(
-        ffmpeg, "-i", str(clip), "-map_metadata", "-1", "-ac", "1", "-c:a", "libopus",
-        "-b:a", OPUS_BITRATE, "-application", "voip", "-f", "ogg", str(temporary),
-    )  # fmt: skip
+    encoded = _ffmpeg(ffmpeg, "-i", str(clip), *_TO_OPUS, str(temporary))
     try:
         if not encoded or temporary.stat().st_size == 0:
             return False
@@ -113,6 +117,24 @@ def _freeze_recording(ffmpeg: str, clip: Path) -> bool:
     finally:
         temporary.unlink(missing_ok=True)
     return True
+
+
+def opus_from_wav(wav: bytes) -> bytes | None:
+    """Return WAV audio as Ogg Opus, as a quiet recording is kept; None if FFmpeg cannot."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not wav:
+        return None
+    try:
+        done = subprocess.run(
+            [ffmpeg, *_BASE, "-f", "wav", "-i", "pipe:0", *_TO_OPUS, "pipe:1"],
+            input=wav,
+            capture_output=True,
+            timeout=FFMPEG_TIMEOUT_S,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    return done.stdout if done.returncode == 0 and done.stdout else None
 
 
 def restore_recording(clip: Path) -> bool:

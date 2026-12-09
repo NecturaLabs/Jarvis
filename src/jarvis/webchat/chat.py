@@ -1,6 +1,5 @@
 """Bounded streaming chat with Strata and profile-local conversation context."""
 
-import base64
 import json
 import logging
 import math
@@ -256,6 +255,7 @@ class _Request:
     clip: str = ""
     images: Sequence[str] = ()
     speak: bool = False
+    opus: bool = False  # the page plays its speech as Ogg Opus (`speech.audio_event`)
 
 
 @dataclass(slots=True)
@@ -649,6 +649,7 @@ class ChatService:
         web_owner: bool = False,
         images: Sequence[str] = (),
         speak: bool = False,
+        opus: bool = False,
         effort: str = "",
         before_start: Callable[[Run], None] | None = None,
     ) -> Run:
@@ -678,7 +679,8 @@ class ChatService:
             )
             if before_start is not None:
                 before_start(job.run)
-            self._launch(job, _Request(chats, key, words, alive, None, clip, tuple(images), speak))
+            asked = _Request(chats, key, words, alive, None, clip, tuple(images), speak, opus)
+            self._launch(job, asked)
         except BaseException:
             self._leave(ticket)
             raise
@@ -804,6 +806,7 @@ class ChatService:
                 web_owner=meta.get("web_owner") is True,
                 images=request.images,
                 speak=request.speak,
+                opus=request.opus,
                 effort=str(meta.get("effort", "")),
                 new_key=run.chat,
                 session_id=str(meta.get("session", "")),
@@ -946,6 +949,7 @@ class ChatService:
         web_owner: bool = False,
         images: Sequence[str] = (),
         speak: bool = False,
+        opus: bool = False,
         effort: str = "",
         new_key: str = "",
         session_id: str = "",
@@ -960,7 +964,7 @@ class ChatService:
         starts in the chat's mode; when the model switches it the page hears `mode`, and the turn
         keeps the mode it ended in. Words added while it runs (`steer`) that the agent took are
         kept with the request, each as a paragraph of its own. Returns the thread still speaking
-        the reply (to `send` too, with `speak`), so the model's turn can end before it does.
+        the reply (to `send` too with `speak`, as Opus with `opus`), so the model's turn ends first.
         A new chat takes `new_key` as its ID when it has one. A run a restart cut (`resume`)
         goes on from its checkpoint, in the transcript session and with the words it began with.
         """
@@ -991,7 +995,7 @@ class ChatService:
         timings: dict[str, float] = {"waited_s": round(waited, 2)}
         stats: dict[str, object] = {}
         stream_speaker = self._make_speaker(
-            chats.file.parent, session, cancelled, send, speak=speak
+            chats.file.parent, session, cancelled, send if speak else None, opus=opus
         )
         speaking: threading.Thread | None = None
         ticket = self._running(chats)
@@ -1082,19 +1086,20 @@ class ChatService:
         root: Path,
         session: str,
         cancelled: Callable[[], bool],
-        send: Callable[..., None],
+        send: Callable[..., None] | None,
         *,
-        speak: bool,
+        opus: bool,
     ) -> StreamSpeaker | None:
-        """Speak the reply as it streams, sent to the page with `speak`, and kept either way."""
+        """Speak the reply as it streams, kept, and sent with `send` (Ogg Opus with `opus`)."""
         if self.speech is None or not self.speech.can_speak():
             return None
-        from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level] - circular import guard
+        from jarvis.webchat.speech import StreamSpeaker, audio_event  # ruff: ignore[import-outside-top-level] - circular import guard
 
         def emit(seq: int, wav: bytes) -> None:
-            send("audio", seq=seq, mime="audio/wav", data=base64.b64encode(wav).decode("ascii"))
+            if send is not None:
+                send("audio", **audio_event(seq, wav, opus=opus))
 
-        return StreamSpeaker(self.speech, root, session, cancelled, emit if speak else None)
+        return StreamSpeaker(self.speech, root, session, cancelled, emit if send else None)
 
     @staticmethod
     def _finish_reply(

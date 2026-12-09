@@ -3,7 +3,7 @@ import { ServiceUnavailableError } from "../src/lib/connection";
 
 // The API module reads the page's meta tags when it loads.
 Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
-const { streamReplyAudio } = await import("../src/lib/replyAudio");
+const { KEPT_AUDIO_REPLIES, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
 Reflect.deleteProperty(globalThis, "document");
 
 function stream(lines: object[], dropAfter?: number): Response {
@@ -52,4 +52,23 @@ test("an error the server gave is shown as it is and not retried", async () => {
   }, () => {}).catch((e: unknown) => e);
   expect((err as Error).message).toBe("Wait for your previous reply audio to finish loading.");
   expect(calls).toBe(1);
+});
+
+test("each piece is handed on with its type, WAV when the server named none", async () => {
+  const got: string[] = [];
+  const opus = { type: "audio", seq: 0, mime: "audio/ogg; codecs=opus", data: "a" };
+  const unnamed = { type: "audio", seq: 1, data: "b" };
+  await streamReplyAudio(() => Promise.resolve(stream([opus, unnamed, { type: "done" }])), (_d, _w, mime) => got.push(mime));
+  expect(got).toEqual(["audio/ogg; codecs=opus", "audio/wav"]);
+});
+
+test("a page holds the newest kept replies' speech, the one played again counting as new", () => {
+  const kept = new Map<string, Blob>();
+  for (let turn = 0; turn < KEPT_AUDIO_REPLIES; turn++) rememberKeptAudio(kept, `c:${turn}`, new Blob([String(turn)]));
+  rememberKeptAudio(kept, "c:0", new Blob(["again"]));
+  rememberKeptAudio(kept, "c:new", new Blob(["new"]));
+  expect(kept.size).toBe(KEPT_AUDIO_REPLIES);
+  expect(kept.has("c:1")).toBe(false); // the oldest
+  expect(kept.has("c:0")).toBe(true);
+  expect(kept.has("c:new")).toBe(true);
 });
