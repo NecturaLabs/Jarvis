@@ -1,7 +1,9 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
-import { STEP_RESULT, stepName } from "@/lib/operationActivity";
+import { memo, useEffect, useState } from "react";
+import { NOTE_ACTION, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
+import { MODEL_BUSY_AFTER_MS, MODEL_BUSY_NOTE, elapsedWords, waitingLine } from "@/lib/runWords";
+import { RECENT_STEPS, foldCalls, groupLabel, type StepGroup } from "@/lib/stepFolding";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
@@ -68,26 +70,30 @@ function Panel({ title, meta, text, numbered = false }: {
 }
 
 /** All of a reply's thinking as one row: each thought in turn, for the time they took together. */
-function Thought({ thoughts, lang }: { thoughts: StepItem[]; lang: ReplyLanguage }) {
+function Thought({ thoughts, lang, lazy = false }: { thoughts: StepItem[]; lang: ReplyLanguage; lazy?: boolean }) {
   const labels = replyLabels(lang);
+  // Hundreds of thoughts are only drawn once the row is opened.
+  const [open, setOpen] = useState(false);
   const seconds = thoughts.reduce((sum, step) => sum + (step.seconds ?? 0), 0);
   const took = seconds >= 0.1
     ? labels.thoughtFor(formatDuration(seconds, lang, { tenths: true }))
     : labels.thought;
   return (
-    <details className="step step-thought" dir={languageDir(lang)}>
+    <details className="step step-thought" dir={languageDir(lang)} onToggle={lazy ? (event) => setOpen(event.currentTarget.open) : undefined}>
       <summary>
         <JarvisMark className="step-glyph" />
         <span className="step-head"><span className="step-call" lang={lang}>{took}<ChevronRight className="step-chev" aria-hidden="true" /></span></span>
       </summary>
-      <div className="step-body">
-        {thoughts.map((step, i) => <p key={step.step_id ?? i} dir="auto">{step.text}</p>)}
-      </div>
+      {!lazy || open ? (
+        <div className="step-body">
+          {thoughts.map((step, i) => <p key={step.step_id ?? i} dir="auto">{step.text}</p>)}
+        </div>
+      ) : null}
     </details>
   );
 }
 
-function Call({ step }: { step: StepItem }) {
+const Call = memo(function Call({ step }: { step: StepItem }) {
   const output = step.output ?? "";
   const outLines = output ? lines(output) : [];
   const peek = step.action === "command" && outLines.length > 0;
@@ -136,22 +142,63 @@ function Call({ step }: { step: StepItem }) {
       </div>
     </details>
   );
+});
+
+/** One of the log's own lines between steps: Jarvis compacted its notes, or picked the work back up. */
+function Note({ step }: { step: StepItem }) {
+  return <div className="step-note" role="note">{step.label}</div>;
+}
+
+function StepRow({ step }: { step: StepItem }) {
+  return step.action === NOTE_ACTION ? <Note step={step} /> : <Call step={step} />;
 }
 
 /**
+ * Older steps of a long run, folded into one line that opens to them. Closed, it holds no rows at
+ * all, so a run of hundreds of steps costs only what is in view.
+ */
+const FoldedGroup = memo(function FoldedGroup({ group, groups }: { group: StepGroup; groups: number }) {
+  const [open, setOpen] = useState(false);
+  const { title, detail } = groupLabel(group, groups);
+  return (
+    <details className="step-group" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <ChevronRight className="step-chev" aria-hidden="true" />
+        <span className="step-group-title">{title}</span>
+        {detail ? <span className="step-group-detail">{detail}</span> : null}
+      </summary>
+      {open ? (
+        <ol className="step-log step-log-nested" aria-label={title}>
+          {group.steps.map((step, i) => (
+            <li key={step.step_id ?? `row-${group.key + i}`} data-status={step.status}><StepRow step={step} /></li>
+          ))}
+        </ol>
+      ) : null}
+    </details>
+  );
+});
+
+/**
  * A reply's steps as a coding agent's log shows its work, each opening in full: its thinking first,
- * as one row that later thoughts add to, then each call in order.
+ * as one row that later thoughts add to, then each call in order. A long run folds its older steps
+ * into groups that open on demand, so the newest stay in view.
  */
 export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: ReplyLanguage }) {
   const thoughts = steps.filter((step) => step.action === "thought");
   const calls = steps.filter((step) => step.action !== "thought");
+  const { groups, recent } = foldCalls(calls);
   return (
     <ol className="step-log" aria-label="Steps">
       {thoughts.length ? (
-        <li key="thinking" data-status="done"><Thought thoughts={thoughts} lang={lang} /></li>
+        <li key="thinking" data-status="done">
+          <Thought thoughts={thoughts} lang={lang} lazy={thoughts.length > RECENT_STEPS} />
+        </li>
       ) : null}
-      {calls.map((step, i) => (
-        <li key={step.step_id ?? `row-${i}`} data-status={step.status}><Call step={step} /></li>
+      {groups.map((group) => (
+        <li key={`group-${group.key}`} data-status="done"><FoldedGroup group={group} groups={groups.length} /></li>
+      ))}
+      {recent.map((step, i) => (
+        <li key={step.step_id ?? `row-${groups.length * 1000 + i}`} data-status={step.status}><StepRow step={step} /></li>
       ))}
     </ol>
   );
@@ -172,6 +219,58 @@ export function ThinkingStatus({ lang = "en" }: { lang?: ReplyLanguage }) {
       <span lang={lang}>{replyLabels(lang).thinking}</span>
       {/* The time ticks every second: kept out of the status, so it is not read out each time. */}
       <span className="step-status-time" lang={lang} aria-hidden="true">{formatDuration(seconds, lang)}</span>
+    </div>
+  );
+}
+
+/** Re-render every `ms`, with the time now. */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(timer);
+  }, [ms]);
+  return now;
+}
+
+/** A run is long once it has worked this many seconds: its line then counts time in minutes. */
+const LONG_RUN_S = 60;
+
+export interface LiveRun {
+  /** When the run began (ms). */
+  startedAt: number;
+  /** In line for its first model turn: 1 is next. */
+  queuedPlace: number | null;
+  /** When it began to wait for the model between its own calls (ms). */
+  modelBusySince: number | null;
+}
+
+/**
+ * The line that says what the run is doing while it has no words yet. In line for a model turn it
+ * says what it waits for. A short run says it is thinking, as before. A long one says it is
+ * working and for how long, and notes when the model is busy for more than a moment. While a step
+ * runs, a short run shows nothing here: the step is its own line.
+ */
+export function RunStatus({ live, stepRunning, lang = "en" }: { live: LiveRun; stepRunning: boolean; lang?: ReplyLanguage }) {
+  const now = useNow(1000);
+  const worked = Math.max(0, Math.floor((now - live.startedAt) / 1000));
+  if (live.queuedPlace !== null) {
+    return (
+      <div role="status" className="step-status step-status-wait" lang="en" dir="ltr">
+        <JarvisMark className="step-glyph" live />
+        <span>{waitingLine(live.queuedPlace)}</span>
+      </div>
+    );
+  }
+  const busy = live.modelBusySince !== null && now - live.modelBusySince >= MODEL_BUSY_AFTER_MS;
+  if (worked < LONG_RUN_S && !busy) return stepRunning ? null : <ThinkingStatus lang={lang} />;
+  return (
+    <div role="status" className="step-status" lang="en" dir="ltr">
+      <JarvisMark className="step-glyph" live />
+      <span>Working{busy ? ` ${MODEL_BUSY_NOTE}` : ""}</span>
+      {/* The time ticks: kept out of the status, so it is not read out each time. */}
+      <span className="step-status-time" aria-hidden="true">{elapsedWords(worked)}</span>
     </div>
   );
 }
