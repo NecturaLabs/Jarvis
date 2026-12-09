@@ -44,7 +44,7 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 ### `web/proxy.py`
 
-**Owns.** `EgressProxy`: an HTTP proxy on 127.0.0.1, one for each browser session, the browser's only way out: `CONNECT` tunnels and plain-HTTP requests (sent on with `Connection: close`) only to hosts whose every address is public, on port 80 or 443, connected at the address checked (`guard.public_addresses`); a random credential of its own each (`407` without it), 200 MB for a session, 48 connections at once with up to eight awaiting authentication, request heads up to 16 KiB within two seconds, 16 name lookups at once, and the hosts it refused (`was_refused`).
+**Owns.** `EgressProxy`: an HTTP proxy on 127.0.0.1, one for each browser session, the browser's only way out: `CONNECT` tunnels and plain-HTTP requests (sent on with `Connection: close`) only to hosts whose every address is public, on port 80 or 443, connected at the address checked (`guard.public_addresses`); a random credential of its own each (`407` without it), 200 MB for a session, 48 connections at once with up to eight awaiting authentication (at the cap, the tunnel quiet longest, 2 s at least, is closed to let a new one in), request heads up to 16 KiB within two seconds, 16 name lookups at once, and the hosts it refused (`was_refused`).
 
 **Must not.** Serve another program on this PC, reach this PC, the home network or any other port, or read or change a tunnel's bytes.
 

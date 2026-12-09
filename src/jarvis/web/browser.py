@@ -607,11 +607,14 @@ class Browser:
         """Check that all `count` commands of a batch succeeded.
 
         Raises:
-            BrowserError: one failed; the message names `what` failed, without the page's words.
+            BrowserError: one failed; the message names `what` failed and, when the browser gave
+                one of its own network or loading errors, why (`_why`), never the page's words.
         """
         if len(rows) == count and all(row.get("success") is True for row in rows):
             return
-        msg = f"the browser couldn't {what}"
+        failed = next((row for row in rows if row.get("success") is not True), None)
+        why = _why(failed.get("error")) if failed is not None else ""
+        msg = f"the browser couldn't {what}" + (f": {why}" if why else "")
         raise BrowserError(msg)
 
     def _read(self, rows: list[dict[str, Any]]) -> View:
@@ -989,6 +992,34 @@ def _port(port: int | None, scheme: str) -> int:
     if port is not None:
         return port
     return 443 if scheme == "https" else 80
+
+
+_NET_ERROR = re.compile(r"Navigation failed: net::(ERR_[A-Z_]{1,60})\Z")
+_LOAD_TIMEOUT = re.compile(r"Timed out after ([0-9]{1,7})ms waiting for load state '[a-z]{1,20}'\Z")
+_NET_WORDS = {
+    "ERR_NAME_NOT_RESOLVED": "no site has that name",
+    "ERR_INTERNET_DISCONNECTED": "this PC is offline",
+}
+
+
+def _why(error: object) -> str:
+    """Return why the browser failed, in Jarvis's words, from agent-browser's own error.
+
+    Only Chrome's network error codes and agent-browser's load timeout are read: anything else
+    may carry the page's words, so it says nothing.
+    """
+    if not isinstance(error, str):
+        return ""
+    if found := _NET_ERROR.fullmatch(error.strip()):
+        code = found[1]
+        if code in _NET_WORDS:
+            return _NET_WORDS[code]
+        if code == "ERR_EMPTY_RESPONSE":
+            return f"the site gave no answer ({code})"
+        return f"the site couldn't be reached ({code})"
+    if found := _LOAD_TIMEOUT.fullmatch(error.strip()):
+        return f"the page didn't finish loading in {int(found[1]) // 1000} s"
+    return ""
 
 
 def _rows(out: str) -> list[dict[str, Any]]:

@@ -561,3 +561,57 @@ def test_unix_socket_proxy_allows_public_blocks_private_and_cleans_up(
     finally:
         egress.stop()
     assert not sock_path.exists()
+
+
+def _tunnel(egress: EgressProxy) -> socket.socket:
+    """Open a tunnel through the proxy and return the browser's end, its `200` read."""
+    client = socket.create_connection(("127.0.0.1", egress.port), timeout=5)
+    client.sendall(_signed(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n"))
+    assert client.recv(4096).startswith(b"HTTP/1.1 200")
+    return client
+
+
+@pytest.fixture
+def silent_upstreams() -> Iterator[Callable[[str, int, float], socket.socket]]:
+    """A connector to upstreams that keep every connection open and send nothing."""
+    held: list[socket.socket] = []
+
+    def connect(_address: str, _port: int, _timeout: float) -> socket.socket:
+        ours, theirs = socket.socketpair()
+        held.append(theirs)
+        return ours
+
+    yield connect
+    for sock in held:
+        sock.close()
+
+
+def test_a_connection_at_the_limit_closes_the_tunnel_quiet_longest(
+    monkeypatch: pytest.MonkeyPatch, silent_upstreams: Callable[[str, int, float], socket.socket]
+) -> None:
+    # Chrome keeps a site's connections open for reuse: at the cap, the next page was turned away.
+    monkeypatch.setattr(proxy_module, "EVICT_QUIET_S", 0.2)
+    egress = EgressProxy(resolve=_resolve, connect=silent_upstreams, max_connections=1)
+    egress.start()
+    try:
+        with _tunnel(egress) as quiet:
+            time.sleep(0.4)
+            with _tunnel(egress):
+                quiet.settimeout(2)
+                assert quiet.recv(4096) == b""  # closed to make room
+    finally:
+        egress.stop()
+
+
+def test_a_tunnel_in_use_is_not_closed_for_a_new_connection(
+    silent_upstreams: Callable[[str, int, float], socket.socket],
+) -> None:
+    egress = EgressProxy(resolve=_resolve, connect=silent_upstreams, max_connections=1)
+    egress.start()
+    try:
+        with _tunnel(egress):
+            answer = _ask(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n")
+    finally:
+        egress.stop()
+
+    assert answer.startswith(b"HTTP/1.1 503")

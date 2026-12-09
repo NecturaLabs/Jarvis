@@ -328,13 +328,14 @@ def worker_command(
         "--collect",
         "--expand-environment=no",
         "-p",
-        "MemoryMax=2G",
+        "MemoryMax=4G",  # the headless browser alone took 1.7 GiB reading news sites (2026-12-09)
         "-p",
         "MemorySwapMax=0",
         "-p",
-        "TasksMax=256",
-        "-p",
-        "CPUQuota=100%",
+        # The worker, its look-ups, the headless browser (about 340 tasks loading a page) and the
+        # browser's proxy, a thread for each connection. No CPU quota: the run uses the cores it
+        # needs, as the voice service does.
+        "TasksMax=1024",
         "--",
         BWRAP,
         *ISOLATED,

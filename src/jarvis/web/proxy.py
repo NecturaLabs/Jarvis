@@ -21,6 +21,7 @@ browser session together is capped (`MAX_BYTES`), so a page cannot fill the disk
 import base64
 import contextlib
 import hmac
+import operator
 import re
 import secrets
 import selectors
@@ -29,7 +30,7 @@ import socketserver
 import threading
 import time
 from collections import deque
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Protocol, override
 from urllib.parse import urlsplit
 
 from jarvis.web.guard import BlockedDestinationError, public_addresses
@@ -54,6 +55,9 @@ MAX_LOOKUPS = 16
 HEAD_TIMEOUT_S = 2.0  # for a whole request head, however it trickles in
 CONNECT_TIMEOUT_S = 5.0
 IDLE_TIMEOUT_S = 60.0  # a tunnel with no byte either way for this long is closed
+# At the cap, a tunnel quiet this long is closed to let a new connection in: Chrome keeps a site's
+# connections open for reuse, and opens a new one when it needs it again.
+EVICT_QUIET_S = 2.0
 _CHUNK = 64 * 1024
 _REQUEST_LINE_WORDS = 3  # method, target, version
 _HOP_HEADERS = frozenset(
@@ -171,6 +175,13 @@ def _forwarded_head(
     return b"\r\n".join(out) + b"\r\n\r\n"
 
 
+class _Slots(Protocol):
+    """The server's side of a connection's slot."""
+
+    def authenticated(self, client: socket.socket, /) -> None: ...
+    def moved(self, client: socket.socket, /) -> None: ...
+
+
 class _Budget:
     """The bytes the session may still move, shared by every connection."""
 
@@ -187,7 +198,10 @@ class _Budget:
 
 
 class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
-    """Takes a pending slot and a total slot before making a connection thread."""
+    """Takes a pending slot and a total slot before making a connection thread.
+
+    At the cap, the tunnel quiet the longest (`EVICT_QUIET_S` at least) gives up its slot.
+    """
 
     daemon_threads = True
 
@@ -195,17 +209,41 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
         self._limit = max_connections
         self._pending: set[socket.socket] = set()
         self._authenticated: set[socket.socket] = set()
+        self._moved: dict[socket.socket, float] = {}  # relaying ones: when each last moved a byte
         self._lock = threading.Lock()
 
     def _admit(self, client: socket.socket) -> bool:
         with self._lock:
+            if len(self._pending) >= MAX_PENDING:
+                return False
             if (
-                len(self._pending) >= MAX_PENDING
-                or len(self._pending) + len(self._authenticated) >= self._limit
+                len(self._pending) + len(self._authenticated) >= self._limit
+                and not self._close_quietest()
             ):
                 return False
             self._pending.add(client)
             return True
+
+    def _close_quietest(self) -> bool:
+        """End the tunnel quiet the longest, if quiet `EVICT_QUIET_S`; the lock is held.
+
+        Its slot is free at once; its thread is woken by the end of the stream and closes it.
+        """
+        quietest = min(self._moved.items(), key=operator.itemgetter(1), default=None)
+        if quietest is None or time.monotonic() - quietest[1] < EVICT_QUIET_S:
+            return False
+        sock = quietest[0]
+        del self._moved[sock]
+        self._authenticated.discard(sock)
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+        return True
+
+    def moved(self, client: socket.socket) -> None:
+        """Note that a relaying connection moved a byte (or began to relay)."""
+        with self._lock:
+            if client in self._authenticated:
+                self._moved[client] = time.monotonic()
 
     def authenticated(self, client: socket.socket) -> None:
         """Release the pending slot once the credential has been checked."""
@@ -217,6 +255,7 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
         with self._lock:
             self._pending.discard(client)
             self._authenticated.discard(client)
+            self._moved.pop(client, None)
 
     @override
     def process_request(
@@ -360,7 +399,7 @@ class EgressProxy:
         class Handler(socketserver.BaseRequestHandler):
             @override
             def handle(self) -> None:
-                proxy.serve(self.request, server.authenticated)
+                proxy.serve(self.request, server)
 
         server: _Server | _UnixServer = (
             _UnixServer(self._unix_socket, Handler, self._max_connections)
@@ -413,13 +452,13 @@ class EgressProxy:
             self._open_sockets.discard(sock)
             self._clients.discard(sock)
 
-    def serve(self, client: socket.socket, authenticated: Callable[[socket.socket], None]) -> None:
+    def serve(self, client: socket.socket, slots: _Slots) -> None:
         """Handle one connection from the browser (its slot already taken): check, then pass on."""
         try:
             if self._track(client):
                 with self._lock:
                     self._clients.add(client)
-                self._serve(client, authenticated)
+                self._serve(client, slots)
         except OSError:
             pass  # either side went away; nothing is left to tell
         finally:
@@ -427,7 +466,7 @@ class EgressProxy:
             with contextlib.suppress(OSError):
                 client.close()
 
-    def _serve(self, client: socket.socket, authenticated: Callable[[socket.socket], None]) -> None:
+    def _serve(self, client: socket.socket, slots: _Slots) -> None:
         """Read and check the request, then pass it on; a refused one is answered `403`.
 
         An `OSError` from either side comes through.
@@ -440,7 +479,7 @@ class EgressProxy:
         if not self._signed(head):
             _reply(client, b"407 Proxy Authentication Required", headers=_CHALLENGE)
             return
-        authenticated(client)
+        slots.authenticated(client)
         try:
             upstream, first = self._open(head, rest)
         except (RefusedError, BlockedDestinationError) as exc:
@@ -455,7 +494,7 @@ class EgressProxy:
             if not self._track(upstream):
                 return
             try:
-                self._pass_on(client, upstream, first, rest)
+                self._pass_on(client, upstream, first, rest, slots.moved)
             finally:
                 self._untrack(upstream)
 
@@ -470,7 +509,12 @@ class EgressProxy:
         return signed
 
     def _pass_on(
-        self, client: socket.socket, upstream: socket.socket, first: bytes | None, rest: bytes
+        self,
+        client: socket.socket,
+        upstream: socket.socket,
+        first: bytes | None,
+        rest: bytes,
+        moved: Callable[[socket.socket], None],
     ) -> None:
         """Answer a tunnel `200` (or send a plain request on), then relay both ways."""
         if first is None:
@@ -478,7 +522,7 @@ class EgressProxy:
             first = rest
         if first and self._budget.take(len(first)):
             upstream.sendall(first)
-        self._relay(client, upstream)
+        self._relay(client, upstream, moved)
 
     def _open(self, head: bytes, rest: bytes) -> tuple[socket.socket, bytes | None]:
         """Connect to the checked destination of a request head.
@@ -574,8 +618,14 @@ class EgressProxy:
         msg = f"a preview reaches only {LOOPBACK}:{self._local_port}"
         raise BlockedDestinationError(msg)
 
-    def _relay(self, client: socket.socket, upstream: socket.socket) -> None:
-        """Move bytes both ways until either side closes, goes quiet or the budget runs out."""
+    def _relay(
+        self, client: socket.socket, upstream: socket.socket, moved: Callable[[socket.socket], None]
+    ) -> None:
+        """Move bytes both ways until either side closes, goes quiet or the budget runs out.
+
+        `moved` hears each time bytes move, so a quiet tunnel can give up its slot at the cap.
+        """
+        moved(client)
         client.setblocking(False)  # ruff: ignore[boolean-positional-value-in-call] - socket's own API
         upstream.setblocking(False)  # ruff: ignore[boolean-positional-value-in-call] - socket's own API
         peer = {client: upstream, upstream: client}
@@ -597,6 +647,7 @@ class EgressProxy:
                     if not data or not self._budget.take(len(data)):
                         return
                     _send_all(peer[source], data)
+                    moved(client)
 
 
 def _send_all(sock: socket.socket, data: bytes) -> None:

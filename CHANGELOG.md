@@ -246,6 +246,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Pages open in the browser again where they failed with "the browser couldn't open that page".
+  Two causes: the web chat's sandbox allowed 256 tasks, and the headless browser with its proxy
+  needs about 500 while a page loads, so the proxy could not start a thread for a connection; and
+  the proxy held all 48 connection slots with tunnels Chrome kept open for reuse, so after a few
+  pages the next one was turned away. The sandbox now allows 1,024 tasks and 4 GiB of memory with
+  no CPU quota, a tunnel quiet for 2 s gives up its slot to a new connection when all are taken,
+  and a page that still fails says why (no answer, a name that does not resolve, a load that did
+  not finish).
+
 - Web chat replies are parsed as CommonMark with GitHub's tables (markdown-it). A numbered step now
   keeps its code block, and Copy gives code that runs. The following now render as written: `C#` in
   a heading, escaped `\$`, `$50k-$80k` as money, `$n$` as math, bold inside italics, entities,
