@@ -114,3 +114,22 @@ test("the thinking and timing lines read in the reply's language, the request's 
     .toContain("Thinking…");
 });
 
+
+test("the jump-to-bottom button sits centred under the conversation at every width", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    const { JumpToBottom } = await import("../src/components/ChatView");
+    for (const streaming of [false, true]) {
+      const html = renderToStaticMarkup(<JumpToBottom streaming={streaming} onJump={() => {}} />);
+      expect(html).toContain(streaming ? "Resume scrolling" : "Jump to bottom");
+      expect(html).toContain("justify-center");
+      // Pushed to the right edge, it floats in open space beside a centred conversation.
+      expect(html).not.toMatch(/\b(?:sm|md|lg|xl):justify-(?:end|start)\b/);
+      expect(html).not.toMatch(/\b(?:sm|md|lg|xl):p[rl]-/);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});

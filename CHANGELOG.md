@@ -246,6 +246,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat's "Jump to bottom" button sits centred under the conversation on a wide
+  screen too, rather than at the page's right edge, away from it.
+
 - Look-ups of one step that run side by side each show their own time in the web chat's step
   log, not the slowest one's for all of them, which made them look as if they ran one after
   another. `list_dir`, `read_file` and `search_files` now run side by side too, like the web
