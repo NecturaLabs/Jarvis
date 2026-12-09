@@ -152,6 +152,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tool and register benchmarks sample at the temperature of the `--config` they are given, as
+  Jarvis does with that config, and say in their result which temperature they ran at (#159). They
+  used the shipped default whatever the config said.
+
 - The web chat no longer shows a browser's own error words ("Load failed", "Failed to fetch") when a
   connection drops: every error line uses plain words, and playing a reply whose audio download
   dropped tries once more by itself before saying anything.

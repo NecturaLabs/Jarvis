@@ -757,15 +757,15 @@ def _both() -> dict[tuple[str, str], list[CaseResult]]:
 def test_the_markdown_has_one_row_per_variant_one_column_per_measure_and_the_differences() -> None:
     both = _both()
     summaries = [router_bench.summarize(c, m, r) for (c, m), r in both.items()]
-    report = router_bench.Report("Some-Model", "2026-11-26", 2, "none", 24576)
+    report = router_bench.Report("Some-Model", "2026-11-26", 2, "none", 24576, 0.7)
 
     text = router_bench.markdown(report, summaries, both)
     lines = text.splitlines()
 
     assert lines[0] == (
         "Router benchmark of Some-Model, 2026-11-26: 2 requests (1 typed, 1 spoken-style), 2 runs"
-        " each, thinking `none`, context 24576. A case is right when it called what it needed and"
-        " nothing else."
+        " each, thinking `none`, temperature 0.7, context 24576. A case is right when it called"
+        " what it needed and nothing else."
     )
     header, rule = lines[2], lines[3]
     assert header.count("|") == rule.count("|") == 13
@@ -790,7 +790,7 @@ def test_the_markdown_says_when_no_case_differs() -> None:
     text = router_bench.markdown(router_bench.Report("m", "d", 1), summaries, only)
 
     assert text.splitlines()[-1] == "- none"
-    assert "1 run each, thinking `as configured`." in text
+    assert "1 run each, thinking `as configured`, the server's temperature." in text
 
 
 def test_a_variant_is_written_as_json_the_report_can_be_read_back_from(tmp_path: Path) -> None:
@@ -1039,6 +1039,54 @@ def test_a_request_over_http_keeps_the_prompt_tokens_the_server_streams_back(
     assert [c.prompt_tokens for c in result.turns[0].model_calls] == [8000, 8100]
     assert bodies[0]["stream_options"] == {"include_usage": True}
     assert len(bodies[0]["tools"]) > 40
+
+
+def test_main_samples_at_the_temperature_of_the_config_given_and_prints_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #159: the endpoint came from the shipped defaults, so `--config` never set the temperature.
+    settings = tmp_path / "config.toml"
+    settings.write_text("[model]\ntemperature = 0.3\n", encoding="utf-8")
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+        bodies.append(json.loads(request.content))
+        return _stream(_chunk({"content": "366."}), _chunk({}, "stop"))
+
+    def connector(url: str, key: str, model: str, timeout: float) -> tuple[ChatModel, ModelStatus]:
+        return router_bench.connect(url, key, model, timeout, httpx.MockTransport(handler))
+
+    argv = [
+        "--base-url", "http://127.0.0.1:1/v1", "--key", "k", "--out", str(tmp_path / "out"),
+        "--config", str(settings), "--only", "plain_knowledge", "--channel", "chat",
+        "--tools", "all", "--runs", "1",
+    ]  # fmt: skip
+
+    assert router_bench.main(argv, connector=connector, clock=Clock()) == 0
+    assert bodies
+    assert {body["temperature"] for body in bodies} == {0.3}
+    assert "temperature 0.3" in capsys.readouterr().out
+    (written,) = (tmp_path / "out").iterdir()
+    assert json.loads(written.read_text(encoding="utf-8"))["report"][
+        "temperature"
+    ] == pytest.approx(0.3)
+
+
+def test_a_config_without_a_temperature_leaves_it_to_the_server() -> None:
+    endpoint = config.ModelConfig().model_copy(update={"base_url": "http://127.0.0.1:1/v1"})
+    client = StrataModel(endpoint, "k")
+
+    unset = router_bench.with_temperature(client, None)
+
+    assert isinstance(unset, StrataModel)
+    assert unset.config.temperature is None
+    assert client.config.temperature == config.ModelConfig().temperature  # left as it was
+    other = ScriptedModel([])
+    assert router_bench.with_temperature(other, 0.3) is other
+    report = router_bench.Report("Fake", "2026-12-09", 1)
+    assert "the server's temperature" in router_bench.markdown(report, [], {})
 
 
 def test_the_opener_bias_is_sent_at_the_strength_asked_for(tmp_path: Path) -> None:

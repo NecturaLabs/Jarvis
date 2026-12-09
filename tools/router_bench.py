@@ -1365,6 +1365,14 @@ class Report:
     runs: int
     thinking: str = ""
     context: int = 0
+    temperature: float | None = None  # None: the server's own
+
+
+def temperature_of(report: Report) -> str:
+    """Return the temperature a run sampled at, as its result header says it."""
+    if report.temperature is None:
+        return "the server's temperature"
+    return f"temperature {report.temperature:g}"
 
 
 def markdown(
@@ -1381,7 +1389,7 @@ def markdown(
     intro = (
         f"Router benchmark of {report.label}, {report.day}: {len(cases)} requests"
         f" ({typed} typed, {spoken} spoken-style), {times} each,"
-        f" thinking `{report.thinking or 'as configured'}`{window}."
+        f" thinking `{report.thinking or 'as configured'}`, {temperature_of(report)}{window}."
         " A case is right when it called what it needed and nothing else."
     )
     columns = (
@@ -1496,6 +1504,17 @@ def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatMode
     ids = replyguard.opener_bias(tokenizer)
     print(f"router_bench: bias {bias} on {len(ids)} tokens", file=sys.stderr)
     return dataclasses.replace(model, logit_bias=dict.fromkeys(ids, bias))
+
+
+def with_temperature(model: ChatModel, temperature: float | None) -> ChatModel:
+    """Return `model` sampling at `temperature`, as Jarvis does with the same config (#159).
+
+    `None` sends no temperature, so the server picks one. Only a Strata client takes it; any
+    other model is returned as it is.
+    """
+    if not isinstance(model, StrataModel):
+        return model
+    return replace(model, config=model.config.model_copy(update={"temperature": temperature}))
 
 
 def positive(text: str) -> int:
@@ -1640,11 +1659,17 @@ def main(
             else efforts.routing_of(base)
         )
         model = replace(model, efforts=routing)
+    model = with_temperature(model, base.model.temperature)
     if args.tokenizer is not None:
         model = with_opener_bias(model, args.tokenizer, args.opener_bias)
     context = args.context or status.context or 0
     report = Report(
-        args.label or status.name or args.model, today(), args.runs, args.thinking, context
+        args.label or status.name or args.model,
+        today(),
+        args.runs,
+        args.thinking,
+        context,
+        base.model.temperature,
     )
     by_variant: dict[tuple[str, str], list[CaseResult]] = {}
     summaries: list[Summary] = []

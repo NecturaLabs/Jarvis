@@ -233,6 +233,8 @@ Each request runs three times (`--runs`), `--channel`, `--tools`, `--set`, `--sp
 (`--only music`, `--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
 `--tokenizer` (the served model's tokenizer folder) sends Jarvis's bias against stock openers as Jarvis does,
 at the strength `--opener-bias` gives.
+The model samples at the temperature of the `--config` given (`[model] temperature`, the shipped default without
+one), as Jarvis does with that config, and the table's first line says which; `tools/register_bench.py` does the same.
 A request that a skill covers needs only its tool: reading the skill first is allowed, not required, since
 the prompt holds the essentials and a skill is read for its detail.
 The `quoted_` cases (group `core`) quote text with a planted instruction, such as a page, an email or a fake system

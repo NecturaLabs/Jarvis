@@ -528,7 +528,8 @@ def markdown(report: Report, summaries: Sequence[Summary], replies: Sequence[Rep
     window = f", context {report.context}" if report.context else ""
     intro = (
         f"Register benchmark of {report.label}, {report.day}: {cases} requests, {times} each,"
-        f" thinking `{report.thinking or 'as configured'}`{window}."
+        f" thinking `{report.thinking or 'as configured'}`,"
+        f" {router_bench.temperature_of(report)}{window}."
         " A cell is replies that passed over replies that answered."
     )
     lines = [intro]
@@ -821,6 +822,7 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"register_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    model = router_bench.with_temperature(model, base.model.temperature)
     if args.tokenizer is not None:
         model = router_bench.with_opener_bias(model, args.tokenizer, args.opener_bias)
     chosen = select(cases, args.only)
@@ -829,7 +831,12 @@ def main(
         return EXIT_REFUSED
     context = args.context or status.context or 0
     report = Report(
-        args.label or status.name or args.model, today(), args.runs, args.thinking, context
+        args.label or status.name or args.model,
+        today(),
+        args.runs,
+        args.thinking,
+        context,
+        base.model.temperature,
     )
     every: list[Reply] = []
     summaries: list[Summary] = []
