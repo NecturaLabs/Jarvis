@@ -1940,6 +1940,34 @@ def test_an_uploaded_photo_loses_its_comment(tmp_path: Path, fmt: str) -> None:
     assert b"named camera" not in stored.read_bytes()
 
 
+def test_a_large_download_reaches_a_slow_reader_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The write timeout bounded a whole response written in one call (Python's `sendall` counts
+    # its timeout over all of it), so an 11 MB download read at a slow line's pace ended at 7 MB.
+    monkeypatch.setattr(Handler, "WRITE_TIMEOUT_S", 0.25)
+    server, origin = _workspace_fixture(tmp_path)
+    big = os.urandom(24 * 1024 * 1024)
+    (tmp_path / "ws" / "big.bin").write_bytes(big)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            consent = {"version": TERMS_VERSION}
+            client.post("/api/consent", json=consent, headers={"Origin": origin})
+            got = bytearray()
+            with client.stream("GET", "/api/download?path=big.bin&format=raw") as resp:
+                assert resp.status_code == 200
+                for piece in resp.iter_raw(chunk_size=256 * 1024):
+                    got.extend(piece)
+                    time.sleep(0.01)  # a reader slower than the whole timeout allows
+        assert len(got) == len(big)
+        assert bytes(got) == big
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_a_large_upload_gets_time_for_its_size() -> None:
     from jarvis.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
 

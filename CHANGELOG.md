@@ -249,6 +249,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A large workspace download in the web chat reaches a slow line whole. The server wrote a body in
+  one call, and Python counts a socket's timeout over all of it, so an 11 MB file read at about
+  100 KB/s stopped at 7 MB after a minute. The Files view now shows how far a download has got, and
+  keeps the file's link until the browser has saved it.
+
 - A reply is never cut off at the length one answer may take: the model is asked for the rest in
   another answer, joined to what it wrote, up to 12 parts, and the reply streams on from where it
   stopped. A long researched answer in the web chat ended mid-word with "That is as far as one reply

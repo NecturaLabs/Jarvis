@@ -60,6 +60,8 @@ interface FilesViewProps {
   loadingFile: boolean;
   fileError: string;
   errorText: string;
+  /** How far a download has got, while one runs. */
+  downloadNote?: string;
   canRename: boolean;
   canEdit: boolean;
   onLoadDir: (path: string) => void;
@@ -83,6 +85,7 @@ export function FilesView({
   loadingFile,
   fileError,
   errorText,
+  downloadNote = "",
   canRename,
   canEdit,
   onLoadDir,
@@ -476,6 +479,10 @@ export function FilesView({
           {errorText}
         </p>
       ) : null}
+
+      <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && "sr-only")}>
+        {downloadNote}
+      </p>
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(14rem,min(19rem,34%))_minmax(0,1fr)]">
         {/* File list pane: hidden on mobile when viewing file detail */}

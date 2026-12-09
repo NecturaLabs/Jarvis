@@ -38,6 +38,7 @@ import {
   resampleChunks,
   writeWav,
 } from "@/lib/api";
+import { downloadedWords, readWithProgress } from "@/lib/download";
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
@@ -339,6 +340,7 @@ export function App() {
   const [loadingFile, setLoadingFile] = React.useState(false);
   const [fileError, setFileError] = React.useState("");
   const [filesError, setFilesError] = React.useState("");
+  const [downloadNote, setDownloadNote] = React.useState("");
   const [mobileFileDetail, setMobileFileDetail] = React.useState(false);
   const [renamingFile, setRenamingFile] = React.useState<WorkspaceFileData | null>(null);
   const [renameBusy, setRenameBusy] = React.useState(false);
@@ -1219,18 +1221,26 @@ export function App() {
       try {
         const params = new URLSearchParams({ format });
         if (path) params.set("path", path);
+        setDownloadNote(`Downloading ${filename}…`);
         const res = await api(`/api/download?${params.toString()}`);
-        const blob = await res.blob();
+        const blob = await readWithProgress(res, (received, total) =>
+          setDownloadNote(`Downloading ${filename}: ${downloadedWords(received, total)}`));
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
         a.download = filename;
+        a.hidden = true;
+        document.body.append(a); // some browsers start no download from a detached link
         a.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        a.remove();
+        // A large file is still being written to disk after the click: freeing it at once broke it.
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
           setFilesError(failureText(err, "Download failed."));
         }
+      } finally {
+        setDownloadNote("");
       }
     },
     [api],
@@ -2737,6 +2747,7 @@ export function App() {
             loadingFile={loadingFile}
             fileError={fileError}
             errorText={filesError}
+            downloadNote={downloadNote}
             canRename={Boolean(profile.file_rename)}
             canEdit={Boolean(profile.file_edit ?? profile.file_rename)}
             onLoadDir={(p) => void loadWorkspaceDir(p)}

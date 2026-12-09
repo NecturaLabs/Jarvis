@@ -69,6 +69,7 @@ from jarvis.webchat.workspaces import (
     rename_file,
     write_file,
 )
+from jarvis.webchat.writes import write_in_pieces
 
 if TYPE_CHECKING:
     import socket
@@ -298,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, kind: str, data: bytes) -> None:
         self._headers(status, kind, len(data))
-        self.wfile.write(data)
+        write_in_pieces(self.wfile, data)
         self.wfile.flush()
 
     def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
@@ -777,7 +778,7 @@ class Handler(BaseHTTPRequestHandler):
                 len(data),
                 extra=(("Content-Disposition", f'attachment; filename="{safe_name}"'),),
             )
-            self.wfile.write(data)
+            write_in_pieces(self.wfile, data)
 
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify
@@ -1045,13 +1046,9 @@ class Handler(BaseHTTPRequestHandler):
         auth = replace(auth, redirect_uri=self._origin() + auth.callback)
         location, state = auth.begin(session_key)
         data = json.dumps({"url": location}).encode()
-        self._headers(
-            HTTPStatus.OK,
-            "application/json",
-            len(data),
-            cookies=(self._set_cookie(auth.flow_cookie, state, FLOW_AGE),),
-        )
-        self.wfile.write(data)
+        cookie = self._set_cookie(auth.flow_cookie, state, FLOW_AGE)
+        self._headers(HTTPStatus.OK, "application/json", len(data), cookies=(cookie,))
+        write_in_pieces(self.wfile, data)
 
     def _note_activity(self, user: Identity, kind: str) -> None:
         if store := self._site.auth_store:
