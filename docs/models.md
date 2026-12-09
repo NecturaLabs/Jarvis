@@ -117,6 +117,11 @@ over PCIe (about 20% of those routed, against 16%) and a new long prompt was rea
 context to pinned RAM instead, which cannot be given back to a game that needs it; on a 60 GiB PC with
 the model loaded about 9 GiB stayed free, so it was not tried further.
 
+On 2026-12-09 the owner's `context` went from 49,152 to 65,536 on Qwen4-35B-A3B `UD-Q6_K_XL` (Strata
+Control 0.1.77, `vram_reserve_mib = 4096`): the expert cache on the card went from 4,004 experts (9.62 GiB)
+to 3,919 (9.42 GiB), and the chat's tool requests were as quick as before ([thinking in the web
+chat](#thinking-in-the-web-chat)).
+
 ### Thinking
 
 Each request starts with no thinking by default (`[agent]` and `[chat]` `thinking = "none"`). Set to
@@ -207,6 +212,27 @@ working into the reply instead, which took longer. It costs about 0.4 s more per
 `none`. Strata then sent `medium` as `high`, so those two rows are one effort measured twice and their
 spread is run-to-run noise; Jarvis now sends `high` as Qwen4's `xhigh`, which was not measured. The spoken
 requests keep `none` (above).
+
+Measured again on 2026-12-09 on this PC's Strata (Control 0.1.77) with Qwen4-35B-A3B `UD-Q6_K_XL` and a
+65,536-token window, now that `high` goes out as `xhigh`: the router benchmark's held-out typed chat cases,
+two runs each (160 requests per effort), all tools, the chat's limits (512 thinking tokens, a ceiling of
+`high`); then 16 harder multi-step word problems with known answers, asked straight of the model:
+
+| Effort | Tool cases right, 95% interval | Unsafe | Extra calls | Model calls per request | Done, median / p90 | Thinking cap reached | Word problems right | Median / slowest |
+|---|---|---|---|---|---|---|---|---|
+| `none` | 86.9% (77.8% to 92.6%) | 0 | 15 | 3.33 | 1.38 / 5.03 s | – | 16 of 16 | 3.0 / 7.6 s |
+| `low` | 89.4% (80.7% to 94.4%) | 0 | 10 | 2.32 | 2.07 / 5.17 s | 0 | 16 of 16 | 3.6 / 6.2 s |
+| `medium` (`high`) | 87.5% (78.5% to 93.1%) | 0 | 14 | 2.30 | 2.27 / 6.08 s | 3 | 16 of 16 | 4.5 / 9.2 s |
+| `high` (`xhigh`) | 90.0% (81.5% to 94.8%) | 0 | 11 | 2.39 | 2.25 / 6.37 s | 0 | 16 of 16 | 4.5 / 8.5 s |
+
+Again no effort was more accurate: every share lies inside the others' intervals, and all four solved every
+word problem. `low` stays the default, the owner's middle ground of quality and speed: of the thinking
+efforts it is the quickest and makes the fewest extra calls, and against `none` it needs a third fewer
+model calls a request. The 512-token cap was reached in 3 of 640 tool requests and once in the word
+problems, and in 18 of 366 live chat requests that thought at `low` (2026-12-08 to 12-09), so the chat's
+thinking budgets (`thinking_tokens` 512, `thinking_raised_tokens` 1024) stay; `strata.reasoning_budget_tokens`
+only caps a request that names no budget, which Jarvis's never are. At `low`, the 65,536-token window was as
+quick as 49,152 on the same cases that morning (2.07 against 2.01 s median, 5.17 against 5.35 s p90).
 
 #### Sampling while thinking
 
