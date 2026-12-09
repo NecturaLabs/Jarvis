@@ -622,11 +622,11 @@ class WindowOps:
                 refused=True,
             )
         self._spared(window, windows, action, target)
-        if window.fullscreen and _carried(action):
-            return self._carry(window, target)
         said = _said(action, window.app, target)
         if self._done(window, action, target):
             return Result(f"The {window.app} window is already {said[1]}.", Origin.PROCESS)
+        if window.fullscreen and _carried(action):
+            return self._carry(window, target)
         if not self.desktop.run(self._lua(action, window.address, target)):
             _deny(
                 f"The desktop did not take the command, so the {window.app} window was not changed."

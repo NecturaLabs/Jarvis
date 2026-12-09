@@ -215,6 +215,16 @@ def test_the_owner_moves_a_fullscreen_window_in_one_call_and_it_stays_fullscreen
     assert 'action = "set"' in desktop.ran[2]
 
 
+def test_a_fullscreen_window_already_there_is_left_alone(desktop: FakeDesktop) -> None:
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        seen(ops)
+        result = _act(ops, window=3, action="move", workspace="6")
+
+    assert result.text == "The a_game window is already on workspace 6."
+    assert desktop.ran == []  # never taken out of fullscreen for nothing
+
+
 @pytest.mark.parametrize(
     ("held", "why"),
     [("scheduled", "fullscreen"), ("pc_overlap", "fullscreen"), ("delegated", "PC audio")],
