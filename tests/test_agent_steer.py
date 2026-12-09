@@ -345,3 +345,25 @@ def test_a_typed_steer_still_cuts_output_nothing_has_shown_yet() -> None:
     assert reply == "Checkers came from Alquerque."
     assert voice.taken == 1
     assert _texts(model, 1)[-1].endswith("make it about checkers")
+
+
+def test_a_typed_steer_keeps_an_answer_written_as_the_reply_call() -> None:
+    # The live model answers through `no_action`'s `reply`: that call is the answer, not an action
+    # to set aside for the steer, so it must not be written again with the steer read.
+    first = "Chess began in India. It reached Persia. Then Europe took it up."
+    model = ScriptedModel([_call("no_action", {"reply": first}), _say("Unused.")])
+    voice = Voice([Steer("also name one famous player", Origin.OWNER_SPEECH)])
+    shown: list[str] = []
+
+    def after_piece(_number: int) -> None:
+        if shown:  # typed once the answer's words are on the page
+            voice.when[0] = True
+
+    model.after_piece = after_piece
+    agent, _ = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, shown))
+
+    assert reply == first
+    assert len(model.seen) == 1
+    assert voice.taken == 0  # the words wait: they go out as the next request
