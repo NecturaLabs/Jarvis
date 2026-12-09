@@ -319,7 +319,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   you stopped it there. This deliberately changes the earlier rule that nothing of a stopped
   request is saved; a request stopped before it wrote or did anything still saves nothing.
 
-- The web chat s spoken replies no longer arrive long after their text or take as long to play
+- A correct answer that tells what someone else did ("By the 1700s, the game had taken shape in
+  England") is no longer replaced with "That was not done." The claim guard read "<thing> had taken"
+  as Jarvis reporting a deed; a person, a pronoun or an auxiliary verb in the subject now makes it a
+  story.
+
+- The web chat's spoken replies no longer arrive long after their text or take as long to play
   again. Speech went to the page as base64 WAV, about 115 KB a second with the BlueTTS voices,
   often more than one connection of the public link carried (90 to 130 KB/s measured): the audio
   fell behind and held back the reply's text in the same stream, and each **Play** fetched the

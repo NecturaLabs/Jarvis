@@ -60,10 +60,19 @@ _PAST = (
 # A deed reported of what it was done to: "The file has been written.", "Your reminder is set for
 # five.", "Screenshot taken." Without "has been" or "is", only a thing taken or set counts, so a
 # story read out ("the rain started at three") is not a report. A clause that opens with a joining
-# word or a pronoun ("Then it is done.") is left to the rules above.
+# word or a pronoun ("Then it is done.") is left to the rules above. What the deed is reported of
+# is a thing, named in one or two words: a person or an auxiliary there ("She set.", "The game had
+# taken shape in England.") is a story about someone else's doing, not a report of Jarvis's.
+_NOT_A_THING = (
+    r"(?!(?:i|he|she|they|we|you|who|had|has|have|was|were|be|been|being|is|are|am|did|does|do|"
+    r"will|would|can|could|should|may|might|must)\b)"
+)
 _PASSIVE = re.compile(
-    r"^(?!(?:then|and|so|but|it|that|this|there|which|what)\b)(?:the |your |my |a |an )?[a-z]+"
-    r"(?: [a-z]+)? (?:(?:(?:has|have|'s) been|is|are|'s) (?:now )?"
+    r"^(?!(?:then|and|so|but|it|that|this|there|which|what)\b)(?:the |your |my |a |an )?"
+    + _NOT_A_THING
+    + r"[a-z]+(?: "
+    + _NOT_A_THING
+    + r"[a-z]+)? (?:(?:(?:has|have|'s) been|is|are|'s) (?:now )?"
     + _PAST
     + r"|(?:taken|set(?= for\b|[.!]?$)))\b",
     re.IGNORECASE,
