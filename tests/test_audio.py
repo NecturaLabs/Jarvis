@@ -1751,26 +1751,28 @@ def test_the_wait_before_the_status_command_is_tried_again_doubles_up_to_a_limit
 def test_a_status_command_is_started_again_at_once_after_a_healthy_run_ends(
     watches: Callable[..., VoxtypeWatch], tmp_path: Path
 ) -> None:
-    # Six quick failures raise the wait to its 0.5 s limit; a run that lasted that long was
-    # healthy, so the next one starts after the first wait, not the raised one.
+    # Eight quick failures raise the wait to its 2 s limit; a run that lasted that long was
+    # healthy, so the next one starts after the first wait (0.01 s), not the raised one. The gap
+    # measured holds the next run's interpreter start too, which took 0.385 s under coverage on
+    # CI (2026-12-09): the limits sit far enough apart that this cannot pass for the raised wait.
     runs, ended, started = tmp_path / "runs", tmp_path / "ended", tmp_path / "started"
     script = (
         "import pathlib, signal, sys, time\n"
         f"runs = pathlib.Path({str(runs)!r})\n"
         "n = len(runs.read_text()) if runs.exists() else 0\n"
         "runs.write_text('x' * (n + 1))\n"
-        "if n < 6: sys.exit(1)\n"
-        "if n == 6:\n"
-        "    time.sleep(0.6)\n"  # a run that really lasts longer than the raised wait
+        "if n < 8: sys.exit(1)\n"
+        "if n == 8:\n"
+        "    time.sleep(2.1)\n"  # a run that really lasts longer than the raised wait
         f"    pathlib.Path({str(ended)!r}).write_text(repr(time.time())); sys.exit(1)\n"
         f"pathlib.Path({str(started)!r}).write_text(repr(time.time()))\n"
         f"print({_status_line('recording')!r}, flush=True); signal.pause()\n"
     )
 
-    watch = watches([sys.executable, "-I", "-c", script], retry_s=0.01, max_retry_s=0.5)
+    watch = watches([sys.executable, "-I", "-c", script], retry_s=0.01, max_retry_s=2.0)
 
-    assert _eventually(lambda: watch.dictating() is True)
-    assert float(started.read_text()) - float(ended.read_text()) < 0.3
+    assert wait_until(lambda: watch.dictating() is True, timeout_s=15.0)
+    assert float(started.read_text()) - float(ended.read_text()) < 1.0
 
 
 def test_a_status_command_that_prints_once_and_dies_is_not_restarted_every_second() -> None:
