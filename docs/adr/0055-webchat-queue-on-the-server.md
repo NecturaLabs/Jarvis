@@ -39,7 +39,8 @@ message twice.
   whether the sender is the owner). The browser session that queued it is kept in memory only, so signing
   out ends a run it started and drops the messages it queued. After a restart nobody knows which browser
   queued a message, so a sign-out of any browser of the profile drops those too. Revoking a profile drops
-  its whole queue and deletes the file.
+  its whole queue and deletes the file. A session that only expires, or is replaced by signing in again,
+  is not a sign-out: its messages stay queued and are sent for the same profile.
 - **Bounds.** At most 20 messages per chat and 40 per profile, each at most `MAX_INPUT` characters, the
   owner's own words like `/api/send`. A queue belongs to its profile: another profile can neither read nor
   change it. Deleting a chat deletes its queue.

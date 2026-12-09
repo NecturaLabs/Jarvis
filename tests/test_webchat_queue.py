@@ -551,6 +551,28 @@ def test_a_revoked_profile_loses_its_whole_queue_and_its_file(
     assert worker.words == ["Long."]
 
 
+@pytest.mark.parametrize("ending", ["logout", "revoke"])
+def test_a_sign_out_or_revoke_drops_the_queue_before_it_stops_the_run(
+    ending: str,
+    signed_in: tuple[ChatService, _Worker, str, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Stopped first, the run could end `done` and start a queued message before the drop.
+    _service, _worker, origin, ids = signed_in
+    order: list[str] = []
+    for name in ("stop_session", "stop_profile"):
+        monkeypatch.setattr(ChatService, name, lambda *_a, n=name: order.append(n))
+    for name in ("drop_session", "clear"):
+        monkeypatch.setattr(Queues, name, lambda *_a, n=name: order.append(n))
+    if ending == "logout":
+        assert _post(origin, "/auth/logout", {}, ids["owner_a"]).status_code == 204
+        assert order == ["drop_session", "stop_session"]
+    else:
+        body = {"provider": "discord", "id": "2222"}
+        assert _post(origin, "/api/access/revoke", body, ids["owner_a"]).status_code == 200
+        assert order == ["clear", "stop_profile"]
+
+
 @pytest.mark.parametrize(
     ("path", "body"),
     [

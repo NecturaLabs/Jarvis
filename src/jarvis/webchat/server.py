@@ -920,8 +920,9 @@ class Handler(BaseHTTPRequestHandler):
             token = self._cookie(SESSION_COOKIE)
             if user is not None and token:
                 profile, session = self._profile(user), hashlib.sha256(token.encode()).hexdigest()
-                site.chat.stop_session(profile, session)
+                # The queue first: a run stopped before it could end and start one of its messages.
                 site.chat.queues.drop_session(self._history(profile).file.parent, session)
+                site.chat.stop_session(profile, session)
             store.close(token)
             self._headers(
                 HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
@@ -1015,9 +1016,9 @@ class Handler(BaseHTTPRequestHandler):
         except PermissionError as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
             return
-        for affected in profiles:
-            self._site.chat.stop_profile(affected)
+        for affected in profiles:  # the queue first, as at sign-out
             self._site.chat.queues.clear(self._history(affected).file.parent)
+            self._site.chat.stop_profile(affected)
         self._json(self._access_payload(store))
 
     def _link_signin(self, user: Identity, provider: object) -> None:
