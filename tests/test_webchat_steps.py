@@ -117,7 +117,7 @@ def test_thinking_is_a_step_with_how_long_it_took() -> None:
 def test_long_output_is_cut_with_a_note_and_saved_steps_stay_bounded() -> None:
     ops = OperationSteps()
     trace = StepTrace()
-    for n in range(20):
+    for n in range(80):  # 80 whole outputs would be about 1 MB, over what one reply keeps
         ops.call(CallShown("read_file", {"path": f"f{n}"}, str(n)))
         trace.observe(
             clean_step(ops.event({"event": "tool_call", "op": "read_file", "action": str(n)})) or {}
@@ -127,8 +127,8 @@ def test_long_output_is_cut_with_a_note_and_saved_steps_stay_bounded() -> None:
         assert str(detail["output"]).endswith("38,000 more characters not shown")
         trace.observe(clean_step(detail) or {})
     saved = trace.saved()
-    assert 0 < len(saved) <= 160_000
-    assert len(read_trace(saved)) == 20
+    assert 0 < len(saved) <= 640_000
+    assert len(read_trace(saved)) == 80
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ def test_parallel_outcomes_match_ids_and_preserve_missing_confirmation(
 def test_sandbox_boundary_drops_unknown_metadata() -> None:
     assert clean_step({"kind": "tool_done", "step_id": True, "outcome": "done"}) is None
     assert clean_step({"kind": "tool_done", "step_id": 1, "outcome": "made-up"}) is None
-    assert clean_step({"kind": "tool", "op": "read_file", "step_id": 777}) is None
+    assert clean_step({"kind": "tool", "op": "read_file", "step_id": MAX_STEPS + 1}) is None
     assert clean_step(
         {
             "kind": "tool",
@@ -220,8 +220,12 @@ def test_projection_is_bounded_and_ignores_unmatched_events() -> None:
         trace.observe(raw)
     assert operations.event({"event": "tool_call", "op": "read_file"}) is None
     trace.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
-    assert all(row["status"] == "blocked" for row in read_trace(trace.saved()))
-    assert len(read_trace(trace.saved())) == MAX_STEPS
+    saved = read_trace(trace.saved())
+    assert all(row["status"] == "blocked" for row in saved)
+    # A run's log is bounded by bytes, not by a count it reaches: the oldest steps go first.
+    assert 0 < len(saved) <= MAX_STEPS
+    assert len(trace.saved()) <= 640_000
+    assert saved[-1]["step_id"] == MAX_STEPS
 
 
 def test_rejected_preparation_never_claims_later_success() -> None:

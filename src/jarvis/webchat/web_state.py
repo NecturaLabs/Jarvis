@@ -139,6 +139,9 @@ class WebTurn:
     mode: str = "normal"  # the chat's mode: what the request starts in, then what it ended in
     images: list[Picture] = field(default_factory=list[Picture])
     steps: StepTrace = field(default_factory=StepTrace)
+    todos: list[dict[str, str]] = field(
+        default_factory=list[dict[str, str]]
+    )  # the list it ends with
 
 
 def _parse(raw: object) -> _Snapshot | None:

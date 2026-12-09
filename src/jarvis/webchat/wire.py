@@ -1,0 +1,156 @@
+"""What a worker's meter, todo and checkpoint lines may carry, checked on the server's side.
+
+The worker runs in the profile's sandbox, so every line it writes is untrusted: each is read as
+plain data, with known keys only, bounded types and sizes. A line that does not pass is dropped.
+"""
+
+import json
+import math
+from typing import Final
+
+from jarvis.modes import MODES
+from jarvis.webchat.steps import shown
+
+MAX_TODOS: Final = 100
+MAX_TODO_TEXT: Final = 500
+MAX_CHECKPOINT: Final = 1_000_000  # one checkpoint, as JSON
+MAX_WORDS: Final = 40_000
+MAX_SUMMARY: Final = 400_000
+MAX_STEER_WORDS: Final = 10_000
+MAX_STEERS: Final = 16
+_STATUSES = frozenset({"pending", "in_progress", "completed"})
+_NUMBER_LIMIT = 10**9
+_DEPTH = 12
+
+
+def _count(raw: object, *, low: int = 0) -> int | None:
+    return raw if type(raw) is int and low <= raw <= _NUMBER_LIMIT else None
+
+
+def clean_context(raw: object) -> dict[str, int | bool] | None:
+    """Keep a context reading: tokens used, the window, and whether `used` is an estimate."""
+    if not isinstance(raw, dict):
+        return None
+    used, window, estimated = (
+        _count(raw.get("used")),
+        _count(raw.get("window"), low=1),
+        raw.get("estimated", False),
+    )
+    if used is None or window is None or not isinstance(estimated, bool):
+        return None
+    return {"used": used, "window": window, "estimated": estimated}
+
+
+def clean_compacted(raw: object) -> dict[str, int] | None:
+    """Keep the size of a compaction: tokens before and after."""
+    if not isinstance(raw, dict):
+        return None
+    before, after = _count(raw.get("before")), _count(raw.get("after"))
+    if before is None or after is None:
+        return None
+    return {"before": before, "after": after}
+
+
+def clean_todos(raw: object) -> list[dict[str, str]] | None:
+    """Keep a todo list: rows of `content`, `status` and an optional `activeForm`, masked."""
+    if not isinstance(raw, list) or len(raw) > MAX_TODOS:
+        return None
+    rows: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        content, status, active = item.get("content"), item.get("status"), item.get("activeForm")
+        if not isinstance(content, str) or not content.strip() or status not in _STATUSES:
+            return None
+        row = {"content": shown(content.strip(), MAX_TODO_TEXT), "status": str(status)}
+        if isinstance(active, str) and active.strip():
+            row["activeForm"] = shown(active.strip(), MAX_TODO_TEXT)
+        rows.append(row)
+    return rows
+
+
+def _plain(value: object, depth: int = 0) -> bool:
+    """Whether `value` is bounded JSON data: no deep nesting, finite numbers, text keys."""
+    if depth > _DEPTH:
+        return False
+    match value:
+        case bool() | None | str():
+            return True
+        case int():
+            ok = abs(value) <= 2**63
+        case float():
+            ok = math.isfinite(value)
+        case list():
+            ok = all(_plain(item, depth + 1) for item in value)
+        case dict():
+            ok = all(isinstance(k, str) and _plain(v, depth + 1) for k, v in value.items())
+        case _:
+            ok = False
+    return ok
+
+
+def _seconds(value: object) -> float | None:
+    """Return `value` as seconds when it is a plausible number of them, else None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 10**7:
+        return None
+    return float(value)
+
+
+def _words_ok(raw: dict[str, object]) -> bool:
+    """Whether a snapshot's request words, steers and summary are text within their bounds."""
+    words, summary, steers = raw.get("words"), raw.get("summary", ""), raw.get("steers", [])
+    return (
+        isinstance(words, str)
+        and len(words) <= MAX_WORDS
+        and isinstance(summary, str)
+        and len(summary) <= MAX_SUMMARY
+        and isinstance(steers, list)
+        and len(steers) <= MAX_STEERS
+        and all(isinstance(w, str) and len(w) <= MAX_STEER_WORDS for w in steers)
+    )
+
+
+def clean_checkpoint(raw: object) -> dict[str, object] | None:
+    """Keep a snapshot of a running request, to resume it after a restart.
+
+    Only the keys the agent writes are kept (`version` 1, `words`, `steers`, `summary`, `todos`,
+    `mode`, `provenance`, `elapsed_s`), each bounded. The snapshot stays on the server and goes
+    back only to this profile's own worker.
+    """
+    if not isinstance(raw, dict) or raw.get("version") != 1 or not _words_ok(raw):
+        return None
+    todos, provenance, elapsed = (
+        clean_todos(raw.get("todos", [])),
+        raw.get("provenance", {}),
+        _seconds(raw.get("elapsed_s", 0)),
+    )
+    if (
+        raw.get("mode", "normal") not in MODES
+        or todos is None
+        or elapsed is None
+        or not isinstance(provenance, dict)
+        or not _plain(provenance)
+    ):
+        return None
+    clean: dict[str, object] = {
+        "version": 1,
+        "words": raw["words"],
+        "steers": list(raw.get("steers", [])),
+        "summary": raw.get("summary", ""),
+        "todos": todos,
+        "mode": raw.get("mode", "normal"),
+        "provenance": provenance,
+        "elapsed_s": elapsed,
+    }
+    return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_CHECKPOINT else None
+
+
+def read_todos(value: str) -> list[dict[str, str]]:
+    """Read a saved todo list; a snapshot that is damaged or too long reads as none."""
+    if len(value) > MAX_TODOS * (MAX_TODO_TEXT * 2 + 64):
+        return []
+    try:
+        rows = clean_todos(json.loads(value))
+    except ValueError, RecursionError:
+        return []
+    return rows or []
