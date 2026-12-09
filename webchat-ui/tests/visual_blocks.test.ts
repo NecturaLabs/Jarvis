@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ChartCard, parseChartSpec } from "../src/components/ChartCard";
 import {
   type FlowchartModel,
   layoutFlowchart,
@@ -27,6 +28,15 @@ function render(source: string): string {
   if (!model) throw new Error("not parsed");
   return renderToStaticMarkup(createElement(MermaidDiagramCard, { model, rawSource: source }));
 }
+
+function chartHtml(spec: object): string {
+  const parsed = parseChartSpec(JSON.stringify(spec));
+  if (!parsed) throw new Error("not parsed");
+  return renderToStaticMarkup(createElement(ChartCard, { spec: parsed, rawSource: "{}" }));
+}
+
+const svgTexts = (html: string) =>
+  [...html.matchAll(/<text\b[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
 
 const WIDE_FLOW = `flowchart LR
     A[Browser] -->|HTTPS| B(Cloudflare tunnel)
@@ -328,5 +338,65 @@ describe("D5 diagram types shown as source", () => {
     expect(html).toContain("Class diagram");
     expect(html).toContain("This diagram type is shown as its source.");
     expect(html).toContain("class A");
+  });
+});
+
+describe("C1 tolerant chart JSON", () => {
+  test("accepts trailing commas, comments, and single quotes", () => {
+    const spec = parseChartSpec(`{
+      // a day
+      'type': 'line', /* kind */
+      "title": "A \\"day\\" // not a comment, }",
+      "unit": '°C',
+      "labels": ["00", '03',],
+      "series": [{"name": 'It said "hi"', "values": [14, 13,]}],
+    }`);
+    expect(spec?.title).toBe('A "day" // not a comment, }');
+    expect(spec?.labels).toEqual(["00", "03"]);
+    expect(spec?.series).toEqual([{ name: 'It said "hi"', values: [14, 13] }]);
+  });
+
+  test("refuses what it would have to guess", () => {
+    expect(parseChartSpec("{'type': 'bar', 'title': 'Ann's', 'values': [1]}")).toBeNull();
+    expect(parseChartSpec('{"type": "bar", "values": [1,')).toBeNull();
+    expect(parseChartSpec('{"type": "bar", "values": [1], "x": alert(1)}')).toBeNull();
+  });
+});
+
+describe("C2 currency units lead the number", () => {
+  const bar = (unit: string, values: number[]) =>
+    svgTexts(chartHtml({ type: "hbar", unit, labels: values.map(String), series: [{ values }] }));
+
+  test("puts the symbol first and the magnitude last", () => {
+    expect(bar("$k", [30])).toContain("$30k");
+    expect(bar("€M", [30])).toContain("€30M");
+    expect(bar("₪", [30])).toContain("₪30");
+    expect(bar("$", [-30])).toContain("-$30");
+    expect(bar("$k", [2_000_000])).toContain("$2,000,000k");
+    expect(bar("$/mo", [30])).toContain("$30/mo");
+  });
+
+  test("keeps percent and degrees after the number", () => {
+    expect(bar("%", [30])).toContain("30%");
+    expect(bar("°C", [30])).toContain("30°C");
+    expect(bar("ms", [30])).toContain("30 ms");
+  });
+});
+
+describe("C3 percentage donuts", () => {
+  const donut = (unit: string | undefined, values: number[]) =>
+    svgTexts(chartHtml({ type: "donut", unit, labels: values.map((_, i) => `s${i}`), series: [{ values }] }));
+
+  test("does not repeat the share or total up to 100%", () => {
+    const texts = donut("%", [65, 18, 17]);
+    expect(texts).toContain("65%");
+    expect(texts.join(" ")).not.toContain("(");
+    expect(texts).not.toContain("100%");
+    expect(texts).not.toContain("Total");
+  });
+
+  test("keeps a total that says something, and shares of plain amounts", () => {
+    expect(donut("%", [40, 20])).toEqual(expect.arrayContaining(["60%", "Total", "40%"]));
+    expect(donut(undefined, [45, 55])).toEqual(expect.arrayContaining(["100", "Total", "45 (45.0%)"]));
   });
 });

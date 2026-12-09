@@ -77,7 +77,8 @@ const TYPE_ALIASES: Record<string, ChartKind> = {
   xy: "scatter",
 };
 
-const PREFIX_UNITS = new Set(["$", "€", "£", "¥", "₪", "₹", "₩"]);
+/** A currency symbol, then what follows it: "$", "$k", "€M", "$/mo". */
+const CURRENCY_UNIT = /^([$€£¥₪₹₩])\s*(.*)$/;
 
 function cleanStr(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
@@ -93,13 +94,52 @@ function finiteNum(raw: unknown): number | null {
   return null;
 }
 
-export function parseChartSpec(raw: string): ChartSpec | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
+/**
+ * Rewrites what models get wrong in JSON (comments, trailing commas, single quotes) as JSON,
+ * or null where it would have to guess. The result still goes through `JSON.parse`.
+ */
+function relaxJson(raw: string): string | null {
+  const tokens = raw.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\s+|[^]/g) ?? [];
+  const out: string[] = [];
+  let closedSingle = false;
+  for (const token of tokens) {
+    if (/^(?:\s|\/\/|\/\*)/.test(token)) {
+      out.push(" ");
+      continue;
+    }
+    // `'Ann's'`: a single-quoted string must be followed by punctuation, or its end is unclear.
+    if (closedSingle && !/^[,:}\]]$/.test(token)) return null;
+    closedSingle = token.length > 1 && token.startsWith("'");
+    if (token === "}" || token === "]") {
+      let last = out.length - 1;
+      while (out[last] === " ") last--;
+      if (out[last] === ",") out[last] = " ";
+    }
+    out.push(
+      closedSingle
+        ? `"${token.slice(1, -1).replace(/\\(.)|"/g, (m, ch) => (m === '"' ? '\\"' : ch === "'" ? "'" : m))}"`
+        : token,
+    );
   }
+  return out.join("");
+}
+
+function parseLooseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const relaxed = relaxJson(raw);
+    if (relaxed === null) return null;
+    try {
+      return JSON.parse(relaxed);
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function parseChartSpec(raw: string): ChartSpec | null {
+  const parsed = parseLooseJson(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
 
@@ -114,7 +154,7 @@ export function parseChartSpec(raw: string): ChartSpec | null {
   const unitPosition: "prefix" | "suffix" =
     rawPos === "prefix" || rawPos === "suffix"
       ? rawPos
-      : unit && PREFIX_UNITS.has(unit)
+      : unit && CURRENCY_UNIT.test(unit)
         ? "prefix"
         : "suffix";
   const xLabel = cleanStr(obj.xLabel ?? obj.x_label, MAX_LABEL) || undefined;
@@ -227,12 +267,21 @@ export function parseChartSpec(raw: string): ChartSpec | null {
 const numFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 function formatMetric(value: number, unit?: string, unitPos: "prefix" | "suffix" = "suffix"): string {
+  const currency = unitPos === "prefix" ? unit?.match(CURRENCY_UNIT) : undefined;
+  const after = currency?.[2] ?? "";
+  // A unit that already names a magnitude ("$k") is not given a second one.
+  const scaled = /^(?:k|m|mn|b|bn|t|thousands?|millions?|billions?)\b/i.test(after);
+  const size = currency ? Math.abs(value) : value;
   const abs = Math.abs(value);
   let numStr: string;
-  if (abs >= 1_000_000_000) numStr = `${numFmt.format(value / 1_000_000_000)}B`;
-  else if (abs >= 1_000_000) numStr = `${numFmt.format(value / 1_000_000)}M`;
-  else numStr = numFmt.format(value);
+  if (!scaled && abs >= 1_000_000_000) numStr = `${numFmt.format(size / 1_000_000_000)}B`;
+  else if (!scaled && abs >= 1_000_000) numStr = `${numFmt.format(size / 1_000_000)}M`;
+  else numStr = numFmt.format(size);
   if (!unit) return numStr;
+  if (currency) {
+    const joined = /^(?:$|\/|(?:k|m|mn|b|bn|t)\b)/i.test(after) ? after : ` ${after}`;
+    return `${value < 0 ? "-" : ""}${currency[1]}${numStr}${joined}`;
+  }
   if (unitPos === "prefix") return `${unit}${numStr}`;
   if (unit === "%" || unit.startsWith("°")) return `${numStr}${unit}`;
   return `${numStr} ${unit}`;
@@ -708,6 +757,10 @@ function DonutSvg({
     }))
     .filter((s) => s.value > 0);
   const total = slices.reduce((sum, s) => sum + s.value, 0) || 1;
+  // Percentages are already shares: repeating the share, or totting them up to 100, says nothing.
+  const isPercent = spec.unit === "%";
+  const isWhole = isPercent && Math.abs(total - 100) < 1;
+  const shareOf = (value: number) => `${((value / total) * 100).toFixed(1)}%`;
 
   const cx = compact ? 160 : 148;
   const cy = compact ? 104 : 128;
@@ -727,12 +780,11 @@ function DonutSvg({
       return;
     }
     const s = slices[idx];
-    const pct = ((s.value / total) * 100).toFixed(1);
     onHover({
       label: s.label,
       entries: [
         {
-          name: `${pct}%`,
+          name: isPercent ? series.name : shareOf(s.value),
           value: formatMetric(s.value, spec.unit, spec.unitPosition),
           color: s.color,
         },
@@ -815,8 +867,12 @@ function DonutSvg({
         fontFamily="var(--font-mono-stack)"
       >
         {focused
-          ? `${((focused.value / total) * 100).toFixed(1)}%`
-          : formatMetric(total, spec.unit, spec.unitPosition)}
+          ? isPercent
+            ? formatMetric(focused.value, spec.unit, spec.unitPosition)
+            : shareOf(focused.value)
+          : isWhole
+            ? ""
+            : formatMetric(total, spec.unit, spec.unitPosition)}
       </text>
       <text
         x={cx}
@@ -827,13 +883,13 @@ function DonutSvg({
         fontSize="11"
         fontFamily="var(--font-sans-stack)"
       >
-        {focused ? truncateLabel(focused.label, 14) : "Total"}
+        {focused ? truncateLabel(focused.label, 14) : isWhole ? "" : "Total"}
       </text>
 
       {/* Legend (stacked cleanly below on narrow phones, side-by-side on wider viewports) */}
       {slices.map((s, idx) => {
         const ly = legendTop + idx * legendStep;
-        const pct = ((s.value / total) * 100).toFixed(1);
+        const value = formatMetric(s.value, spec.unit, spec.unitPosition);
         const swatchX = compact ? 10 : 276;
         const labelX = compact ? 28 : 294;
         const valX = compact ? width - 10 : width - 14;
@@ -876,7 +932,7 @@ function DonutSvg({
               fontSize={compact ? "12" : "11.5"}
               fontFamily="var(--font-mono-stack)"
             >
-              {formatMetric(s.value, spec.unit, spec.unitPosition)} ({pct}%)
+              {isPercent ? value : `${value} (${shareOf(s.value)})`}
             </text>
           </g>
         );
