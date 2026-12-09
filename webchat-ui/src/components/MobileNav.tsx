@@ -31,7 +31,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
             onClick={() => onChangeView(id)}
             className={cn(
               // One fill behind the whole current tab, icon and label, as the desktop header's tabs.
-              "mobile-nav-btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10.5px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
+              "mobile-nav-btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
               active
                 ? "bg-active font-semibold text-foreground"
                 : "font-medium text-muted-foreground hover:bg-hover hover:text-foreground",

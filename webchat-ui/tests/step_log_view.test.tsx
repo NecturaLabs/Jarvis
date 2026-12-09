@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StepLog, ThinkingStatus } from "../src/components/StepLog";
 import type { StepItem } from "../src/types";
@@ -66,4 +67,16 @@ test("the working line is announced and shows Jarvis's mark", () => {
   expect(html).toContain('<span lang="en">Thinking…</span>');
   expect(html).toContain("step-mark-live");
   expect(html).toContain('aria-hidden="true">0s</span>');
+});
+
+test("in Hebrew the thinking label and timer are prose in the sans, which has Hebrew letters", () => {
+  const thought = renderToStaticMarkup(<StepLog steps={[steps[0]!]} lang="he" />);
+  expect(thought).toContain('class="step-call" lang="he"');
+  expect(renderToStaticMarkup(<ThinkingStatus lang="he" />)).toContain('class="step-status-time" lang="he"');
+  // The mono face has no Hebrew: the stylesheet sets both upright in the sans for Hebrew and Arabic.
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  const rule = css.split("\n").find((line) => line.includes(".step-status-time:is(:lang(he), :lang(ar))")) ?? "";
+  expect(rule).toContain(".step-thought .step-call:is(:lang(he), :lang(ar))");
+  expect(rule).toContain("font-family: var(--font-sans-stack)");
+  expect(rule).toContain("font-style: normal");
 });

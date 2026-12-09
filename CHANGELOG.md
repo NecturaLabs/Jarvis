@@ -152,6 +152,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
+  the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the
+  line unevenly. The phone's bottom tabs read at 11 px, up from 10.5 px.
+
 - The tool and register benchmarks sample at the temperature of the `--config` they are given, as
   Jarvis does with that config, and say in their result which temperature they ran at (#159). They
   used the shipped default whatever the config said.
