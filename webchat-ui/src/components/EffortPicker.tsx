@@ -119,7 +119,8 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
       }
       if (!anchoredInCss) place();
       // The slider is the panel's one control: it takes the focus however the panel opened, so
-      // the arrow keys move the level at once; a pointer open draws no ring.
+      // the arrow keys move the level at once; a pointer open draws no ring. Chromium ignores
+      // focusVisible and reaches the same result by its own heuristic; Firefox needs it.
       sliderRef.current?.focus({ preventScroll: true, focusVisible: byKeyRef.current });
       byKeyRef.current = false;
     };
@@ -168,7 +169,9 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         style={{ "--effort-anchor": anchorName } as React.CSSProperties}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
-            byKeyRef.current = !open;
+            // A held key's repeats would toggle the panel shut and open again.
+            if (e.repeat) e.preventDefault();
+            else byKeyRef.current = !open;
             return;
           }
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -217,7 +220,12 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         onBlur={closeOnLeave}
         onKeyDown={(e) => {
           if (e.key === "Escape" || (e.key === "Enter" && e.target === sliderRef.current)) {
-            // Escape, or Enter on the slider once the level is set, closes the panel.
+            // Escape, or Enter on the slider once the level is set, closes the panel. A held
+            // Enter's repeats are swallowed, or they would reopen it from the refocused button.
+            if (e.repeat) {
+              e.preventDefault();
+              return;
+            }
             e.preventDefault();
             e.stopPropagation();
             close(true);
@@ -247,7 +255,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           />
           {/* Each stop's name sits under it and sets it with a click; the slider itself carries
               the level for keyboards and screen readers. */}
-          <div aria-hidden="true" className="relative h-6 text-xs text-muted-foreground">
+          <div aria-hidden="true" className="effort-stops relative h-6 text-xs text-muted-foreground">
             {EFFORT_LEVELS.map((level, i) => (
               <button
                 key={level}
@@ -258,6 +266,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
                   sliderRef.current?.focus({ preventScroll: true, focusVisible: false });
                 }}
                 style={{ "--stop": i / last } as React.CSSProperties}
+                data-edge={i === 0 ? "start" : i === last ? "end" : undefined}
                 className={cn(
                   "effort-stop absolute top-0 min-h-6 whitespace-nowrap rounded px-0.5 transition-colors hover:text-foreground",
                   level === effort && "font-semibold text-foreground",

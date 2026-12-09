@@ -57,7 +57,7 @@ import {
   readPrefs,
 } from "@/lib/preferences";
 import { TimeFormatContext } from "@/lib/sentTime";
-import { DEFAULT_EFFORT, chatEffort } from "@/lib/effort";
+import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
 import { markSteersTaken, nextBlocked, queueOf, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
   AccessData,
@@ -1814,14 +1814,21 @@ export function App() {
 
   /* --- Send & Stream Message --------------------------------------------------------- */
 
-  /** Keep `level` as a saved chat's thinking effort. */
-  const keepEffort = React.useCallback((id: string, level: EffortLevel) => {
-    api("/api/chats/effort", { chat: id, effort: level }).catch((err: unknown) => {
-      if (!(err instanceof SessionEndedError)) {
-        setErrorText(failureText(err, "Could not keep this chat's thinking effort."));
-      }
-    });
-  }, [api]);
+  /** Keep `level` as a saved chat's thinking effort: one save in flight per chat, the latest kept last. */
+  const apiRef = React.useRef(api);
+  apiRef.current = api;
+  const [keepEffort] = React.useState(() =>
+    latestEffortSaver(
+      async (id, level) => {
+        await apiRef.current("/api/chats/effort", { chat: id, effort: level });
+      },
+      (err: unknown) => {
+        if (!(err instanceof SessionEndedError)) {
+          setErrorText(failureText(err, "Could not keep this chat's thinking effort."));
+        }
+      },
+    ),
+  );
 
   /**
    * Set the effort for this chat's next messages, kept with the chat once it is saved. A chat

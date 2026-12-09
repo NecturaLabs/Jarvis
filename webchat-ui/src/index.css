@@ -1180,11 +1180,23 @@
     block-size: 2.75rem;
   }
 }
-/* A stop's name sits under it: flush with the track at the ends, near its stop between them. */
+/* A stop's name sits under its stop: flush with the track at the ends, centred on the thumb's
+   centre between them (the thumb's centre runs half a thumb in from each end). */
+.effort-stops { --stop-thumb: 1.125rem; }
+@media (pointer: coarse) { .effort-stops { --stop-thumb: 1.5rem; } }
 .effort-stop {
-  inset-inline-start: calc(var(--stop) * 100%);
-  translate: calc(var(--stop) * -100%) 0;
+  inset-inline-start: calc(var(--stop-thumb) / 2 + var(--stop) * (100% - var(--stop-thumb)));
+  translate: -50% 0;
 }
-.effort-stop:dir(rtl) {
-  translate: calc(var(--stop) * 100%) 0;
+.effort-stop:dir(rtl) { translate: 50% 0; }
+.effort-stop[data-edge="start"] { inset-inline-start: 0; translate: none; }
+.effort-stop[data-edge="end"] { inset-inline-start: auto; inset-inline-end: 0; translate: none; }
+/* Windows high contrast: draw the track and thumb in system colours, which the gradient and the
+   custom thumb would otherwise lose. */
+@media (forced-colors: active) {
+  .effort-range::-webkit-slider-runnable-track { background: CanvasText; }
+  .effort-range::-webkit-slider-thumb { background: Highlight; border-color: Canvas; box-shadow: none; }
+  .effort-range::-moz-range-track { background: CanvasText; }
+  .effort-range::-moz-range-progress { background: Highlight; }
+  .effort-range::-moz-range-thumb { background: Highlight; border-color: Canvas; box-shadow: none; }
 }

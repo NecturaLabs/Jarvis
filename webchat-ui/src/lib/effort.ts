@@ -31,3 +31,32 @@ export function isEffortLevel(value: unknown): value is EffortLevel {
 export function chatEffort(saved: unknown): EffortLevel {
   return isEffortLevel(saved) ? saved : DEFAULT_EFFORT;
 }
+
+/**
+ * Keep each chat's effort with at most one save in flight per chat. Dragging the slider passes
+ * through several levels; a save per step could land out of order and keep one the owner moved
+ * past, so steps made while a save runs collapse into the latest, sent when it ends.
+ */
+export function latestEffortSaver(
+  save: (chat: string, level: EffortLevel) => Promise<void>,
+  onError: (err: unknown) => void = () => {},
+): (chat: string, level: EffortLevel) => void {
+  const running = new Set<string>();
+  const waiting = new Map<string, EffortLevel>();
+  const send = (chat: string, level: EffortLevel) => {
+    running.add(chat);
+    save(chat, level)
+      .catch(onError)
+      .finally(() => {
+        running.delete(chat);
+        const next = waiting.get(chat);
+        if (next === undefined) return;
+        waiting.delete(chat);
+        send(chat, next);
+      });
+  };
+  return (chat, level) => {
+    if (running.has(chat)) waiting.set(chat, level);
+    else send(chat, level);
+  };
+}

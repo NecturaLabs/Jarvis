@@ -168,10 +168,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - The web chat's thinking effort is a button beside the message box (its level as three bars and a
-  name, Med for Medium, the same width at every level) that opens a small panel above it with a slider from Off to
-  High, the level names under its stops (each one click) and a line on what the current level does.
-  It replaces a full-width panel that pushed into the page. The panel opens with the slider in
-  focus: the arrow keys, Home and End set the level, and Enter or Escape closes it.
+  name, Med for Medium, the same width at every level) that opens a small panel above it with a
+  slider from Off to High, the level names under its stops (each one click) and a line on what the
+  current level does. It replaces a full-width panel that pushed into the page. The panel opens with
+  the slider in focus: the arrow keys, Home and End set the level, and Enter or Escape closes it.
   Where the panel does not fit beside the button, as on a phone, it is centred above the button's
   row; it scrolls when it does not fit above the button, and in a window under 30rem tall it drops
   the line. The context meter says "Context" rather than "Ctx".
