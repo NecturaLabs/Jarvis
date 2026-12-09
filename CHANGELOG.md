@@ -152,6 +152,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
+  the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the
+  line unevenly. The phone's bottom tabs read at 11 px, up from 10.5 px.
+
 - The web chat no longer shows a browser's own error words ("Load failed", "Failed to fetch") when a
   connection drops: every error line uses plain words, and playing a reply whose audio download
   dropped tries once more by itself before saying anything.
