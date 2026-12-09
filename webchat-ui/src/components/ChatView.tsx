@@ -36,6 +36,8 @@ import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
+import { escStopsReply, modalOpen } from "@/lib/escStop";
+import { useNow } from "@/lib/useNow";
 import type {
   BusySendMode,
   ChatMessage,
@@ -45,7 +47,7 @@ import type {
   LightboxState,
   PendingImage,
   Profile,
-  QueuedMessage,
+  QueueView,
   ResponseMode,
   SlashCommand,
 } from "@/types";
@@ -67,6 +69,8 @@ interface ChatViewProps {
   busy: boolean;
   inputValue: string;
   errorText: string;
+  /** A short word that is not an error ("Nothing was running."). */
+  noticeText: string;
   statusText: string;
   contextState: ContextState | null;
   /** What the reply on screen waits for and how long its run has gone on; none when nothing runs. */
@@ -83,7 +87,8 @@ interface ChatViewProps {
   slashCommands: SlashCommand[];
   responseMode: ResponseMode;
   busySendMode: BusySendMode;
-  queue: QueuedMessage[];
+  /** The open chat's queue, as the server keeps it. */
+  queue: QueueView;
   effort: EffortLevel;
   onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
@@ -142,19 +147,13 @@ const STARTER_PROMPTS = [
   },
 ] as const;
 
-/** The composer's status, announced to screen readers only: the step log shows what Jarvis is doing. */
-/** Seconds a run has worked since `startedAt` (ms), refreshed twice a minute. */
+/** Seconds a run has worked since `startedAt` (ms), redrawn as often as its clock needs. */
 function useWorkedSeconds(startedAt: number | undefined): number | undefined {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (startedAt === undefined) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
+  const now = useNow(startedAt);
   return startedAt === undefined ? undefined : Math.max(0, (now - startedAt) / 1000);
 }
 
+/** The composer's status, announced to screen readers only: the step log shows what Jarvis is doing. */
 export function ComposerStatus({ text }: { text: string }) {
   return (
     <span role="status" className="sr-only">
@@ -330,6 +329,7 @@ export const MessageRow = React.memo(function MessageRow({
   const turn = msg.turn;
   const finished = !msg.streaming && turn !== undefined;
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
+  const stopped = finished && msg.stopped === true;
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -358,7 +358,7 @@ export const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
-      {actions || timing ? (
+      {actions || timing || stopped ? (
         <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
           {timing ? (
@@ -366,12 +366,23 @@ export const MessageRow = React.memo(function MessageRow({
               {timing}
             </p>
           ) : null}
+          {stopped ? <StoppedMark className={cn(!actions && !timing && "ms-2.5")} /> : null}
         </div>
       ) : null}
       {actions ? <span className="sr-only" role="status">{notice}</span> : null}
     </li>
   );
 });
+
+/** Marks a reply that was stopped before it finished: what it made is kept, nothing more is coming. */
+export function StoppedMark({ className }: { className?: string }) {
+  return (
+    <p className={cn("m-0 inline-flex items-center gap-1.5 text-xs text-muted-foreground", className)}>
+      <Square className="size-2.5 fill-current" aria-hidden="true" />
+      <span>Stopped</span>
+    </p>
+  );
+}
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
@@ -388,6 +399,7 @@ export function ChatView({
   busy,
   inputValue,
   errorText,
+  noticeText,
   statusText,
   contextState,
   liveRun,
@@ -493,6 +505,32 @@ export function ChatView({
     };
   }, [ctxOpen, closeCtxPopover]);
 
+  // Esc stops a running reply from anywhere on the page; text fields, dialogs and menus keep their own.
+  const stopRef = React.useRef(onStop);
+  stopRef.current = onStop;
+  React.useEffect(() => {
+    if (!busy) return;
+    const onEsc = (e: KeyboardEvent) => {
+      const stops = escStopsReply({
+        key: e.key,
+        defaultPrevented: e.defaultPrevented,
+        isComposing: e.isComposing,
+        alt: e.altKey,
+        ctrl: e.ctrlKey,
+        meta: e.metaKey,
+        shift: e.shiftKey,
+        busy,
+        modalOpen: modalOpen(document),
+        target: e.target instanceof HTMLElement ? e.target : null,
+      });
+      if (!stops) return;
+      e.preventDefault();
+      stopRef.current();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [busy]);
+
   const isEmpty = !chatLoading && messages.length === 0;
   const isStreaming = messages.some((m) => m.streaming);
   const canMic = Boolean(
@@ -516,7 +554,7 @@ export function ChatView({
   }, [messages]);
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
-    if (busy || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
+    if (slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
       return [];
     }
     const space = inputValue.indexOf(" ");
@@ -546,7 +584,7 @@ export function ChatView({
       about: c.about,
       execute: !c.choices,
     }));
-  }, [busy, slashDismissed, inputValue, slashCommands]);
+  }, [slashDismissed, inputValue, slashCommands]);
 
   React.useEffect(() => {
     setSlashIndex(0);
@@ -667,9 +705,9 @@ export function ChatView({
       onStop();
       return;
     }
-    if (e.key === "ArrowUp" && !inputValue && queue.length) {
+    if (e.key === "ArrowUp" && !inputValue && queue.items.length) {
       e.preventDefault();
-      onEditQueued(queue[queue.length - 1].id);
+      onEditQueued(queue.items[queue.items.length - 1]!.id);
     }
   };
 
@@ -705,6 +743,12 @@ export function ChatView({
       {errorText ? (
         <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
           {errorText}
+        </p>
+      ) : null}
+
+      {noticeText && !errorText ? (
+        <p role="status" className="mb-2 px-1 text-sm text-muted-foreground break-words">
+          {noticeText}
         </p>
       ) : null}
 
@@ -935,7 +979,7 @@ export function ChatView({
                     />
                   </div>
 
-                <div className={cn("ms-auto flex items-center sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                <div className={cn("ms-auto flex flex-wrap items-center justify-end sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                   {busy ? (
                     <>
                       {!sendLooksEmpty ? (
@@ -946,24 +990,24 @@ export function ChatView({
                             onClick={() => onSubmit(otherSend)}
                             aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
                             title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
-                            className="hit-expand composer-control inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-full border text-xs font-semibold motion-safe:active:scale-[0.96] sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3 sm:text-sm"
+                            className="hit-expand composer-control inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 max-[359px]:px-2.5 text-xs font-semibold motion-safe:active:scale-[0.96] sm:min-h-9.5 sm:rounded-xl sm:text-sm"
                           >
                             {otherSend === "queue" ? (
                               <ListPlus className="size-4" aria-hidden="true" />
                             ) : (
                               <CornerDownRight className="size-4" aria-hidden="true" />
                             )}
-                            <span className="hidden sm:inline">{otherSend === "queue" ? "Queue" : "Steer"}</span>
+                            <span>{otherSend === "queue" ? "Queue" : "Steer"}</span>
                           </button>
                           <button
                             type="submit"
                             dir="ltr"
                             aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
                             title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
-                            className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                            className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 max-[359px]:px-2.5 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
                           >
                             <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                            <ArrowUp className="size-3.5 sm:size-4" aria-hidden="true" />
+                            <ArrowUp className="size-3.5 max-[359px]:hidden sm:size-4" aria-hidden="true" />
                           </button>
                         </>
                       ) : null}
@@ -973,10 +1017,10 @@ export function ChatView({
                         onClick={onStop}
                         aria-label="Stop reply"
                         title="Stop reply (Esc)"
-                        className="hit-expand min-h-9 rounded-full px-3 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                        className="hit-expand min-h-9 rounded-full px-3 max-[359px]:px-2.5 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
                       >
                         <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
-                        <span className={cn(!sendLooksEmpty && "sr-only sm:not-sr-only")}>Stop</span>
+                        <span>Stop</span>
                       </Button>
                     </>
                   ) : (

@@ -4,7 +4,8 @@ import { FollowUpQueue } from "../src/components/FollowUpQueue";
 import { OtherRunNotice } from "../src/components/OtherRunNotice";
 
 const noop = () => undefined;
-const queue = [{ id: "q1", text: "Also add tests" }, { id: "q2", text: "Then update the docs" }];
+const queue = { items: [{ id: "q1", text: "Also add tests" }, { id: "q2", text: "Then update the docs" }], held: false };
+const held = { ...queue, held: true };
 
 describe("the composer's queue", () => {
   test("is headed Your next messages and says when it sends", () => {
@@ -43,9 +44,35 @@ describe("the composer's queue", () => {
     expect(html).toContain("Remove queued message");
   });
 
+  test("after a failed reply it says it is paused and every message can be sent now", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={held} pendingSteers={[]} busy={false} onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain("Paused: the last reply failed");
+    expect(html).not.toContain("Sends when Jarvis finishes");
+    expect(html.match(/Send now:/g)?.length).toBe(2);
+    expect(html).toContain("Your next messages");
+  });
+
+  test("a held queue behind a reply that runs again is no longer paused", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={held} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).not.toContain("Paused");
+    expect(html).toContain("Steer now");
+  });
+
+  test("a held queue stays paused while another chat runs, and offers no send until it is over", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={held} pendingSteers={[]} busy={false} elsewhere="Site rebuild" onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain("Paused: the last reply failed");
+    expect(html).not.toContain("Send now");
+  });
+
   test("nothing waiting shows nothing", () => {
     expect(renderToStaticMarkup(
-      <FollowUpQueue queue={[]} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+      <FollowUpQueue queue={{ items: [], held: false }} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
     )).toBe("");
   });
 

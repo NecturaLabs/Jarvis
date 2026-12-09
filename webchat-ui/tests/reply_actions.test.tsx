@@ -77,6 +77,18 @@ test("a reply has no header: its controls sit once, at its bottom left, then its
   expect(await reply({ streaming: true })).not.toContain("Copy reply");
 });
 
+test("a stopped reply is marked Stopped in its footer, after its controls", async () => {
+  const stopped = await renderRow({ id: "r", role: "assistant", turn: 0, content: "Half an answer", stopped: true });
+  expect(stopped).toContain("Stopped");
+  expect(stopped.indexOf('aria-label="Reply actions"')).toBeLessThan(stopped.indexOf("Stopped"));
+  // Stopped after steps only: no words to copy, the mark is still there.
+  const quiet = await renderRow({ id: "r", role: "assistant", turn: 0, content: "", stopped: true });
+  expect(quiet).toContain("Stopped");
+  const finished = await renderRow({ id: "r", role: "assistant", turn: 0, content: "A whole answer" });
+  expect(finished).not.toContain("Stopped");
+  expect(await renderRow({ id: "r", role: "assistant", content: "Half", stopped: true, streaming: true })).not.toContain("Stopped");
+});
+
 test("a sent message ends with when it was sent, then its copy button at the bottom right", async () => {
   const sent = new Date();
   sent.setHours(6, 45, 0, 0);
