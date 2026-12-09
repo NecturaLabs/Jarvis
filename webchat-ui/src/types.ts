@@ -140,10 +140,14 @@ export interface ChatMessage {
   systemRows?: [string, string][];
 }
 
+export type ChatMode = "normal" | "coding";
+
 export interface ChatDetail {
   id: string;
   title: string;
   effort?: EffortLevel;
+  /** The mode Jarvis keeps this chat in; it switches by itself. */
+  mode?: ChatMode;
   messages: {
     role: "user" | "assistant";
     content: string;
@@ -334,11 +338,13 @@ export interface StreamEvent {
     | "audio"
     | "done"
     | "steered"
+    | "mode"
     | "stopped"
     | "error"
     | "ping";
   place?: number;
   count?: number;
+  mode?: ChatMode;
   steered?: number;
   id?: string;
   title?: string;

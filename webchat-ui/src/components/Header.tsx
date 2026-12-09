@@ -22,13 +22,12 @@ interface HeaderProps {
   statusLabel: string;
   statusDetail: string;
   speakReplies: boolean;
+  /** The open chat is in coding mode, which Jarvis switches by itself. */
   coding: boolean;
-  busy: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onChangeView: (view: ActiveView) => void;
   onToggleSpeak: () => void;
-  onToggleCoding: () => void;
   onOpenDiagnostics: () => void;
   onOpenMobileOptions: () => void;
   onNewChat: () => void;
@@ -43,12 +42,10 @@ export function Header({
   statusDetail,
   speakReplies,
   coding,
-  busy,
   drawerOpen,
   onToggleDrawer,
   onChangeView,
   onToggleSpeak,
-  onToggleCoding,
   onOpenDiagnostics,
   onOpenMobileOptions,
   onNewChat,
@@ -158,23 +155,18 @@ export function Header({
             ) : null}
 
             {profile.sandbox ? (
-              <button
-                type="button"
-                aria-pressed={coding}
-                aria-label="Coding mode"
-                disabled={busy}
-                onClick={onToggleCoding}
-                title="Enable sandboxed shell and workspace coding tools"
-                className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] disabled:opacity-50 xl:px-2.5",
-                  coding
-                    ? "border-accent-border bg-accent-tint text-foreground hover:bg-hover active:bg-active"
-                    : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
-                )}
-              >
-                <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden xl:inline">Coding</span>
-              </button>
+              <span role="status" className="contents">
+                {coding ? (
+                  <span
+                    title="Jarvis moved this chat to coding mode for programming work: the workspace shell and more room to work. It switches back by itself."
+                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-accent-border bg-accent-tint px-2 text-xs font-semibold text-foreground xl:px-2.5"
+                  >
+                    <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="hidden xl:inline">Coding</span>
+                    <span className="sr-only xl:hidden">Coding mode</span>
+                  </span>
+                ) : null}
+              </span>
             ) : null}
           </div>
         ) : null}

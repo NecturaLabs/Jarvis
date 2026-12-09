@@ -875,8 +875,10 @@ below, not the channel's; only a key the table lists as unset (`thinking_max`, a
 | `auto` | `true` | `false` |
 
 The chat's overlay is for long, written work. The voice's is small on purpose: a spoken, `jarvis ask` or
-scheduled request stays a quick command with its short memory, and only gets room to write a file. `auto` is
-off there because a model load in the middle of a spoken request is a long silence, and every spoken request
+scheduled request stays a quick command with its short memory, and only gets room to write a file.
+`coding.chat.auto` also governs the web chat, where each chat keeps its own mode and, since no model loads
+there, the model also leaves coding mode once the conversation has moved off programming (ADR 0051). `auto` is
+off for the voice because a model load in the middle of a spoken request is a long silence, and every spoken request
 after it would be answered by the coding model; set `coding.voice.auto = true` to let spoken requests switch
 too. `memory_tokens` is still held to what the context leaves, as in `[chat]`.
 

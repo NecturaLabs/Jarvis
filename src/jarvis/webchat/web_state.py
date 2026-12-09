@@ -136,6 +136,7 @@ class WebTurn:
     previous: str = ""
     current: str | None = None
     web_owner: bool = False  # wording only; never part of the persisted link state
+    mode: str = "normal"  # the chat's mode: what the request starts in, then what it ended in
     images: list[Picture] = field(default_factory=list[Picture])
     steps: StepTrace = field(default_factory=StepTrace)
 

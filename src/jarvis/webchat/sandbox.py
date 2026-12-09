@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis.modes import MODES
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import clean_operation_step
@@ -41,6 +42,9 @@ MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
 MAX_STEP_EVENTS = 400  # calls, their outcomes and results, and thoughts
 _STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
+# The worker's own limits (`worker.answer`): 90 s in normal mode, and a request the model moves to
+# coding mode begins anew there with 170 s more; the margin covers starting and stopping it.
+WORKER_S = 90 + 170 + 20
 WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
 MAX_PROGRESS_EVENTS = 1000  # ticks of the working line, apart from the steps
 SOURCE = Path(__file__).resolve().parents[2]
@@ -87,7 +91,6 @@ class Sandbox:
         *,
         cancelled: Callable[[], bool],
         draft: Callable[[str], None],
-        coding: bool = False,
         session: str = "",
         vision: bool = False,
         pictures: Sequence[Picture] = (),
@@ -97,6 +100,7 @@ class Sandbox:
         effort: str = "",
         steering: Steering | None = None,
         steered: Callable[[int], None] | None = None,
+        mode: Callable[[str], None] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -104,7 +108,8 @@ class Sandbox:
         the request, so no copy of them is written where the sandbox can reach before the
         agent's transcript keeps one. `effort` is the thinking effort the request starts at
         ("" for the config's). Words added to `steering` while it runs go to the worker as they
-        come; `steered` hears how many the agent has taken.
+        come; `steered` hears how many the agent has taken. The request starts in the chat's mode
+        (`web_turn.mode`), which the worker reports when the model switches it; `mode` hears that.
 
         Raises:
             WorkspaceError: the workspace or worker pipes are unavailable.
@@ -122,7 +127,7 @@ class Sandbox:
                 "search_url": self.search_url,
                 "web_state": web_turn.previous if web_turn is not None else "",
                 "web_owner": web_turn is not None and web_turn.web_owner,
-                "coding": coding,
+                "mode": web_turn.mode if web_turn is not None else "normal",
                 "session": session,
                 "vision": vision,
                 "effort": effort,
@@ -182,8 +187,9 @@ class Sandbox:
                         steering=steering,
                         steered=steered,
                         videos=videos,
+                        mode=mode,
                     ),
-                    timeout=180 if coding else 100,
+                    timeout=WORKER_S,
                     feed=feed,
                 )
             finally:
@@ -374,6 +380,7 @@ class WorkerEvents:
     steering: Steering | None = None
     steered: Callable[[int], None] | None = None
     videos: TurnVideos | None = None
+    mode: Callable[[str], None] | None = None  # hears the mode the chat moved to
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -406,7 +413,10 @@ class WorkerEvents:
         return None
 
     def _control(self, event: dict[str, object]) -> bool:
-        """Act on a steer count or a video to watch; return whether `event` was one."""
+        """Act on a steer count, a video to watch or a mode; return whether `event` was one."""
+        if "mode" in event:
+            self._mode(event["mode"])
+            return True
         if "steered" in event:
             self._steered(event["steered"])
             return True
@@ -415,6 +425,14 @@ class WorkerEvents:
                 self.videos.asked(event["watch"])
             return True
         return False
+
+    def _mode(self, mode: object) -> None:
+        """Keep a mode the worker reports, when it is one of Jarvis's, and pass it on."""
+        if mode not in MODES or self.web_turn is None or mode == self.web_turn.mode:
+            return
+        self.web_turn.mode = str(mode)
+        if self.mode is not None:
+            self.mode(str(mode))
 
     def _done(self, event: dict[str, object]) -> str:
         if self.web_turn is not None:

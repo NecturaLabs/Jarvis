@@ -174,6 +174,14 @@ function deriveStatus(s: ServiceStatus | null): {
   return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
 }
 
+/** Drop the old Coding switch's saved choices: Jarvis keeps each chat's mode itself now. */
+function forgetCodingSwitch() {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key === "jarvis-coding" || key?.startsWith("jarvis-coding:")) localStorage.removeItem(key);
+  }
+}
+
 export function App() {
   const [prefs, setPrefs] = React.useState<AccessibilityPrefs>(() => readPrefs());
   const [loading, setLoading] = React.useState(true);
@@ -677,8 +685,6 @@ export function App() {
 
   const speakStorageKey = (subj: string | null) =>
     subj ? `jarvis-speak-replies:${subj}` : "jarvis-speak-replies";
-  const codingStorageKey = (subj: string | null) =>
-    subj ? `jarvis-coding:${subj}` : "jarvis-coding";
 
   const openConnections = React.useCallback(
     async (status = "", tone: "" | "ok" | "warn" | "error" = "") => {
@@ -854,6 +860,7 @@ export function App() {
       setLoadedChatTitle(chat?.title || "");
       effortRef.current = chatEffort(chat?.effort);
       setEffort(effortRef.current);
+      setCoding(chat?.mode === "coding");
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
@@ -965,10 +972,9 @@ export function App() {
 
       try {
         setSpeakReplies(localStorage.getItem(speakStorageKey(nextSubj)) === "1");
-        setCoding(Boolean(next.sandbox) && localStorage.getItem(codingStorageKey(nextSubj)) === "1");
+        forgetCodingSwitch();
       } catch {
         setSpeakReplies(false);
-        setCoding(false);
       }
 
       const recent = Array.isArray(next.chats)
@@ -1065,8 +1071,6 @@ export function App() {
       if (e.key === "jarvis-auth-event") void connect();
       else if (e.key === speakStorageKey(activeSubjectRef.current)) {
         setSpeakReplies(e.newValue === "1");
-      } else if (e.key === codingStorageKey(activeSubjectRef.current)) {
-        setCoding(Boolean(profile?.sandbox) && e.newValue === "1");
       }
     };
 
@@ -1285,27 +1289,9 @@ export function App() {
     [stopAudio],
   );
 
-  const setCodingPersisted = React.useCallback(
-    (next: boolean) => {
-      const allowed = Boolean(profile?.sandbox && next);
-      setCoding(allowed);
-      try {
-        localStorage.setItem(codingStorageKey(activeSubjectRef.current), allowed ? "1" : "0");
-      } catch {
-        /* ignore */
-      }
-    },
-    [profile?.sandbox],
-  );
-
   const toggleSpeak = React.useCallback(() => {
     setSpeakPersisted(!speakReplies);
   }, [speakReplies, setSpeakPersisted]);
-
-  const toggleCoding = React.useCallback(() => {
-    if (!profile?.sandbox) return;
-    setCodingPersisted(!coding);
-  }, [profile?.sandbox, coding, setCodingPersisted]);
 
   const slashCommands = React.useMemo<SlashCommand[]>(() => {
     const list: SlashCommand[] = [
@@ -1322,8 +1308,7 @@ export function App() {
       { name: "/diagnostics", about: "Open service diagnostics" },
     ];
     if (profile?.sandbox) {
-      list.splice(4, 0, { name: "/coding", about: "Toggle or set coding mode", hint: "[on|off]", choices: ["on", "off"] });
-      list.splice(5, 0, { name: "/files", about: "Open workspace files explorer" });
+      list.splice(4, 0, { name: "/files", about: "Open workspace files explorer" });
       list.splice(list.length - 2, 0, { name: "/settings", about: "Open profile and voice settings" });
       if (profile.spotify !== false || profile.login?.discord || profile.login?.google) {
         list.splice(list.length - 2, 0, { name: "/connections", about: "Manage sign-in links and Spotify" });
@@ -1410,12 +1395,6 @@ export function App() {
       if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
       if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
       if (cmd.name === "/logout") { void handleLogout(); return; }
-      if (cmd.name === "/coding") {
-        const next = arg === "on" ? true : arg === "off" ? false : !coding;
-        setCodingPersisted(next);
-        setStatusText(`Coding mode ${Boolean(profile?.sandbox && next) ? "on" : "off"}.`);
-        return;
-      }
       if (cmd.name === "/speak") {
         const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
         setSpeakPersisted(next);
@@ -1506,8 +1485,6 @@ export function App() {
       openWhitelist,
       openDiagnostics,
       handleLogout,
-      coding,
-      setCodingPersisted,
       profile?.sandbox,
       speakReplies,
       setSpeakPersisted,
@@ -2065,7 +2042,6 @@ export function App() {
         chat: priorChat ?? null,
         message: trimmed,
         request: reqId,
-        coding,
         clip: sentClip,
         effort,
         ...(wantStreamSpeak ? { speak: true } : {}),
@@ -2084,6 +2060,8 @@ export function App() {
         } else if (event.type === "steered" && typeof event.count === "number") {
           liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
           if (isSameView()) showSteers(liveSteersRef.current);
+        } else if (event.type === "mode" && event.mode) {
+          if (isSameView()) setCoding(event.mode === "coding");
         } else if (event.type === "waiting") {
           setStatusText("Waiting for the model to start…");
         } else if (event.type === "started" && event.id) {
@@ -2135,6 +2113,7 @@ export function App() {
           doneTurn = resolvedTurn;
           if (streamPlayer?.isPlaying) setPlayingTurn(resolvedTurn);
           setLastTimings(event.timings || null);
+          if (event.mode && isSameView()) setCoding(event.mode === "coding");
           if (startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
@@ -2275,7 +2254,6 @@ export function App() {
     activeChatTitle,
     api,
     pollChatTitle,
-    coding,
     prefs.responseMode,
     prefs.busySendMode,
     effectiveReduceMotion,
@@ -2417,12 +2395,10 @@ export function App() {
           statusDetail={derivedStatus.detail}
           speakReplies={speakReplies}
           coding={coding}
-          busy={busy}
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
           onChangeView={changeView}
           onToggleSpeak={toggleSpeak}
-          onToggleCoding={toggleCoding}
           onOpenDiagnostics={openDiagnostics}
           onOpenMobileOptions={() => setMobileOptionsOpen(true)}
           onNewChat={startNewChat}
@@ -2698,11 +2674,9 @@ export function App() {
         profile={profile}
         speakReplies={speakReplies}
         coding={coding}
-        busy={busy}
         contextState={contextState}
         responseMode={prefs.responseMode}
         onToggleSpeak={toggleSpeak}
-        onToggleCoding={toggleCoding}
         onChangeResponseMode={(responseMode) => updatePrefs({ ...prefs, responseMode })}
         onOpenAccessibility={() => setA11yOpen(true)}
         onOpenDiagnostics={openDiagnostics}

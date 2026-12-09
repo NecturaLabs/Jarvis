@@ -11,6 +11,7 @@
 /src/jarvis/policy.py            @Nectura
 /src/jarvis/toolswitch.py        @Nectura
 /src/jarvis/app.py               @Nectura
+/src/jarvis/agentmodes.py        @Nectura
 /src/jarvis/personaprompt.py     @Nectura
 /src/jarvis/cli/                 @Nectura
 /src/jarvis/schedule.py          @Nectura

@@ -155,7 +155,7 @@ prompt = ""  # your own instructions for programming work
 
 # What coding mode changes for a typed request, laid over [chat]: only these limits; take one out
 # to keep [chat]'s. auto: the model moves a request that is programming work to coding mode
-# itself, and back when that work is over.
+# itself, and back when that work is over (in the web chat, also once the talk has moved on).
 [coding.chat]
 max_steps = 60
 max_tool_calls = 120

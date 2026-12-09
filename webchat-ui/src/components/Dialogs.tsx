@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Code2,
   Copy,
   Disc3,
   Download,
@@ -1856,11 +1857,9 @@ export function MobileOptionsDialog({
   profile,
   speakReplies,
   coding,
-  busy,
   contextState,
   responseMode,
   onToggleSpeak,
-  onToggleCoding,
   onChangeResponseMode,
   onOpenAccessibility,
   onOpenDiagnostics,
@@ -1869,12 +1868,11 @@ export function MobileOptionsDialog({
   onOpenChange: (open: boolean) => void;
   profile: Profile;
   speakReplies: boolean;
+  /** The chat is in coding mode, which Jarvis switches by itself. */
   coding: boolean;
-  busy: boolean;
   contextState: ContextState | null;
   responseMode: ResponseMode;
   onToggleSpeak: () => void;
-  onToggleCoding: () => void;
   onChangeResponseMode: (mode: ResponseMode) => void;
   onOpenAccessibility: () => void;
   onOpenDiagnostics: () => void;
@@ -1894,7 +1892,7 @@ export function MobileOptionsDialog({
 
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-3">
-          {profile.speech || profile.sandbox ? (
+          {profile.speech || (profile.sandbox && coding) ? (
             <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-subtle">
               {profile.speech ? (
                 <label
@@ -1911,24 +1909,16 @@ export function MobileOptionsDialog({
                 </label>
               ) : null}
 
-              {profile.sandbox ? (
-                <label
-                  htmlFor="sheet-sw-coding"
-                  className="flex min-h-13 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/60"
-                >
+              {profile.sandbox && coding ? (
+                <div className="flex min-h-13 items-center gap-3 px-3.5 py-2.5">
+                  <Code2 className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
                   <span className="grid gap-0.5">
                     <strong className="text-[0.875rem] font-semibold text-foreground">Coding mode</strong>
                     <small className="text-xs text-muted-foreground">
-                      Sandboxed shell and workspace editing tools
+                      Jarvis moved this chat here for programming work and switches back by itself
                     </small>
                   </span>
-                  <Switch
-                    id="sheet-sw-coding"
-                    checked={coding}
-                    disabled={busy}
-                    onCheckedChange={onToggleCoding}
-                  />
-                </label>
+                </div>
               ) : null}
             </div>
           ) : null}

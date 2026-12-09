@@ -572,6 +572,7 @@ class Handler(BaseHTTPRequestHandler):
         detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
         if effort := history.effort(key):
             detail["effort"] = effort
+        detail["mode"] = history.mode(key)
         return detail
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
@@ -1126,7 +1127,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _parse_reply(
         self, body: dict[str, object]
-    ) -> tuple[str | None, str, bool, str, tuple[str, ...], bool, str] | str:
+    ) -> tuple[str | None, str, str, tuple[str, ...], bool, str] | str:
         """Validate `/api/send` fields, returning a tuple or a plain error message."""
         images = self._parse_images(body)
         if isinstance(images, str):
@@ -1138,9 +1139,6 @@ class Handler(BaseHTTPRequestHandler):
             or (not words.strip() and not images)
         ):
             return f"Enter a message of up to {MAX_INPUT:,} characters."
-        coding = body.get("coding", False)
-        if not isinstance(coding, bool) or (coding and self._site.chat.sandbox is None):
-            return "Coding mode is unavailable."
         speak, effort = body.get("speak", False), body.get("effort", "")
         if (
             not isinstance(speak, bool)
@@ -1154,7 +1152,7 @@ class Handler(BaseHTTPRequestHandler):
             clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
         except ValueError, TypeError:
             return "Invalid chat or recording."
-        return chat, words.strip(), coding, clip, images, speak, str(effort)
+        return chat, words.strip(), clip, images, speak, str(effort)
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
@@ -1163,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
-        chat, words, coding, clip, images, speak, effort = parsed
+        chat, words, clip, images, speak, effort = parsed
         service = self._site.chat
         stop = threading.Event()
         check = self._check_session(stop, profile)
@@ -1182,7 +1180,6 @@ class Handler(BaseHTTPRequestHandler):
                     words,
                     check,
                     waited,
-                    coding=coding,
                     clip=clip,
                     web_owner=web_owner,
                     images=images,
@@ -1228,7 +1225,6 @@ class Handler(BaseHTTPRequestHandler):
         check: Callable[[], bool],
         waited: float,
         *,
-        coding: bool,
         clip: str,
         web_owner: bool,
         images: tuple[str, ...] = (),
@@ -1242,7 +1238,6 @@ class Handler(BaseHTTPRequestHandler):
                 words,
                 check,
                 self._event,
-                coding=coding,
                 waited=waited,
                 clip=clip,
                 web_owner=web_owner,

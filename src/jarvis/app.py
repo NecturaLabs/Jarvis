@@ -29,6 +29,7 @@ from jarvis import (
 from jarvis import modes as mode_state
 from jarvis.about import AboutOps
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
+from jarvis.agentmodes import AgentModes, ConversationModes
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
@@ -194,14 +195,24 @@ def think_operation(limits: Limits) -> Operation | None:
     )
 
 
-def switch_operation(config: Config, *, coding: bool) -> Operation:
+def switch_operation(config: Config, *, coding: bool, reloads: bool = True) -> Operation:
     """Return the model's way to move a request to the other mode: coding, or back to normal.
 
     The model decides what counts as programming work; the agent then makes the switch and has
     the request answered again in the new mode. It changes what the PC runs: it is an action.
+    Where a switch loads no model (`reloads` off: the web chat, whose chats each keep a mode),
+    coding mode is also left by context, once the conversation has moved off programming.
     """
     to: mode_state.Mode = "normal" if coding else "coding"
-    if coding:
+    if coding and not reloads:
+        about = (
+            "Call this alone when the request is no longer programming work and the conversation "
+            "has moved off it, or when the owner says the work is over, however they put it. "
+            "Jarvis leaves coding mode and you answer again there. Not for a quick side question "
+            "in the middle of the work, never while programming work is still asked for, and "
+            "never for a question about the modes."
+        )
+    elif coding:
         back_to = "usual settings" if config.strata.mode == "remote" else "usual model"
         about = (
             "Call this alone when the owner says the programming work is over or asks for the "
@@ -210,7 +221,7 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
             "about the modes."
         )
     else:
-        title = services.model_title(mode_state.effective(config, "coding"))
+        title = services.model_title(mode_state.effective(config, "coding")) if reloads else ""
         room = f"{title}, more room to think and write" if title else "more room to think and write"
         about = (
             "Call this alone, before any other tool, when the request is programming work: "
@@ -220,7 +231,9 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
             "and you work the request out again there. Never for anything else, a question "
             "about the modes included."
         )
-    if config.strata.mode == "remote":
+    if not reloads:
+        about += " This changes Jarvis's settings for this conversation; the model stays the same."
+    elif config.strata.mode == "remote":
         about += " This changes Jarvis's settings. Strata continues serving the same model."
     return Operation(
         "switch_model",  # the agent's SWITCH_MODEL
@@ -518,84 +531,6 @@ class Jarvis:
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
     todos: TodoList | None = None  # the chat's todo list, which its window shows
     questions: Questions | None = None  # the chat's picker: its window answers and ticks it
-
-
-class AgentModes:
-    """The modes as an agent uses them (`agent.Modes`): the state file, the switch, each setup."""
-
-    def __init__(
-        self,
-        switcher: mode_state.Switcher | None,
-        make: Callable[[mode_state.Mode, ChatConfig | None], Setup],
-        *,
-        fixed: mode_state.Mode | None = None,
-    ) -> None:
-        """Follow the shared mode through `switcher` or keep the agent in `fixed` mode.
-
-        `make` builds and caches each mode's setup with any settings changed through `restyle`.
-        """
-        super().__init__()
-        self._switcher = switcher
-        self._fixed = fixed
-        self._make = make
-        self._made: dict[str, Setup] = {}
-        self._chat: ChatConfig | None = None
-        self._answering = mode_state.Answering()
-
-    def restyle(self, chat: ChatConfig) -> None:
-        """Build each mode's setup from `chat` from now on: what the chat's settings became.
-
-        The agent already has the change for the mode it is in (`Agent.set_thinking`,
-        `Agent.set_system`); this keeps it when the mode changes.
-        """
-        self._chat = chat
-        self._made.clear()
-
-    def current(self) -> str:
-        """Return the agent's fixed mode or the shared mode it follows."""
-        return self._fixed or mode_state.current()
-
-    def rest(self, say: Callable[[str], None]) -> None:
-        """Go back to normal when coding mode idled too long; `say` gets the line for the owner."""
-        if self._switcher is None or not self._switcher.idle():
-            return  # the request keeps its mark: no other switch slips in before it
-        self._answering.release()
-        try:
-            self._switcher.back_if_idle(say, rehold=self._answering.hold)
-        finally:
-            self._answering.hold()
-
-    def setup(self, mode: str) -> Setup:
-        """Return what the agent works with in `mode` (the normal mode's for an unknown one)."""
-        known: mode_state.Mode = "coding" if mode == "coding" else "normal"
-        if known not in self._made:
-            self._made[known] = self._make(known, self._chat)
-        return self._made[known]
-
-    def switch(self, to: str, say: Callable[[str], None]) -> str:
-        """Switch to `to` for the model; return "" when done, else what to tell the owner."""
-        if to not in mode_state.MODES:
-            return f"There is no {to} mode."
-        if self._switcher is None:
-            return f"This Jarvis stays in {self.current()} mode."
-        self._answering.release()  # this request's own mark would refuse its switch
-        try:
-            # Held again before another switch can begin: the request goes on in this mode.
-            return self._switcher.switch(
-                "coding" if to == "coding" else "normal", "model", say, rehold=self._answering.hold
-            ).error
-        finally:
-            self._answering.hold()
-
-    def answering(self) -> mode_state.Answering:
-        """Return this process's mark that it answers a request (`mode_state.Answering`)."""
-        return self._answering
-
-    @staticmethod
-    def used() -> None:
-        """Note a request answered in coding mode, so its idle time starts again."""
-        if mode_state.current() == "coding":
-            mode_state.mark_used()
 
 
 def voice_busy() -> bool:
@@ -935,6 +870,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
     web_turn: bool = False,
+    reloads: bool = True,
 ) -> Registry:
     """Return the operations for a channel, sized to its limits.
 
@@ -950,7 +886,8 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     and two more) are offered only with `watching`, the voice service's: a watch lives in that
     process. The chat channel also has `todo_write` and `ask_owner`, over the window's `todos` and
     `questions` (fresh ones when not given). The long-term memory tools work on `memory`, the
-    agent's own store (in the state folder when not given).
+    agent's own store (in the state folder when not given). `reloads` says whether a switch of
+    mode loads a model (`switch_operation`).
     """
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
@@ -1068,7 +1005,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         *sing_ops(config, channel, voice_running, speech_voice).operations(),
         *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
-        *([switch_operation(config, coding=coding)] if switches_itself(config, channel) else []),
+        *(
+            [switch_operation(config, coding=coding, reloads=reloads)]
+            if switches_itself(config, channel)
+            else []
+        ),
         no_action_operation(
             limits.reply_tokens * CHARS_PER_REPLY_TOKEN, allow_repeat=channel == "voice"
         ),
@@ -1302,6 +1243,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     questions: Questions | None = None,
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
+    reloads: bool = True,
 ) -> Registry:
     """Return the operations an agent offers in a mode, without what is switched off.
 
@@ -1310,7 +1252,8 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvis acp`),
     the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`) anywhere
     but there and in `jarvis acp` (`SHOWS_TODOS`), `media_download` where none could say how it
-    ended (`jarvis ask`, `jarvis acp`), and `switch_model` where there is no model server.
+    ended (`jarvis ask`, `jarvis acp`), and `switch_model` where the agent cannot switch.
+    `reloads` says whether its switch loads a model.
     """
     off: set[str] = {
         *switched_off(config),
@@ -1348,6 +1291,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         additional=additional,
         reported_model=reported_model,
         web_turn=via == "web",
+        reloads=reloads,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
 
@@ -1434,6 +1378,9 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     additional: Sequence[Operation] = (),
     web_found: Found | None = None,
     web_owner: bool = False,
+    coding_only: Sequence[Operation] = (),
+    conversation_mode: mode_state.Mode | None = None,
+    mode_changed: Callable[[str], None] = lambda _mode: None,
 ) -> Jarvis:
     """Assemble the agent from the config.
 
@@ -1445,7 +1392,11 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     `units` (the model server's systemd unit) the agent follows the mode Jarvis is in and can switch
     it; without, it stays in the normal mode. With `mode` it stays in that mode whatever Jarvis is
     in (`jarvis acp --coding`): it holds the answering mark and notes use of the shared model, with
-    mode switches disabled. `listening` provides the PC audio for `pc_audio_listen`.
+    mode switches disabled. With `conversation_mode` the agent keeps a mode of its own instead,
+    starting there (the web chat's, kept with each chat): `switch_model` moves it without a
+    model server, and `mode_changed` hears each switch (`ConversationModes`). `coding_only` are
+    offered in coding mode alone, `additional` in both. `listening` provides the PC audio for
+    `pc_audio_listen`.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1455,7 +1406,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     if config.strata.mode == "backend":
         msg = "backend mode only serves the model. Run this command on the Jarvis client."
         raise SetupError(msg)
-    units = None if mode is not None or paths.profile() == paths.SANDBOX else units
+    own_mode = conversation_mode is not None and mode is None
+    units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
     else:
@@ -1519,7 +1471,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
             channel,
             coding=coding,
             via=via,
-            can_switch=units is not None,
+            can_switch=units is not None or own_mode,
             voice_running=voice_service_running if elsewhere else lambda: True,
             listening=listening,
             audio_authority=audio_authority,
@@ -1536,8 +1488,9 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
             watching=watch,
             todos=todos,
             questions=questions,
-            additional=additional,
+            additional=(*additional, *(coding_only if coding else ())),
             reported_model=reported_model,
+            reloads=not own_mode,
         )
         prompt = system_prompt(
             cfg,
@@ -1575,12 +1528,17 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
             ram_reason=ramguard.switch_reason,
         )
     )
-    agent_modes = (
-        AgentModes(switcher, setup, fixed=mode)
-        if switcher is not None or mode is not None
-        else None
-    )
-    normal = agent_modes.setup(mode) if mode is not None and agent_modes else setup("normal")
+    agent_modes: AgentModes | ConversationModes | None
+    if own_mode:
+        agent_modes = ConversationModes(
+            setup, start=conversation_mode or "normal", changed=mode_changed
+        )
+    elif switcher is not None or mode is not None:
+        agent_modes = AgentModes(switcher, setup, fixed=mode)
+    else:
+        agent_modes = None
+    start = mode or conversation_mode
+    normal = agent_modes.setup(start) if start is not None and agent_modes else setup("normal")
     agent = Agent(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
@@ -1617,7 +1575,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
         ops if config.spotify.client_id else None,
         lambda: speech_hint(config, ops.artist_names() if config.spotify.client_id else []),
         switcher,
-        agent_modes,
+        agent_modes if isinstance(agent_modes, AgentModes) else None,
         normal.pictures,
         watch,
         todos,

@@ -136,6 +136,10 @@ class Chats:
                             chat TEXT PRIMARY KEY, effort TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS chat_mode (
+                            chat TEXT PRIMARY KEY, mode TEXT NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
                         """)
                 info = resolved.stat()
                 with _READY_LOCK:
@@ -345,6 +349,12 @@ class Chats:
             _keep_effort(db, key, effort)
         return True
 
+    def mode(self, key: str) -> str:
+        """Return the mode this chat's next request starts in: "normal" until Jarvis switched it."""
+        with self._open() as db:
+            row = db.execute("SELECT mode FROM chat_mode WHERE chat = ?", (key,)).fetchone()
+        return "coding" if row is not None and row[0] == "coding" else "normal"
+
     def web_state(self, key: str) -> str:
         """Return admitted link state for this profile and chat, or an empty start."""
         with self._open() as db:
@@ -368,13 +378,15 @@ class Chats:
         activity: str = "",
         effort: str = "",
         sent: int = 0,
+        mode: str = "normal",
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
         `sent` is when the request was sent, in Unix milliseconds (0 when not known).
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
-        yet: one chosen while the turn ran (`set_effort`) stays.
+        yet: one chosen while the turn ran (`set_effort`) stays. `mode` is the one the turn ended
+        in, which the chat's next request starts in.
         """
         with self._open() as db:
             db.execute(
@@ -397,6 +409,11 @@ class Chats:
                     "INSERT INTO chat_effort VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
                     (key, effort),
                 )
+            db.execute(
+                "INSERT INTO chat_mode VALUES (?, ?) "
+                "ON CONFLICT(chat) DO UPDATE SET mode = excluded.mode",
+                (key, "coding" if mode == "coding" else "normal"),
+            )
             if web_state is not None:
                 db.execute(
                     "INSERT INTO chat_web_state VALUES (?, ?) "

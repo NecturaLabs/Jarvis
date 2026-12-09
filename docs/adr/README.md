@@ -25,7 +25,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041 |
-| [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted |
+| [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
 | [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted |
@@ -59,3 +59,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0048](0048-webchat-transport-and-egress.md) | Use HTTP/3 and TLS for web chat, with checked public egress from profile tools | accepted |
 | [0049](0049-webchat-shows-steps-in-full.md) | The web chat shows each step of a reply in full: its call, its result and the thinking | accepted |
 | [0050](0050-webchat-markdown-and-math-libraries.md) | Parse web chat replies with markdown-it and typeset their math with KaTeX | accepted |
+| [0051](0051-webchat-switches-coding-mode-itself.md) | The web chat has no Coding switch; Jarvis moves each chat into coding mode and back itself (amends 0017) | proposed |

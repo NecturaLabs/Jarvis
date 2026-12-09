@@ -425,7 +425,6 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        coding: bool = False,
         waited: float = 0.0,
         clip: str = "",
         web_owner: bool = False,
@@ -437,10 +436,11 @@ class ChatService:
 
         The chat's transcript session is the one it was saved with, or a new one; a spoken
         request's `clip` is kept with it. `waited` is the time the request spent in line.
-        `effort` is the thinking effort the request starts at ("" for the config's). Words
-        added while it runs (`steer`) that the agent took are kept with the request, each as
-        a paragraph of its own. Returns the thread still speaking the reply (to `send` too,
-        with `speak`), so the model's turn can end before it does.
+        `effort` is the thinking effort the request starts at ("" for the config's). The request
+        starts in the chat's mode; when the model switches it the page hears `mode`, and the turn
+        keeps the mode it ended in. Words added while it runs (`steer`) that the agent took are
+        kept with the request, each as a paragraph of its own. Returns the thread still speaking
+        the reply (to `send` too, with `speak`), so the model's turn can end before it does.
         """
         sent = time.time_ns() // 1_000_000 - round(waited * 1000)
         previous = chats.get(key) if key else None
@@ -453,6 +453,7 @@ class ChatService:
         web_turn = WebTurn(
             chats.web_state(key) if key and self.sandbox is not None else "",
             web_owner=web_owner,
+            mode=chats.mode(key) if key else "normal",
         )
         key = key or uuid4().hex
         try:
@@ -480,7 +481,6 @@ class ChatService:
                 prompt_words,
                 cancelled,
                 send,
-                coding=coding,
                 session=session,
                 pictures=pictures,
                 stats=stats,
@@ -495,7 +495,7 @@ class ChatService:
             reply = self._finish_reply(reply, cancelled, send, stream_speaker)
             if reply is None:
                 return None
-            extra: dict[str, object] = {}
+            extra: dict[str, object] = {"mode": web_turn.mode}
             if steered:
                 display_words = "\n\n".join((display_words, *steered))
                 extra["steered"] = len(steered)
@@ -514,6 +514,7 @@ class ChatService:
                 activity=web_turn.steps.saved(),
                 effort=effort,
                 sent=sent,
+                mode=web_turn.mode,
             ):
                 extra["reply_images"] = shown
             if isinstance(stats.get("context"), dict):
@@ -585,7 +586,6 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        coding: bool,
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],
@@ -605,7 +605,6 @@ class ChatService:
                 prompt_words,
                 cancelled,
                 send,
-                coding=coding,
                 session=session,
                 pictures=pictures,
                 stats=stats,
@@ -665,7 +664,6 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        coding: bool,
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],
@@ -702,7 +700,6 @@ class ChatService:
                 words,
                 cancelled=cancelled,
                 draft=relay,
-                coding=coding,
                 session=session,
                 vision=self.vision_enabled(),
                 pictures=pictures,
@@ -712,6 +709,7 @@ class ChatService:
                 effort=effort,
                 steering=steering,
                 steered=lambda count: send("steered", count=count),
+                mode=lambda mode: send("mode", mode=mode),
             )
         else:
             began = self.clock()

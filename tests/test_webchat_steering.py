@@ -132,7 +132,7 @@ def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     model = _model(payloads)
     worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="high")
     worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="")
-    worker.answer(model, [], "Write a program.", lambda _t: None, coding=True, effort="low")
+    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="low")
     chosen, default, coding = payloads
     assert chosen["reasoning_effort"] == "high"
     assert default["reasoning_effort"] == ChatConfig().thinking

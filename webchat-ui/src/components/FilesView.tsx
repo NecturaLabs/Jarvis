@@ -578,7 +578,7 @@ export function FilesView({
             <div className="grid gap-1 px-4 py-10 text-center text-sm text-muted-foreground">
               <p className="m-0 font-medium text-foreground">This folder is empty.</p>
               <small className="text-xs">
-                Ask Jarvis in Coding mode to create or edit workspace files.
+                Ask Jarvis to create or edit workspace files.
               </small>
             </div>
           ) : null}

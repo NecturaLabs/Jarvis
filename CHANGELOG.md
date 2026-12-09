@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The web chat has no **Coding** switch any more (ADR 0051): Jarvis moves a chat into coding mode by
+  itself when a request is programming work, and back once the conversation has moved on. Each chat
+  keeps its own mode, and a new chat starts in normal mode; the header shows a **Coding** mark while
+  the open chat is in coding mode. The workspace shell is there only in coding mode, and Spotify now
+  stays available in it. `[coding.chat] auto = false` keeps every chat in normal mode.
+
 - The web chat's Accessibility settings have a **Time format**: 12-hour (`4:54 PM`, the default) or
   24-hour (`16:54`). The times beside your messages, and their full date on hover, always name the
   clock: in many locales they read `4:54` before, with nothing to tell morning from evening.

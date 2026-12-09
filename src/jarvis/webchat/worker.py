@@ -66,7 +66,6 @@ UNAVAILABLE = frozenset(
         "schedule_list",
         "sing",
         "todo_write",
-        "switch_model",
         "switch_profile",
     }
 )
@@ -286,7 +285,8 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     workspace_shell: bool = False,
     spotify: str = "",
     search_url: str = "",
-    coding: bool = False,
+    mode: str = "normal",
+    on_mode: Callable[[str], None] | None = None,
     session: str = "",
     vision: bool = False,
     pictures: list[Picture] | None = None,
@@ -308,6 +308,9 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     answering as if the model had seen them. `effort` is the thinking effort the request starts
     at ("" for the config's, `effort_limits`), and `steers` the words typed while it runs.
     `videos` says the server watches videos for the worker (`watch_video`, `media.watch.RELAY`).
+    `mode` is the chat's mode, which the request starts in; the model moves it with
+    `switch_model` (where `[coding.chat] auto` allows), and `on_mode` hears each switch. Only coding
+    mode has the workspace shell (`workspace_shell`).
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
@@ -316,9 +319,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     unavailable = UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}
     disabled = {**saved.boundaries.classes, **dict.fromkeys(unavailable, "deny")}
     spotify = (
-        spotify
-        if not coding and spotify and TokenStore(spotify, paths.spotify_token_file()).has_login()
-        else ""
+        spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
     )
     thinking = effort_limits(saved.chat, effort)
     cfg = saved.model_copy(
@@ -367,8 +368,9 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         model_client=model,
         web_found=found,
         web_owner=web_owner,
-        mode="coding" if coding else None,
-        additional=(operation(),) if coding and workspace_shell else (),
+        coding_only=(operation(),) if workspace_shell else (),
+        conversation_mode="coding" if mode == "coding" else "normal",
+        mode_changed=on_mode or (lambda _mode: None),
     ).agent
     agent.memory.clear()
     if SESSION_ID.fullmatch(session):
@@ -406,6 +408,13 @@ def main() -> None:
     )
     stats: dict[str, object] = {}
     found = restore_web_state(request.get("web_state", ""))
+    mode = "coding" if request.get("mode") == "coding" else "normal"
+
+    def switched(to: str) -> None:
+        nonlocal mode
+        mode = to
+        print(json.dumps({"mode": to}), flush=True)
+
     reply = answer(
         model,
         request["history"],
@@ -414,7 +423,8 @@ def main() -> None:
         workspace_shell=bool(request["shell"]),
         spotify=request.get("spotify", ""),
         search_url=request.get("search_url", ""),
-        coding=bool(request.get("coding")),
+        mode=mode,
+        on_mode=switched,
         session=str(request.get("session", "")),
         vision=bool(request.get("vision")),
         pictures=_pictures(request.get("pictures")),
@@ -429,6 +439,7 @@ def main() -> None:
         videos=request.get("videos") is True,
     )
     print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
+    print(json.dumps({"mode": mode}), flush=True)  # the mode the chat ends in, switched or not
     payload: dict[str, object] = {"done": reply}
     if stats:
         payload["stats"] = stats

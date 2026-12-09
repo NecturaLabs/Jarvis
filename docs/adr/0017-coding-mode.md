@@ -1,6 +1,6 @@
 # ADR: A coding mode with its own model, switched by the owner or the model
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0051](0051-webchat-switches-coding-mode-itself.md) (the web chat keeps a mode per chat and leaves it by context)
 **Date:** 2026-11-26
 
 ## Context and problem statement

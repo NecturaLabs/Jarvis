@@ -104,7 +104,11 @@ admitted links, post IDs, and image IDs with that chat, not with the whole profi
 messages do not get permission to open just because they appear in the conversation. Jarvis still
 checks the destination before every fetch.
 
-Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
+Jarvis moves a chat into coding mode by itself when a request is programming work, and back once the
+conversation has moved off it ([ADR 0051](adr/0051-webchat-switches-coding-mode-itself.md)); there is no
+switch to set. A new chat starts in normal mode, and each chat keeps its own: the header shows a **Coding**
+mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
+mode adds the programming prompt, a workspace skill, Bash and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
 finalizing output. It uses the same loaded model. Commands have limits for time (30 seconds),
 output and memory. Proxy-aware commands such as curl can use
@@ -353,7 +357,7 @@ The browser interface adapts across phones (down to 320px width and short landsc
 tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
 compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
 to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
-starter cards, **Chat options** in the header holds the Coding and spoken-reply switches,
+starter cards, **Chat options** in the header holds the spoken-reply switch and says when the chat is in coding mode,
 dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
 a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without

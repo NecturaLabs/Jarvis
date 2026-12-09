@@ -59,6 +59,7 @@ _LABELS = {
     "memory_search": ("memory", "Searching memory"),
     "memory_forget": ("memory", "Forgetting a memory"),
     "remember": ("note", "Updating instructions"),
+    "switch_model": ("mode", "Switching mode"),
 }
 # The short name shown for a call, as a coding agent's log names its tools.
 _NAMES = {
@@ -81,6 +82,7 @@ _NAMES = {
     "memory_search": "Memory search",
     "memory_forget": "Forget",
     "remember": "Remember",
+    "switch_model": "Mode",
 }
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
 _MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
