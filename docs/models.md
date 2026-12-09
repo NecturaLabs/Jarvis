@@ -286,6 +286,14 @@ stopped. Two cases changed with their requirement: `search_transcripts_recipe` a
 the soup session by the tag the index gives, and "keep digging" may say there is no more and ask,
 instead of only searching again; a web search there is still wrong.
 
+What voice still gets wrong there is its thinking, not its words. On that case, 10 runs each by
+voice: with `agent.thinking = "none"` (the default) 4 right and 5 web searches; with a prompt line
+against adding a place or date the owner did not give, 5 right and 4 (dropped); with `"low"`, 10
+right and none. But thinking costs every spoken request: over three 12-turn spoken conversations
+(`tools/conv_bench.py`, 36 turns) the first reply's median went from 1.07 to 1.45 s and its slowest
+tenth from 1.45 to 2.55 s. Voice keeps `none`: asking to dig further into a session with nothing
+more is rare, and a slower reply would be every time.
+
 #### Sampling while thinking
 
 A call that thinks sends no temperature (`model.thinking_temperature = "model"`), so Strata samples it with
