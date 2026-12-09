@@ -11,6 +11,7 @@ from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import (
+    REMEMBERED_ORIGINS,
     OperationError,
     OperationRefusedError,
     Registry,
@@ -419,6 +420,35 @@ def test_close_refuses_a_request_that_holds_outside_text(desktop: FakeDesktop, o
         request.saw(origin)
         with pytest.raises(OperationError, match="outside text"):
             ops.bind_close({"window": 1})
+
+
+@pytest.mark.parametrize("origin", sorted(REMEMBERED_ORIGINS))
+def test_close_runs_for_the_owner_when_only_earlier_turns_read_outside_text(
+    desktop: FakeDesktop, origin: str
+) -> None:
+    # 2026-12-09: the owner asked aloud to close a window seconds after a web search, and the close
+    # was refused twice as "this request read outside text": it had only remembered that turn.
+    ops = _ops(desktop)
+    with request_scope(foreign=False) as request:
+        request.saw(origin)
+        seen(ops)
+        assert ops.bind_close({"window": 1})["app"] == "kitty"
+
+
+def test_close_after_outside_text_says_what_was_read_and_not_to_ask_again(
+    desktop: FakeDesktop,
+) -> None:
+    # The owner had just asked: "they can ask for it themselves" sent the model guessing where
+    # the request came from.
+    ops = _ops(desktop)
+    with request_scope(foreign=False) as request:
+        seen(ops)
+        request.saw(Origin.WEB.value)
+        with pytest.raises(OperationRefusedError) as caught:
+            ops.bind_close({"window": 1})
+    said = str(caught.value)
+    assert "a web page" in said
+    assert "ask for it themselves" not in said
 
 
 def test_hyprland_refusing_the_command_is_said(desktop: FakeDesktop) -> None:

@@ -295,6 +295,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Closing a window or stopping a program on the owner's own request is no longer refused because an
+  earlier turn of the conversation read a web page or Spotify's results: only outside text read in
+  the request itself refuses them, as for every other action (ADR 0042, amended). That refusal now
+  names what was read and tells the model asking again will do it, so it no longer guesses where
+  the request came from.
+- Asked whether something given in another time zone has started or ended ("7 to 11 AM PST"),
+  Jarvis compared it with the local clock as if both were the same zone. `time_now` now tells the
+  model which zone its clock is in and the time in UTC, and to convert the other time first.
 - The web chat plays a spoken reply from its first sentence: audio Jarvis made before the page
   began reading its request's events was lost, since audio is never kept for later. The page that
   sends a request now follows it from before it starts.

@@ -43,6 +43,7 @@ from jarvis.web.forecast import (
     spoken_date,
     spoken_list,
     spoken_time,
+    utc_offset,
     weather_result,
 )
 from jarvis.web.found import REMEMBERED, Ahead, Found, Listing, Numbered
@@ -537,7 +538,9 @@ class WebOps:
         # Only what was asked: the model reads every word it is given aloud.
         if what == "date":
             return Result(f"Date{where}: {day} {moment.year}.{other}", spoken=f"It's {day}{said}.")
-        return Result(f"Time{where}: {clock}.{other}", spoken=f"It's {clock}{said}.")
+        return Result(
+            f"Time{where}: {clock}.{other}", spoken=f"It's {clock}{said}.", note=_zone_note(moment)
+        )
 
     def _other_reading(self, place: str, what: str, now: datetime, said: str) -> str:
         """Return the time or date in the region a plain name may also mean, if it differs.
@@ -1462,3 +1465,11 @@ class WebOps:
                 contained=True,
             ),
         ]
+
+
+def _zone_note(moment: datetime) -> str:
+    """Return the zone a time is in, for the model to set a time given in another zone against."""
+    return (
+        f"That clock is {utc_offset(moment)} ({moment.astimezone(UTC):%H:%M} UTC). To compare it "
+        "with a time given in another zone, convert that time first. Say only the time."
+    )
