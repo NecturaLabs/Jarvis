@@ -70,9 +70,9 @@ class _Caught:
         return self.outcome
 
 
-def _replies(group: list[dict[str, Any]]) -> bool:
-    """Whether a group of calls is the reply call alone: the answer, not an action."""
-    return len(group) == 1 and call_name(group[0]) == NO_ACTION
+def _replies(calls: list[dict[str, Any]]) -> bool:
+    """Whether a message's calls are the reply call alone: the answer, not an action."""
+    return len(calls) == 1 and call_name(calls[0]) == NO_ACTION
 
 
 def _caught(
@@ -117,7 +117,7 @@ class AgentCalls(AgentGate):
                 for call, result in zip(calls, ran, strict=True)
             ]
         for group in self._side_by_side(calls, turn):
-            if hooks.steering() and (hooks.steer_cuts_answer or not _replies(group)):
+            if hooks.steering() and (hooks.steer_cuts_answer or not _replies(calls)):
                 # Words were said while an earlier call ran: these wait for the model to read
                 # them (`Hooks.steering`). They never ran, so they are no actions tried. A typed
                 # steer leaves the reply call alone: its answer is already on the page, and the
