@@ -641,14 +641,19 @@ def test_reading_the_files_returns_every_record_oldest_first_and_skips_garbage(r
 def test_reading_by_level_keeps_that_level_and_above(root: Path) -> None:
     _sample(root)
 
-    assert [e["msg"] for e in logfiles.read(root, level=logging.WARNING)] == ["slow", "broke"]
-    assert [e["msg"] for e in logfiles.read(root, level=logging.ERROR)] == ["broke"]
+    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(level=logging.WARNING))] == [
+        "slow",
+        "broke",
+    ]
+    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(level=logging.ERROR))] == [
+        "broke"
+    ]
 
 
 def test_reading_by_request_keeps_only_that_request(root: Path) -> None:
     wanted = _sample(root)
 
-    found = logfiles.read(root, request=wanted)
+    found = logfiles.read(root, logfiles.LogQuery(request=wanted))
 
     assert [e["msg"] for e in found] == ["heard it", "slow"]
 
@@ -657,7 +662,7 @@ def test_reading_since_keeps_only_newer_records(root: Path) -> None:
     _sample(root)
     now = datetime.fromtimestamp(at(1, 9, 0, 12)).astimezone()
 
-    found = logfiles.read(root, since=logfiles.parse_since("10s"), now=now)
+    found = logfiles.read(root, logfiles.LogQuery(since=logfiles.parse_since("10s")), now=now)
 
     assert [e["msg"] for e in found] == ["slow", "broke"]
 
@@ -665,7 +670,7 @@ def test_reading_since_keeps_only_newer_records(root: Path) -> None:
 def test_reading_keeps_the_newest_limit_records(root: Path) -> None:
     _sample(root)
 
-    assert [e["msg"] for e in logfiles.read(root, limit=2)] == ["slow", "broke"]
+    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(limit=2))] == ["slow", "broke"]
 
 
 def test_reading_a_folder_that_is_not_there_gives_nothing(tmp_path: Path) -> None:
@@ -688,7 +693,9 @@ def test_since_refuses_what_is_not_a_span(text: str) -> None:
 def test_a_line_shows_when_who_and_what_happened(root: Path) -> None:
     _sample(root)
 
-    shown = [logfiles.render(e) for e in logfiles.read(root, level=logging.WARNING)]
+    shown = [
+        logfiles.render(e) for e in logfiles.read(root, logfiles.LogQuery(level=logging.WARNING))
+    ]
 
     assert shown[0].startswith("2026-07-01 09:00:05 WARNING jarvis.agent")
     assert "slow" in shown[0]
