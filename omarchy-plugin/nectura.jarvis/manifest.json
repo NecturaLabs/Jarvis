@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "nectura.jarvis",
+  "name": "Jarvis",
+  "version": "1.0.0",
+  "author": "Nectura",
+  "license": "GPL-3.0-or-later",
+  "description": "Jarvis, the local voice agent, in the Omarchy bar: what it is doing as it happens, and a panel to pause, hush, chat, switch mode, voice and speed, and start or restart it.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Jarvis",
+    "description": "Shows when Jarvis listens, thinks and speaks. Left click opens the panel, right click pauses or resumes, middle click hushes.",
+    "category": "AI",
+    "aliases": ["jarvis", "voice-agent"],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

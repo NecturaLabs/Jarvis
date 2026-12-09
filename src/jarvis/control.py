@@ -9,9 +9,15 @@ connects: its thread sleeps in `accept`.
 "subscribed": true}` and then writes one JSON line for each announcement (`jarvis.announce`: a
 reminder, a watch alert) as it is made, `{"announcement": {"id", "at", "kind", "text"}}`, until the
 client closes. With `"after": N` in the request, the remembered announcements numbered above N
-come first. A subscriber that cannot keep up loses its oldest lines (a `{"dropped": n}` line says
-how many) and never slows the voice loop; at most `MAX_SUBSCRIBERS` stream at once. The same
-same-user rule as every request applies.
+come first. With `"status": true`, the stream also carries the status, `{"status": {...}}` with
+what a `status` request answers: once at the start, then each time it changes. The voice loop and
+the model client ring `jarvis.statusbell` when it may have changed, so the stream asks the model
+server only then, every `STATUS_REFRESH_S` to notice what nobody rang for (a server that went
+down) and every `STATUS_LOADING_S` while a model loads. A status stream that has sent nothing for
+`STATUS_ALIVE_S` sends `{"alive": true}`, from the loop that reads the status, so a follower can
+tell a quiet Jarvis from one that stopped answering. A subscriber that cannot keep up loses
+its oldest lines (a `{"dropped": n}` line says how many) and never slows the voice loop; at most
+`MAX_SUBSCRIBERS` stream at once. The same same-user rule as every request applies.
 
 `play_song` is the one request that names a file: the chat window renders a song into the songs
 folder of Jarvis's state folder (`jarvis.sing.handover`) and asks the voice service to play it
@@ -39,7 +45,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from jarvis import announce, modes, paths
+from jarvis import announce, modes, paths, statusbell
 from jarvis.jsonutil import obj
 from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
@@ -59,6 +65,9 @@ SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcem
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
 STREAM_POLL_S = 1.0  # how often a stream looks whether its client has gone
+STATUS_REFRESH_S = 10.0  # how often a status stream reads the status with nothing rung
+STATUS_LOADING_S = 1.0  # ... and while the model loads
+STATUS_ALIVE_S = 30.0  # how long a status stream stays quiet before it says it is alive
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
@@ -253,7 +262,7 @@ class Controls:
     def _status(self) -> dict[str, Any]:
         report = self._report()
         songs = self._songs
-        report |= {"profile": paths.profile()}
+        report |= {"profile": paths.profile(), "mode": modes.current()}
         return report if songs is None else report | {"song_stops": songs.stops}
 
     def _report(self) -> dict[str, Any]:
@@ -279,6 +288,7 @@ class Controls:
             changed = self._mic.pause()
             self._pauses += changed
             pause = self._pauses
+        statusbell.ring()
         self._audit.record("control", command="pause", changed=changed)
         if changed and self._remote_status is None:
             self._background(lambda: self._unload_when_idle(pause))
@@ -385,6 +395,7 @@ class Controls:
             changed = self._mic.resume()
             self._pauses += changed  # a pause's unload still waiting is now stale
             resume = self._pauses
+        statusbell.ring()
         self._audit.record("control", command="resume", changed=changed)
         if changed and self._remote_status is None:
             self._background(lambda: self._warm(resume))
@@ -487,6 +498,14 @@ def _after(line: bytes | None) -> int | None:
     return after if isinstance(after, int) and not isinstance(after, bool) and after >= 0 else None
 
 
+def _wants_status(line: bytes | None) -> bool:
+    """Return whether a `subscribe` request asked for the status as well."""
+    try:
+        return line is not None and obj(json.loads(line)).get("status") is True
+    except ValueError:
+        return False
+
+
 def _subscriber_profile(line: bytes | None) -> str | None:
     """Return the profile a `subscribe` says its client runs in, or None when it says none."""
     if line is None:
@@ -524,22 +543,69 @@ def _client_gone(conn: socket.socket) -> bool:
         return True
 
 
+class _StatusWatch:
+    """What one status stream last sent, and when to read the status again.
+
+    `rung` is the bell's listener: it marks the status for reading and wakes the stream. With
+    nothing rung, the status is read every `STATUS_REFRESH_S`, or every `STATUS_LOADING_S` while
+    the model loads, so a change nobody rang for still shows. A model server that is down is
+    probed at the slower pace: it may stay down for hours.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[], Mapping[str, Any]],
+        wake: Callable[[], None],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__()
+        self._read = read
+        self._wake = wake
+        self._clock = clock
+        self._due = threading.Event()
+        self._due.set()  # the status goes first
+        self._sent: Mapping[str, Any] | None = None
+        self._read_at = 0.0
+
+    def rung(self) -> None:
+        self._due.set()
+        self._wake()
+
+    def changed(self) -> Mapping[str, Any] | None:
+        """Return the status when it is due and differs from the one sent last, else None."""
+        if not self._due.is_set() and self._clock() - self._read_at < self._interval():
+            return None
+        self._due.clear()  # a ring while reading reads again
+        self._read_at = self._clock()
+        status = self._read()
+        if status == self._sent:
+            return None
+        self._sent = status
+        return status
+
+    def _interval(self) -> float:
+        loading = self._sent is None or self._sent.get("model") == "loading"
+        return STATUS_LOADING_S if loading else STATUS_REFRESH_S
+
+
 class ControlServer:
     """Serves the control socket on a thread of its own until `close`."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments] - collaborators, each a test seam
         self,
         handler: Handler,
         path: Path | None = None,
         audit: _Audit | None = None,
         *,
         hub: announce.Hub | None = None,
+        bell: statusbell.Bell | None = None,
         songs: SongHandler | None = None,
     ) -> None:
         """Answer each known command with `handler(command)`; `path` defaults to `socket_path`.
 
         `subscribe` streams the announcements of `hub` (this process's `announce.HUB` by default),
-        and `play_song` is answered by `songs(file, stops)`; without it that command is refused.
+        and the status when asked, read again each time `bell` rings (`statusbell.BELL`).
+        `play_song` is answered by `songs(file, stops)`; without it that command is refused.
 
         A connection refused for coming from another user is recorded in `audit`.
         """
@@ -549,6 +615,7 @@ class ControlServer:
         self.path = path or socket_path()
         self._audit = audit or _NoAudit()
         self._hub = hub or announce.HUB
+        self._bell = bell or statusbell.BELL
         self._streams = threading.BoundedSemaphore(MAX_SUBSCRIBERS)
         self._live = 0  # connection threads running now (`MAX_CONNECTIONS`)
         self._live_lock = threading.Lock()
@@ -653,7 +720,7 @@ class ControlServer:
                 conn.sendall(json.dumps(refusal).encode() + b"\n")
                 log.info("refused a subscriber of the %s profile", asked)
                 return
-            self._stream(conn, _after(line))
+            self._stream(conn, _after(line), status=_wants_status(line))
             return
         if command is None:
             reply: Mapping[str, Any] = {"ok": False, "error": "send one JSON line with a command"}
@@ -662,12 +729,15 @@ class ControlServer:
         elif command == PLAY_SONG:
             reply = self._play_song(_song_request(line))
         else:
-            try:
-                reply = {"ok": True, **self._handler(command)}
-            except Exception:
-                log.exception("control command %s failed", command)
-                reply = {"ok": False, "error": f"{command} failed; see the log"}
+            reply = self._handled(command)
         conn.sendall(json.dumps(reply).encode() + b"\n")
+
+    def _handled(self, command: str) -> Mapping[str, Any]:
+        try:
+            return {"ok": True, **self._handler(command)}
+        except Exception:
+            log.exception("control command %s failed", command)
+            return {"ok": False, "error": f"{command} failed; see the log"}
 
     def _play_song(self, asked: tuple[str, int | None] | None) -> Mapping[str, Any]:
         """Answer a `play_song` request: the handler's reply, whose `ok` it may set to false."""
@@ -681,24 +751,44 @@ class ControlServer:
             log.exception("control command %s failed", PLAY_SONG)
             return {"ok": False, "error": f"{PLAY_SONG} failed; see the log"}
 
-    def _stream(self, conn: socket.socket, after: int | None) -> None:
-        """Write each announcement as one JSON line until the client goes, or this closes."""
+    def _stream(self, conn: socket.socket, after: int | None, *, status: bool = False) -> None:
+        """Write each announcement as one JSON line until the client goes, or this closes.
+
+        With `status`, the status goes first and again each time it changes (`_StatusWatch`).
+        """
         if not self._streams.acquire(blocking=False):
             refusal = {"ok": False, "error": f"at most {MAX_SUBSCRIBERS} subscribers at once"}
             conn.sendall(json.dumps(refusal).encode() + b"\n")
             return
         try:
             with self._hub.subscribe(after) as feed:
-                conn.sendall(json.dumps({"ok": True, "subscribed": True}).encode() + b"\n")
-                while not self._closed.is_set() and not _client_gone(conn):
-                    if lost := feed.take_dropped():
-                        conn.sendall(json.dumps({"dropped": lost}).encode() + b"\n")
-                    item = feed.get(STREAM_POLL_S)
-                    if item is not None:
-                        line = json.dumps({"announcement": item.to_json()})
-                        conn.sendall(line.encode() + b"\n")  # a client that stalls times out
+                watch = _StatusWatch(lambda: self._handled("status"), feed.wake) if status else None
+                with self._bell.listen(watch.rung) if watch else contextlib.nullcontext():
+                    self._feed(conn, feed, watch)
         finally:
             self._streams.release()
+
+    def _feed(
+        self, conn: socket.socket, feed: announce.Subscription, watch: _StatusWatch | None
+    ) -> None:
+        conn.sendall(json.dumps({"ok": True, "subscribed": True}).encode() + b"\n")
+        sent_at = time.monotonic()
+        while not self._closed.is_set() and not _client_gone(conn):
+            lines: list[dict[str, Any]] = []
+            if watch is not None and (changed := watch.changed()) is not None:
+                lines.append({"status": changed})
+            if lost := feed.take_dropped():
+                lines.append({"dropped": lost})
+            if watch is not None and not lines and time.monotonic() - sent_at >= STATUS_ALIVE_S:
+                lines.append({"alive": True})
+            for line in lines:
+                conn.sendall(json.dumps(line).encode() + b"\n")  # a client that stalls times out
+            if lines:
+                sent_at = time.monotonic()
+            item = feed.get(STREAM_POLL_S)
+            if item is not None:
+                conn.sendall(json.dumps({"announcement": item.to_json()}).encode() + b"\n")
+                sent_at = time.monotonic()
 
     def close(self) -> None:
         """Stop answering and remove the socket."""

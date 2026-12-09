@@ -20,7 +20,7 @@ from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
-from jarvis import announce, modes, voice
+from jarvis import announce, modes, statusbell, voice
 from jarvis.agent import MODEL_MISSING, STOPPED, Steer
 from jarvis.agent import Agent as RealAgent
 from jarvis.app import no_action_operation
@@ -6248,3 +6248,15 @@ def test_the_words_said_so_far_are_logged_as_they_are_said_for_the_chat_to_show(
 
     saying = [e["text"] for e in audit.events if e["event"] == "saying"]
     assert saying == ["One.", "One. Two.", "", "Three."]
+
+
+def test_each_move_of_the_loop_rings_the_status_bell() -> None:
+    rings: list[int] = []
+    audit = AuditLog(None)
+
+    with statusbell.BELL.listen(lambda: rings.append(1)):
+        _run(_loop(Agent(), Mic(*REQUEST), Speaker(), audit=audit))
+
+    moves = [e for e in audit.events if e["event"] == "voice_state"]
+    assert moves
+    assert len(rings) == len(moves)

@@ -4701,6 +4701,7 @@ def test_voice_lists_and_selects_a_configured_rvc_voice(
         "grade": "RVC",
         "about": "a test voice",
         "current": True,
+        "default": False,
     }
 
 

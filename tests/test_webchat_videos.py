@@ -278,6 +278,35 @@ def test_a_turn_watches_a_bounded_number_of_videos(tmp_path: Path) -> None:
     assert "at most" in lines[-1]["watched"]["error"]
 
 
+def test_the_worker_may_ask_its_next_video_as_soon_as_it_reads_the_answer(
+    tmp_path: Path,
+) -> None:
+    # The worker reads the answer and asks again at once: the watch that wrote the answer may
+    # not have ended its thread yet, and that is no broken protocol.
+    fake = _Watcher()
+    lines: list[dict[str, Any]] = []
+    errors: list[Exception] = []
+    finished = threading.Event()
+
+    def worker_reads(line: bytes) -> None:
+        lines.append(json.loads(line))
+        if len(lines) == 1:
+            try:
+                turn.asked({"id": 2, "source": URL})
+            except WorkspaceError as exc:
+                errors.append(exc)
+        else:
+            finished.set()
+
+    turn = TurnVideos(_host(fake), tmp_path, worker_reads, lambda: False)
+    turn.asked({"id": 1, "source": URL})
+
+    assert finished.wait(5)
+    turn.end()
+    assert errors == []
+    assert [line["watched"]["id"] for line in lines] == [1, 2]
+
+
 def test_the_time_watching_adds_to_a_turn_is_capped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -77,7 +77,7 @@ if TYPE_CHECKING:
 
     from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
-    from jarvis.webchat.runs import Run
+    from jarvis.webchat.runs import Run, Subscription
     from jarvis.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
@@ -1186,6 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         chat, words, clip, images, speak, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        followed: list[Subscription] = []  # from before the run starts: audio is never kept
         try:
             run = self._site.chat.start_run(
                 self._history(profile),
@@ -1199,6 +1200,7 @@ class Handler(BaseHTTPRequestHandler):
                 images=images,
                 speak=speak,
                 effort=effort,
+                before_start=lambda started: followed.append(started.subscribe(0)),
             )
         except ChatElsewhereError as exc:
             self._finished("error", error=BUSY_ELSEWHERE, busy_chat=exc.chat)
@@ -1213,7 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._finished("error", error="Could not save this reply. Try again.")
         else:
-            self._pump(run, 0, profile)
+            self._pump(followed[0] if followed else run.subscribe(0), profile)
 
     def _follow_run(self, profile: str, body: dict[str, object]) -> None:
         """Stream the profile's running request in a chat again, from the event after `after`."""
@@ -1230,22 +1232,21 @@ class Handler(BaseHTTPRequestHandler):
         if run is None:
             self._finished("error", error=NO_RUN)
             return
-        self._pump(run, after, profile, announce=True)
+        self._pump(run.subscribe(after), profile, announce=True)
 
     def _profile_alive(self, profile: str) -> Callable[[], bool] | None:
         """Return the check a run makes that its profile may still use the service."""
         store = self._site.auth_store
         return None if store is None else lambda: store.approved(profile)
 
-    def _pump(self, run: Run, after: int, profile: str, *, announce: bool = False) -> None:
-        """Send a page the run's events, from the one after `after` until the run is over.
+    def _pump(self, sub: Subscription, profile: str, *, announce: bool = False) -> None:
+        """Send a page the events `sub` follows until its run is over or the page's session ends.
 
-        A page that goes away ends only its own stream: the run goes on, and the page follows it
-        again (`/api/run/follow`). The stream also ends when the page's session does.
+        A page that goes away ends only its own stream: the run goes on (`/api/run/follow`).
         """
-        lines = run.subscribe(after).stream()
+        lines = sub.stream()
         try:
-            self._relay(run, lines, profile, announce=announce)
+            self._relay(sub.run, lines, profile, announce=announce)
         except OSError:
             return  # the page went away; the run goes on without it
         finally:

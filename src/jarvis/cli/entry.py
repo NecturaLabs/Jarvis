@@ -167,12 +167,14 @@ def _lines(text: str) -> list[str]:
 
 
 def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:
-    return {"speech_speed": config.load().audio.speech_speed}
+    default = config.AudioConfig.model_fields["speech_speed"].default
+    return {"speech_speed": config.load().audio.speech_speed, "default": default}
 
 
 def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
     audio = config.load().audio
     current = audio.voice
+    default = config.AudioConfig.model_fields["voice"].default
     return {
         "voice": current,
         "voices": [
@@ -183,6 +185,7 @@ def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
                 "grade": v.grade,
                 "about": v.about,
                 "current": v.setting == current,
+                "default": v.setting == default,
             }
             for v in voices.catalogue(audio.rvc)
         ],

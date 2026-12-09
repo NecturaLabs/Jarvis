@@ -265,6 +265,7 @@ def test_pause_with_the_model_drive_missing_still_lets_go_of_the_microphone() ->
         "paused": True,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -282,6 +283,7 @@ def test_resume_with_the_model_drive_missing_listens_again_and_asks_for_the_mode
         "paused": False,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 

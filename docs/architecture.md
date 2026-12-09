@@ -161,7 +161,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session whole in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
 | `handoff.py` | `chat_hand_off`: the owner's words to the open chat (ADR 0028). | Send words the model wrote. |
-| `announce.py` | `Hub` and `publish`: what Jarvis says on its own, to every front end. | Notify the desktop; write to disk. |
+| `announce.py`, `statusbell.py` | What it says unasked; a ring when the status changes. | Notify the desktop; write to disk. |
 | `t3push.py` | `T3Push`: announcements into T3 Code through `t3`. | Run more than `t3` with fixed arguments. |
 | `acp.py` | `jarvis acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |

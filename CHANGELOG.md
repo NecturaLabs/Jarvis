@@ -8,6 +8,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- An Omarchy shell plugin, `omarchy-plugin/nectura.jarvis`, replaces the bar's command module: the
+  icon now changes the moment Jarvis starts listening, thinking or speaking, and a panel pauses or
+  resumes it, hushes it, opens the chat or the log, shows the reminders and alerts it said, the state of
+  each service (voice service, microphone, model server, web chat, automatic updates) with a button
+  that runs `jarvis doctor`, switches the mode, the voice and the speed (the defaults marked), and
+  starts, restarts or stops it. Link it into `~/.config/omarchy/plugins/` ([configuration](docs/configuration.md#the-omarchy-bar-plugin));
+  the old `tools/bar_status.py` and its `jarvis-status` link are gone, so remove that bar entry.
+  `tools/plugin_preview.py` captures the plugin in each state without touching the desktop.
+
+- The control socket's `subscribe` takes `"status": true` and then streams the status as it changes,
+  rung by the voice loop, a pause or resume and a model load or unload, instead of being polled. A
+  quiet stream says `{"alive": true}` every 30 s, so a follower can tell a hung Jarvis. The
+  status also says the mode (`normal` or `coding`), and `jarvis --agent speed` and `--agent voice` say
+  which speed and voice are the defaults.
+
 - `[research] read_first`: how many of its top results a web search reads when the model does
   not say (0 to 3; 0, as before, by default).
 
@@ -264,6 +279,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat plays a spoken reply from its first sentence: audio Jarvis made before the page
+  began reading its request's events was lost, since audio is never kept for later. The page that
+  sends a request now follows it from before it starts.
+- A web chat reply can watch its next video as soon as the last one's answer arrives. Asking before
+  the finished watch's thread had ended was refused as a broken protocol.
 - The web chat's **Whitelist** lists each person once: a Google email and a Discord ID linked to one
   profile, or sharing one verified email, were two rows (one per approval) and are now one row with
   both IDs. Revoking that person removes both approvals and ends every session together, instead of

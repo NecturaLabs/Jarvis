@@ -1691,93 +1691,67 @@ request is yours is decided by where the wake word was heard: speech from the sp
 the wake word counts as yours unless the echo check finds it was played (#86). Turn the shell on only if
 you accept that.
 
-## The Omarchy bar module (#14)
+## The Omarchy bar plugin
 
-Omarchy's bar is part of `omarchy-shell` (Quickshell), not Waybar. It takes a custom module with `"type":
-"command"`: it runs the `exec` command through `bash -lc` every `interval` seconds, shows the `text` of the
-Waybar-style JSON line the command prints, shows its `tooltip` on hover, highlights the module when its `class`
-includes `active`, and runs `onClick`, `onRightClick` and `onMiddleClick` through bash. `tools/bar_status.py`
-is that command for Jarvis.
+`omarchy-plugin/nectura.jarvis` is an Omarchy shell plugin: a bar icon that follows what Jarvis is doing as it
+happens, and a panel for everything you would otherwise type a `jarvis` command for. Omarchy's bar is part of
+`omarchy-shell` (Quickshell), and the plugin runs inside it.
 
-1. Link the script where Omarchy's bar documentation keeps its scripts (any path works; use your clone's):
+1. Link the plugin into Omarchy's plugin folder (use your clone's path), then put it on the bar:
 
    ```bash
-   mkdir -p ~/.config/omarchy/bar/scripts
-   ln -s <your Jarvis clone>/tools/bar_status.py ~/.config/omarchy/bar/scripts/jarvis-status
+   ln -s <your Jarvis clone>/omarchy-plugin/nectura.jarvis ~/.config/omarchy/plugins/nectura.jarvis
+   omarchy bar put nectura.jarvis --section right
    ```
 
-2. Add this entry to a section of `bar.layout` in `~/.config/omarchy/shell.json`, for example at the end of
-   `right`. The shell reloads the file when you save it. If that file does not exist yet, copy Omarchy's default
-   first, `cp /usr/share/omarchy/config/omarchy/shell.json ~/.config/omarchy/shell.json`: once your file is
-   there it replaces the default layout, with no deep merge, so a file holding only this entry would leave the
-   bar with this one module.
+2. If you set up the older command module (`"id": "jarvis"`, `"type": "command"` in `~/.config/omarchy/shell.json`),
+   remove that entry and its `~/.config/omarchy/bar/scripts/jarvis-status` link: the script it ran is gone.
 
-   ```json
-   {
-     "id": "jarvis",
-     "type": "command",
-     "exec": "~/.config/omarchy/bar/scripts/jarvis-status",
-     "interval": 5,
-     "tooltip": "Jarvis",
-     "onClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis pause; fi",
-     "onRightClick": "if ~/.config/omarchy/bar/scripts/jarvis-status --can-click; then jarvis resume; fi"
-   }
-   ```
+3. After an update that changes the plugin, run `omarchy-restart-shell`. Omarchy's own plugin reload logs
+   "Local plugin changed" but keeps running the code it first loaded
+   ([omarchy#14459](https://github.com/omacom/omarchy/issues/14459)).
 
-If you already set up the module, replace both click commands with the ones above. Remove the entry and link
-to take the module away.
+To take the plugin away, `omarchy bar remove nectura.jarvis` and delete the link.
 
-Left click runs `jarvis pause` and right click runs `jarvis resume`. A bar module takes no keyboard input; to pause
-and resume from the keyboard, bind keys in `~/.config/hypr/bindings.lua` (pick keys that are free; check before you
-bind, and use `o.rebind` for one that is taken):
+**The icon.** Lit in the theme's accent while Jarvis listens, thinks, speaks or loads the model; in the urgent colour
+when it cannot work or answers with something unreadable; dimmed while paused or stopped. The tooltip says the state.
+Left click opens the panel, right click pauses or resumes, middle click hushes Jarvis while it thinks or speaks.
 
-```lua
-o.bind("SUPER + ALT + J", "Pause Jarvis", "jarvis pause")
-o.bind("SUPER + ALT + SHIFT + J", "Resume Jarvis", "jarvis resume")
-```
+**The panel.**
 
-Each click checks Jarvis's current status and skips the action if Jarvis is stopped or unavailable, or if the
-status check fails. The tooltip says pause and resume are disabled when the bar detects any of these conditions.
-
-What the bar shows comes from one reading of Jarvis's control socket, the same `status` request `jarvis status`
-sends, which never loads the model or generates a token. The script does not start `jarvis` (see the cost below).
-With Jarvis not running it does not ask the model server how it is, because that
-would mean reading Jarvis's config in the script: the bar says `not running` and leaves the model state out. Run
-`jarvis status` for it.
-
-| Shown (class) | When |
+| Part | What it shows and does |
 |---|---|
-| `idle` | waiting for the wake word |
-| `listening`, `thinking`, `speaking`, `model-loading` (highlighted) | the request in flight, or the model on its way into memory |
-| `paused` | after `jarvis pause`, until `jarvis resume` |
-| `unavailable` | Jarvis is running but cannot work (the microphone was lost or the model server is down), or refused or failed the request |
-| `not-running` | nothing serves the control socket |
-| `timeout` | Jarvis did not answer in 8 seconds (the script gives up) |
-| `failed` | the connection broke while the answer was being read |
-| `malformed` | its answer is not a status reading (not JSON, an unknown or missing state, over 4 KB) |
+| Header | The state in words, `Sandbox` or `Coding` when either applies, and the switch that pauses (lets go of the microphone and frees the model) and resumes. |
+| Steps | Wake word, listening, thinking, speaking, the current one lit and pulsing while a request runs. Under them, what to do when something is wrong (a model server not answering, a missing model file, a lost microphone). |
+| Chat, Log, Hush | Open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open), whether Jarvis runs or not; stop the speech now, while Jarvis thinks or speaks. |
+| Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
+| Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; **Check** runs `jarvis doctor` and lists what failed with its fix. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
+| Setup | Normal or coding mode, the voice (searchable) and the speaking speed. A new voice or speed restarts the voice service, as `jarvis voice` and `jarvis speed` do; the panel keeps its layout, dimmed, meanwhile. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
 
-The tooltip is built from fixed texts; of the reading only the model's state (`loaded`, `unloaded`, `loading`,
-`failed`, `unreachable`, `missing`) is shown, and only when it is a plain lowercase word, because Omarchy's guidance
-treats tooltip text as a place where markup in outside data could be read.
+With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
+settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
+instead of offering a start, and tries again every few seconds. A Jarvis that stops answering with its socket still open
+(nothing on its status stream for 75 seconds, where it says it is alive every 30) shows as **Not answering**, with
+Restart as the main button.
 
-The bar has no way to be told of a change, so the module polls: every 5 seconds the bar starts the script, which
-sends one request and exits. Starting `jarvis status --json` for each poll costs about 0.2 s of CPU (measured
-0.20 to 0.22 s: Python's start-up and the imports of `jarvis.cli`), about 4 % of one core. The script asks the
-socket directly, runs under `python3 -I -S` (no `site` import, set by its shebang) and imports only
-`collections.abc`, `json`, `os`, `re`, `socket`, `sys` and `time`. The script's own cost is 0.015 s of CPU a poll,
-with Jarvis running or not, and nothing between polls. Measured on this PC (2026-11-22, Python 3.14): `RUSAGE_CHILDREN` user plus
-system time over 20 runs, three batches each, before 0.20 to 0.22 s a run and after 0.013 to 0.017 s; a bare
-`python3 -I -S -c pass` is 0.005 s of that, and the shell the bar starts the command through (`bash -lc`) adds
-about 0.006 s the script cannot change. Importing `jarvis` would bring the 0.2 s back, so the script repeats the
-socket's path and request from `src/jarvis/control.py`; `tests/test_bar_status.py` fails if either drifts, and
-runs the script against a real control server.
+Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
+Enter or Space acts, `p` pauses or resumes, `s` hushes, `c` opens the chat, `o` the log, Escape closes. To open
+the panel from a key of your own, bind `omarchy-shell nectura.jarvis toggle` in `~/.config/hypr/bindings.lua`.
 
-Each poll also costs the running Jarvis and Strata something: Jarvis answers `status` by asking Strata for its
-model state (`GET /models`, through a new HTTP client each time; no tokens are generated). Measured the same day by
-calling that same request in a separate process, 3 batches of 500, against the running Strata server (model
-unloaded; Jarvis itself was not running, so this is the request and not the whole service): 2.4 to 2.5 ms of CPU on
-Jarvis's side and 0.1 to 0.2 ms in Strata's process, against 0.01 s of Strata's CPU in 5 idle seconds. A poll in all
-is about 0.018 s of CPU, 0.4 % of one core at the 5 second default, so the default stays. A longer `interval` costs
-proportionally less and shows a short state (`speaking`, `thinking`) less often, and a shorter one costs
-proportionally more (1 second would be about 1.8 % of a core); 3 to 10 seconds is the range the tests allow. The
-script gives up after 8 seconds, so a stuck Jarvis cannot hold a poll for long.
+**What it costs.** The plugin follows Jarvis over its control socket with `subscribe` and `"status": true`
+(`src/jarvis/control.py`): Jarvis writes its status when it changes, so the bar shows a state the moment it starts
+and nothing polls. Jarvis reads its status for the stream when the voice loop moves, a pause or resume lands or a
+model load starts or ends, and otherwise every 10 seconds (every second while the model
+loads), each read one `GET /models` to Strata that generates nothing. With Jarvis stopped, the plugin tries
+the socket again after 2 seconds, then every 5: a missing socket costs nothing to try. One stream serves every monitor's bar. The
+voice list and the speed are read with `jarvis --agent voice` and `jarvis --agent speed` when the panel opens, at
+most once a minute, and after the panel changes them; the service states with one `systemctl --user list-units` when
+it opens and every 10 seconds while it is open. A command that hangs is ended after 5 minutes, a check after 2; `jarvis doctor`
+runs only when you press **Check**, since it takes seconds.
+
+Everything it reads is checked against what Jarvis can send and shown as plain text: an announcement holding
+markup shows the markup, and loads nothing.
+
+`tools/plugin_preview.py` captures the icon and the open panel in each state into PNG files, in a headless sway
+with a fake Jarvis, so a change to the plugin can be looked at without touching the desktop or the running
+Jarvis.

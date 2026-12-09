@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import announce, cli, control, voice
+from jarvis import announce, cli, control, statusbell, voice
 from jarvis.audio import FRAME, AudioError, MicPausedError, PausableMic
 from jarvis.audit import AuditLog
 from jarvis.cli import status as cli_status
@@ -265,6 +265,7 @@ def test_status_reports_the_loop_the_pause_and_the_model() -> None:
         "paused": False,
         "model": "loaded",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -276,6 +277,7 @@ def test_an_unreachable_model_server_shows_unavailable() -> None:
         "paused": False,
         "model": "unreachable",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -288,6 +290,7 @@ def test_a_model_server_down_for_a_missing_model_file_says_so() -> None:
         "paused": False,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -918,6 +921,7 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
             "paused": False,
             "model": "loading",
             "profile": "live",
+            "mode": "normal",
         }
     finally:
         release.set()
@@ -1275,6 +1279,191 @@ def test_a_subscribe_from_another_user_is_refused_like_every_request(
         assert hub.subscribers() == 0
     finally:
         server.close()
+
+
+# The status on the stream: `subscribe` with `"status": true` sends it first and on each change.
+
+
+@dataclass
+class Status:
+    """The status a fake service reports, and how often it was asked."""
+
+    state: str = "idle"
+    model: str = "loaded"
+    reads: int = 0
+
+    def __call__(self, _command: str) -> dict[str, object]:
+        self.reads += 1
+        return {"state": self.state, "model": self.model}
+
+
+def _status_stream(
+    status: Status, hub: announce.Hub, bell: statusbell.Bell
+) -> tuple[control.ControlServer, socket.socket]:
+    server = control.ControlServer(status, hub=hub, bell=bell)
+    server.start()
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(WAIT_S)
+    conn.connect(str(server.path))
+    conn.sendall(b'{"command": "subscribe", "status": true}\n')
+    assert json.loads(_read_line(conn)) == {"ok": True, "subscribed": True}
+    return server, conn
+
+
+def test_a_status_stream_sends_the_status_first_and_again_as_soon_as_it_changes() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        assert json.loads(_read_line(conn)) == {
+            "status": {"ok": True, "state": "idle", "model": "loaded"}
+        }
+        status.state = "listening"
+        started = time.monotonic()
+        bell.ring()
+
+        line = json.loads(_read_line(conn))
+        assert line["status"]["state"] == "listening"
+        assert time.monotonic() - started < control.STREAM_POLL_S  # the ring woke it
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_ring_that_changed_nothing_sends_nothing_and_announcements_still_come() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)  # the first status
+        bell.ring()
+        assert wait_until(lambda: status.reads >= 2, WAIT_S)
+        hub.publish("Reminder: tea", announce.REMINDER)
+
+        assert json.loads(_read_line(conn))["announcement"]["text"] == "Reminder: tea"
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_status_stream_reads_again_unrung_while_the_model_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(model="loading"), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        status.model = "loaded"  # nothing rings: a server's own change
+
+        assert json.loads(_read_line(conn))["status"]["model"] == "loaded"
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_settled_status_is_read_again_only_after_the_refresh_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        time.sleep(3 * control.STREAM_POLL_S)  # three ticks of the stream, nothing rung
+
+        assert status.reads == 1
+    finally:
+        conn.close()
+        server.close()
+
+
+@pytest.mark.parametrize("model", ["unreachable", "failed", "missing"])
+def test_a_model_server_that_is_down_is_probed_only_at_the_refresh_interval(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(model=model), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        time.sleep(3 * control.STREAM_POLL_S)  # three ticks of the stream, nothing rung
+
+        assert status.reads == 1
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_quiet_status_stream_says_it_is_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing changes for a while: the stream still says so, so a follower can tell a quiet
+    # Jarvis from one that stopped answering with its socket open.
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+
+        assert json.loads(_read_line(conn)) == {"alive": True}
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_stream_without_status_says_nothing_to_keep_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    hub, bell = announce.Hub(), statusbell.Bell()
+    server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
+    server.start()
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(3 * control.STREAM_POLL_S)
+    try:
+        conn.connect(str(server.path))
+        conn.sendall(b'{"command": "subscribe"}\n')
+        assert json.loads(_read_line(conn)) == {"ok": True, "subscribed": True}
+        with pytest.raises(TimeoutError):
+            _read_line(conn)
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_stream_without_status_neither_listens_for_the_bell_nor_sends_one() -> None:
+    hub, bell = announce.Hub(), statusbell.Bell()
+    server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
+    server.start()
+    try:
+        feed = control.subscribe(server.path, timeout=WAIT_S)
+        assert feed is not None
+        assert wait_until(lambda: hub.subscribers() == 1, WAIT_S)
+        assert bell.listeners() == 0
+        feed.close()
+    finally:
+        server.close()
+
+
+def test_the_stream_lets_go_of_the_bell_when_the_client_goes() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        assert bell.listeners() == 1
+        conn.close()
+
+        assert wait_until(lambda: bell.listeners() == 0, WAIT_S)
+    finally:
+        server.close()
+
+
+def test_pause_and_resume_ring_the_status_bell() -> None:
+    rings: list[int] = []
+    controls = control.Controls(Loop(), Mic(), Model(), background=Later())
+
+    with statusbell.BELL.listen(lambda: rings.append(1)):
+        controls("pause")
+        controls("resume")
+
+    assert len(rings) == 2
 
 
 def _read_line(conn: socket.socket) -> bytes:
