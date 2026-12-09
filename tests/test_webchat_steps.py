@@ -50,6 +50,9 @@ def test_a_call_shows_its_arguments_masked_and_its_safe_target() -> None:
         None,
     ]
     assert activity.event({"event": "tool_call", "op": "no_action"}) is None
+    # The page shows the todo list itself; its calls' JSON and the model's note are no step.
+    activity.call(CallShown("todo_write", {"todos": []}, "t"))
+    assert activity.event({"event": "tool_call", "op": "todo_write", "action": "t"}) is None
     assert activity.event({}) is None
     activity.call(CallShown("no_action", {"reason": "chat"}, "n"))
     assert not activity.given  # a call that is never a step keeps nothing

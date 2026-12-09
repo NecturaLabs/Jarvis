@@ -126,6 +126,7 @@ class ReplyStream:
         self._text = ""
         self._arguments = ""
         self._held = False
+        self._unsaid = False  # what is written from here on waits to be said with the reply
         self.spoken = spoken  # the start of the answer already passed on to be spoken
         self.cut = False  # a tool call came after spoken words
         self.audited = False
@@ -274,8 +275,18 @@ class ReplyStream:
             self._told = True
             self._hooks.answering()
 
+    def _hold(self, said: str) -> None:
+        """Say nothing more of this answer until the reply is whole.
+
+        Markup ends the message's words, a window's preview too; a claim, an offer or the cap
+        only stops what is said, so the preview goes on (the reply that replaces it is checked).
+        """
+        self._unsaid = True
+        if call_markup(said) is not None:
+            self._held = True
+
     def _speak_ready(self) -> None:
-        if self._held:
+        if self._held or self._unsaid:
             return
         words = self._words()
         if words is None:  # not a reply
@@ -291,7 +302,7 @@ class ReplyStream:
             if self._in_run(words, end, written):
                 return  # a run of copies still going: said once new words follow it (`_final`)
             if self._holds_back(words[:end], piece):
-                self._held = True
+                self._hold(words[:end])
                 return
             if not self.spoken:
                 self._before_first()

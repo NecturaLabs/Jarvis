@@ -1187,3 +1187,30 @@ def test_a_window_preview_moves_on_to_the_answer_after_a_tool_call() -> None:
 
     assert previews[-1] == "Paused."
     assert not any("{" in preview or "pause" in preview for preview in previews)  # no call shown
+
+
+def test_a_window_keeps_showing_a_reply_past_a_sentence_speech_holds_back() -> None:
+    # A researched reply said "the second test added macOS"; the claim check held speech there,
+    # and the web chat's page then showed nothing more until the whole reply came 22 s later.
+    from jarvis.agent.hooks import Hooks  # ruff: ignore[import-outside-top-level]
+    from jarvis.agent.stream import ReplyStream  # ruff: ignore[import-outside-top-level]
+    from jarvis.model import Delta  # ruff: ignore[import-outside-top-level]
+
+    text = (
+        "Here is the history.\n| Second closed test: added Citizenship and macOS | August |\n"
+        "The launch came in October. It was free for everyone."
+    )
+    shown: list[str] = []
+    said: list[str] = []
+    stream = ReplyStream(
+        said.append,
+        Hooks(preview=shown.append),
+        claims_allowed=0,
+        reply_allowed=True,
+        before_first=lambda: None,
+    )
+    for start in range(0, len(text), 7):
+        stream.feed(Delta(text=text[start : start + 7]))
+
+    assert shown[-1] == text
+    assert "added" not in " ".join(said)  # speech still waits for the checked reply

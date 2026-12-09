@@ -260,9 +260,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   goes." before.
 - The web chat streams the reply as the model writes it. The worker gave the agent no hook that
   starts a reply stream, so the whole reply arrived at the end and the page played it back in a few
-  big jumps.
+  big jumps. A line the spoken reply holds back (one that reads like a claim of an action, such as
+  "added macOS" in a list of a game's updates) now holds back only speech, not the page.
 - A call with a wrong argument name is told which arguments the tool takes, and the web chat's step
-  log shows the arguments it was given and why it was not run, instead of a bare "Not run".
+  log shows the arguments it was given and why it was not run, instead of a bare "Not run". The
+  todo list's own calls no longer show in the step log as JSON: the list is shown docked.
 - The web chat's todo list sits above the message box while its run goes on, and back in the reply
   once it ends; the "Coding" badge in the header and the mobile options is gone (Jarvis still switches
   the chat's mode by itself).

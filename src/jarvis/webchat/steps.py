@@ -106,7 +106,8 @@ _PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line
 _MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
 _QUOTED = frozenset({"query", "pattern", "find", "text"})
 _OTHER = ("other", "Using a tool")
-_HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet"})
+# `todo_write` too: the page shows the list itself, docked above the message box.
+_HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet", "todo_write"})
 _RESULTS = {
     "tool_failed": "failed",
     "tool_stopped": "stopped",
