@@ -102,8 +102,10 @@ class Queues:
             sending = bool(found and found.items and not found.held)
             return sending or chat in self._starting.get(root.name, ())
 
-    def add(self, root: Path, chat: str, item: Queued, *, front: bool = False) -> None:
-        """Queue `item` in `chat`, last, or first with `front`.
+    def add(
+        self, root: Path, chat: str, item: Queued, *, front: bool = False, at: int | None = None
+    ) -> None:
+        """Queue `item` in `chat`: last, first with `front`, or at index `at` (clamped).
 
         Raises:
             QueueFullError: the chat or the profile holds as many as it may.
@@ -115,8 +117,24 @@ class Queues:
                 if not found.items:
                     del chats[chat]
                 raise QueueFullError
-            found.items.insert(0, item) if front else found.items.append(item)
+            if front:
+                found.items.insert(0, item)
+            elif at is None:
+                found.items.append(item)
+            else:
+                found.items.insert(max(0, min(at, len(found.items))), item)
             self._save(root)
+
+    def waiting(self, root: Path) -> list[tuple[str, Queued, int]]:
+        """Return each chat with messages waiting as `(chat, its first message, how many)`.
+
+        The chat whose first message was queued last comes first.
+        """
+        with self._lock:
+            found = [
+                (chat, c.items[0], len(c.items)) for chat, c in self._chats(root).items() if c.items
+            ]
+        return sorted(found, key=lambda row: row[1].at, reverse=True)
 
     def edit(self, root: Path, chat: str, key: str, text: str) -> bool:
         """Change a queued message's words; False when it is not there."""
@@ -191,11 +209,13 @@ class Queues:
                 found.held = held
                 self._save(root)
 
-    def drop(self, root: Path, chat: str) -> None:
-        """Forget a chat's queue: the chat was deleted."""
+    def drop(self, root: Path, chat: str) -> bool:
+        """Forget a chat's queue: the chat was deleted. Say whether it held one."""
         with self._lock:
-            if self._chats(root).pop(chat, None) is not None:
-                self._save(root)
+            if self._chats(root).pop(chat, None) is None:
+                return False
+            self._save(root)
+            return True
 
     def drop_session(self, root: Path, session: str) -> None:
         """Forget what a browser session queued, and what no session is known for: it signed out."""

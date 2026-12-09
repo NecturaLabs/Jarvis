@@ -392,6 +392,76 @@ def test_deleting_a_chat_deletes_its_queue(
     assert service.queues.view(root, chat)["items"] == []
 
 
+def _listed(origin: str) -> list[dict[str, Any]]:
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        return client.get("/api/me?init=1").json()["chats"]
+
+
+def test_a_chat_that_only_holds_a_queue_is_listed_until_its_queue_is_empty(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+) -> None:
+    service, worker, origin = site
+    worker.gate("Saved.").set()
+    saved = _start(origin, "Saved.", "b" * 32)
+    _until(lambda: service.run_of("local") is None)
+    assert _saved(tmp_path, saved) == ["Saved.", "Answered: Saved."]
+    _start(origin, "Over there.", "a" * 32)
+    _until(lambda: "Over there." in worker.words)
+    added = _post(origin, "/api/queue/add", {"message": "  Only   queued\nwords  "}).json()
+    here = added["chat"]
+    rows = {row["id"]: row for row in _listed(origin)}
+    assert rows[here]["title"] == "Only queued words"
+    assert rows[here]["waiting"] == 1
+    assert "waiting" not in rows[saved]
+    _post(origin, "/api/queue/add", {"chat": here, "message": "Second."})
+    assert {r["id"]: r for r in _listed(origin)}[here]["waiting"] == 2
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        assert any(row["id"] == here for row in client.get("/api/chats").json())
+    for item in _chat(origin, here)["queue"]["items"]:
+        _post(origin, "/api/queue/remove", {"chat": here, "id": item["id"]})
+    assert here not in {row["id"] for row in _listed(origin)}
+
+
+def test_a_chat_that_only_holds_a_queue_can_be_deleted_from_the_list(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+) -> None:
+    service, _worker, origin = site
+    root, held = tmp_path / "profiles" / "local", "d" * 32
+    service.queues.add(root, held, Queued("Held."))
+    service.queues.hold(root, held, held=True)  # held, so nothing starts it
+    assert held in {row["id"] for row in _listed(origin)}
+    assert _post(origin, "/api/chats/delete", {"chat": held}).status_code == 200
+    assert held not in {row["id"] for row in _listed(origin)}
+    assert _post(origin, "/api/chats/delete", {"chat": held}).status_code == 404
+    service.queues.add(root, held, Queued("Again."))
+    service.queues.hold(root, held, held=True)
+    many = _post(origin, "/api/chats/delete-many", {"chats": [held]})
+    assert many.json() == {"deleted": [held]}
+    assert held not in {row["id"] for row in _listed(origin)}
+
+
+def test_a_queued_message_can_be_added_at_an_index_which_is_clamped(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    _service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    for words in ("One.", "Two.", "Three."):
+        _post(origin, "/api/queue/add", {"chat": chat, "message": words})
+    placed = _post(origin, "/api/queue/add", {"chat": chat, "message": "Back.", "at": 1})
+    assert _texts(placed.json()["queue"]) == ["One.", "Back.", "Two.", "Three."]
+    first = _post(origin, "/api/queue/add", {"chat": chat, "message": "Top.", "at": 0})
+    assert _texts(first.json()["queue"])[0] == "Top."
+    last = _post(origin, "/api/queue/add", {"chat": chat, "message": "End.", "at": 99})
+    assert _texts(last.json()["queue"])[-1] == "End."
+    for bad in (-1, 1.5, "1", True, [], 10**9):
+        body = {"chat": chat, "message": "Bad.", "at": bad}
+        assert _post(origin, "/api/queue/add", body).status_code == 400, bad
+    # No index is the end of the queue.
+    body = {"chat": chat, "message": "Null.", "at": None}
+    assert _texts(_post(origin, "/api/queue/add", body).json()["queue"])[-1] == "Null."
+
+
 # --- the queue after a sign-out or a revoked profile -----------------------------------------
 
 

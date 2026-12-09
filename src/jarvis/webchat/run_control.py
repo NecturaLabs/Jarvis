@@ -26,6 +26,7 @@ from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN
 from jarvis.webchat.speech import audio_format
 from jarvis.webchat.store import chat_id
+from jarvis.webchat.titles import provisional_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,6 +52,7 @@ FOLLOW_WAIT_S = 5.0  # how long a follow waits for the run a chat's queue is sta
 INVALID = "Invalid request."
 WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
 FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and 40 in all."
+MAX_AT = 1000  # the largest index `/api/queue/add` takes; a larger one is a mistake
 GONE = "That message is no longer waiting."
 NOT_STARTED = "Jarvis could not start that message. It waits first in the queue: try again."
 
@@ -90,6 +92,26 @@ def answer(
         "/api/queue/send": _send,
     }
     return handlers[path](service, chats, body, sender)
+
+
+def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
+    """Return the profile's chats for the sidebar: the saved ones, and those that only hold a queue.
+
+    A new chat's first request is not saved until it ends, so a chat whose first messages only
+    wait for a run elsewhere has no saved turn: it is listed first with `waiting`, how many wait,
+    and a title from its running request or its first words, until its queue is empty.
+    """
+    root = history.file.parent
+    rows: list[dict[str, object]] = [dict(row) for row in history.recent()]
+    saved = {row["id"] for row in rows}
+    only_queued: list[dict[str, object]] = []
+    for chat, first, count in service.queues.waiting(root):
+        if chat in saved:
+            continue
+        run = service.run_of(root.name, chat)
+        title = (run.title if run else "") or provisional_title(first.text)
+        only_queued.append({"id": chat, "title": title, "waiting": count})
+    return [*only_queued, *rows]
 
 
 def chat_detail(service: ChatService, history: Chats, raw_key: str) -> dict[str, object] | None:
@@ -324,7 +346,11 @@ def _queued(words: str, body: dict[str, object], sender: Sender) -> Queued:
 
 
 def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
-    """Queue a message in a chat named by its ID, by its running request, or in a new chat."""
+    """Queue a message in a chat named by its ID, by its running request, or in a new chat.
+
+    It goes last, or at index `at` (0-based, clamped to the queue's length) when the page puts
+    back a message it removed.
+    """
     words, profile = _words(body), chats.file.parent.name
     if words is None:
         return {"error": WORDS}, HTTPStatus.BAD_REQUEST
@@ -335,9 +361,12 @@ def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Se
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     if not chat and request and not (chat := _run_chat(service, profile, request, "")):
         return {"error": NO_RUN}, HTTPStatus.CONFLICT
+    at = body.get("at")
+    if at is not None and (type(at) is not int or not 0 <= at <= MAX_AT):
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     chat = chat or uuid4().hex  # a new chat: its first message waits for a run elsewhere
     try:
-        service.queues.add(chats.file.parent, chat, _queued(words, body, sender))
+        service.queues.add(chats.file.parent, chat, _queued(words, body, sender), at=at)
     except QueueFullError:
         return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
     view = _tell(service, chats, chat)

@@ -567,7 +567,7 @@ class Handler(BaseHTTPRequestHandler):
             payload["status"] = self._status()
             if user is not None and consented:
                 history = self._history(self._profile(user))
-                payload["chats"] = history.recent()
+                payload["chats"] = run_control.chat_list(self._site.chat, history)
                 payload["assistant"] = _assistant_name(history.file.parent)
                 if key_list := params.get("chat"):
                     payload["active"] = self._load_chat(history, key_list[0])
@@ -580,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
         history = self._history(self._profile(user))
         simple: dict[str, Callable[[], None]] = {
             "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
-            "/api/chats": lambda: self._json(history.recent()),
+            "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace_download(self._profile(user), query),
             "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
@@ -1317,8 +1317,8 @@ class Handler(BaseHTTPRequestHandler):
             LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete that chat.")
             return
-        self._site.chat.queues.drop(self._history(profile).file.parent, key)
-        if not deleted:
+        dropped = self._site.chat.queues.drop(self._history(profile).file.parent, key)
+        if not (deleted or dropped):  # a chat that only held a queue is gone with it
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
             return
         self._json({})
@@ -1342,8 +1342,9 @@ class Handler(BaseHTTPRequestHandler):
             LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete those chats.")
             return
-        for key in keys:
-            self._site.chat.queues.drop(self._history(profile).file.parent, key)
+        for key in keys:  # a chat that only held a queue is gone with it
+            if self._site.chat.queues.drop(self._history(profile).file.parent, key):
+                deleted = [*deleted, key] if key not in deleted else deleted
         self._json({"deleted": deleted})
 
     def _answer(self, answer: Answer) -> None:
