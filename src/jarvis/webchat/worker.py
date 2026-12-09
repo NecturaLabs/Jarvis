@@ -32,7 +32,7 @@ from jarvis.transcript import SESSION_ID
 from jarvis.webchat import shell
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
-from jarvis.webchat.steps import OperationSteps
+from jarvis.webchat.steps import COMPACTING, OperationSteps
 from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -424,8 +424,8 @@ def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to 
         if on_step is not None:
             if payload := operations.event(entry):
                 on_step(payload)
-            elif entry.get("event") == "memory_summarized":
-                on_step({"kind": "status", "label": "Compacting the conversation"})
+            elif (label := COMPACTING.get(str(entry.get("event")))) is not None:
+                on_step({"kind": "status", "label": label})
 
     def _relayed(payload: dict[str, object] | None) -> None:
         if payload is not None and on_step is not None:

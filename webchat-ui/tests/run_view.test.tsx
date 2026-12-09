@@ -77,6 +77,15 @@ describe("the working line", () => {
     expect(renderToStaticMarkup(<RunStatus live={fresh} stepRunning />)).toBe("");
   });
 
+  test("while it compacts, it says so, even while a step runs in a short run", () => {
+    const fresh = live({ startedAt: Date.now(), compacting: "Compacting the run's notes" });
+    const html = renderToStaticMarkup(<RunStatus live={fresh} stepRunning />);
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Compacting the run&#x27;s notes…");
+    expect(renderToStaticMarkup(<RunStatus live={live({ compacting: "Compacting the conversation" })} stepRunning={false} />))
+      .toContain('aria-hidden="true">42 min</span>');
+  });
+
   test("in line, it says what the request waits for", () => {
     const html = renderToStaticMarkup(<RunStatus live={live({ queuedPlace: 1 })} stepRunning={false} />);
     expect(html).toContain("Waiting for the model: Jarvis is finishing a step for someone else");

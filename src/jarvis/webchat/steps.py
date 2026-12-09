@@ -98,6 +98,12 @@ _RESULTS = {
     "action_limit": "blocked",
 }
 _OUTCOMES = frozenset({"done", "failed", "blocked", "stopped", "unconfirmed"})
+# The audit events that start a compaction, and the line the page shows while it runs (a
+# `status` step): it ends with the `compacted` event or the next step.
+COMPACTING = {
+    "request_compacting": "Compacting the run's notes",
+    "memory_summarizing": "Compacting the conversation",
+}
 
 
 class StepRow(TypedDict):

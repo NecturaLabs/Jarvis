@@ -597,6 +597,18 @@ def spoken_working(label: str | None, topic: str = "") -> str:
     return f"{label}."
 
 
+# What Jarvis does after each of these events: a compaction is announced as it starts.
+_WORKING = {
+    "tool_result": "Thinking",
+    "tool_failed": "Thinking",
+    "model_call": "Thinking",
+    "request_compacting": "Compacting the run's notes",
+    "memory_summarizing": "Compacting the conversation",
+    "request_compacted": "Thinking",
+    "memory_summarized": "Thinking",
+}
+
+
 def working_label(entry: dict[str, object]) -> str | None:
     """Return what Jarvis is doing after this event, for the working line; None to keep it."""
     event = entry.get("event")
@@ -605,8 +617,4 @@ def working_label(entry: dict[str, object]) -> str | None:
         if op.startswith("spotify_"):
             return "Talking to Spotify"
         return _LABELS.get(op, f"Running {_action(op)}")
-    if event in {"tool_result", "tool_failed", "model_call"}:
-        return "Thinking"
-    if event == "memory_summarized":
-        return "Compacting the conversation"
-    return None
+    return _WORKING.get(str(event))

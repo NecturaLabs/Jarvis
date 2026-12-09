@@ -2855,6 +2855,10 @@ def test_worker_events_sanitizes_and_relays_step_events() -> None:
         "kind": "status",
         "label": "Compacting the conversation",
     }
+    assert clean_step({"kind": "status", "label": "Compacting the run's notes"}) == {
+        "kind": "status",
+        "label": "Compacting the run's notes",
+    }
 
 
 def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
@@ -3227,7 +3231,9 @@ def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     hooks.call_shown(CallShown("web_search", {}, "a", "Sunny, 21 °C", ok=True))
     hooks.recorded({"event": "tool_result", "op": "web_search", "action": "a", "ok": True})
     hooks.recorded({"event": "tool_failed", "op": "web_read", "ok": False})
-    hooks.recorded({"event": "memory_summarized", "turns": 4})
+    hooks.recorded({"event": "memory_summarizing", "turns": 4})
+    hooks.recorded({"event": "memory_summarized", "turns": 4})  # done: the page's line ends
+    hooks.recorded({"event": "request_compacting", "before": 9000})
     hooks.progress(Progress(doing="reply", tokens=50, seconds=1.0, step=1))
     done = steps[5]
     assert isinstance(done.pop("seconds"), float)
@@ -3261,6 +3267,7 @@ def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
         },
         {"kind": "tool_done", "step_id": 2, "outcome": "done", "ok": True, "label": "Thinking"},
         {"kind": "status", "label": "Compacting the conversation"},
+        {"kind": "status", "label": "Compacting the run's notes"},
     ]
 
 

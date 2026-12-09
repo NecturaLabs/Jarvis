@@ -157,3 +157,29 @@ describe("events seen twice", () => {
     expect(state.seq).toBe(0);
   });
 });
+
+describe("a compaction while it runs", () => {
+  test("a status step says what is compacting, and its end or the run going on clears it", () => {
+    const started = play([{ type: "step", kind: "status", label: "Compacting the run's notes" }]);
+    expect(started.compacting).toBe("Compacting the run's notes");
+    for (const event of [
+      { type: "compacted", before: 900, after: 300 },
+      { type: "step", kind: "progress", label: "Thinking", step: 4 },
+      { type: "step", kind: "tool", label: "Searching the web" },
+      { type: "draft", text: "Here" },
+      { type: "done", text: "Here" },
+    ] as StreamEvent[]) {
+      expect(reduceRun(started, event, 0).compacting).toBeNull();
+    }
+  });
+
+  test("the meter, the todo list and a ping leave it showing", () => {
+    const state = play([
+      { type: "step", kind: "status", label: "Compacting the conversation" },
+      { type: "context", used: 5, window: 10 },
+      { type: "todos", todos: [] },
+      { type: "ping" },
+    ]);
+    expect(state.compacting).toBe("Compacting the conversation");
+  });
+});

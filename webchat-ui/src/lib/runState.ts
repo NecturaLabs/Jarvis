@@ -22,6 +22,8 @@ export interface RunState {
   turns: number | undefined;
   todos: TodoItem[];
   resumed: number;
+  /** What the run is compacting while it does ("Compacting the run's notes"), else null. */
+  compacting: string | null;
   /** From the `run` event of a follow. */
   run: { chat: string; title: string; started_at: number; request?: string } | null;
 }
@@ -29,7 +31,7 @@ export interface RunState {
 export function initialRun(): RunState {
   return {
     seq: 0, queuedPlace: null, modelBusySince: null, step: 0, streamed: 0,
-    context: null, turns: undefined, todos: [], resumed: 0, run: null,
+    context: null, turns: undefined, todos: [], resumed: 0, compacting: null, run: null,
   };
 }
 
@@ -39,12 +41,20 @@ const PAST_THE_LINE = new Set<StreamEvent["type"]>([
   "context", "compacted", "todos", "resumed",
 ]);
 
+/** Events after which a compaction is over: its own end, or the run going on. */
+const ENDS_COMPACTING = new Set<StreamEvent["type"]>([
+  "compacted", "step", "draft", "text", "done", "stopped", "error", "resumed",
+]);
+
 export function reduceRun(state: RunState, event: StreamEvent, now: number): RunState {
   if (typeof event.seq === "number") {
     if (event.seq <= state.seq) return state;
     state = { ...state, seq: event.seq };
   }
   if (PAST_THE_LINE.has(event.type) && state.queuedPlace !== null) state = { ...state, queuedPlace: null };
+  if (state.compacting !== null && ENDS_COMPACTING.has(event.type) && !(event.type === "step" && event.kind === "status")) {
+    state = { ...state, compacting: null };
+  }
   switch (event.type) {
     case "queued": {
       const place = Number.isInteger(event.place) && (event.place ?? 0) > 0 ? event.place! : 1;
@@ -81,6 +91,9 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
         },
       };
     case "step": {
+      if (event.kind === "status") {
+        return typeof event.label === "string" && event.label ? { ...state, compacting: event.label } : state;
+      }
       // The run is writing again, so any wait for the model is over.
       const next = state.modelBusySince === null ? state : { ...state, modelBusySince: null };
       if (event.kind !== "progress") return next;

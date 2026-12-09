@@ -201,6 +201,7 @@ class AgentMemory(AgentBase):
         folded = folded or memory.oldest_to_fold()
         if not folded:
             return False
+        self._audit.record("memory_summarizing", turns=len(folded))
         with self._modes.answering():  # no mode switch restarts the model under the summary
             summary = self._summarize(folded)
         if summary is None:
@@ -412,6 +413,7 @@ class AgentMemory(AgentBase):
         folded = seen.oldest_to_fold()
         if not folded:
             return
+        self._audit.record("memory_summarizing", turns=len(folded), view=shared.channel)
         with self._modes.answering():  # no mode switch restarts the model under the summary
             summary = self._summarize(folded, seen)
         if summary is None:

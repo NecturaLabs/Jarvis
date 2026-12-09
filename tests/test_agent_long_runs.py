@@ -423,6 +423,9 @@ def test_a_request_that_outgrows_the_window_is_summarised_and_goes_on_by_itself(
     assert bench.ran.count("read") == 200  # nothing was lost or asked again
     events = _events(audit, "request_compacted")
     assert len(events) >= 2  # any number of times
+    # Each is announced as it starts, before its summary calls, so a front end can show it.
+    order = [e["event"] for e in audit.events if str(e["event"]).startswith("request_compact")]
+    assert order == ["request_compacting", "request_compacted"] * len(events)
     assert len(compacted) == len(events)
     assert all(c["after"] < c["before"] for c in compacted)
     assert len(worker.summaries) >= len(events)

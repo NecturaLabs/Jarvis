@@ -244,6 +244,8 @@ export interface LiveRun {
   queuedPlace: number | null;
   /** When it began to wait for the model between its own calls (ms). */
   modelBusySince: number | null;
+  /** What it is compacting while it does, else null. */
+  compacting?: string | null;
 }
 
 /**
@@ -260,6 +262,15 @@ export function RunStatus({ live, stepRunning, lang = "en" }: { live: LiveRun; s
       <div role="status" className="step-status step-status-wait" lang="en" dir="ltr">
         <JarvisMark className="step-glyph" live />
         <span>{waitingLine(live.queuedPlace)}</span>
+      </div>
+    );
+  }
+  if (live.compacting) {
+    return (
+      <div role="status" className="step-status" lang="en" dir="ltr">
+        <JarvisMark className="step-glyph" live />
+        <span>{live.compacting}…</span>
+        {worked >= LONG_RUN_S ? <span className="step-status-time" aria-hidden="true">{elapsedWords(worked)}</span> : null}
       </div>
     );
   }

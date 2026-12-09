@@ -246,6 +246,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat shows a compaction while it runs: "Compacting the run's notes…" (a long run
+  condensing its own work) or "Compacting the conversation…" stays on the working line until it
+  ends, where before the page showed nothing until the summary was written. The desktop chat's
+  working line says the same.
+
 - An answer that opened with "Done -" is no longer thrown away for "That was not done.". The
   guard against claiming an action that never ran read "Done" as such a claim when only look-ups
   had run: it asked the model again, then replaced a researched answer with that line. Once a

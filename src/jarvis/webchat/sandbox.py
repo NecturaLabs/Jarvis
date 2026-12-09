@@ -21,7 +21,7 @@ from jarvis.model import ModelCancelledError, ModelError
 from jarvis.modes import MODES
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
-from jarvis.webchat.steps import clean_operation_step
+from jarvis.webchat.steps import COMPACTING, clean_operation_step
 from jarvis.webchat.turns import TurnRelay, Turns
 from jarvis.webchat.usrview import view
 from jarvis.webchat.videos import TurnVideos
@@ -59,6 +59,7 @@ MAX_PROGRESS_EVENTS = 1_000_000  # ticks of the working line, apart from the ste
 MAX_STEP_BYTES = 48 * 1024 * 1024  # all the steps and ticks one request may send on
 CONTEXT_EVERY_S = 0.25  # a context estimate is sent on at most this often
 _STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
+_COMPACTING = COMPACTING["memory_summarizing"]
 WORKER_MARGIN_S = 120.0  # starting and stopping the worker, beyond the budgets it runs under
 ALIVE_S = 60.0  # a worker that says nothing for this long (its heartbeat is every 10 s) is ended
 LIMIT_KEYS = frozenset(
@@ -456,7 +457,8 @@ def clean_step(raw: object) -> dict[str, object] | None:
     if kind in {"tool", "tool_done", "tool_detail", "thought"}:
         return clean_operation_step(raw)
     if kind == "status":
-        return {"kind": kind, "label": "Compacting the conversation"}
+        label = raw.get("label")
+        return {"kind": kind, "label": label if label in COMPACTING.values() else _COMPACTING}
     label = "Thinking" if raw.get("label") == "Thinking" else "Preparing an action"
     clean: dict[str, object] = {"kind": kind, "label": label}
     tokens, rate = raw.get("tokens"), raw.get("rate")

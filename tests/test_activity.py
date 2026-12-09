@@ -612,3 +612,16 @@ def test_the_voices_moves_are_shown_on_the_working_line_never_as_rows() -> None:
     }
 
     assert describe(entry) is None
+
+
+@pytest.mark.parametrize(
+    ("event", "label"),
+    [
+        ("request_compacting", "Compacting the run's notes"),
+        ("memory_summarizing", "Compacting the conversation"),
+        ("request_compacted", "Thinking"),
+        ("memory_summarized", "Thinking"),
+    ],
+)
+def test_the_working_line_says_while_a_compaction_runs(event: str, label: str) -> None:
+    assert working_label({"event": event}) == label

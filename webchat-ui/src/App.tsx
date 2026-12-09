@@ -1998,10 +1998,12 @@ export function App() {
     let run = initialRun();
     let shownLive = "";
     const syncLive = () => {
-      const key = `${run.queuedPlace}|${run.modelBusySince}|${startedAtMs}`;
+      const key = `${run.queuedPlace}|${run.modelBusySince}|${startedAtMs}|${run.compacting}`;
       if (key === shownLive || !isSameView()) return;
       shownLive = key;
-      setLiveRun({ startedAt: startedAtMs, queuedPlace: run.queuedPlace, modelBusySince: run.modelBusySince });
+      setLiveRun({
+        startedAt: startedAtMs, queuedPlace: run.queuedPlace, modelBusySince: run.modelBusySince, compacting: run.compacting,
+      });
     };
     // The meter moves with the figure the run reports, and while a call writes, at most once a second.
     const showMeter = () => {

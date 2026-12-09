@@ -407,6 +407,8 @@ class AgentLongRun(AgentUsage):
         folded = [m for m in region if not (_is_words(m) or _is_note(m))]
         if sum(1 for m in folded if m.get("tool_calls")) < MIN_FOLD:
             return used
+        # Before the summary calls, which take a while: a front end shows it is compacting.
+        self._audit.record("request_compacting", before=used)
         summary, dropped, asked = self._summarise(turn, folded)
         turn.summary = summary
         newest = [m for m in turn.messages[tail:] if not _is_note(m)]
