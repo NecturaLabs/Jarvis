@@ -503,104 +503,83 @@ class AuthStore:
             ).fetchall()
         }
 
+    @staticmethod
+    def _people(db: sqlite3.Connection) -> list[_Person]:
+        """Group every approval with the profiles it lets in, one group per person.
+
+        A Google approval lets in every profile holding an account with that email; a Discord
+        approval lets in every profile holding an account with that Discord login's email. Two
+        approvals belong to one person when they let in a shared profile, so revoking a person
+        revokes every approval that could still let any of their profiles in.
+        """
+        accounts = [
+            _Account(
+                str(email),
+                str(prov),
+                str(principal),
+                str(prof),
+                str(name),
+                str(avatar),
+                int(joined or 0),
+                int(seen or 0),
+                int(act_at or 0),
+                str(act or ""),
+            )
+            for email, prov, principal, prof, name, avatar, joined, seen, act_at, act in db.execute(
+                "SELECT email, provider, principal, profile, name, avatar, joined_at, "
+                "last_seen_at, last_activity_at, last_activity FROM email_account ORDER BY rowid"
+            ).fetchall()
+        ]
+        by_email: dict[str, set[str]] = {}
+        email_of: dict[str, str] = {}
+        for account in accounts:
+            by_email.setdefault(account.email, set()).add(account.profile)
+            email_of[account.principal] = account.email
+        approvals: list[_Approval] = [
+            _Approval("google", str(email), bool(owner), int(invited or 0))
+            for email, owner, invited in db.execute(
+                "SELECT email, owner, invited_at FROM email_access WHERE permitted = 1 "
+                "ORDER BY rowid"
+            ).fetchall()
+        ]
+        approvals += [
+            _Approval("discord", str(principal), bool(owner), int(invited or 0))
+            for principal, owner, invited in db.execute(
+                "SELECT principal, owner, invited_at FROM discord_access ORDER BY rowid"
+            ).fetchall()
+        ]
+        parent: dict[str, str] = {}
+
+        def find(node: str) -> str:
+            parent.setdefault(node, node)
+            while parent[node] != node:
+                parent[node] = parent[parent[node]]
+                node = parent[node]
+            return node
+
+        for item in approvals:
+            email = item.id if item.provider == "google" else email_of.get(item.id, "")
+            find(item.node)
+            for prof in by_email.get(email, ()):
+                parent[find(item.node)] = find("profile:" + prof)
+        groups: dict[str, _Person] = {}
+        for item in approvals:
+            groups.setdefault(find(item.node), _Person()).approvals.append(item)
+        for account in accounts:
+            person = groups.get(find("profile:" + account.profile))
+            if person is not None:
+                person.profiles.add(account.profile)
+                person.accounts.append(account)
+        owners = AuthStore._owner_profiles(db)
+        for person in groups.values():
+            person.owner = any(a.owner for a in person.approvals) or bool(person.profiles & owners)
+        return list(groups.values())
+
     def list_access(self) -> list[dict[str, object]]:
-        """List approved Google email hashes and Discord IDs with known activity telemetry."""
-        entries: list[dict[str, object]] = []
+        """List each approved person once, however many sign-ins and approvals they have."""
         with self._open() as db:
-            profile_stats: dict[str, tuple[int, int, int, str]] = {}
-            for prof, joined, seen, act_at, act_kind in db.execute(
-                "SELECT profile, "
-                "COALESCE(MIN(NULLIF(joined_at, 0)), 0), "
-                "COALESCE(MAX(last_seen_at), 0), "
-                "COALESCE(MAX(last_activity_at), 0), "
-                "COALESCE((SELECT a2.last_activity FROM email_account a2 "
-                "WHERE a2.profile = email_account.profile AND a2.last_activity <> '' "
-                "ORDER BY a2.last_activity_at DESC LIMIT 1), '') "
-                "FROM email_account GROUP BY profile"
-            ).fetchall():
-                profile_stats[str(prof)] = (
-                    int(joined or 0),
-                    int(seen or 0),
-                    int(act_at or 0),
-                    str(act_kind or ""),
-                )
-
-            profile_providers: dict[str, list[str]] = {}
-            for prof, prov in db.execute(
-                "SELECT DISTINCT profile, provider FROM email_account ORDER BY profile, provider"
-            ).fetchall():
-                profile_providers.setdefault(str(prof), []).append(str(prov))
-
-            owner_profiles = self._owner_profiles(db)
-
-            email_rows = db.execute(
-                "SELECT e.email, e.owner, e.invited_at, a.principal, a.name, a.avatar, a.profile "
-                "FROM email_access e "
-                "LEFT JOIN email_account a ON a.email = e.email "
-                "AND a.rowid = (SELECT a2.rowid FROM email_account a2 "
-                "WHERE a2.email = e.email "
-                "ORDER BY CASE a2.provider WHEN 'google' THEN 0 ELSE 1 END, a2.rowid ASC LIMIT 1) "
-                "WHERE e.permitted = 1"
-            ).fetchall()
-            discord_rows = db.execute(
-                "SELECT d.principal, d.owner, d.invited_at, "
-                "a.principal, a.name, a.avatar, a.profile "
-                "FROM discord_access d "
-                "LEFT JOIN email_account a ON a.principal = d.principal"
-            ).fetchall()
-
-            profile_approved: dict[str, set[str]] = {}
-            for row in email_rows:
-                if row[6]:
-                    profile_approved.setdefault(str(row[6]), set()).add("google")
-            for row in discord_rows:
-                if row[6]:
-                    profile_approved.setdefault(str(row[6]), set()).add("discord")
-
-            for email_hash, is_owner, invited_at, acc_principal, name, avatar, prof in email_rows:
-                prof_key = str(prof or "")
-                joined, seen, act_at, act_kind = profile_stats.get(prof_key, (0, 0, 0, ""))
-                entries.append(
-                    {
-                        "provider": "google",
-                        "id": str(email_hash),
-                        "label": str(name) if name else "",
-                        "avatar": str(avatar) if avatar else "",
-                        "owner": bool(is_owner) or (prof_key in owner_profiles),
-                        "active": acc_principal is not None,
-                        "invited_at": int(invited_at) if invited_at else None,
-                        "joined_at": joined or None,
-                        "last_seen_at": seen or None,
-                        "last_activity_at": act_at or None,
-                        "last_activity": act_kind,
-                        "linked_providers": profile_providers.get(prof_key, []),
-                        "also_approved_via": sorted(
-                            p for p in profile_approved.get(prof_key, ()) if p != "google"
-                        ),
-                    }
-                )
-            for principal, is_owner, invited_at, acc_principal, name, avatar, prof in discord_rows:
-                prof_key = str(prof or "")
-                joined, seen, act_at, act_kind = profile_stats.get(prof_key, (0, 0, 0, ""))
-                entries.append(
-                    {
-                        "provider": "discord",
-                        "id": str(principal),
-                        "label": str(name) if name else "",
-                        "avatar": str(avatar) if avatar else "",
-                        "owner": bool(is_owner) or (prof_key in owner_profiles),
-                        "active": acc_principal is not None,
-                        "invited_at": int(invited_at) if invited_at else None,
-                        "joined_at": joined or None,
-                        "last_seen_at": seen or None,
-                        "last_activity_at": act_at or None,
-                        "last_activity": act_kind,
-                        "linked_providers": profile_providers.get(prof_key, []),
-                        "also_approved_via": sorted(
-                            p for p in profile_approved.get(prof_key, ()) if p != "discord"
-                        ),
-                    }
-                )
+            people = self._people(db)
+        entries = [person.entry() for person in people]
         entries.sort(
             key=lambda item: (
                 not bool(item["owner"]),
@@ -660,75 +639,128 @@ class AuthStore:
         return entry_id
 
     def revoke_entry(self, provider: str, target: str, *, caller_profile: str = "") -> list[str]:
-        """Revoke a non-owner tester entry and return affected profile keys to stop.
+        """Revoke the person behind one approval, every approval of theirs included.
+
+        Returns the profile keys to stop. The owner, and the caller themselves, stay.
 
         Raises:
             ValueError: the provider or target format is invalid.
+            LookupError: no approval matched.
+            PermissionError: the person is an owner or the caller.
         """
         cleaned = target.strip()
         if provider == "google":
-            return self._revoke_google(cleaned, caller_profile)
-        if provider == "discord":
-            return self._revoke_discord(cleaned, caller_profile)
-        raise ValueError
-
-    def _revoke_google(self, target: str, caller_profile: str) -> list[str]:
-        key = target if EMAIL_HASH.fullmatch(target) else _digest(_email(target))
-        with self._open() as db:
-            row = db.execute(
-                "SELECT owner FROM email_access WHERE email = ? AND permitted = 1", (key,)
-            ).fetchone()
-            if row is None:
-                msg = "No approved Google account matched that email or ID."
-                raise LookupError(msg)
-            if bool(row[0]):
-                msg = "Owner accounts can only be changed from the server CLI."
-                raise PermissionError(msg)
-            profiles = [
-                str(item[0])
-                for item in db.execute(
-                    "SELECT DISTINCT profile FROM email_account WHERE email = ?", (key,)
-                ).fetchall()
-            ]
-            owner_profiles = self._owner_profiles(db)
-            if any(prof in owner_profiles for prof in profiles):
-                msg = "Owner accounts can only be changed from the server CLI."
-                raise PermissionError(msg)
-            if caller_profile and caller_profile in profiles:
-                msg = "You cannot revoke your own access from the browser."
-                raise PermissionError(msg)
-            db.execute("UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?", (key,))
-            self._end_email_sessions(db, key)
-            return profiles
-
-    def _revoke_discord(self, target: str, caller_profile: str) -> list[str]:
-        if not DISCORD.fullmatch(target):
+            node = "google:" + (
+                cleaned if EMAIL_HASH.fullmatch(cleaned) else _digest(_email(cleaned))
+            )
+            missing = "No approved Google account matched that email or ID."
+        elif provider == "discord":
+            if not DISCORD.fullmatch(cleaned):
+                raise ValueError
+            node = "discord:" + cleaned
+            missing = "No approved Discord account matched that ID."
+        else:
             raise ValueError
         with self._open() as db:
-            row = db.execute(
-                "SELECT owner FROM discord_access WHERE principal = ?", (target,)
-            ).fetchone()
-            if row is None:
-                msg = "No approved Discord account matched that ID."
-                raise LookupError(msg)
-            if bool(row[0]):
+            db.execute("BEGIN IMMEDIATE")
+            person = next(
+                (p for p in self._people(db) if any(a.node == node for a in p.approvals)), None
+            )
+            if person is None:
+                raise LookupError(missing)
+            if person.owner:
                 msg = "Owner accounts can only be changed from the server CLI."
                 raise PermissionError(msg)
-            acc = db.execute(
-                "SELECT email, profile FROM email_account WHERE principal = ?", (target,)
-            ).fetchone()
-            profiles = [str(acc[1])] if acc else []
-            owner_profiles = self._owner_profiles(db)
-            if any(prof in owner_profiles for prof in profiles):
-                msg = "Owner accounts can only be changed from the server CLI."
-                raise PermissionError(msg)
-            if caller_profile and caller_profile in profiles:
+            if caller_profile and caller_profile in person.profiles:
                 msg = "You cannot revoke your own access from the browser."
                 raise PermissionError(msg)
-            db.execute("DELETE FROM discord_access WHERE principal = ?", (target,))
-            if acc:
-                self._end_email_sessions(db, str(acc[0]))
-            return profiles
+            for item in person.approvals:
+                if item.provider == "google":
+                    db.execute(
+                        "UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?",
+                        (item.id,),
+                    )
+                else:
+                    db.execute("DELETE FROM discord_access WHERE principal = ?", (item.id,))
+            db.executemany(
+                "DELETE FROM email_session WHERE principal IN "
+                "(SELECT principal FROM email_account WHERE profile = ?)",
+                [(prof,) for prof in person.profiles],
+            )
+            return sorted(person.profiles)
+
+
+@dataclass(frozen=True, slots=True)
+class _Approval:
+    """One whitelist row: a Google email hash or a Discord ID."""
+
+    provider: str
+    id: str
+    owner: bool
+    invited_at: int
+
+    @property
+    def node(self) -> str:
+        return f"{self.provider}:{self.id}"
+
+
+@dataclass(frozen=True, slots=True)
+class _Account:
+    """One sign-in that has used the service."""
+
+    email: str
+    provider: str
+    principal: str
+    profile: str
+    name: str
+    avatar: str
+    joined_at: int
+    last_seen_at: int
+    last_activity_at: int
+    last_activity: str
+
+
+@dataclass(slots=True)
+class _Person:
+    """The approvals and sign-ins that together make one person."""
+
+    approvals: list[_Approval] = field(default_factory=list)
+    profiles: set[str] = field(default_factory=set)
+    accounts: list[_Account] = field(default_factory=list)
+    owner: bool = False
+
+    def entry(self) -> dict[str, object]:
+        """Describe this person for the owner's whitelist."""
+        approvals = sorted(self.approvals, key=lambda a: (a.provider != "google", a.invited_at))
+        # Name and picture come from a Google sign-in first, then the earliest other one.
+        shown = min(
+            self.accounts,
+            key=lambda a: (a.provider != "google", a.joined_at or 1 << 62),
+            default=None,
+        )
+        latest = max(
+            (a for a in self.accounts if a.last_activity),
+            key=lambda a: a.last_activity_at,
+            default=None,
+        )
+        invited = [a.invited_at for a in approvals if a.invited_at]
+        joined = [a.joined_at for a in self.accounts if a.joined_at]
+        seen = [a.last_seen_at for a in self.accounts if a.last_seen_at]
+        return {
+            "provider": approvals[0].provider,
+            "id": approvals[0].id,
+            "label": shown.name if shown else "",
+            "avatar": shown.avatar if shown else "",
+            "owner": self.owner,
+            "active": bool(self.accounts),
+            "invited_at": min(invited, default=None),
+            "joined_at": min(joined, default=None),
+            "last_seen_at": max(seen, default=None),
+            "last_activity_at": latest.last_activity_at or None if latest else None,
+            "last_activity": latest.last_activity if latest else "",
+            "approvals": [{"provider": a.provider, "id": a.id} for a in approvals],
+            "linked_providers": sorted({a.provider for a in self.accounts}),
+        }
 
 
 @dataclass(frozen=True, slots=True)

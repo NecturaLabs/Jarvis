@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Unlink2,
   UserMinus,
+  UserRound,
   X,
   ZoomIn,
   ZoomOut,
@@ -37,6 +38,7 @@ import {
   WhitelistSkeleton,
 } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
   API,
@@ -649,12 +651,14 @@ export function WhitelistDialog({
       if (statusFilter === "active" && !entry.active) return false;
       if (statusFilter === "pending" && entry.active) return false;
       if (!q) return true;
-      const remembered = recentLabels[entry.id] || "";
       return (
         entry.label.toLowerCase().includes(q) ||
-        remembered.toLowerCase().includes(q) ||
-        entry.id.toLowerCase().includes(q) ||
-        entry.provider.includes(q)
+        approvalsOf(entry).some(
+          (a) =>
+            a.id.toLowerCase().includes(q) ||
+            a.provider.includes(q) ||
+            (recentLabels[a.id] || "").toLowerCase().includes(q),
+        )
       );
     });
   }, [entries, statusFilter, searchQuery, recentLabels]);
@@ -731,6 +735,7 @@ export function WhitelistDialog({
                   </label>
                   <input
                     id="whitelist-account"
+                    name="account"
                     type={provider === "google" ? "email" : "text"}
                     inputMode={provider === "google" ? "email" : "numeric"}
                     autoComplete="off"
@@ -772,10 +777,10 @@ export function WhitelistDialog({
                         id="whitelist-count-label"
                         className="text-xs font-semibold text-foreground"
                       >
-                        Approved accounts ·{" "}
+                        People with access ·{" "}
                         <span className="tabular-nums">{entries.length}</span>
                       </h3>
-                      <p className="mt-0.5 text-[11.5px] tabular-nums text-muted-foreground">
+                      <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                         {activeCount} active
                         {pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
                         {data.providers.google ? " · Google emails hashed on disk" : ""}
@@ -820,7 +825,7 @@ export function WhitelistDialog({
                                 aria-pressed={active}
                                 onClick={() => setStatusFilter(tab.value)}
                                 className={cn(
-                                  "hit-expand-sm rounded-md px-2 py-1 text-[11.5px] font-medium tabular-nums transition-colors",
+                                  "hit-expand-sm min-h-7 rounded-md px-2 text-xs font-medium tabular-nums transition-colors",
                                   active
                                     ? "bg-elevated font-semibold text-foreground shadow-xs"
                                     : "text-muted-foreground hover:text-foreground",
@@ -834,17 +839,18 @@ export function WhitelistDialog({
                       ) : null}
 
                       {showSearch ? (
-                        <label className="composer-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border px-2.5 sm:max-w-56">
+                        <label className="composer-field flex min-w-0 flex-1 basis-40 items-center gap-1.5 rounded-lg border px-2.5 sm:max-w-56">
                           <Search
                             className="pointer-events-none size-3.5 shrink-0 text-muted-foreground"
                             aria-hidden="true"
                           />
                           <input
                             type="search"
+                            name="filter"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder="Filter name or ID…"
-                            aria-label="Filter approved accounts"
+                            aria-label="Filter people with access"
                             className="search-input min-h-8 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-xs"
                           />
                         </label>
@@ -853,9 +859,12 @@ export function WhitelistDialog({
                   ) : null}
                 </div>
 
+                <p className="sr-only" aria-live="polite">
+                  {copiedId ? "ID copied." : ""}
+                </p>
                 {entries.length === 0 ? (
                   <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                    No approved accounts yet. Add a Google email or Discord ID above to invite someone.
+                    Nobody has access yet. Approve a Google email or Discord ID above to invite someone.
                   </p>
                 ) : filteredEntries.length === 0 ? (
                   <p className="px-4 py-5 text-center text-xs text-muted-foreground">
@@ -865,16 +874,18 @@ export function WhitelistDialog({
                   <ul className="m-0 divide-y divide-border list-none p-0">
                     {filteredEntries.map((entry) => {
                       const rowKey = `${entry.provider}:${entry.id}`;
-                      const remembered = recentLabels[entry.id];
+                      const approvals = approvalsOf(entry);
+                      const remembered = approvals.map((a) => recentLabels[a.id]).find(Boolean);
                       const displayName =
                         entry.label ||
                         remembered ||
-                        (entry.provider === "google" ? "Pending Google invite" : `Discord ${entry.id}`);
-                      const shortId =
-                        entry.provider === "google"
-                          ? `sha256:${entry.id.slice(0, 8)}…${entry.id.slice(-4)}`
-                          : entry.id;
-                      const initial = (Array.from(displayName)[0] || "?").toUpperCase();
+                        (entry.active ? "Unnamed account" : `${PROVIDER_NAME[entry.provider]} invite`);
+                      // Google first, the same order as the approval IDs under the name.
+                      const signIns = (["google", "discord"] as const).filter((name) =>
+                        entry.active
+                          ? (entry.linked_providers ?? []).includes(name)
+                          : approvals.some((a) => a.provider === name),
+                      );
                       const invited = formatCalendarEpoch(entry.invited_at, "Earlier");
                       const joined = formatCalendarEpoch(
                         entry.joined_at,
@@ -882,18 +893,18 @@ export function WhitelistDialog({
                       );
                       const lastSeen = formatRelativeEpoch(entry.last_seen_at, "Never");
                       const lastActTime = formatRelativeEpoch(entry.last_activity_at, "None yet");
-                      const linkedOthers = (entry.linked_providers ?? []).filter(
-                        (p) => p !== entry.provider,
-                      );
-                      const alsoApproved = entry.also_approved_via ?? [];
                       const isConfirming = confirmKey === rowKey;
                       const isRevoking = revokingKey === rowKey;
                       const showAvatar = Boolean(entry.avatar && !failedAvatars[rowKey]);
+                      const named = Boolean(entry.label || remembered);
+                      const approvalWords = approvals
+                        .map((a) => (a.provider === "google" ? "Google email" : "Discord ID"))
+                        .join(" and ");
 
                       return (
                         <li key={rowKey} className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
                           <div className="flex min-w-0 items-start justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
                               <span
                                 aria-hidden="true"
                                 className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground sm:size-8.5"
@@ -909,8 +920,10 @@ export function WhitelistDialog({
                                     }
                                     className="size-full object-cover"
                                   />
+                                ) : named ? (
+                                  (Array.from(displayName)[0] || "?").toUpperCase()
                                 ) : (
-                                  initial
+                                  <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
                                 )}
                               </span>
                               <div className="min-w-0 flex-1">
@@ -918,42 +931,60 @@ export function WhitelistDialog({
                                   <strong className="min-w-0 truncate text-[0.875rem] font-semibold text-foreground">
                                     {displayName}
                                   </strong>
-                                  <Badge variant="default" className="py-0 text-[11px]">
-                                    {entry.provider === "google" ? "Google" : "Discord"}
-                                  </Badge>
-                                  {linkedOthers.map((other) => (
-                                    <Badge key={other} variant="default" className="py-0 text-[11px] opacity-80">
-                                      + {other === "google" ? "Google" : "Discord"}
+                                  {signIns.map((name) => (
+                                    <Badge key={name} variant="default" className="py-0 text-xs">
+                                      {PROVIDER_NAME[name]}
                                     </Badge>
                                   ))}
                                   {entry.owner ? (
-                                    <Badge variant="ok" className="py-0 text-[11px]">
+                                    <Badge variant="ok" className="py-0 text-xs">
                                       Owner
                                     </Badge>
                                   ) : !entry.active ? (
-                                    <Badge variant="warn" className="py-0 text-[11px]">
+                                    <Badge variant="warn" className="py-0 text-xs">
                                       Pending
                                     </Badge>
                                   ) : null}
                                 </div>
-                                <div className="mt-0.5 flex items-center gap-1">
-                                  <span className="min-w-0 truncate font-mono text-[11.5px] tabular-nums text-muted-foreground">
-                                    {shortId}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCopyId(entry.id)}
-                                    aria-label={`Copy ID for ${displayName}`}
-                                    title="Copy ID"
-                                    className="hit-expand inline-grid size-5 shrink-0 place-items-center rounded text-muted-foreground/75 transition-colors hover:bg-hover hover:text-foreground"
-                                  >
-                                    {copiedId === entry.id ? (
-                                      <Check className="size-3 text-ok" aria-hidden="true" />
-                                    ) : (
-                                      <Copy className="size-3" aria-hidden="true" />
-                                    )}
-                                  </button>
-                                </div>
+                                <ul
+                                  aria-label={`Approvals for ${displayName}`}
+                                  className="m-0 mt-0.5 flex list-none flex-wrap items-center gap-x-3 gap-y-0.5 p-0"
+                                >
+                                  {approvals.map((approval) => {
+                                    const shortId =
+                                      approval.provider === "google"
+                                        ? `sha256:${approval.id.slice(0, 8)}…${approval.id.slice(-4)}`
+                                        : approval.id;
+                                    return (
+                                      <li key={approval.provider} className="flex min-w-0 items-center gap-1">
+                                        {approvals.length > 1 ? (
+                                          <span className="shrink-0 text-xs text-muted-foreground">
+                                            {PROVIDER_NAME[approval.provider]}
+                                          </span>
+                                        ) : null}
+                                        <span
+                                          translate="no"
+                                          className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground"
+                                        >
+                                          {shortId}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleCopyId(approval.id)}
+                                          aria-label={`Copy ${PROVIDER_NAME[approval.provider]} ID for ${displayName}`}
+                                          title="Copy ID"
+                                          className="hit-expand inline-grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                                        >
+                                          {copiedId === approval.id ? (
+                                            <Check className="size-3.5 text-ok" aria-hidden="true" />
+                                          ) : (
+                                            <Copy className="size-3.5" aria-hidden="true" />
+                                          )}
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
                               </div>
                             </div>
 
@@ -971,24 +1002,22 @@ export function WhitelistDialog({
                           </div>
 
                           {isConfirming ? (
-                            <div className="flex flex-col gap-2 rounded-lg border border-error-border bg-error-tint px-3 py-2.5">
+                            <div
+                              role="group"
+                              aria-label={`Revoke access for ${displayName}`}
+                              className="flex flex-col gap-2 rounded-lg border border-error-border bg-error-tint px-3 py-2.5"
+                            >
                               <p className="text-xs leading-snug text-foreground">
-                                Revoke access for <strong>{displayName}</strong>? Active sessions end
-                                immediately.
-                                {alsoApproved.length > 0 ? (
-                                  <span className="mt-1 block text-muted-foreground">
-                                    This profile is also approved via{" "}
-                                    {alsoApproved
-                                      .map((p) => (p === "google" ? "Google" : "Discord"))
-                                      .join(", ")}
-                                    ; revoke that entry too to remove all access.
-                                  </span>
-                                ) : null}
+                                Revoke access for <strong>{displayName}</strong>?{" "}
+                                {approvals.length > 1
+                                  ? `This removes their ${approvalWords} and ends every session now.`
+                                  : "Their sessions end now."}
                               </p>
                               <div className="flex items-center justify-end gap-2">
                                 <Button
                                   variant="ghost"
                                   size="xs"
+                                  autoFocus
                                   disabled={isRevoking}
                                   onClick={() => setConfirmKey(null)}
                                   className="min-h-8 px-3 sm:min-h-7"
@@ -1011,19 +1040,16 @@ export function WhitelistDialog({
                           ) : null}
 
                           {entry.active ? (
-                            <div className="grid gap-1.5 rounded-lg border border-border/80 bg-surface/65 px-3 py-2 text-xs tabular-nums">
+                            <div className="grid gap-1.5 text-xs tabular-nums sm:pl-11">
                               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                                 <span className="font-medium text-foreground">
                                   {entry.last_activity || "Signed in"}
                                 </span>
-                                <span
-                                  title={lastActTime.title}
-                                  className="text-[11.5px] text-muted-foreground"
-                                >
+                                <span title={lastActTime.title} className="text-muted-foreground">
                                   {lastActTime.text}
                                 </span>
                               </div>
-                              <dl className="m-0 grid grid-cols-3 gap-x-2 border-t border-border/60 pt-1.5 text-[11.5px]">
+                              <dl className="m-0 grid grid-cols-3 gap-x-2">
                                 <div className="min-w-0">
                                   <dt className="flex items-center gap-1 text-muted-foreground">
                                     <Clock className="size-3 shrink-0" aria-hidden="true" />
@@ -1059,7 +1085,7 @@ export function WhitelistDialog({
                           ) : (
                             <p
                               title={invited.title}
-                              className="rounded-lg border border-border/60 bg-surface/40 px-3 py-1.5 text-[11.5px] tabular-nums text-muted-foreground"
+                              className="text-xs tabular-nums text-muted-foreground sm:pl-11"
                             >
                               Invited {invited.text} · Waiting for first sign-in
                             </p>
@@ -1073,7 +1099,7 @@ export function WhitelistDialog({
 
               {data.providers.google ? (
                 <details className="rounded-xl border border-border bg-subtle px-3.5 py-2.5 text-xs">
-                  <summary className="flex min-h-9 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-0">
+                  <summary className="flex min-h-9 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-7">
                     Revoke a pending Google invite by email address
                   </summary>
                   <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
@@ -1083,6 +1109,7 @@ export function WhitelistDialog({
                       </label>
                       <input
                         id="revoke-google-email"
+                        name="revoke-email"
                         type="email"
                         autoComplete="off"
                         value={revokeEmail}

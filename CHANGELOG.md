@@ -253,6 +253,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat's **Whitelist** lists each person once: a Google email and a Discord ID linked to one
+  profile, or sharing one verified email, were two rows (one per approval) and are now one row with
+  both IDs. Revoking that person removes both approvals and ends every session together, instead of
+  leaving them in through the other one. Pending invites no longer repeat their ID as a name, and
+  the dialog's small text, small targets, nested card and lost focus after Revoke are fixed.
+
 - A web chat remembers what its earlier requests did: the pages, search results and tool results
   they read go with each reply to the next request, as the desktop chat keeps them. Each web
   request runs in a fresh worker, which rebuilt the conversation from the requests' and replies'

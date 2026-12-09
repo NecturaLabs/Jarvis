@@ -2745,9 +2745,11 @@ def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
             json={"provider": "google", "account": "alice@example.com"},
             headers=alice_headers,
         ).json()
+        # It joins the owner's own row instead of listing them twice.
         owner_google_row = next(e for e in owner_google["entries"] if e["id"] == owner_google["id"])
         assert owner_google_row["owner"] is True
-        assert "discord" in owner_google_row["also_approved_via"]
+        assert {"provider": "discord", "id": "1111"} in owner_google_row["approvals"]
+        assert sum(e["owner"] for e in owner_google["entries"]) == 1
         assert (
             client.post(
                 "/api/access/revoke",

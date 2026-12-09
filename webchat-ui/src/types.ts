@@ -344,8 +344,10 @@ export interface AccessEntry {
   last_seen_at: number | null;
   last_activity_at: number | null;
   last_activity: string;
+  /** Every whitelist approval that lets this person in; revoking the person removes them all. */
+  approvals?: { provider: "google" | "discord"; id: string }[];
+  /** The sign-ins this person has used, one name for every linked account. */
   linked_providers?: ("google" | "discord")[];
-  also_approved_via?: ("google" | "discord")[];
 }
 
 export interface AccessData {

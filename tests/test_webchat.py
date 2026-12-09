@@ -508,3 +508,86 @@ def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
 
     assert [model.pin_prefix for model in used] == [False]
     assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"done": "hello"}
+
+
+def _linked_tester(store: AuthStore) -> tuple[Identity, Identity, str, str]:
+    """A tester approved by Discord ID and Google email, the two sign-ins linked."""
+    discord = Identity("1200", "Discord name", "https://cdn.example/d.png", email="d@example.com")
+    google = Identity(
+        "google:" + "a" * 64, "Google name", "https://lh3.example/g", email="g@example.com"
+    )
+    store.allow_discord(discord.principal, permitted=True)
+    discord_cookie = store.grant(discord)
+    assert discord_cookie is not None
+    assert store.link(hashlib.sha256(discord_cookie.encode()).hexdigest(), google)
+    store.approve_entry("google", google.email)
+    google_cookie = store.grant(google)
+    assert google_cookie is not None
+    return discord, google, discord_cookie, google_cookie
+
+
+def test_whitelist_lists_a_person_with_linked_sign_ins_once(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    _linked_tester(store)
+    store.approve_entry("google", "pending@example.com")
+    store.allow_discord("3300", permitted=True)
+
+    entries = store.list_access()
+    assert len(entries) == 3
+    (person,) = [e for e in entries if e["active"]]
+    assert person["label"] == "Google name"
+    assert person["avatar"] == "https://lh3.example/g"
+    assert person["linked_providers"] == ["discord", "google"]
+    approvals = person["approvals"]
+    assert isinstance(approvals, list)
+    assert [a["provider"] for a in approvals] == ["google", "discord"]
+    assert approvals[1]["id"] == "1200"
+    assert approvals[0]["id"] == hashlib.sha256(b"g@example.com").hexdigest()
+    assert (person["provider"], person["id"]) == ("google", approvals[0]["id"])
+
+
+def test_whitelist_merges_separate_profiles_that_share_one_email(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    email = "tester@example.com"
+    store.allow(email, permitted=True)
+    store.allow_discord("1200", permitted=True)
+    assert store.grant(Identity("1200", "Discord user", email=email)) is not None
+    assert store.grant(Identity("google:" + "a" * 64, "Google user", email=email)) is not None
+
+    (person,) = store.list_access()
+    assert person["linked_providers"] == ["discord", "google"]
+    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("by", ["google", "discord"])
+def test_revoking_a_person_removes_every_approval_and_sign_in(tmp_path: Path, by: str) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord, google, discord_cookie, google_cookie = _linked_tester(store)
+    other = Identity("3300", "Other", email="o@example.com")
+    store.allow_discord(other.principal, permitted=True)
+    other_cookie = store.grant(other)
+    assert other_cookie is not None
+
+    target = "G@example.com" if by == "google" else discord.principal
+    stopped = store.revoke_entry(by, target)
+
+    assert stopped == [discord.profile]
+    assert store.session(discord_cookie) is None
+    assert store.session(google_cookie) is None
+    assert store.grant(discord) is None
+    assert store.grant(google) is None
+    assert store.session(other_cookie) is not None
+    assert [e["id"] for e in store.list_access()] == [other.principal]
+
+
+def test_revoking_a_person_keeps_owners_and_the_caller(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord, _google, discord_cookie, _ = _linked_tester(store)
+    with pytest.raises(PermissionError):
+        store.revoke_entry("google", "g@example.com", caller_profile=discord.profile)
+    store.allow_discord("1200", permitted=True, owner=True)
+    with pytest.raises(PermissionError):
+        store.revoke_entry("google", "g@example.com")
+    with pytest.raises(LookupError):
+        store.revoke_entry("discord", "999")
+    assert store.session(discord_cookie) is not None
