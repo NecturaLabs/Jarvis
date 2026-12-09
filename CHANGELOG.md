@@ -271,6 +271,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat plays a spoken reply from its first sentence: audio Jarvis made before the page
+  began reading its request's events was lost, since audio is never kept for later. The page that
+  sends a request now follows it from before it starts.
+- A web chat reply can watch its next video as soon as the last one's answer arrives. Asking before
+  the finished watch's thread had ended was refused as a broken protocol.
 - The web chat's **Whitelist** lists each person once: a Google email and a Discord ID linked to one
   profile, or sharing one verified email, were two rows (one per approval) and are now one row with
   both IDs. Revoking that person removes both approvals and ends every session together, instead of

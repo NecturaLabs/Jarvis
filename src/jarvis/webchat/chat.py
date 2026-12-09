@@ -650,10 +650,13 @@ class ChatService:
         images: Sequence[str] = (),
         speak: bool = False,
         effort: str = "",
+        before_start: Callable[[Run], None] | None = None,
     ) -> Run:
         """Admit a request and start it as a run: its events are kept for any page to follow.
 
         `alive` says whether the profile may still use the service; the run ends when it does not.
+        `before_start` gets the run before it makes its first event: the page that sent the
+        request follows it from there, so it hears audio, which is never kept for later.
         A profile that already has a request in line or running, or a full line, is refused
         (`ChatBusyError`), as is one whose request runs in another chat (`ChatElsewhereError`)
         and any request while the service is restarting (`ChatDrainingError`).
@@ -673,6 +676,8 @@ class ChatService:
                 effort=effort,
                 images=len(images),
             )
+            if before_start is not None:
+                before_start(job.run)
             self._launch(job, _Request(chats, key, words, alive, None, clip, tuple(images), speak))
         except BaseException:
             self._leave(ticket)

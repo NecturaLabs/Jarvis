@@ -218,6 +218,9 @@ class TurnVideos:
         self._ended = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        # A call is running until its answer is sent: the worker may ask again as soon as it
+        # reads it, before the thread that sent it has ended.
+        self._watching = False
         self._began: float | None = None
         self._spent = 0.0
         self._calls = 0
@@ -229,7 +232,7 @@ class TurnVideos:
             WorkspaceError: a call is already running: the worker broke the protocol.
         """
         with self._lock:
-            if self._thread is not None and self._thread.is_alive():
+            if self._watching:
                 raise WorkspaceError
             self._calls += 1
             if self._calls > MAX_TURN_VIDEOS:
@@ -238,6 +241,7 @@ class TurnVideos:
                 self._send({"id": number, "error": msg})
                 return
             self._began = time.monotonic()
+            self._watching = True
             self._thread = threading.Thread(
                 target=self._run, args=(call,), name="jarvis-web-video", daemon=True
             )
@@ -254,6 +258,7 @@ class TurnVideos:
             with self._lock:  # the watch is done: sending the answer is not the watch's time
                 self._spent += time.monotonic() - began
                 self._began = None
+                self._watching = False
             log.info(
                 "a web chat profile's video watch %s in %.0f s (workspace %s)",
                 "failed: " + str(answer["error"])[:200] if "error" in answer else "ended",

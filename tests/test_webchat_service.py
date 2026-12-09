@@ -50,6 +50,7 @@ from jarvis.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from jarvis.webchat.runs import Run
     from jarvis.webchat.sandbox import Sandbox
     from jarvis.webchat.web_state import WebTurn
 
@@ -2822,9 +2823,8 @@ def test_diagnostics_speech_model_never_exposes_host_paths() -> None:
     assert "/private/host" not in str(ready["transcribe_model"])
 
 
-def test_send_streams_tts_audio_chunks_as_sentences_arrive(
-    tmp_path: Path,
-) -> None:
+def _send_spoken(tmp_path: Path) -> tuple[list[dict[str, object]], list[str]]:
+    """Send one spoken request whose reply is two sentences; return its audio events and pieces."""
     from jarvis.model import Delta, ModelStatus  # ruff: ignore[import-outside-top-level]
 
     spoken_pieces: list[str] = []
@@ -2872,14 +2872,39 @@ def test_send_streams_tts_audio_chunks_as_sentences_arrive(
         status, _, raw = _call(origin, "POST", "/api/send", body)
         assert status == 200
         events = [json.loads(line) for line in raw.splitlines()]
-        audio_events = [e for e in events if e.get("type") == "audio"]
-        assert len(audio_events) == 2
-        assert [e["seq"] for e in audio_events] == [0, 1]
-        assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
+        return [e for e in events if e.get("type") == "audio"], spoken_pieces
     finally:
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_send_streams_tts_audio_chunks_as_sentences_arrive(tmp_path: Path) -> None:
+    audio_events, spoken_pieces = _send_spoken(tmp_path)
+
+    assert [e["seq"] for e in audio_events] == [0, 1]
+    assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
+
+
+def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The run may speak before the request's page starts reading its events: on a busy machine,
+    # or with a fast model. Audio is never kept for later, so the page must follow from the start.
+    start_run = ChatService.start_run
+
+    def run_to_its_end(service: ChatService, *args: object, **kwargs: object) -> Run:
+        run = start_run(service, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+        until = time.monotonic() + 10
+        while not run.closed and time.monotonic() < until:
+            time.sleep(0.01)
+        return run
+
+    monkeypatch.setattr(ChatService, "start_run", run_to_its_end)
+
+    audio_events, _ = _send_spoken(tmp_path)
+
+    assert [e["seq"] for e in audio_events] == [0, 1]
 
 
 def test_worker_events_sanitizes_and_relays_step_events() -> None:
