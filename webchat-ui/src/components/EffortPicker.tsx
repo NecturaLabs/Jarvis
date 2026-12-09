@@ -1,5 +1,5 @@
 import * as React from "react";
-import { DEFAULT_EFFORT, EFFORT_ABOUT, EFFORT_LABELS, EFFORT_LEVELS } from "@/lib/effort";
+import { EFFORT_ABOUT, EFFORT_LABELS, EFFORT_LEVELS } from "@/lib/effort";
 import { cn } from "@/lib/utils";
 import type { EffortLevel } from "@/types";
 
@@ -48,25 +48,52 @@ export const EFFORT_SHORT: Record<EffortLevel, string> = { none: "Off", low: "Lo
 /** Anchor positioning, where the browser has it; elsewhere the panel is placed from script. */
 const anchoredInCss = typeof CSS !== "undefined" && CSS.supports?.("position-area", "block-start");
 
-/** Above the trigger, its end edge on the trigger's (left to right or right to left), inside the window. */
-function placeByScript(panel: HTMLElement, trigger: HTMLElement) {
+/** Below the `sm` breakpoint the panel sits on the message box, as the stylesheet places it. */
+const PHONE = "(width < 40rem)";
+
+type Box = Pick<DOMRect, "left" | "right" | "top">;
+
+/**
+ * Where the script puts the panel when the browser has no anchor positioning, as the stylesheet
+ * would: above its trigger with their right edges together (their left edges when the message box
+ * is right to left, its buttons at its left end), inside the window; on a phone, above the message
+ * box (`box`) at the box's width. A short window caps the panel to the room above and lets it scroll.
+ */
+export function scriptPlacement(
+  trigger: Box,
+  box: Box | null,
+  panel: { width: number; height: number },
+  viewportWidth: number,
+  rtlBox = false,
+): { left: number; top: number; width: number | null; maxHeight: number } {
   const gap = 8;
   const edge = 16;
-  const t = trigger.getBoundingClientRect();
-  // Measure the panel at its full height, not the cap left by the last placement.
+  const above = box ?? trigger;
+  const room = Math.max(0, above.top - gap - edge);
+  const top = Math.round(above.top - gap - Math.min(panel.height, room));
+  if (box) return { left: Math.round(box.left), top, width: Math.round(box.right - box.left), maxHeight: Math.round(room) };
+  const start = rtlBox ? trigger.left : trigger.right - panel.width;
+  const left = Math.min(Math.max(edge, start), viewportWidth - panel.width - edge);
+  return { left: Math.round(left), top, width: null, maxHeight: Math.round(room) };
+}
+
+function placeByScript(panel: HTMLElement, trigger: HTMLElement) {
+  const composer = trigger.closest<HTMLElement>(".composer-field");
+  const boxRect = composer && window.matchMedia(PHONE).matches ? composer.getBoundingClientRect() : null;
+  // Measure the panel at its placed width and full height, not the cap left by the last placement.
   panel.style.maxHeight = "";
+  panel.style.width = boxRect ? `${Math.round(boxRect.width)}px` : "";
   // Layout size, not the box mid-way through the opening animation's scale.
-  const width = panel.offsetWidth;
-  const height = panel.offsetHeight;
-  const rtl = getComputedStyle(trigger).direction === "rtl";
-  const start = rtl ? t.left : t.right - width;
-  const left = Math.min(Math.max(edge, start), window.innerWidth - width - edge);
-  // A short window: the panel takes the room above the trigger and scrolls within it.
-  const room = Math.max(0, t.top - gap - edge);
-  panel.style.maxHeight = `${Math.round(room)}px`;
-  const top = t.top - gap - Math.min(height, room);
-  panel.style.left = `${Math.round(left)}px`;
-  panel.style.top = `${Math.round(top)}px`;
+  const place = scriptPlacement(
+    trigger.getBoundingClientRect(),
+    boxRect,
+    { width: panel.offsetWidth, height: panel.offsetHeight },
+    window.innerWidth,
+    composer ? getComputedStyle(composer).direction === "rtl" : false,
+  );
+  panel.style.maxHeight = `${place.maxHeight}px`;
+  panel.style.left = `${place.left}px`;
+  panel.style.top = `${place.top}px`;
 }
 
 interface EffortPickerProps {
@@ -159,6 +186,8 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
       <button
         ref={triggerRef}
         type="button"
+        // English, like the composer's other buttons: it stays left to right in a right-to-left message.
+        dir="ltr"
         popoverTarget={panelId}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -215,6 +244,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         id={panelId}
         popover="auto"
         role="dialog"
+        dir="ltr"
         aria-labelledby={titleId}
         style={{ "--effort-anchor": anchorName } as React.CSSProperties}
         onBlur={closeOnLeave}
@@ -231,10 +261,10 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
             close(true);
           }
         }}
-        className="effort-panel animate-popover-enter grid w-[17.5rem] max-w-[calc(100vw-2rem)] gap-2.5 rounded-xl border border-border-strong bg-elevated px-4 pb-3.5 pt-3 text-start text-foreground shadow-dialog"
+        className="effort-panel animate-popover-enter open:grid w-[17.5rem] max-w-[calc(100vw-2rem)] gap-2.5 rounded-xl border border-border-strong bg-elevated px-4 pb-3.5 pt-3 text-start text-foreground shadow-dialog"
       >
-        {/* The level shows once: on the slider and in its stop's name, not again in a heading. */}
-        <label id={titleId} htmlFor={`${panelId}-slider`} className="text-xs font-semibold text-muted-foreground">
+        {/* The level shows once: on the slider and in its stop's name, not again in the heading. */}
+        <label id={titleId} htmlFor={`${panelId}-slider`} className="text-sm font-semibold text-foreground">
           Thinking effort
         </label>
 
@@ -251,7 +281,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
             aria-describedby={aboutId}
             onChange={(e) => pick(EFFORT_LEVELS[Number(e.target.value)])}
             className="effort-range"
-            style={{ "--slider-progress": `${(index / last) * 100}%` } as React.CSSProperties}
+            style={{ "--slider-fraction": index / last } as React.CSSProperties}
           />
           {/* Each stop's name sits under it and sets it with a click; the slider itself carries
               the level for keyboards and screen readers. */}
@@ -278,11 +308,9 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           </div>
         </div>
 
-        <p id={aboutId} className="effort-about m-0 text-xs leading-snug text-muted-foreground">
+        {/* What the level does, under a rule, on one line at every level so the panel keeps its size. */}
+        <p id={aboutId} className="effort-about m-0 truncate border-t border-border-strong pt-2.5 text-xs leading-snug text-muted-foreground">
           {EFFORT_ABOUT[effort]}
-        </p>
-        <p className="m-0 border-t border-border pt-2.5 text-xs text-muted-foreground">
-          Kept with this chat. New chats start at {EFFORT_LABELS[DEFAULT_EFFORT]}.
         </p>
       </div>
     </>

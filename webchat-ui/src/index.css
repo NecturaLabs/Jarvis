@@ -1079,11 +1079,19 @@
   border-color: var(--strong-rule);
 }
 
-/* Thinking effort: a small panel with a stepped slider, anchored above its trigger in the composer. */
+/* Thinking effort: a small panel with a stepped slider, anchored above its trigger in the composer.
+   The panel's layout utility is `open:grid`, never a bare display utility: one on the popover itself
+   would override the browser's `display: none` for a closed popover and leave it always shown. */
 .effort-trigger { anchor-name: var(--effort-anchor); }
 .effort-trigger-open,
 .effort-trigger-open:not(:disabled):hover { color: var(--ink); background-color: var(--active); border-color: var(--strong-rule); }
-.effort-panel { margin: 0; overflow-y: auto; overscroll-behavior: contain; }
+.effort-panel {
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* It opens from the corner over its trigger's right edge. */
+  transform-origin: 100% 100%;
+}
 @supports (position-area: block-start) {
   .effort-panel {
     position-anchor: var(--effort-anchor);
@@ -1095,14 +1103,34 @@
     /* A short window: the panel takes the room above its trigger and scrolls within it, rather
        than overflowing into a fallback. */
     max-block-size: calc(100% - 1rem);
-    position-try-fallbacks: flip-inline, --effort-centred;
+    position-try-fallbacks: flip-inline;
   }
 }
-/* A phone's trigger sits mid-row, where neither edge fits: centre the panel above the row instead. */
-@position-try --effort-centred {
-  position-area: block-start span-all;
-  justify-self: center;
-  margin-inline: 1rem;
+/* A right-to-left message box puts its buttons at its left end: the panel lines up with the
+   trigger's left edge instead, over the box. (A phone's panel spans the box either way.) */
+@media (width >= 40rem) {
+  .composer-field:dir(rtl) .effort-panel { transform-origin: 0 100%; }
+  @supports (position-area: block-start) {
+    .composer-field:dir(rtl) .effort-panel {
+      position-area: block-start span-inline-end;
+      margin-inline: 0 1rem;
+    }
+  }
+}
+/* A phone: the trigger sits mid-row, where neither edge leaves the panel room. The panel sits on
+   the message box instead, as wide as it, rather than covering the box's text. */
+.composer-field { anchor-name: --effort-composer; }
+@media (width < 40rem) {
+  .effort-panel { transform-origin: 50% 100%; max-inline-size: none; }
+  @supports (position-area: block-start) {
+    .effort-panel {
+      position-anchor: --effort-composer;
+      position-area: block-start;
+      inline-size: anchor-size(inline);
+      margin-inline: 0;
+      position-try-fallbacks: none;
+    }
+  }
 }
 @supports not (position-area: block-start) {
   .effort-panel { position: fixed; inset: auto; }
@@ -1113,11 +1141,32 @@
   .effort-about { display: none; }
 }
 
-/* The slider: a native stepped range input, styled per its pseudo-elements. */
+/* The slider: a native stepped range input, styled per its pseudo-elements. Its track is cut into
+   three segments at the inner stops, lit up to the thumb, like the trigger's three bars: Off lights
+   none, High all three. The thumb's centre runs half a thumb in from each end, so the stops sit at
+   those centres, not at even thirds of the track. React sets --slider-fraction (0 to 1). */
 .effort-range {
   --slider-track-size: 0.375rem;
   --slider-thumb-size: 1.125rem;
-  --slider-direction: to right;
+  --slider-cut: 0.1875rem;
+  --slider-run: calc(100% - var(--slider-thumb-size));
+  --slider-stop-1: calc(var(--slider-thumb-size) / 2 + var(--slider-run) / 3);
+  --slider-stop-2: calc(var(--slider-thumb-size) / 2 + var(--slider-run) * 2 / 3);
+  --slider-fill: calc(var(--slider-thumb-size) / 2 + var(--slider-run) * var(--slider-fraction, 0));
+  --slider-track:
+    linear-gradient(
+      to right,
+      transparent calc(var(--slider-stop-1) - var(--slider-cut) / 2),
+      var(--elevated) 0 calc(var(--slider-stop-1) + var(--slider-cut) / 2),
+      transparent 0 calc(var(--slider-stop-2) - var(--slider-cut) / 2),
+      var(--elevated) 0 calc(var(--slider-stop-2) + var(--slider-cut) / 2),
+      transparent 0
+    ),
+    linear-gradient(
+      to right,
+      var(--accent) var(--slider-fill),
+      var(--control-border) var(--slider-fill)
+    );
   appearance: none;
   inline-size: 100%;
   block-size: 1.75rem;
@@ -1127,17 +1176,10 @@
   background: transparent;
   cursor: pointer;
 }
-.effort-range:dir(rtl) {
-  --slider-direction: to left;
-}
 .effort-range::-webkit-slider-runnable-track {
   block-size: var(--slider-track-size);
   border-radius: 999px;
-  background: linear-gradient(
-    var(--slider-direction),
-    var(--accent) var(--slider-progress, 0%),
-    var(--control-border) var(--slider-progress, 0%)
-  );
+  background: var(--slider-track);
 }
 .effort-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -1153,12 +1195,7 @@
 .effort-range::-moz-range-track {
   block-size: var(--slider-track-size);
   border-radius: 999px;
-  background: var(--control-border);
-}
-.effort-range::-moz-range-progress {
-  block-size: var(--slider-track-size);
-  border-radius: 999px;
-  background: var(--accent);
+  background: var(--slider-track);
 }
 .effort-range::-moz-range-thumb {
   inline-size: var(--slider-thumb-size);
@@ -1188,7 +1225,6 @@
   inset-inline-start: calc(var(--stop-thumb) / 2 + var(--stop) * (100% - var(--stop-thumb)));
   translate: -50% 0;
 }
-.effort-stop:dir(rtl) { translate: 50% 0; }
 .effort-stop[data-edge="start"] { inset-inline-start: 0; translate: none; }
 .effort-stop[data-edge="end"] { inset-inline-start: auto; inset-inline-end: 0; translate: none; }
 /* Windows high contrast: draw the track and thumb in system colours, which the gradient and the
@@ -1197,6 +1233,5 @@
   .effort-range::-webkit-slider-runnable-track { background: CanvasText; }
   .effort-range::-webkit-slider-thumb { background: Highlight; border-color: Canvas; box-shadow: none; }
   .effort-range::-moz-range-track { background: CanvasText; }
-  .effort-range::-moz-range-progress { background: Highlight; }
   .effort-range::-moz-range-thumb { background: Highlight; border-color: Canvas; box-shadow: none; }
 }

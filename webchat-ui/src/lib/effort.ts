@@ -16,11 +16,12 @@ export const EFFORT_LABELS: Record<EffortLevel, string> = {
   high: "High",
 };
 
+/** One line each in the effort panel, so its height stays put as the level changes. */
 export const EFFORT_ABOUT: Record<EffortLevel, string> = {
-  none: "Answers at once. Jarvis may still think harder on a hard request.",
+  none: "Answers at once, thinks only if needed.",
   low: "Thinks briefly before each answer.",
-  medium: "Thinks before each answer. Slower, steadier on harder requests.",
-  high: "Thinks the longest before each answer. Slowest.",
+  medium: "Thinks longer, steadier on hard requests.",
+  high: "Thinks the longest. Slowest to answer.",
 };
 
 export function isEffortLevel(value: unknown): value is EffortLevel {

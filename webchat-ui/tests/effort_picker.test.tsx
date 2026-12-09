@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EffortGlyph, EffortPicker, blurCloses, changedLevel } from "../src/components/EffortPicker";
+import { EffortGlyph, EffortPicker, blurCloses, changedLevel, scriptPlacement } from "../src/components/EffortPicker";
+import { EFFORT_ABOUT } from "../src/lib/effort";
 
 describe("the effort picker", () => {
   test("a trigger names the level and opens a panel with a four-stop slider on it", () => {
@@ -12,8 +13,65 @@ describe("the effort picker", () => {
     for (const attr of ['min="0"', 'max="3"', 'step="1"', 'value="2"', 'aria-valuetext="Medium"']) {
       expect(slider).toContain(attr);
     }
-    expect(html).toContain("Thinks before each answer. Slower, steadier on harder requests.");
-    expect(html).toContain("New chats start at Low.");
+  });
+
+  test("the slider is described by its level's line, the panel's only paragraph", () => {
+    for (const level of ["none", "low", "medium", "high"] as const) {
+      const html = renderToStaticMarkup(<EffortPicker effort={level} onChange={() => {}} />);
+      const panel = html.slice(html.indexOf('role="dialog"'));
+      const described = panel.match(/<input[^>]*aria-describedby="([^"]+)"/)?.[1];
+      const paragraphs = [...panel.matchAll(/<p id="([^"]+)"[^>]*>([^<]*)<\/p>/g)];
+      expect(panel.match(/<p\b/g)?.length).toBe(1);
+      expect(paragraphs.map(([, id, text]) => [id, text])).toEqual([[described, EFFORT_ABOUT[level]]]);
+    }
+  });
+
+  test("the closed panel stays hidden: no display utility on the popover outside its open state", () => {
+    // The browser hides a closed popover with its own `display: none`; a display utility on the
+    // element (`grid`, `sm:flex`) overrides that and leaves the panel shown for good. Only one
+    // scoped to the open popover (`open:grid`) may set its layout.
+    const html = renderToStaticMarkup(<EffortPicker effort="low" onChange={() => {}} />);
+    const popover = html.match(/<div[^>]*popover="auto"[^>]*>/)?.[0] ?? "";
+    const classes = popover.match(/class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
+    expect(classes).toContain("effort-panel");
+    const display = new Set(["block", "inline-block", "inline", "flex", "inline-flex", "grid", "inline-grid", "contents", "table", "flow-root", "list-item"]);
+    const unscoped = classes.filter((c) => display.has(c.split(":").at(-1) ?? "") && !c.startsWith("open:"));
+    expect(unscoped).toEqual([]);
+  });
+
+  test("each level's line is short enough to stay on one line, so the panel keeps its size", () => {
+    // The panel's line holds about 46 characters at its narrowest (17.5rem); measured in a
+    // browser, the longest of these takes 225 of its 246 pixels.
+    for (const line of Object.values(EFFORT_ABOUT)) expect(line.length).toBeLessThanOrEqual(42);
+  });
+
+  test("without anchor positioning, the script places the panel as the stylesheet would", () => {
+    const trigger = { left: 1024, right: 1098, top: 465 };
+    // Above the trigger, end edges together, 8px between them.
+    expect(scriptPlacement(trigger, null, { width: 280, height: 150 }, 1440)).toEqual({
+      left: 818,
+      top: 307,
+      width: null,
+      maxHeight: 441,
+    });
+    // A right-to-left message box, its buttons at its left end: the left edges line up instead.
+    expect(scriptPlacement(trigger, null, { width: 280, height: 150 }, 1440, true).left).toBe(1024);
+    // Too near the window's edge: kept 16px inside it.
+    expect(scriptPlacement({ left: 40, right: 120, top: 465 }, null, { width: 280, height: 150 }, 1440).left).toBe(16);
+    // A phone: on the message box, at its width, above its top rather than the trigger's.
+    expect(scriptPlacement({ left: 109, right: 183, top: 732 }, { left: 12, right: 378, top: 681 }, { width: 366, height: 150 }, 390)).toEqual({
+      left: 12,
+      top: 523,
+      width: 366,
+      maxHeight: 657,
+    });
+    // A short window: capped to the room above, which it fills.
+    expect(scriptPlacement({ left: 813, right: 887, top: 120 }, null, { width: 280, height: 150 }, 1024)).toEqual({
+      left: 607,
+      top: 16,
+      width: null,
+      maxHeight: 96,
+    });
   });
 
   test("each stop's name sits under the slider, the current one stressed", () => {
@@ -21,6 +79,13 @@ describe("the effort picker", () => {
     const panel = html.slice(html.indexOf('type="range"'));
     for (const name of ["Off", "Low", "Medium", "High"]) expect(panel).toContain(`>${name}</button>`);
     expect(panel).toMatch(/font-semibold text-foreground">High<\/button>/);
+  });
+
+  test("the button and panel stay left to right inside a right-to-left message box", () => {
+    // The composer turns right to left for a Hebrew message; the picker is English, like Send.
+    const html = renderToStaticMarkup(<EffortPicker effort="low" onChange={() => {}} />);
+    expect(html.match(/<button[^>]*aria-haspopup="dialog"[^>]*>/)?.[0]).toContain('dir="ltr"');
+    expect(html.match(/<div[^>]*popover="auto"[^>]*>/)?.[0]).toContain('dir="ltr"');
   });
 
   test("on a crowded phone composer the trigger keeps its name for screen readers", () => {
