@@ -810,7 +810,6 @@ Panel {
     id: buttons
     property string rowKey: ""
     property var items: [] // {glyph, label, hint, enabled, busy, primary, danger}
-    property bool quiet: false // a secondary row: borders only on the primary and hot buttons
     signal picked(int index)
 
     readonly property bool hasCursor: root.showCursor && root.cursorRow === rowKey
@@ -836,7 +835,7 @@ Panel {
         tooltipText: modelData.hint || ""
         enabled: modelData.enabled !== false
         opacity: enabled || modelData.busy ? 1 : 0.4
-        bordered: !buttons.quiet || modelData.primary === true || modelData.danger === true
+        bordered: true
         selected: modelData.primary === true || modelData.danger === true
         hasCursor: buttons.hasCursor && root.cursorCol === index
         foreground: modelData.danger ? root.urgent : root.foreground
@@ -1330,7 +1329,6 @@ Panel {
                 label: root.checking ? strings.t("checks.runningShort") : strings.t("checks.run"),
                 hint: strings.t("checks.hint"), enabled: !root.checking
               })
-              quiet: true
               items: root.laidOut
                 ? [
                     checkItem,
