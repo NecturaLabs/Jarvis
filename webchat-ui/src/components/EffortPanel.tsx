@@ -51,23 +51,41 @@ interface EffortPanelProps {
   onClose: () => void;
 }
 
-/** A labelled stepped slider for how hard Jarvis thinks, from Auto to High. */
+/** Where an arrow key moves the choice among `count` options, as a radio group does. */
+export function stepChoice(index: number, key: string, count: number, rtl = false): number | null {
+  const back = rtl ? "ArrowRight" : "ArrowLeft";
+  const ahead = rtl ? "ArrowLeft" : "ArrowRight";
+  if (key === back || key === "ArrowUp") return (index + count - 1) % count;
+  if (key === ahead || key === "ArrowDown") return (index + 1) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+/** How hard Jarvis thinks, from Off to High: four choices side by side, one click each. */
 export function EffortPanel({ id, effort, onChange, onClose }: EffortPanelProps) {
-  const sliderId = React.useId();
+  const labelId = React.useId();
   const aboutId = React.useId();
   const index = Math.max(0, EFFORT_LEVELS.indexOf(effort));
-  const last = EFFORT_LEVELS.length - 1;
-  const sliderRef = React.useRef<HTMLInputElement | null>(null);
+  const refs = React.useRef<(HTMLButtonElement | null)[]>([]);
 
   React.useEffect(() => {
-    sliderRef.current?.focus();
+    refs.current[index]?.focus();
+    // Focus goes to the chosen effort once, when the panel opens.
   }, []);
+
+  const choose = (next: number) => {
+    const level = EFFORT_LEVELS[next];
+    if (!level) return;
+    onChange(level);
+    refs.current[next]?.focus();
+  };
 
   return (
     <div
       id={id}
       role="group"
-      aria-labelledby={`${sliderId}-label`}
+      aria-labelledby={labelId}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -75,45 +93,29 @@ export function EffortPanel({ id, effort, onChange, onClose }: EffortPanelProps)
           onClose();
         }
       }}
-      className="mb-2 grid gap-2 rounded-xl border border-border bg-subtle px-3.5 pb-3 pt-2.5"
+      className="mb-2 grid gap-2 rounded-xl border border-border bg-subtle px-3 pb-3 pt-2.5"
     >
-      <div className="flex items-baseline justify-between gap-3">
-        <label id={`${sliderId}-label`} htmlFor={sliderId} className="text-xs font-semibold text-muted-foreground">
-          Thinking effort
-        </label>
-        <output htmlFor={sliderId} className="text-sm font-semibold text-foreground">
-          {EFFORT_LABELS[effort]}
-        </output>
-      </div>
-      <input
-        ref={sliderRef}
-        id={sliderId}
-        type="range"
-        min={0}
-        max={last}
-        step={1}
-        value={index}
-        aria-valuetext={EFFORT_LABELS[effort]}
-        aria-describedby={aboutId}
-        onChange={(e) => {
-          const level = EFFORT_LEVELS[Number(e.target.value)];
-          if (level) onChange(level);
-        }}
-        className="effort-range"
-        style={{ "--slider-progress": `${(index / last) * 100}%` } as React.CSSProperties}
-      />
-      <div aria-hidden="true" className="relative h-6 text-[0.75rem] text-muted-foreground">
+      <span id={labelId} className="text-xs font-semibold text-muted-foreground">
+        Thinking effort
+      </span>
+      <div role="radiogroup" aria-labelledby={labelId} aria-describedby={aboutId} className="effort-choices">
         {EFFORT_LEVELS.map((level, i) => (
           <button
             key={level}
+            ref={(el) => { refs.current[i] = el; }}
             type="button"
-            tabIndex={-1}
-            onClick={() => onChange(level)}
-            style={{ "--stop": i / last } as React.CSSProperties}
-            className={cn(
-              "effort-stop absolute top-0 min-h-6 whitespace-nowrap rounded px-1 transition-colors hover:text-foreground",
-              level === effort && "font-semibold text-foreground",
-            )}
+            role="radio"
+            aria-checked={level === effort}
+            tabIndex={level === effort ? 0 : -1}
+            onClick={() => choose(i)}
+            onKeyDown={(e) => {
+              const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+              const next = stepChoice(i, e.key, EFFORT_LEVELS.length, rtl);
+              if (next === null) return;
+              e.preventDefault();
+              choose(next);
+            }}
+            className="effort-choice"
           >
             {EFFORT_LABELS[level]}
           </button>

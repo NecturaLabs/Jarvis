@@ -167,6 +167,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The web chat's thinking effort is four choices side by side (Off, Low, Medium, High), one click or
+  arrow key each, instead of a slider whose labels could not be reached by keyboard; the context
+  meter says "Context" rather than "Ctx".
+
 - Jarvis reads and opens any public web address, not only one a search returned or you wrote
   (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that
   address came from neither a search in this conversation nor the owner", and `reddit_read` reads

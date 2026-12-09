@@ -1084,7 +1084,7 @@ export function ChatView({
                   />
                 </span>
                 <span>
-                  Ctx {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                  Context {contextState.estimated && contextState.used > 0 ? "~" : ""}
                   {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
                   {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
                 </span>
