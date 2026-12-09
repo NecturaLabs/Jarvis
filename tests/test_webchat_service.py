@@ -415,16 +415,27 @@ def test_a_reply_streams_its_place_in_line_while_another_profile_runs(
     _consent(origin)
     service = server.site.chat
     body = json.dumps({"message": "Hello", "request": "e" * 32}).encode()
+    lines: list[str] = []
+    heard = threading.Event()
+
+    def send() -> None:
+        headers = {"Origin": origin, "Content-Type": "application/json"}
+        with (
+            httpx.Client(base_url=origin, timeout=10, trust_env=False) as client,
+            client.stream("POST", "/api/send", content=body, headers=headers) as response,
+        ):
+            for line in response.iter_lines():
+                lines.append(line)
+                heard.set()
+
     with service.claim("someone-else", "x", threading.Event()):
-        result: list[bytes] = []
-        thread = threading.Thread(
-            target=lambda: result.append(_call(origin, "POST", "/api/send", body)[2])
-        )
+        thread = threading.Thread(target=send)
         thread.start()
-        while service.line("local")["place"] != 1:
-            threading.Event().wait(0.01)
+        # Held until the page has its first line: let go as soon as the server counts the
+        # request in line, the run could start before the place was written (a flaky test).
+        assert heard.wait(10)
     thread.join(10)
-    events = [json.loads(line) for line in result[0].splitlines()]
+    events = [json.loads(line) for line in lines if line]
     assert events[0] == {"type": "queued", "seq": 1, "place": 1}
     assert events[-1]["type"] == "done"
 
