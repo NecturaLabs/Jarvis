@@ -309,3 +309,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** `config.toml`: a validated, versioned pydantic schema. A save over a file of an older version keeps it once as `config.toml.v<N>.bak`; `jarvis update` saves the migrated file as its last step, once the restarted services answer (`finish_update`'s ready phase), so a rollback never meets it. `save(config, base=...)` writes only what the caller changed from `base`, on top of the file as it is now, with the read and the write under one lock (`.config.toml.lock` beside the file), so two commands saving at once keep each other's changes (a consent switch is never undone by a speed change).
 
 **Must not.** Accept an unknown key or a value with a control character, or save a whole snapshot over a file another command may have changed.
+
+### `config_merge.py`
+
+**Owns.** How a save writes onto the TOML file (`merge_toml`: only what differs, a key back at its default taken out, comments kept) and what a save with a `base` takes onto the file as it is now (`changed_since`, `changed_entries`: only what the caller changed).
+
+**Must not.** Know `Config` or read or write a file: `config.save` does both.

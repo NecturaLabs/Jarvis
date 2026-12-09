@@ -6,10 +6,9 @@ import re
 import socket
 import time
 import tomllib
-from collections.abc import Callable, Iterable, MutableMapping
 from ipaddress import ip_address, ip_network
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from urllib.parse import urlsplit
 
 import tomlkit
@@ -25,6 +24,7 @@ from pydantic import (
 )
 
 from jarvis import config_migrate, logfiles, paths
+from jarvis.config_merge import changed_since, merge_toml
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -33,6 +33,9 @@ from jarvis.filedefaults import (
 )
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
@@ -1478,47 +1481,6 @@ def dumps(config: Config, text: str = "") -> str:
     return tomlkit.dumps(doc)
 
 
-def merge_toml(
-    table: MutableMapping[str, Any],
-    model: BaseModel,
-    default: BaseModel,
-    *,
-    keep: frozenset[str] = frozenset(),
-) -> None:
-    """Make the TOML `table` say `model`, writing as little as `dumps` says.
-
-    A section is merged key by key, since loading fills what it lacks from the defaults. Any
-    other value, a mapping included (`apps.programs`), is written whole, since it is read whole.
-    """
-    values = model.model_dump(mode="json")
-    defaults = default.model_dump(mode="json")
-    for key in [key for key in table if key not in values]:
-        del table[key]  # a key this version no longer has
-    for key, value in values.items():
-        section = getattr(model, key)
-        if isinstance(section, BaseModel):
-            if key not in table and value == defaults[key]:
-                continue
-            if not isinstance(table.get(key), MutableMapping):
-                table[key] = tomlkit.table()
-            merge_toml(table[key], section, cast("BaseModel", getattr(default, key)))
-        elif key in table:
-            if plain_value(table[key]) == value:
-                continue
-            if value == defaults[key] and key not in keep:
-                del table[key]
-            else:
-                table[key] = value
-        elif value != defaults[key]:
-            table[key] = value
-
-
-def plain_value(item: object) -> object:
-    """Return a TOML item's plain value."""
-    unwrap = getattr(item, "unwrap", None)
-    return unwrap() if callable(unwrap) else item
-
-
 SAVE_LOCK_WAIT_S = 5.0  # how long a save waits for another one to finish
 
 
@@ -1526,49 +1488,6 @@ def lock_file(path: Path | None = None) -> Path:
     """Return the file whose lock makes saves of the config file one at a time."""
     target = path or paths.config_file()
     return target.with_name(f".{target.name}.lock")
-
-
-def changed_since(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseModel:
-    """Return `current` with what `config` changed from `base`, and nothing else.
-
-    A section is merged key by key, and so is a table (`boundaries.classes`): an entry `config`
-    did not touch keeps what `current` holds. Any other value `config` changed is taken whole.
-    """
-    updates: dict[str, object] = {}
-    for key in type(config).model_fields:
-        mine, was = getattr(config, key), getattr(base, key)
-        if mine == was:
-            continue
-        here = getattr(current, key)
-        if (
-            isinstance(mine, BaseModel)
-            and isinstance(was, BaseModel)
-            and isinstance(here, BaseModel)
-        ):
-            updates[key] = changed_since(here, was, mine)
-        elif isinstance(mine, dict) and isinstance(was, dict) and isinstance(here, dict):
-            updates[key] = changed_entries(
-                cast("dict[object, object]", here),
-                cast("dict[object, object]", was),
-                cast("dict[object, object]", mine),
-            )
-        else:
-            updates[key] = mine
-    return current.model_copy(update=updates)
-
-
-def changed_entries(
-    current: dict[object, object], base: dict[object, object], config: dict[object, object]
-) -> dict[object, object]:
-    """Return `current` with the entries `config` added, changed or took out since `base`."""
-    merged = dict(current)
-    merged.update(
-        {key: value for key, value in config.items() if key not in base or base[key] != value}
-    )
-    for key in base:
-        if key not in config:
-            merged.pop(key, None)
-    return merged
 
 
 def _lock(fd: int, target: Path) -> None:

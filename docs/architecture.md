@@ -173,8 +173,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config_migrate.py` | The steps that bring a config to the current schema. | Change a key's meaning without a step. |
-| `config.py` | `config.toml`: the validated, versioned schema and saves. | Accept an unknown key; save a stale snapshot. |
+| `config.py`, `config_merge.py`, `config_migrate.py` | `config.toml`: the validated, versioned schema, saves, and steps to the current schema (`config_migrate`). | Accept an unknown key; save a stale snapshot; change a key's meaning without a step. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### The chat window
