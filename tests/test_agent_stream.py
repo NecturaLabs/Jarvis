@@ -26,7 +26,15 @@ from jarvis.agent.constants import CUT_SHORT, LOOPED
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
-from jarvis.operations import Lyric, Operation, Registry, Result, Sound, UncertainOutcomeError
+from jarvis.operations import (
+    Lyric,
+    Operation,
+    OperationError,
+    Registry,
+    Result,
+    Sound,
+    UncertainOutcomeError,
+)
 from jarvis.replyguard import trimmed
 from jarvis.sentences import (
     MAX_SAME_RUN,
@@ -189,6 +197,37 @@ def test_a_claim_after_an_ok_action_then_an_unsure_try_of_it_waits_for_the_check
 
     assert agent.handle("send a and b", ear.hooks()) == "The first went; the second may not have."
     assert "Sent it." not in " ".join(ear.heard)
+
+
+def test_an_answer_opening_with_done_after_a_look_up_is_spoken_while_it_is_written() -> None:
+    counter = Counter()
+    reply = "Done - owls hunt at night. They hear very well. Their wings are quiet."
+    model = ScriptedModel([_call("search", {"q": "owls"}), _call("no_action", {"reply": reply})])
+    ear = Ear(model)
+    agent, _ = _agent(model, [counter.op("search", side_effect=False)])
+
+    assert agent.handle("look up owls", ear.hooks()) == reply
+
+    # "Done -" before an answer claims nothing once a look-up worked: it is not held to the end.
+    assert ear.heard[0].startswith("Done - owls hunt at night")
+    assert ear.when[0] < ear.when[-1]
+
+
+def test_an_answer_opening_with_done_when_nothing_worked_waits_for_the_check() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("search", {"q": "owls"}),
+            _call("no_action", {"reply": "Done - I saved it for you. Anything else?"}),
+            _call("no_action", {"reply": "The search failed, so nothing was saved."}),
+        ]
+    )
+    ear = Ear(model)
+    failing = counter.op("search", side_effect=False, error=OperationError("down"))
+    agent, _ = _agent(model, [failing])
+
+    assert agent.handle("look up owls", ear.hooks()) == "The search failed, so nothing was saved."
+    assert "saved it" not in " ".join(ear.heard)
 
 
 _CALL_TEXT = (

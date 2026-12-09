@@ -268,6 +268,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   as saying the work finished, and the answer after it is what is checked; a reply that is only
   "Done." is still checked as a claim.
 
+- An answer that opens with "Done -" after a look-up is spoken, and shown in the web chat, as it
+  is written. The streaming check read "Done" as a claim of an action and held the whole answer
+  back, voice and text, until it was finished, so a long answer was heard only at its end.
+
 - Pages open in the browser again where they failed with "the browser couldn't open that page".
   Two causes: the web chat's sandbox allowed 256 tasks, and the headless browser with its proxy
   needs about 500 while a page loads, so the proxy could not start a thread for a connection; and

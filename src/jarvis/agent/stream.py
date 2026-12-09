@@ -102,6 +102,7 @@ class ReplyStream:
         *,
         claims_allowed: int,
         reply_allowed: bool,
+        worked: bool = False,
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
     ) -> None:
@@ -111,6 +112,7 @@ class ReplyStream:
         self._speak = speak
         self._hooks = hooks
         self._claims_allowed = claims_allowed
+        self._worked = worked  # a call worked: "Done -" before an answer claims nothing
         self._reply_allowed = reply_allowed
         self._before_first = before_first
         self._source = ""  # "text" or "reply", once known
@@ -202,7 +204,8 @@ class ReplyStream:
         """
         if call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
-        if len(said) > self._max_chars or claimed_deeds(said) > self._claims_allowed:
+        claimed = claimed_deeds(said, worked=self._worked)
+        if len(said) > self._max_chars or claimed > self._claims_allowed:
             return True
         return is_offer(piece)
 
@@ -216,7 +219,7 @@ class ReplyStream:
         end = sentence_end(words, len(self.spoken))
         if end is None and not self.spoken:
             clause = first_clause_end(words)
-            if clause is not None and not claims_action(words[:clause]):
+            if clause is not None and not claims_action(words[:clause], worked=self._worked):
                 return clause
         return end
 
@@ -285,7 +288,7 @@ class ReplyStream:
                 return
             if not self.spoken:
                 self._before_first()
-            self._claimed = self._claimed or claims_action(piece)
+            self._claimed = self._claimed or claims_action(piece, worked=self._worked)
             self.spoken = words[:end]
             if self._speak is not None:
                 self._speak(piece.strip())

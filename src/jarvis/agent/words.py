@@ -277,10 +277,7 @@ class AgentWords(AgentLongRun):
         lines = STATUS_LINES.get(self._language())
         if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
-        worked = any(
-            done.endswith(" -> ok") and not done.startswith(NO_ACTION) for done in turn.actions
-        )
-        if not claims_action(report_of(reply), worked=worked):
+        if not claims_action(report_of(reply), worked=turn.worked):
             return reply if lines is None else with_status(reply, turn, lines)
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])

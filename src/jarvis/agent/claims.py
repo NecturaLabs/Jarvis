@@ -205,20 +205,20 @@ def claims_action(reply: str, *, worked: bool = False) -> bool:
     question, what comes before it still counts ("Done, anything else?"). So an honest "I
     couldn't find that, so nothing was saved" or "Playing music is my specialty" is left alone.
     """
-    if worked and (lead := _FINISHED_LEAD.match(reply)) is not None:
-        rest = reply[lead.end() :].strip()
-        if rest and not rest.endswith("?"):
-            reply = rest
-    return claimed_deeds(reply) > 0
+    return claimed_deeds(reply, worked=worked) > 0
 
 
-def claimed_deeds(reply: str) -> int:
+def claimed_deeds(reply: str, *, worked: bool = False) -> int:
     """Return how many deeds a reply says were done, by the rules of `claims_action`.
 
     Each claiming clause counts once, and once more for each deed it joins on ("I paused it and
     muted it" is two), so a reply that reports more than the actions that succeeded can be told
     apart from one that reports what was done.
     """
+    if worked and (lead := _FINISHED_LEAD.match(reply)) is not None:
+        rest = reply[lead.end() :].strip()
+        if rest and not rest.endswith("?"):
+            reply = rest  # "Done -" before an answer once a call worked (`claims_action`)
     deeds = 0
     for sentence in _SENTENCE_END.split(reply.replace("\u2019", "'").replace("\uff1f", "?")):
         text = " ".join(sentence.split()).strip(_EDGES + "([")

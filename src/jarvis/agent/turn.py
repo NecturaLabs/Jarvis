@@ -171,6 +171,7 @@ class TurnState:
     acted_by: dict[str, int] = field(default_factory=dict[str, int])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
+
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
     rate: float = 0.0  # tokens a second the model last wrote at, 0 while unknown
@@ -212,6 +213,11 @@ class TurnState:
     compactions: int = 0
     used: int = 0  # the tokens the context holds now: the last call's count, plus what joined
     words: str = ""  # the request as the owner made it, for a checkpoint
+
+    @property
+    def worked(self) -> bool:
+        """Whether a call of this turn succeeded, a look-up included (not the reply call)."""
+        return any(a.endswith(" -> ok") and not a.startswith(NO_ACTION) for a in self.actions)
 
     def unbind(self, key: str, *, nudge: bool) -> None:
         """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""
