@@ -54,7 +54,6 @@ Panel {
   property string pending: ""
   property string pendingMode: ""
   property string failure: ""
-  property int failureCode: 0
   property bool stopArmed: false
 
   function sync(st) {
@@ -76,6 +75,12 @@ Panel {
   }
 
   readonly property bool running: link === "up" && status !== null
+  // Restarting after a voice or speed change: the panel keeps the running layout, dimmed.
+  readonly property bool restarting: !running && starting && status !== null
+  readonly property bool laidOut: running || restarting
+  // Restart is the way out when Jarvis cannot work or a unit failed: then it is the primary button.
+  readonly property bool needsRestart: running && (status.state === "unavailable" || status.state === "unreadable"
+    || units.some(function(u) { return u.health === "failed" }))
   readonly property string shownState: running ? status.state
     : (starting ? "starting" : "not running")
   readonly property var face: Model.face(shownState)
@@ -103,7 +108,9 @@ Panel {
 
   function streamDown() {
     if (!Store.isLeader(root)) return
-    if (Store.state.link !== "down" || Store.state.status !== null) Store.update({ link: "down", status: null })
+    // While a start or restart is under way the last status stays, so the panel keeps its layout.
+    var keep = Store.state.starting ? Store.state.status : null
+    if (Store.state.link !== "down" || Store.state.status !== keep) Store.update({ link: "down", status: keep })
     if (!retry.running && !stream.connected) {
       // While a start or restart is under way, look every 2 s: it is coming.
       retry.interval = Model.reconnectDelay(Store.state.starting ? 0 : attempts) * 1000
@@ -202,7 +209,11 @@ Panel {
   Timer {
     id: startingTimeout
     interval: 60000
-    onTriggered: if (Store.state.starting) Store.update({ starting: false })
+    onTriggered: {
+      if (!Store.state.starting) return
+      Store.update({ starting: false, status: Store.state.link === "up" ? Store.state.status : null, failure: "failed.timeout" })
+      failureTimeout.restart()
+    }
   }
 
   // ---- Telling Jarvis -------------------------------------------------------
@@ -212,6 +223,12 @@ Panel {
     property string pending: ""
     path: root.socketPath
     parser: SplitParser { onRead: function(line) { commandSocket.connected = false } }
+    onError: function(error) {
+      if (pending === "") return
+      pending = ""
+      Store.update({ status: root.confirmedStatus, failure: "failed.command" })
+      failureTimeout.restart()
+    }
     onConnectionStateChanged: {
       if (connected && pending !== "") {
         write(pending)
@@ -228,8 +245,12 @@ Panel {
     commandSocket.connected = true
   }
 
+  // The status Jarvis last sent, to go back to when an optimistic change could not be sent.
+  property var confirmedStatus: null
+
   function toggleListening() {
     if (!canToggle) return
+    confirmedStatus = status
     var resume = status.paused
     // Shown at once; the stream confirms it as soon as Jarvis has done it.
     Store.update({ status: Object.assign({}, status, { paused: !resume, state: resume ? "idle" : "paused" }) })
@@ -239,8 +260,19 @@ Panel {
   // Hush ends what the request in flight would still say, so it helps while Jarvis thinks too.
   readonly property bool canHush: running && (status.state === "speaking" || status.state === "thinking")
 
+  property bool hushed: false
+
   function hush() {
-    if (canHush) control("hush")
+    if (!canHush) return
+    control("hush")
+    hushed = true
+    hushAck.restart()
+  }
+
+  Timer {
+    id: hushAck
+    interval: 1500
+    onTriggered: root.hushed = false
   }
 
   // Everything else is a `jarvis` command, run one at a time. Only fixed
@@ -249,7 +281,9 @@ Panel {
   property var actionQueue: []
 
   function jarvis(kind, args, restarts) {
-    actionQueue = actionQueue.concat([{ kind: kind, args: args, restarts: restarts === true }])
+    // A second change of the same setting replaces the one still waiting: one restart, not two.
+    actionQueue = actionQueue.filter(function(a) { return a.kind !== kind })
+      .concat([{ kind: kind, args: args, restarts: restarts === true }])
     if (!actionProc.running) nextAction()
   }
 
@@ -276,7 +310,6 @@ Panel {
     property string kind: ""
     onExited: function(exitCode, exitStatus) {
       if (exitCode !== 0) {
-        root.failureCode = exitCode
         Store.update({ failure: root.failureKeys[kind] || "failed.restart", starting: false })
         failureTimeout.restart()
       }
@@ -671,7 +704,8 @@ Panel {
   component ButtonRow: Row {
     id: buttons
     property string rowKey: ""
-    property var items: [] // {glyph, label, hint, enabled}
+    property var items: [] // {glyph, label, hint, enabled, busy, primary, danger}
+    property bool quiet: false // a secondary row: borders only on the primary and hot buttons
     signal picked(int index)
 
     readonly property bool hasCursor: root.cursorActive && root.cursorRow === rowKey
@@ -694,15 +728,18 @@ Panel {
         tooltipText: modelData.hint || ""
         enabled: modelData.enabled !== false
         opacity: enabled || modelData.busy ? 1 : 0.4
-        bordered: true
-        selected: modelData.danger === true
+        bordered: !buttons.quiet || modelData.primary === true || modelData.danger === true
+        selected: modelData.primary === true || modelData.danger === true
         hasCursor: buttons.hasCursor && root.cursorCol === index
         foreground: modelData.danger ? root.urgent : root.foreground
         background: root.background
         accent: root.accent
         fontFamily: root.fontFamily
         onClicked: buttons.picked(index)
-        onHovered: function(isHovered) { if (isHovered) root.setCursor(buttons.rowKey, index) }
+        onHovered: function(isHovered) {
+          if (isHovered) root.setCursor(buttons.rowKey, index)
+          else if (modelData.danger) root.stopArmed = false // an armed Stop the pointer leaves disarms
+        }
       }
     }
   }
@@ -861,12 +898,29 @@ Panel {
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.display
                 Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+
+                // A slow breath while the model loads, which can take a while.
+                SequentialAnimation on opacity {
+                  running: root.opened && root.shownState === "model loading" && Style.duration(1400) > 0
+                  loops: Animation.Infinite
+                  onRunningChanged: if (!running) parent.opacity = 1
+                  NumberAnimation { from: 1; to: 0.45; duration: Style.duration(1400); easing.type: Easing.InOutSine }
+                  NumberAnimation { from: 0.45; to: 1; duration: Style.duration(1400); easing.type: Easing.InOutSine }
+                }
               }
             }
             trailingControl: Component {
+              Row {
+              visible: root.laidOut
+              spacing: Style.space(8)
+              Txt {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("listen.label")
+                color: root.dim
+                font.pixelSize: Style.font.caption
+              }
               ToggleSwitch {
                 id: listenSwitch
-                visible: root.running
                 checked: root.listeningOn
                 interactive: root.canToggle
                 hasCursor: root.cursorActive && root.cursorRow === "listen"
@@ -880,6 +934,7 @@ Panel {
                   text: root.listeningOn ? strings.t("listen.pause") : strings.t("listen.resume")
                   fontFamily: root.fontFamily
                 }
+              }
               }
             }
           }
@@ -904,7 +959,7 @@ Panel {
               wrapMode: Text.WordWrap
               elide: Text.ElideNone
               text: said
-              color: root.face.tone === "alert" ? root.urgent : root.dim
+              color: root.dim
               font.pixelSize: Style.font.bodySmall
             }
           }
@@ -932,23 +987,27 @@ Panel {
 
           // ---- Quick actions -----------------------------------------------------
           ButtonRow {
-            visible: root.running
             rowKey: "actions"
             items: [
-              { glyph: Model.GLYPH.hush, label: strings.t("action.hush"), hint: strings.t("action.hushHint"), enabled: root.canHush },
               { glyph: Model.GLYPH.chat, label: strings.t("action.chat"), hint: strings.t("action.chatHint") },
-              { glyph: Model.GLYPH.log, label: strings.t("action.log"), hint: strings.t("action.logHint") }
+              { glyph: Model.GLYPH.log, label: strings.t("action.log"), hint: strings.t("action.logHint") },
+              {
+                glyph: Model.GLYPH.hush, label: root.hushed ? strings.t("action.hushed") : strings.t("action.hush"),
+                hint: root.canHush ? strings.t("action.hushHint") : strings.t("action.hushIdle"),
+                enabled: root.canHush || root.hushed, primary: root.canHush && !root.hushed
+              }
             ]
             onPicked: function(index) {
-              if (index === 0) root.hush()
-              else if (index === 1) root.openChat()
-              else root.openLog()
+              if (index === 0) root.openChat()
+              else if (index === 1) root.openLog()
+              else root.hush()
             }
           }
 
           // ---- What Jarvis said on its own -------------------------------------
           Column {
-            visible: root.running
+            visible: root.laidOut
+            opacity: root.running ? 1 : 0.5
             width: parent.width
             spacing: Style.space(6)
 
@@ -993,6 +1052,13 @@ Panel {
                   wrapMode: Text.WordWrap
                   maximumLineCount: 2
                   text: said.modelData.text
+
+                  HoverHandler { id: saidHover }
+                  PanelToolTip {
+                    visible: saidText.truncated && saidHover.hovered
+                    text: said.modelData.text
+                    fontFamily: root.fontFamily
+                  }
                 }
 
                 Txt {
@@ -1136,11 +1202,12 @@ Panel {
                 label: root.checking ? strings.t("checks.runningShort") : strings.t("checks.run"),
                 hint: strings.t("checks.hint"), enabled: !root.checking
               })
-              items: root.running
+              quiet: true
+              items: root.laidOut
                 ? [
                     checkItem,
                     {
-                      glyph: Model.GLYPH.restart, busy: root.pending === "restart",
+                      glyph: Model.GLYPH.restart, busy: root.pending === "restart", primary: root.needsRestart,
                       label: root.pending === "restart" ? strings.t("service.restarting") : strings.t("service.restart"),
                       hint: strings.t("service.restartHint"), enabled: !root.busy
                     },
@@ -1168,7 +1235,7 @@ Panel {
               topPadding: Style.space(4)
               wrapMode: Text.WordWrap
               elide: Text.ElideNone
-              text: root.failure !== "" ? strings.t(root.failure).arg(Commons.I18n.formatNumber(root.failureCode)) : ""
+              text: root.failure !== "" ? strings.t(root.failure) : ""
               color: root.urgent
               font.pixelSize: Style.font.bodySmall
             }
@@ -1183,8 +1250,20 @@ Panel {
 
             SectionTitle { text: strings.t("section.setup") }
 
+            Txt {
+              x: root.rowInset
+              width: parent.width - root.rowInset * 2
+              bottomPadding: Style.space(4)
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              text: root.restarting ? strings.t("setup.restarting") : strings.t("setup.note")
+              color: root.restarting ? root.accent : root.dim
+              font.pixelSize: Style.font.caption
+            }
+
             SettingRow {
-              visible: root.running
+              visible: root.laidOut
+              opacity: root.running ? 1 : 0.5
               rowKey: "mode"
               label: strings.t("mode.label")
               hint: strings.t("mode.hint")
@@ -1210,6 +1289,8 @@ Panel {
                     text: modelData.label
                     iconText: going ? Model.GLYPH.loading : ""
                     iconSpinning: going
+                    enabled: root.running && !root.busy
+                    opacity: enabled || going || selected ? 1 : 0.4
                     selected: root.pendingMode !== "" ? going : (root.running && root.status.mode === modelData.value)
                     hasCursor: root.cursorActive && root.cursorRow === "mode" && selected
                     bordered: true
