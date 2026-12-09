@@ -215,8 +215,8 @@ The signed-in profile determines how replies address the user; it does not chang
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. A reply has no
-header: copy and playback are icon buttons at the bottom right, after its text. When the server
-reports elapsed time and generation speed, the same line starts with it, for example
+header: copy and playback are icon buttons at its bottom left, after its text. When the server
+reports elapsed time and generation speed, the same line follows them with it, for example
 `Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
@@ -225,7 +225,7 @@ reply's language (Hebrew, Arabic, Spanish, French, German, Italian, Portuguese, 
 Japanese, Chinese and Korean, else English), with durations in that language's units, spelled out
 in Hebrew and Arabic; until the
 reply has words of its own, the request's language stands in. In Hebrew and Arabic those lines
-run right to left, while the buttons stay at the right. Streaming shows words
+run right to left, while the buttons keep their places. Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### Steer, queue and effort

@@ -54,7 +54,7 @@ async function renderRow(msg: ChatMessage, asked?: string) {
   );
 }
 
-test("a reply has no header: its controls sit once, after the text, beside the timing", async () => {
+test("a reply has no header: its controls sit once, at its bottom left, then its timing", async () => {
   const reply = (overrides: Partial<ChatMessage> = {}) => renderRow({
     id: "reply", role: "assistant", turn: 0, content: "Opening line.",
     timings: { reply_s: 2.4, tps: 91.2 }, ...overrides,
@@ -65,8 +65,8 @@ test("a reply has no header: its controls sit once, after the text, beside the t
   const controls = output.indexOf('aria-label="Reply actions"');
   expect(output).not.toContain("mark.svg");
   expect(output).toContain('<span class="sr-only" translate="no">Jarvis: </span>');
-  expect(answer).toBeLessThan(time);
-  expect(time).toBeLessThan(controls);
+  expect(answer).toBeLessThan(controls);
+  expect(controls).toBeLessThan(time);
   expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
   expect(output.match(/aria-label="Copy reply"/g)).toHaveLength(1);
   expect(output.match(/role="status"/g)).toHaveLength(1);

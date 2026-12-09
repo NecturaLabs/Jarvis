@@ -11,7 +11,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The web chat has a copy button under each message you sent, not only under Jarvis's replies,
   beside when you sent it (`6:45 AM`, `Yesterday 6:45 AM`, then the date). Send times are kept
   with each saved turn from now on. A reply no longer has a header with Jarvis's mark and name:
-  its copy and playback buttons sit once, at its bottom right, on the line with its timing. The
+  its copy and playback buttons sit once, at its bottom left, followed by its timing. The
   thinking and timing lines read in the reply's language, in 13 languages, with durations in that
   language's units (spelled out in Hebrew and Arabic: `הושלם תוך 4.35 שניות`). A reply's thinking
   is one `Thought for …` row at the top that each later thought adds to.

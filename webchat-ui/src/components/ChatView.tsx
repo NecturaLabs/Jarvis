@@ -305,13 +305,15 @@ export const MessageRow = React.memo(function MessageRow({
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}
 
-      {/* The timing starts where the reply's lines do; the buttons stay at the right. */}
+      {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
       {actions || timing ? (
-        <div className={cn("mt-2 -me-2.5 flex min-h-9 items-center gap-2 [@media(pointer:coarse)]:-me-3.5", languageDir(lang) === "rtl" ? "justify-end" : "justify-between")}>
-          {timing ? (
-            <p lang={lang} dir={languageDir(lang)} className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
-          ) : <span />}
+        <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
+          {timing ? (
+            <p lang={lang} dir={languageDir(lang)} className={cn("m-0 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
+              {timing}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {actions ? <span className="sr-only" role="status">{notice}</span> : null}
