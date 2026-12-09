@@ -488,6 +488,10 @@ language such as Hebrew, the composer flips so its action buttons sit on the lef
 If Jarvis Chat can’t reach the backend while opening, it shows **Jarvis is under maintenance**.
 Check back later.
 
+When a newer version of the page is published, a notice under the header says **A new version is
+ready.** without moving the page. **Reload** loads it and puts back the message you were writing,
+attached images included; the cross dismisses the notice until the next reload.
+
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
 

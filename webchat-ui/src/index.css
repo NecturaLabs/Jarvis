@@ -536,6 +536,7 @@
 :root[data-motion="reduce"] .animate-word-reveal,
 :root[data-motion="reduce"] .animate-block-reveal,
 :root[data-motion="reduce"] .animate-popover-enter,
+:root[data-motion="reduce"] .animate-notice-enter,
 :root[data-motion="reduce"] .dialog-overlay[data-state="open"],
 :root[data-motion="reduce"] .dialog-panel[data-state="open"],
 :root[data-motion="reduce"] .skeleton-fade {
@@ -818,6 +819,11 @@
   from { opacity: 0; transform: translateY(4px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+/* Drops in from the header it floats under. */
+@keyframes notice-enter {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 @keyframes skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
@@ -851,6 +857,7 @@
     .dialog-panel[data-state="open"] { animation: dialog-enter 160ms var(--ease) both; }
   }
   .animate-popover-enter { animation: popover-enter 140ms var(--ease) both; }
+  .animate-notice-enter { animation: notice-enter 200ms var(--ease) both; }
   .skeleton-fade { animation: skeleton-fade 140ms ease-out both; }
   .skeleton-block {
     background: linear-gradient(

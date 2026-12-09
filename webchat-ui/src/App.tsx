@@ -1,5 +1,4 @@
 import * as React from "react";
-import { RotateCw, X } from "lucide-react";
 import { ChatView } from "@/components/ChatView";
 import {
   AccessibilityDialog,
@@ -18,6 +17,7 @@ import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
 import { MobileNav } from "@/components/MobileNav";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
+import { UpdateNotice } from "@/components/UpdateNotice";
 import { Sidebar } from "@/components/Sidebar";
 import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
@@ -58,6 +58,7 @@ import {
 } from "@/lib/preferences";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
+import { keepDraft, takeDraft } from "@/lib/updateDraft";
 import { markSteersTaken, nextBlocked, queueOf, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
   AccessData,
@@ -1579,6 +1580,7 @@ export function App() {
                 localId,
                 id: "",
                 name: file.name || "image",
+                file,
                 url: objUrl,
                 width: 0,
                 height: 0,
@@ -1632,6 +1634,27 @@ export function App() {
     },
     [profile?.vision, busy, connect],
   );
+
+  /** Reload for an update, keeping the message being written: its text and attached images. */
+  const reloadForUpdate = React.useCallback(async () => {
+    await keepDraft(
+      inputRef.current?.value ?? inputValue,
+      pendingImages.map((image) => image.file),
+    );
+    window.location.reload();
+  }, [inputValue, pendingImages]);
+
+  // After such a reload, once the profile is back and no reply runs (images attach only then),
+  // the kept draft returns to the message box, the images uploaded again.
+  const draftTakenRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!profile || busy || draftTakenRef.current) return;
+    draftTakenRef.current = true;
+    void takeDraft().then(({ text, files }) => {
+      if (text && !(inputRef.current?.value ?? "").trim()) setInputValue(text);
+      if (files.length) attachFiles(files);
+    });
+  }, [profile, busy, attachFiles]);
 
   const removeImage = React.useCallback((localId: string) => {
     setPendingImages((prev) => {
@@ -2632,34 +2655,6 @@ export function App() {
         inert={drawerOpen || undefined}
         className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:m-2 md:rounded-2xl md:border md:border-border lg:ml-0"
       >
-        {updateAvailable && !updateDismissed ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-border bg-accent-tint px-3 py-2 text-xs text-foreground sm:px-4"
-          >
-            <div className="inline-flex min-w-0 items-center gap-2">
-              <RotateCw className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
-              <span>An update has been deployed. Reload to use the latest version.</span>
-            </div>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="hit-expand-sm min-h-8 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
-              >
-                Reload page
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss update notice"
-                onClick={() => setUpdateDismissed(true)}
-                className="hit-expand inline-grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        ) : null}
 
         <Header
           heading={headerHeading}
@@ -2676,6 +2671,12 @@ export function App() {
           onOpenDiagnostics={openDiagnostics}
           onOpenMobileOptions={() => setMobileOptionsOpen(true)}
           onNewChat={startNewChat}
+        />
+
+        <UpdateNotice
+          shown={updateAvailable && !updateDismissed}
+          onReload={() => void reloadForUpdate()}
+          onDismiss={() => setUpdateDismissed(true)}
         />
 
         {activeView === "chat" ? (

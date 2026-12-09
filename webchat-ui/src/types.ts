@@ -319,6 +319,8 @@ export interface PendingImage {
   localId: string;
   id: string;
   name: string;
+  /** The file as attached, kept so a reload for an update can attach it again. */
+  file: File;
   url: string;
   width: number;
   height: number;

@@ -178,6 +178,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tall it drops the line. The button and panel stay left to right in a right-to-left message. The
   context meter says "Context" rather than "Ctx".
 
+- The web chat's update notice floats under the header instead of pushing the page down, and says
+  "A new version is ready." Screen readers announce it, and its **Reload** puts back the message
+  being written, attached images included.
+
 - Jarvis reads and opens any public web address, not only one a search returned or you wrote
   (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that
   address came from neither a search in this conversation nor the owner", and `reddit_read` reads
