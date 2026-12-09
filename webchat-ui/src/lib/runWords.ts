@@ -49,13 +49,9 @@ export function otherRunLine(title: string, workedSeconds: number): string {
 }
 
 /** The meter's share of the window, and how close to full it is. */
-/**
- * The context meter's figure. Jarvis compacts a long run by itself near the window's end, so a
- * full window is no fault: the meter only says, from 90 per cent, that a compaction is near.
- */
-export function contextFigure(state: { used: number; window: number }): { pct: number; level: "" | "near" } {
+export function contextFigure(state: { used: number; window: number }): { pct: number; level: "" | "warn" | "high" } {
   const pct = state.window > 0 ? Math.min(100, Math.round((state.used / state.window) * 100)) : 0;
-  return { pct, level: pct >= 90 ? "near" : "" };
+  return { pct, level: pct >= 90 ? "high" : pct >= 75 ? "warn" : "" };
 }
 
 export type Unread = "" | "replied" | "stopped" | "failed";

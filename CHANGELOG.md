@@ -170,9 +170,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The web chat's thinking effort is four choices side by side (Off, Low, Medium, High), one click or
   arrow key each, instead of a slider whose labels could not be reached by keyboard; the context
   meter says "Context" rather than "Ctx".
-- The web chat's context meter stays calm as the window fills: Jarvis summarises older work by itself,
-  so the meter turns amber only from 90%, to say that is near, and no longer turns amber at 75% and
-  red at 90%. Its popover opens on the side the text ends on.
 
 - Jarvis reads and opens any public web address, not only one a search returned or you wrote
   (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that

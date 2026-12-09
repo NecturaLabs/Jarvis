@@ -1061,18 +1061,24 @@ export function ChatView({
                 title="Inspect context window usage"
                 className={cn(
                   "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
-                  ctxLevel === "near"
-                    ? "border-warn-border bg-warn-tint text-warn"
-                    : ctxOpen
-                      ? "border-accent-border bg-accent-tint text-accent-text"
-                      : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                  ctxLevel === "high"
+                    ? "border-error-border bg-error-tint text-error-text"
+                    : ctxLevel === "warn"
+                      ? "border-warn-border bg-warn-tint text-warn"
+                      : ctxOpen
+                        ? "border-accent-border bg-accent-tint text-accent-text"
+                        : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
                 )}
               >
                 <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
                   <span
                     className={cn(
                       "block h-full rounded-full transition-[width]",
-                      ctxLevel === "near" ? "bg-warn" : "bg-primary",
+                      ctxLevel === "high"
+                        ? "bg-error-text"
+                        : ctxLevel === "warn"
+                          ? "bg-warn"
+                          : "bg-primary",
                     )}
                     style={{ width: `${ctxPct}%` }}
                   />
@@ -1099,7 +1105,11 @@ export function ChatView({
                     <span
                       className={cn(
                         "text-xs font-semibold tabular-nums",
-                        ctxLevel === "near" ? "text-warn" : "text-accent-text",
+                        ctxLevel === "high"
+                          ? "text-error-text"
+                          : ctxLevel === "warn"
+                            ? "text-warn"
+                            : "text-accent-text",
                       )}
                     >
                       {ctxPct}% used
@@ -1110,7 +1120,11 @@ export function ChatView({
                     <div
                       className={cn(
                         "h-full rounded-full transition-[width]",
-                        ctxLevel === "near" ? "bg-warn" : "bg-primary",
+                        ctxLevel === "high"
+                          ? "bg-error-text"
+                          : ctxLevel === "warn"
+                            ? "bg-warn"
+                            : "bg-primary",
                       )}
                       style={{ width: `${ctxPct}%` }}
                     />
@@ -1148,10 +1162,7 @@ export function ChatView({
                   </dl>
 
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    {ctxLevel === "near"
-                      ? "Nearly full: Jarvis will summarise the older work by itself and carry on. "
-                      : "Jarvis summarises older work by itself when this fills. "}
-                    Start a new chat to reset the window.
+                    Jarvis compacts a long run by itself. Start a new chat to reset the window.
                   </p>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
