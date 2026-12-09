@@ -1079,42 +1079,112 @@
   border-color: var(--strong-rule);
 }
 
-/* Thinking effort: a menu anchored above its trigger in the composer. */
+/* Thinking effort: a small panel with a stepped slider, anchored above its trigger in the composer. */
 .effort-trigger { anchor-name: var(--effort-anchor); }
 .effort-trigger-open,
 .effort-trigger-open:not(:disabled):hover { color: var(--ink); background-color: var(--active); border-color: var(--strong-rule); }
-.effort-menu { margin: 0; overflow-y: auto; overscroll-behavior: contain; }
+.effort-panel { margin: 0; overflow-y: auto; overscroll-behavior: contain; }
 @supports (position-area: block-start) {
-  .effort-menu {
+  .effort-panel {
     position-anchor: var(--effort-anchor);
     inset: auto;
     margin-block: 0.5rem;
     /* Room to the window's edge, so a placement that would sit flush against it falls through. */
     margin-inline-start: 1rem;
     position-area: block-start span-inline-start;
-    /* A short window: the menu takes the room above its trigger and scrolls within it, rather
+    /* A short window: the panel takes the room above its trigger and scrolls within it, rather
        than overflowing into a fallback. */
     max-block-size: calc(100% - 1rem);
     position-try-fallbacks: flip-inline, --effort-centred;
   }
 }
-/* A phone's trigger sits mid-row, where neither edge fits: centre the menu above the row instead. */
+/* A phone's trigger sits mid-row, where neither edge fits: centre the panel above the row instead. */
 @position-try --effort-centred {
   position-area: block-start span-all;
   justify-self: center;
   margin-inline: 1rem;
 }
 @supports not (position-area: block-start) {
-  .effort-menu { position: fixed; inset: auto; }
+  .effort-panel { position: fixed; inset: auto; }
 }
-/* A short window keeps the four names and the check and drops the one-line descriptions, so the
-   whole menu fits above the message box; screen readers still get them through aria-describedby. */
-@media (max-height: 34rem) {
+/* A short window keeps the slider and drops the line on what the level does; screen readers still
+   get it through aria-describedby. */
+@media (max-height: 30rem) {
   .effort-about { display: none; }
 }
-.effort-item { transition: background-color 120ms var(--ease); }
-/* Pointing at a row focuses it, so focus is the one highlight and never shows on two rows. The
-   tint is mixed over the menu itself: the dark theme's --hover is the same colour as --elevated. */
-.effort-item:focus { background: color-mix(in srgb, var(--ink) 8%, var(--elevated)); outline: none; }
-.effort-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-@media (pointer: coarse) { .effort-item { min-block-size: 2.75rem; } }
+
+/* The slider: a native stepped range input, styled per its pseudo-elements. */
+.effort-range {
+  --slider-track-size: 0.375rem;
+  --slider-thumb-size: 1.125rem;
+  --slider-direction: to right;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 1.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.effort-range:dir(rtl) {
+  --slider-direction: to left;
+}
+.effort-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border-radius: 999px;
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--accent) var(--slider-progress, 0%),
+    var(--control-border) var(--slider-progress, 0%)
+  );
+}
+.effort-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--elevated);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.effort-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border-radius: 999px;
+  background: var(--control-border);
+}
+.effort-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: 999px;
+  background: var(--accent);
+}
+.effort-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--elevated);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.effort-range:focus { outline: none; }
+.effort-range:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+@media (pointer: coarse) {
+  .effort-range {
+    --slider-thumb-size: 1.5rem;
+    block-size: 2.75rem;
+  }
+}
+/* A stop's name sits under it: flush with the track at the ends, near its stop between them. */
+.effort-stop {
+  inset-inline-start: calc(var(--stop) * 100%);
+  translate: calc(var(--stop) * -100%) 0;
+}
+.effort-stop:dir(rtl) {
+  translate: calc(var(--stop) * 100%) 0;
+}
