@@ -128,56 +128,63 @@ def split_sentences(text: str) -> list[str]:
     return [*pieces, rest] if rest else pieces
 
 
-# A model that loops writes one sentence, or one group of sentences, again and again until its
-# reply limit. Words with a refrain repeat lines too, between others or a few times in a row, so
-# a reply is cut only past these limits (#70).
-MAX_SAME_RUN = 4  # copies of a sentence or group kept in a row ("Knock knock. Knock knock.")
+# A model that loops writes one sentence, or one group of sentences, again and again and never
+# ends its reply: the reply limit does. Words with a refrain (a song, a poem, a list) repeat lines
+# too, even many times in a row, but they end, so only a reply the limit cut can have looped, and
+# only when it repeats right up to that cut (#70).
+MAX_SAME_RUN = 4  # copies of a sentence or group kept from the run a cut reply ended in
 MAX_RUN_SENTENCES = 12  # the longest group of sentences whose copies in a row are a loop
-MAX_SAME_SENTENCE = 10  # copies of one sentence kept anywhere in a reply: a refrain's are fewer
-MIN_LOOP_CHARS = 8  # shorter sentences ("Ha.", "No.") may come back on purpose
+MIN_LOOP_CHARS = 8  # shorter groups ("Ha.", "No.") may come back on purpose
 
 
-def _run_past_limit(keys: list[str]) -> int:
-    """Return the size of the group the last sentence in `keys` copies once too often, or 0.
+def _same(key: str, earlier: str, *, last: bool) -> bool:
+    """Whether `key` copies `earlier`; the last sentence of a cut reply may be cut mid-way."""
+    return key == earlier or (last and bool(key) and earlier.startswith(key))
 
-    The group is the last one to `MAX_RUN_SENTENCES` sentences, at least `MIN_LOOP_CHARS` long
-    together, and the copy too many is the one ending at the last sentence.
+
+def _tail_run(keys: list[str]) -> tuple[int, int] | None:
+    """Return the size and first index of the run of copies the sentences in `keys` end in.
+
+    The run is the longest stretch at the end that repeats one group of up to
+    `MAX_RUN_SENTENCES` sentences, at least `MIN_LOOP_CHARS` long together, more than
+    `MAX_SAME_RUN` times; the smallest such group wins. None when there is no such run.
     """
     last = len(keys) - 1
     for size in range(1, min(MAX_RUN_SENTENCES, len(keys) // (MAX_SAME_RUN + 1)) + 1):
-        if keys[last] != keys[last - size]:
+        matched = 0
+        while matched + size <= last and _same(
+            keys[last - matched], keys[last - matched - size], last=matched == 0
+        ):
+            matched += 1
+        begin = last - matched - size + 1
+        if matched + size <= MAX_SAME_RUN * size:
             continue
-        group = keys[last - size + 1 :]
-        if len("".join(group)) < MIN_LOOP_CHARS:
-            continue
-        span = size * (MAX_SAME_RUN + 1)
-        if all(keys[last - n] == group[-1 - n % size] for n in range(span)):
-            return size
-    return 0
+        if len("".join(keys[begin : begin + size])) >= MIN_LOOP_CHARS:
+            return size, begin
+    return None
 
 
 def looped_at(text: str) -> int | None:
-    """Return where a reply starts to loop, or None.
+    """Return where a reply that may have looped starts to repeat itself too often, or None.
 
-    It loops at the start of the copy that makes more than `MAX_SAME_RUN` copies in a row of a
-    sentence or a group of sentences (`MAX_RUN_SENTENCES`), and at a sentence said more than
-    `MAX_SAME_SENTENCE` times in all. Sentences shorter than `MIN_LOOP_CHARS` never count on their
-    own. The answer for a reply's start is the same as for the whole reply, so speech stopped
-    there agrees with the reply as written.
+    It does when its sentences end in more than `MAX_SAME_RUN` copies in a row of one sentence or
+    group of sentences (`MAX_RUN_SENTENCES`), the last copy perhaps cut mid-way: the answer is the
+    start of the first copy past `MAX_SAME_RUN`. Repeats anywhere earlier never count, so a reply
+    that goes on to new words after a refrain is whole. Only a reply the reply limit cut can have
+    looped: the caller asks only of that one, or holds back speech it would rather not say yet.
     """
     keys: list[str] = []
     starts: list[int] = []
-    counts: dict[str, int] = {}
     start, whole = 0, f"{text} "
     while (end := sentence_end(whole, start)) is not None:
-        key = " ".join(whole[start:end].split()).casefold()
-        keys.append(key)
+        keys.append(" ".join(whole[start:end].split()).casefold())
         starts.append(start)
-        if len(key) >= MIN_LOOP_CHARS:
-            counts[key] = counts.get(key, 0) + 1
-            if counts[key] > MAX_SAME_SENTENCE:
-                return len(whole[:start].rstrip())
-        if size := _run_past_limit(keys):
-            return len(whole[: starts[len(keys) - size]].rstrip())
         start = end
-    return None
+    if rest := " ".join(whole[start:].split()).casefold():
+        keys.append(rest)  # the words after the last sentence end: a cut reply stops mid-way
+        starts.append(start)
+    run = _tail_run(keys)
+    if run is None:
+        return None
+    size, begin = run
+    return len(whole[: starts[begin + MAX_SAME_RUN * size]].rstrip())

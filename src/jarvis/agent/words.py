@@ -14,6 +14,7 @@ from jarvis.agent.claims import (
 from jarvis.agent.constants import (
     CLEARED_KEEP,
     CONTEXT_MARGIN,
+    CUT_SHORT,
     FAILED_REMINDER,
     LOOKED_REMINDER,
     LOOPED,
@@ -275,24 +276,35 @@ class AgentWords(AgentUsage):
         )
         return None
 
-    def _final(self, turn: TurnState, reply: str, *, guard: bool = True) -> str | None:
+    def _ended_by_limit(self, reply: str, *, guard: bool) -> str:
+        """Return a reply the reply limit ended, noted so, or cut where it looped (`looped_at`)."""
+        if guard and (at := looped_at(reply)) is not None:
+            self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
+            return noted(reply[:at], LOOPED)
+        return noted(reply, CUT_SHORT)
+
+    def _final(
+        self, turn: TurnState, reply: str, *, guard: bool = True, cut: bool = False
+    ) -> str | None:
         """Return the reply to speak, or None after asking the model to correct a false claim.
 
         A reply that says something was done when no tool succeeded is challenged once; if the
         model says it again, the owner hears that it was not done instead. With `guard`, a stock
         interjection before the answer and a closing offer of more help are dropped first
-        (`replyguard`), and a reply that loops is cut; words the owner asked to hear a number of
-        times are said as they are, since the copies are made here, not by the model.
+        (`replyguard`). `cut` says the reply limit ended the reply: it gets a note saying so, or,
+        when it repeats itself right up to the cut, is cut where it starts to (`looped_at`) and
+        says that instead. A reply the model ended itself never loops, however often its lines
+        come back. Words the owner asked to hear a number of times are never cut, since the copies
+        are made here, not by the model.
         """
         # Memory's mark of a stopped request is never the model's to say.
         reply = reply.replace(STOPPED, "").strip() or reply
+        if cut:
+            reply = self._ended_by_limit(reply, guard=guard)
         guarded = trimmed(reply) if guard else Trimmed(reply)
         if guarded.lead or guarded.offer:
             self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
             reply = guarded.reply
-        if guard and (at := looped_at(reply)) is not None:
-            self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
-            reply = noted(reply[:at], LOOPED)
         # The claim checks read English: a reply in another language passes them and gets
         # Jarvis's own word on what did not go through in that language instead (A-05).
         lines = STATUS_LINES.get(self._language())

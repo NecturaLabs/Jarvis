@@ -13,7 +13,6 @@ from jarvis.agent.constants import (
     CALL_TOO_LONG,
     COLD_LOAD_S,
     CUT_BEFORE_ARGUMENTS,
-    CUT_SHORT,
     HEARD_BEFORE_STEER,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
@@ -27,7 +26,6 @@ from jarvis.agent.constants import (
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
 from jarvis.agent.endings import (
     missed_actions,
-    noted,
     out_of_time,
     stopped_words,
     too_many_steps,
@@ -180,6 +178,7 @@ class AgentSteps(AgentCalls):
             if notice.words and turn.request is not None and not turn.foreign:
                 turn.request.added(notice.words)
             turn.stuck = False
+            turn.repeated = 0
 
     def _take_steer(self, turn: TurnState, steer: Steer) -> None:
         """Add one `Steer` to the request as whose words they are, or refuse it."""
@@ -212,6 +211,7 @@ class AgentSteps(AgentCalls):
             turn.pc_words.append(words)
         turn.messages.append({"role": "user", "content": line})
         turn.stuck = False  # new words: the model may act on them, not only answer
+        turn.repeated = 0
 
     def _take_over(self, turn: TurnState, steer: Steer) -> None:
         """Make a request PC audio began the owner's, from their words on (ADR 0008, 0042).
@@ -267,7 +267,8 @@ class AgentSteps(AgentCalls):
     def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
-        After a repeated call, and on the last step, the model may only answer: it is made to call
+        Once the model repeats calls again after being told they were repeats (`turn.stuck`),
+        and on the last step, the model may only answer: it is made to call
         `no_action`, whose `reply` is the answer, with the tool list kept so the server reuses the
         prompt it pinned (dropping the tools changes the prompt and costs seconds to read it
         again). That list is the one an ordinary call would have at this point: every tool, or
@@ -334,7 +335,7 @@ class AgentSteps(AgentCalls):
             salvaged = self._salvage(calls)
             if salvaged is not None:
                 self._cut(stream)
-                return self._final(turn, noted(salvaged, CUT_SHORT))
+                return self._final(turn, salvaged, cut=True)
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
         if not calls:
@@ -356,9 +357,7 @@ class AgentSteps(AgentCalls):
                 return self._unworded(turn, CALL_AS_TEXT)
         if text and self._carry_on(turn, text):
             return None
-        if cut and text:
-            text = noted(text, CUT_SHORT)
-        return self._final(turn, text) if text else self._wordless(turn)
+        return self._final(turn, text, cut=cut) if text else self._wordless(turn)
 
     def _act(
         self,
