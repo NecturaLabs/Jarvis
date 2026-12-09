@@ -62,8 +62,10 @@ function placeByScript(menu: HTMLElement, trigger: HTMLElement) {
   const rtl = getComputedStyle(trigger).direction === "rtl";
   const start = rtl ? t.left : t.right - width;
   const left = Math.min(Math.max(edge, start), window.innerWidth - width - edge);
-  const above = t.top - gap - height;
-  const top = above >= edge ? above : Math.min(t.bottom + gap, window.innerHeight - height - edge);
+  // A short window: the menu takes the room above the trigger and scrolls within it.
+  const room = Math.max(0, t.top - gap - edge);
+  menu.style.maxHeight = `${Math.round(room)}px`;
+  const top = t.top - gap - Math.min(height, room);
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
 }
@@ -185,13 +187,21 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           }
         }}
         className={cn(
-          "effort-trigger hit-expand inline-flex h-9 shrink-0 items-center justify-center rounded-full border border-transparent text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:rounded-xl",
+          "effort-trigger composer-control hit-expand inline-flex h-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold motion-safe:active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:rounded-xl",
           iconOnly ? "w-9 sm:w-9.5" : "gap-1.5 ps-2.5 pe-2",
-          open && "bg-hover text-foreground",
+          open && "effort-trigger-open",
         )}
       >
         <EffortGlyph level={effort} />
-        <span className={cn(iconOnly && "sr-only")}>{label}</span>
+        {/* Every name in one cell, only the current one shown: the button is as wide as the longest,
+            so changing the level never resizes it. The button's own label names the level. */}
+        <span aria-hidden="true" className={cn("grid text-start", iconOnly && "sr-only")}>
+          {EFFORT_LEVELS.map((level) => (
+            <span key={level} className={cn("[grid-area:1/1]", level !== effort && "invisible")}>
+              {EFFORT_LABELS[level]}
+            </span>
+          ))}
+        </span>
         {iconOnly ? null : (
           <ChevronDown
             aria-hidden="true"
@@ -222,7 +232,7 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         }}
         className="effort-menu animate-popover-enter w-[19rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border-strong bg-elevated p-1.5 text-start text-foreground shadow-dialog"
       >
-        <p id={titleId} className="m-0 px-2.5 pb-1.5 pt-1 text-xs font-semibold text-muted-foreground">
+        <p id={titleId} className="m-0 px-2.5 pb-1 pt-1 text-xs font-semibold text-muted-foreground">
           Thinking effort
         </p>
         <div role="menu" aria-labelledby={titleId} aria-describedby={noteId} className="grid gap-0.5">
@@ -245,14 +255,14 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
                     e.currentTarget.focus({ preventScroll: true, focusVisible: false });
                   }
                 }}
-                className="effort-item grid w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-start gap-x-2.5 rounded-lg px-2.5 py-2 text-start"
+                className="effort-item grid w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-start gap-x-2.5 rounded-lg px-2.5 py-1.5 text-start"
               >
                 <EffortGlyph level={level} className={cn("mt-px", checked ? "text-accent-text" : "text-muted-foreground")} />
                 <span className="grid gap-0.5">
                   <span id={`${menuId}-${level}`} className={cn("text-sm leading-tight text-foreground", checked ? "font-semibold" : "font-medium")}>
                     {EFFORT_LABELS[level]}
                   </span>
-                  <span id={`${menuId}-${level}-about`} className="text-xs leading-snug text-muted-foreground">
+                  <span id={`${menuId}-${level}-about`} className="effort-about text-xs leading-snug text-muted-foreground">
                     {EFFORT_ABOUT[level]}
                   </span>
                 </span>

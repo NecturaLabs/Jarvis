@@ -168,11 +168,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - The web chat's thinking effort is a button beside the message box (its level as three bars and a
-  name) that opens a menu above it: Off, Low, Medium and High, each with a line on what it does and
-  a check on the current one, chosen by click or by arrow keys and Enter. It replaces a slider whose
-  labels could not be reached by keyboard, and it no longer pushes a panel into the page; where the
-  menu does not fit beside the button, as on a phone, it spans the window above the message box.
-  The context meter says "Context" rather than "Ctx".
+  name, the same width at every level) that opens a menu above it: Off, Low, Medium and High, each
+  with a line on what it does and a check on the current one, chosen by click or by arrow keys and
+  Enter. It replaces a slider whose labels could not be reached by keyboard, and it no longer pushes
+  a panel into the page. Where the menu does not fit beside the button, as on a phone, it is centred
+  above the message box; in a short window it shows the levels without their lines, and scrolls if
+  even that does not fit. The context meter says "Context" rather than "Ctx".
 
 - Jarvis reads and opens any public web address, not only one a search returned or you wrote
   (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that

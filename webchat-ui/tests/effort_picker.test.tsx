@@ -17,7 +17,15 @@ describe("the effort picker", () => {
   test("on a crowded phone composer the trigger keeps its name for screen readers", () => {
     const html = renderToStaticMarkup(<EffortPicker effort="high" iconOnly onChange={() => {}} />);
     expect(html).toContain('aria-label="Thinking effort: High"');
-    expect(html).toMatch(/class="sr-only">High</);
+    expect(html).toMatch(/class="grid text-start sr-only"/);
+  });
+
+  test("the trigger holds every level's name, only the current one visible, so its width never changes", () => {
+    const html = renderToStaticMarkup(<EffortPicker effort="low" onChange={() => {}} />);
+    const trigger = html.slice(0, html.indexOf("</button>"));
+    for (const name of ["Off", "Low", "Medium", "High"]) expect(trigger).toContain(`>${name}<`);
+    expect((trigger.match(/class="\[grid-area:1\/1\] invisible"/g) ?? []).length).toBe(3);
+    expect(trigger).toMatch(/class="\[grid-area:1\/1\]">Low</);
   });
 
   test("the glyph lights one bar per level above Off", () => {
