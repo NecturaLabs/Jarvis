@@ -17,6 +17,7 @@ from jarvis.webchat.sandbox import Sandbox
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.speech import Speech
 from jarvis.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
+from jarvis.webchat.videos import VideoHost
 from jarvis.webchat.workspaces import Workspaces
 
 MAX_PORT = 65535
@@ -156,7 +157,13 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     if args.spotify and (not spotify or not (discord or google) or disks is None):
         parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
     sandbox = (
-        Sandbox(disks, spotify, cfg.research.searxng_url, agent_browser=args.agent_browser)
+        Sandbox(
+            disks,
+            spotify,
+            cfg.research.searxng_url,
+            agent_browser=args.agent_browser,
+            videos=VideoHost(),
+        )
         if disks
         else None
     )

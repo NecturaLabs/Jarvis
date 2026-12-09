@@ -9,6 +9,7 @@ import select
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, cle
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import clean_operation_step
 from jarvis.webchat.usrview import view
+from jarvis.webchat.videos import TurnVideos
 from jarvis.webchat.web_state import clean_web_state
 from jarvis.webchat.workspaces import WorkspaceError
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from jarvis.pictures import Picture
     from jarvis.webchat.steering import Steering
     from jarvis.webchat.store import Message
+    from jarvis.webchat.videos import VideoHost
     from jarvis.webchat.web_state import WebTurn
     from jarvis.webchat.workspaces import Workspaces
 
@@ -38,6 +41,7 @@ MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
 MAX_TPS = 100_000
 MAX_STEP_EVENTS = 400  # calls, their outcomes and results, and thoughts
 _STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
+WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
 MAX_PROGRESS_EVENTS = 1000  # ticks of the working line, apart from the steps
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -72,6 +76,7 @@ class Sandbox:
     spotify_client_id: str = ""
     search_url: str = ""
     agent_browser: Path | None = None
+    videos: VideoHost | None = None  # watches a video a worker asks for (`watch_video`)
 
     def reply(  # ruff: ignore[too-many-arguments] - one profile turn and its callbacks
         self,
@@ -121,6 +126,7 @@ class Sandbox:
                 "session": session,
                 "vision": vision,
                 "effort": effort,
+                "videos": self.videos is not None and self.videos.offered(),
                 "pictures": [
                     {
                         "mime": pic.mime,
@@ -143,39 +149,54 @@ class Sandbox:
             if process.stdin is None or process.stdout is None:
                 raise WorkspaceError
             stdin = process.stdin
+            writing = threading.Lock()  # steered words and a video's answer, never interleaved
+            os.set_blocking(stdin.fileno(), False)
+
+            def write(lines: bytes) -> None:
+                with writing, suppress(OSError, ValueError):  # the worker or its input has ended
+                    if not write_within(stdin.fileno(), lines, WRITE_S):
+                        process.kill()  # a worker that stops reading its input is ended
 
             def feed() -> None:
                 if steering is None:
                     return
-                if words := steering.pending():
-                    with suppress(OSError):  # the worker has ended: its words were not taken
-                        stdin.write(
-                            b"".join(json.dumps({"steer": w}).encode() + b"\n" for w in words)
-                        )
-                        stdin.flush()
+                if words := steering.pending():  # an ended worker's words were not taken
+                    write(b"".join(json.dumps({"steer": w}).encode() + b"\n" for w in words))
 
+            videos = (
+                TurnVideos(self.videos, workspace, write, cancelled)
+                if self.videos is not None
+                else None
+            )
             try:
                 # The request is one line; the input stays open for the words added while it runs.
-                stdin.write(request + b"\n")
-                stdin.flush()
-                return _reply(
+                write(request + b"\n")
+                return read_reply(
                     process.stdout.fileno(),
                     cancelled,
                     WorkerEvents(
-                        draft, stats, web_turn, step=step, steering=steering, steered=steered
+                        draft,
+                        stats,
+                        web_turn,
+                        step=step,
+                        steering=steering,
+                        steered=steered,
+                        videos=videos,
                     ),
                     timeout=180 if coding else 100,
                     feed=feed,
                 )
             finally:
-                with suppress(OSError):
-                    stdin.close()
-                if process.poll() is None:
+                if videos is not None:
+                    videos.end()
+                if process.poll() is None:  # ended first, so a write still waiting fails at once
                     try:
                         process.wait(timeout=0.2)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+                with writing, suppress(OSError):
+                    stdin.close()
 
 
 def worker_command(
@@ -352,6 +373,7 @@ class WorkerEvents:
     progress_events: int = 0
     steering: Steering | None = None
     steered: Callable[[int], None] | None = None
+    videos: TurnVideos | None = None
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -373,8 +395,7 @@ class WorkerEvents:
         if "step" in event:
             self._step(event["step"])
             return None
-        if "steered" in event:
-            self._steered(event["steered"])
+        if self._control(event):
             return None
         if "web_state" in event:
             self.web_state = clean_web_state(event["web_state"])
@@ -383,6 +404,17 @@ class WorkerEvents:
         if "draft" in event:
             self.draft(str(event["draft"]))
         return None
+
+    def _control(self, event: dict[str, object]) -> bool:
+        """Act on a steer count or a video to watch; return whether `event` was one."""
+        if "steered" in event:
+            self._steered(event["steered"])
+            return True
+        if "watch" in event:
+            if self.videos is not None:
+                self.videos.asked(event["watch"])
+            return True
+        return False
 
     def _done(self, event: dict[str, object]) -> str:
         if self.web_turn is not None:
@@ -420,7 +452,22 @@ class WorkerEvents:
             self.web_turn.images.append(picture)
 
 
-def _reply(
+def write_within(fd: int, data: bytes, seconds: float) -> bool:
+    """Write all of `data` to the non-blocking `fd` within `seconds`; return whether it did."""
+    end = time.monotonic() + seconds
+    view = memoryview(data)
+    while view:
+        left = end - time.monotonic()
+        if left <= 0 or not select.select([], [fd], [], left)[1]:
+            return False
+        try:
+            view = view[os.write(fd, view) :]
+        except BlockingIOError:
+            continue
+    return True
+
+
+def read_reply(
     fd: int,
     cancelled: Callable[[], bool],
     events: WorkerEvents,
@@ -428,9 +475,19 @@ def _reply(
     timeout: int,
     feed: Callable[[], None] = lambda: None,
 ) -> str:
-    end = time.monotonic() + timeout
+    """Read the worker's events from `fd` until its reply is done; return the reply.
+
+    The worker has `timeout` seconds, and the time its videos took to watch besides.
+
+    Raises:
+        ModelCancelledError: the turn was stopped.
+        ModelError: the worker ended, or ran out of time, before its reply.
+        WorkspaceError: it wrote a line too long.
+    """
+    start = time.monotonic()
     pending = b""
-    while time.monotonic() < end:
+    # The time a video takes to watch is the turn's waiting, as it is the request's in the worker.
+    while time.monotonic() < start + timeout + (events.videos.spent() if events.videos else 0):
         if cancelled():
             raise ModelCancelledError
         feed()

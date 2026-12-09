@@ -10,17 +10,23 @@ A link is admitted as `web_read` admits one (the owner's own words, or a search 
 conversation listed it) and downloaded by yt-dlp at 720p at most, in the same sandbox as
 `media_download` (`download.run_job`: no network but the job's own egress proxy, which reaches
 public addresses only, a byte cap, a user scope). A file must be readable under `[files]`
-(`Boundary.readable`). FFmpeg and FFprobe, which parse whatever the file holds, run in a sandbox
-of their own: no network at all, the video read-only, only the private folder writable, memory,
-tasks and time capped. The speech is transcribed by Voxtype (`voxtype transcribe` with Jarvis's
-own config file) a few minutes at a time, cut at the quietest moment near each mark.
+(`Boundary.readable`) and is opened once, following no link, and handed to the sandbox open,
+so a file swapped in after the check is never the one read. Only the owner's own request starts
+one (not PC audio without their grant). FFmpeg and FFprobe, which parse whatever the file holds,
+run in a sandbox of their own: no network at all, the video read-only, only the private folder
+writable, memory, tasks and time capped. The speech is transcribed by Voxtype (`voxtype
+transcribe` with Jarvis's own config file) a minute at a time, cut at the quietest moment near
+each mark. A link YouTube's bot check refused is asked once more as players that need no
+proof-of-origin token (`OTHER_PLAYERS`).
 
 Everything that comes back was made by anyone: the transcript and facts are outside text (web or
-file), the frames outside pictures.
+file), the frames outside pictures. In the web chat, whose sandbox has no speech engine and no
+graphics card, the call is relayed to the server, which watches it here (`RELAY`).
 """
 
 import contextlib
 import contextvars
+import fcntl
 import json
 import logging
 import math
@@ -33,7 +39,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
 from jarvis import paths
@@ -43,24 +49,44 @@ from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
     current_request,
 )
+from jarvis.pc.files import FileRefusalError, open_regular
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, run_in_scope
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
 
     from jarvis.config import AudioConfig
-    from jarvis.pc.shell import Ran, Runner
+    from jarvis.pc.shell import Ran
 
 log = logging.getLogger(__name__)
+
+
+class Runner(Protocol):
+    """Runs an argument list under a named scope (`pc.shell.run_in_scope`), given open files."""
+
+    def __call__(
+        self,
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        """Run `argv` with the files `pass_fds` open in it; then end the scope `unit`."""
+        ...
+
 
 NAME = "watch_video"
 FFMPEG = "/usr/bin/ffmpeg"
@@ -72,6 +98,9 @@ MAX_DOWNLOAD_BYTES = 1_500_000_000  # every byte of one download, both ways, thr
 DOWNLOAD_DEADLINE_S = 600.0
 DOWNLOAD_TRIES = 2  # a site's bot check that refused the first is asked once more
 BOT_CHECK_WAIT_S = 3.0
+# YouTube's bot check is asked per kind of player: these need no proof-of-origin token and were
+# served while the default ones were checked (2026-12-09), so the second try asks as them.
+OTHER_PLAYERS = ("--extractor-args", "youtube:player_client=web_embedded,android_vr")
 PROBE_DEADLINE_S = 30.0
 PASS_DEADLINE_S = 600.0  # one FFmpeg pass over the part watched
 MEMORY_MAX = "2G"
@@ -97,6 +126,9 @@ VOXTYPE_SETTINGS = "voxtype-video.toml"
 FACTS_FILE, CUTS_FILE, SOUND_FILE = "facts.json", "cuts.txt", "sound.raw"
 MILLION = 1_000_000
 WATCHING = threading.Lock()  # one video at a time in this process, whichever channel asks
+LOCK_FILE = ".watching"  # and in the work folder, across Jarvis and the web chat's server
+RELAY: Callable[[dict[str, Any]], Result] | None = None  # set by the web chat worker only
+BUSY = "another video is being watched; one is watched at a time. Ask again after it."
 TOO_LONG = (
     "That video is {length} long; I watch at most an hour of one at a time. Say which part "
     "(start and end) to watch."
@@ -289,12 +321,13 @@ def facts_line(facts: Facts, probe: Probe, cuts: int | None, host: str) -> str:
 
 
 def sandboxed(
-    argv: Sequence[str], folder: Path, source: Path | None, unit: str, deadline_s: float
+    argv: Sequence[str], folder: Path, source: int | None, unit: str, deadline_s: float
 ) -> list[str]:
     """Return the command that runs FFmpeg or FFprobe `argv` with no network, in scope `unit`.
 
-    Only `folder` (the call's private folder) can be written; `source`, a video file on the PC,
-    is seen read-only at `SOURCE_IN` and nothing else of the owner's is there.
+    Only `folder` (the call's private folder) can be written; `source`, the open descriptor of a
+    video file on the PC (passed to the command), is seen read-only at `SOURCE_IN` and nothing
+    else of the owner's is there.
     """
     limits = {
         "MemoryMax": MEMORY_MAX,
@@ -312,7 +345,7 @@ def sandboxed(
         *("--dev", "/dev"),
         *("--tmpfs", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - bwrap mounts a new empty one
         *("--bind", str(folder), str(folder)),
-        *(("--ro-bind", str(source), SOURCE_IN) if source is not None else ()),
+        *(("--ro-bind-fd", str(source), SOURCE_IN) if source is not None else ()),
     ]
     return [
         SYSTEMD_RUN,
@@ -422,7 +455,7 @@ class Job:
     """One call's private folder, and the video in it or the file on the PC it reads."""
 
     folder: Path
-    mounted: Path | None  # a file on the PC, seen read-only in the sandbox at `SOURCE_IN`
+    mounted: int | None  # a file on the PC, open: seen read-only in the sandbox at `SOURCE_IN`
     path: Path
 
     @property
@@ -484,12 +517,18 @@ class Watcher:
         run: Runner = run_in_scope,
         proxy: Callable[[], EgressProxy] = lambda: EgressProxy(max_bytes=MAX_DOWNLOAD_BYTES),
         work: Callable[[], Path] = lambda: paths.state_dir() / "video",
+        lock: Callable[[], Path] = lambda: paths.live_state_dir() / "video" / LOCK_FILE,
+        single: Callable[[Path], bool] = lambda path: path.is_relative_to(Path.home()),
         sockets: Callable[[], Path] = paths.runtime_dir,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         """Watch what `admit` (an address) or `readable` (a path) allows; `transcribe` hears it.
 
-        `transcribe(samples, timeout_s)` returns what a piece of 16 kHz sound says.
+        `transcribe(samples, timeout_s)` returns what a piece of 16 kHz sound says. `lock` is the
+        file one watch at a time holds: the live profile's, whatever profile this process runs
+        in, so Jarvis in either profile and the web chat's server share it. `single(path)` says
+        whether a file with a second name on disk (a hard link) is refused, as `read_file` does
+        under home.
         """
         super().__init__()
         self._admit = admit
@@ -498,6 +537,8 @@ class Watcher:
         self._run = run
         self._proxy = proxy
         self._work = work
+        self._lock = lock
+        self._single = single
         self._sockets = sockets
         self._sleep = sleep
 
@@ -505,61 +546,80 @@ class Watcher:
         """Watch the video `args["source"]` names and return what it says and shows.
 
         Raises:
-            OperationRefusedError: not a web address or a path, or one its rules do not allow.
-            OperationError: another video is being watched, or this one could not be.
+            OperationRefusedError: not the owner's own request, or not a web address or a path.
         """
         source = str(args["source"]).strip()
         link = urlsplit(source).scheme in {"http", "https"}
         if not link and "://" in source:
             msg = "only a web address (http or https) or a video file on this PC can be watched."
             raise OperationRefusedError(msg)
+        # A download and minutes of the PC's time: only for the owner, never PC audio alone.
+        refuse_unless_owner(
+            current_request(), "watch a video", allow_delegated=True, allow_scheduled=True
+        )
         url = self._admit(source) if link else ""
-        path = None if link else self._file(source)
-        if not WATCHING.acquire(blocking=False):
-            msg = "another video is being watched; one is watched at a time. Ask again after it."
-            raise OperationError(msg)
+        path = None if link else self._readable(source)
         began = time.monotonic()
         try:
-            return self._watched(url, path, args)
+            if RELAY is not None:  # the web chat's worker: its server watches it
+                return RELAY({**args, "source": url or str(path)})
+            return self.watch_admitted(url, path, args)
         finally:
-            WATCHING.release()
             request = current_request()
             if request is not None:
                 # Watching takes as long as the video needs, not the request's own time.
                 request.waited(time.monotonic() - began)
 
-    def _file(self, source: str) -> Path:
-        """Return the video file to watch, once `[files]` allows reading it.
+    def watch_admitted(self, url: str, path: Path | None, args: dict[str, Any]) -> Result:
+        """Watch the link `url` or the file at `path`, both already allowed.
 
-        `readable` refuses a path outside the folders that may be read, or a private one.
+        It raises `OperationError` when another video is being watched, or this one could not be.
+        """
+        opened = _opened(path, single=self._single(path)) if path is not None else None
+        try:
+            with self._only_one():
+                return self._watched(url, opened, args)
+        finally:
+            if opened is not None:
+                os.close(opened[0])
+
+    @contextlib.contextmanager
+    def _only_one(self) -> Generator[None]:
+        """Hold the one watch this PC runs at a time, in this process and any other of Jarvis's.
 
         Raises:
-            OperationError: not a file, or too large.
+            OperationError: another video is being watched.
         """
-        path = self._readable(source)
+        if not WATCHING.acquire(blocking=False):
+            raise OperationError(BUSY)
         try:
-            info = path.stat()
-        except OSError as exc:
-            msg = f"there's no file at {source}."
-            raise OperationError(msg) from exc
-        if not stat.S_ISREG(info.st_mode):
-            msg = f"{source} is not a file."
-            raise OperationError(msg)
-        if info.st_size > MAX_FILE_BYTES:
-            msg = f"{path.name} is too large to watch (over {MAX_FILE_BYTES // 1024**3} GB)."
-            raise OperationError(msg)
-        return path
+            self._work().mkdir(mode=0o700, parents=True, exist_ok=True)
+            held = self._lock()
+            held.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+            lock = os.open(held, flags, 0o600)
+            try:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise OperationError(BUSY) from exc
+                yield
+            finally:
+                os.close(lock)  # which lets the lock go
+        finally:
+            WATCHING.release()
 
-    def _watched(self, url: str, path: Path | None, args: dict[str, Any]) -> Result:
+    def _watched(self, url: str, opened: tuple[int, Path] | None, args: dict[str, Any]) -> Result:
         work = self._work()
-        work.mkdir(mode=0o700, parents=True, exist_ok=True)
         _sweep(work)
         folder = Path(tempfile.mkdtemp(prefix="watch-", dir=work))
         try:
             facts = Facts()
-            if path is None:
+            if opened is None:
                 path, facts = self._download(url, folder)
-            job = Job(folder, None if path.parent == folder else path, path)
+                job = Job(folder, None, path)
+            else:
+                job = Job(folder, *opened)
             probe = self._probe(job)
             part = window(probe.duration, args.get("start"), args.get("end"))
             count = min(MAX_FRAMES, max(1, int(args.get("frames") or FRAMES)))
@@ -580,7 +640,7 @@ class Watcher:
                 if framing.is_alive():  # its FFmpeg ends by its own deadline, or the request's
                     framing.join()
             watched = Watched(facts, probe, part, cuts, transcript, tuple(shown))
-            return watched.result(urlsplit(url).hostname or "" if url else "", path.name)
+            return watched.result(urlsplit(url).hostname or "" if url else "", job.path.name)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -591,13 +651,18 @@ class Watcher:
             OperationError: yt-dlp failed, or did not end with one video.
         """
         fields = "%(.{title,channel,uploader,upload_date,view_count,like_count,comment_count})j"
-        argv = download.command(
-            "watch",
-            folder,
-            longest_s=MAX_WATCH_S,
-            extra=("--print-to-file", f"after_move:{fields}", str(folder / FACTS_FILE)),
-        )
         for attempt in range(DOWNLOAD_TRIES):
+            argv = download.command(
+                "watch",
+                folder,
+                longest_s=MAX_WATCH_S,
+                extra=(
+                    "--print-to-file",
+                    f"after_move:{fields}",
+                    str(folder / FACTS_FILE),
+                    *(OTHER_PLAYERS if attempt else ()),  # the bot check refused the first
+                ),
+            )
             ran = download.run_job(
                 url,
                 argv,
@@ -626,7 +691,11 @@ class Watcher:
     def _sandboxed(self, what: str, argv: list[str], job: Job, deadline_s: float, keep: int) -> Ran:
         unit = f"jarvis-video-{what}-{os.getpid()}-{int(time.monotonic() * 1000)}"
         return self._run(
-            sandboxed(argv, job.folder, job.mounted, unit, deadline_s), unit, deadline_s, keep
+            sandboxed(argv, job.folder, job.mounted, unit, deadline_s),
+            unit,
+            deadline_s,
+            keep,
+            pass_fds=() if job.mounted is None else (job.mounted,),
         )
 
     def _probe(self, job: Job) -> Probe:
@@ -679,12 +748,20 @@ class Watcher:
         return shown
 
     def _transcript(self, raw: Path, begin: float) -> str:
-        """Return what the sound says, each piece marked with when it starts in the video."""
+        """Return what the sound says, each piece marked with when it starts in the video.
+
+        Raises:
+            OperationStoppedError: the request was stopped.
+        """
         from jarvis.audio.base import AudioError  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
 
         samples = _sound(raw)
         lines = []
+        request = current_request()
         for first, end in pieces(samples):
+            if request is not None and request.cancelled():
+                msg = "watching the video was stopped."
+                raise OperationStoppedError(msg)
             piece = samples[first:end]
             if quiet(piece):
                 continue
@@ -728,6 +805,28 @@ class Watcher:
                 ),
             )
         ]
+
+
+def _opened(path: Path, *, single: bool) -> tuple[int, Path]:
+    """Open the allowed video file at `path` once, following no link; return it and its path.
+
+    With `single`, a file with a second name on disk (a hard link) is refused.
+
+    The descriptor is what the sandbox reads, so a file swapped in after `readable` checked
+    the path is never the one read.
+
+    Raises:
+        OperationError: not a regular file, reached through a link, hard-linked, or too large.
+    """
+    try:
+        fd, info = open_regular(path, path.name, single=single)
+    except FileRefusalError as exc:
+        raise OperationError(str(exc)) from exc
+    if info.st_size > MAX_FILE_BYTES:
+        os.close(fd)
+        msg = f"{path.name} is too large to watch (over {MAX_FILE_BYTES // 1024**3} GB)."
+        raise OperationError(msg)
+    return fd, path
 
 
 def _sweep(work: Path) -> None:

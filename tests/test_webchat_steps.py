@@ -330,3 +330,19 @@ def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
     for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
         assert web_reply(reply) == MAINTENANCE
     assert web_reply("Hello.") == "Hello."
+
+
+def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
+    activity = OperationSteps()
+    args = {"source": "https://user:password@video.example/watch?v=1"}
+    activity.call(CallShown("watch_video", args, "watch_video"))
+
+    row = activity.event(
+        {"event": "tool_call", "op": "watch_video", "action": "watch_video", "args": args}
+    )
+
+    assert row is not None
+    assert row["name"] == "Watch"
+    assert row["call"] == "user:[redacted]@video.example/watch?v=1"
+    assert row.get("detail") == "video.example"
+    assert "password" not in json.dumps(row)

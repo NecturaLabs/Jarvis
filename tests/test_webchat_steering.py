@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from jarvis.config import ChatConfig, ModelConfig
+from jarvis.media import watch
 from jarvis.memory import STEERED
 from jarvis.model import StrataModel
 from jarvis.webchat import worker
@@ -158,6 +159,7 @@ def test_the_worker_reads_its_request_line_then_steers(
     monkeypatch.setattr(worker, "answer", fake_answer)
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
 
+    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
     worker.main()
 
     assert seen == {"effort": "medium", "steers": ["Be brief."]}

@@ -45,6 +45,8 @@ _LABELS = {
     "image_search": ("search", "Searching for images"),
     "search_files": ("file_search", "Searching workspace files"),
     "web_read": ("page", "Reading a web page"),
+    "see_pictures": ("page", "Looking at pictures"),
+    "watch_video": ("page", "Watching a video"),
     "reddit_read": ("page", "Reading a Reddit thread"),
     "browser_open": ("open_page", "Opening a web page"),
     "list_dir": ("folder", "Listing a workspace folder"),
@@ -65,6 +67,8 @@ _NAMES = {
     "image_search": "Image search",
     "search_files": "Find",
     "web_read": "Fetch",
+    "see_pictures": "Look",
+    "watch_video": "Watch",
     "reddit_read": "Reddit",
     "browser_open": "Open",
     "list_dir": "List",
@@ -79,7 +83,7 @@ _NAMES = {
     "remember": "Remember",
 }
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN = ("command", "url", "path", "query", "pattern", "find", "location", "name", "text")
+_MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
 _QUOTED = frozenset({"query", "pattern", "find", "text"})
 _OTHER = ("other", "Using a tool")
 _HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet"})
@@ -217,7 +221,7 @@ def _call(args: Mapping[str, object]) -> str:
         value = args.get(key)
         if isinstance(value, str) and value.strip():
             text = " ".join(value.split())
-            if key == "url":  # masked first: the password pattern needs the scheme
+            if key in {"url", "source"}:  # masked first: the password pattern needs the scheme
                 text = re.sub(r"\Ahttps?://", "", mask(text))
             return json.dumps(text, ensure_ascii=False) if key in _QUOTED else text
     if type(number := args.get("result")) is int:
@@ -258,7 +262,7 @@ def _describe(action: str, args: object) -> str:
         number = values.get("result")
         if type(number) is int and 1 <= number <= _MAX_RESULT:
             return f"Search result #{number}"
-        url = values.get("url")
+        url = values.get("url", values.get("source"))  # `watch_video` names a link `source`
         if isinstance(url, str):
             try:
                 parts = urlsplit(url)

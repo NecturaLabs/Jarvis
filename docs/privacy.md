@@ -242,7 +242,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 - **Watching a video** (`watch_video`): a link is fetched the same way as a download, at 720p, from an
   address you gave or a search listed, into a private folder that is removed when the call ends; a video
   file on the PC is read where it is, only within the folders Jarvis may read. FFmpeg reads it with no
-  network at all. Its sound is transcribed on this PC by Voxtype; nothing of it leaves the PC.
+  network at all. Its sound is transcribed on this PC by Voxtype; nothing of it leaves the PC. A request
+  heard only in PC audio cannot start one without your grant. In the web chat, a signed-in profile can
+  have the PC watch a link or a video in its own workspace the same way.
 - **Pictures from the web** (`see_pictures`): the picture's site sees a request for it from your public IP
   address, as when a page is read; the picture is read on this PC and not kept.
 
