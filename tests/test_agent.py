@@ -7,6 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, tzinfo
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -2444,6 +2445,35 @@ def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
     assert results[0].endswith("(the rest was cleared to make room)")
     assert last[-1]["content"] == page
     assert "result_cleared" in _events(audit)
+
+
+def test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cached() -> None:
+    # Clearing just enough to fit changed an early message at nearly every step once a long run
+    # was full: each such step read the whole conversation again (14 s against 1.4 s, live).
+    page = "w" * 3000
+    replies = [_call("read", {"q": str(n)}, f"c{n}") for n in range(16)]
+    model = ScriptedModel([*replies, _say("They all say the same.")])
+    limits = Limits(
+        context_tokens=9000,
+        reply_tokens=500,
+        tool_text_chars=3000,
+        memory_tokens=0,
+        max_steps=40,
+        max_tool_calls=40,
+    )
+    look = Counter().op("read", text=page, side_effect=False)
+    agent, audit = _agent(model, [look], limits=limits)
+
+    assert agent.handle("read them all", NO_HOOKS) == "They all say the same."
+
+    changed = [
+        step
+        for step, (before, after) in enumerate(pairwise(model.seen), 1)
+        if any(a != b for a, b in zip(before, after, strict=False))
+    ]
+    assert "result_cleared" in _events(audit)
+    # From the first clear on, most steps find every earlier message as the last step sent it.
+    assert len(changed) * 2 <= len(model.seen) - changed[0]
 
 
 def test_the_step_and_call_limits_come_from_the_limits() -> None:

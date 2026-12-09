@@ -34,6 +34,11 @@ CONTEXT_TOKENS = 24576
 CONTEXT_MARGIN = 512  # tokens kept free of the estimate, for the template and estimate error
 SUMMARY_TOKENS = 700
 CLEARED_KEEP = 400  # characters of an earlier result kept when it is cleared to make room
+# A clear frees this share of the room beyond what the call needs: the next steps then fit without
+# clearing again, and each finds every earlier message as the last one sent it, so the model server
+# reads only what is new. Clearing just enough changed an early message at nearly every step of a
+# full run, and each such step read the whole conversation again (14 s against 1.4 s, 2026-12-09).
+CLEAR_ROOM_SHARE = 0.2
 # Old call arguments are cut the same way: a string longer than CUT_ARG_OVER keeps CUT_ARG_KEEP
 # characters and its size. The newest KEEP_EXCHANGES exchanges (a call with its results) stay whole.
 CUT_ARG_OVER = 240

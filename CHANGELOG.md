@@ -274,6 +274,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   sent. The box now keeps what is typed and is set only when the page changes the draft itself
   (cleared on send, a slash command, dictated words, a queued message to edit).
 
+- Long runs no longer slow to a crawl once they fill the model's window. Old tool results were
+  cleared just enough to fit, so nearly every later step changed an early message and the model
+  read the whole conversation again: about 14 s a step instead of 1.4 s. A clear now leaves a fifth
+  of the room free, and the steps after it read only what is new.
+
 - An answer that opens with "Done -" after a look-up is spoken, and shown in the web chat, as it
   is written. The streaming check read "Done" as a claim of an action and held the whole answer
   back, voice and text, until it was finished, so a long answer was heard only at its end.

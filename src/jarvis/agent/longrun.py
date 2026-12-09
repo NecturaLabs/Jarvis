@@ -19,6 +19,7 @@ from jarvis.agent.claims import WRAPPED, asked_args
 from jarvis.agent.constants import (
     CARRY_ON,
     CHECKPOINT_EVERY,
+    CLEAR_ROOM_SHARE,
     CLEARED_KEEP,
     COMPACTED_HEAD,
     CONTEXT_MARGIN,
@@ -446,9 +447,10 @@ class AgentLongRun(AgentUsage):
 
         In order, and each only while the call does not fit: what old calls carried (a file
         written, a long command), the oldest tool results (each keeps its start, so the model
-        still sees what it was), then the work so far summarised by the model and the request
-        going on from the summary (`_compact_request`); last, the newest results too. `schemas` is
-        what the tool definitions of this call take: routed, only those it is offered now.
+        still sees what it was; enough of them to leave room for the next steps), then the work
+        so far summarised by the model and the request going on from the summary
+        (`_compact_request`); last, the newest results too. `schemas` is what the tool
+        definitions of this call take: routed, only those it is offered now.
         """
         limit = int(self._limits.context_tokens / self._ratio)
         limit -= CONTEXT_MARGIN + self._limits.answer_tokens
@@ -459,7 +461,8 @@ class AgentLongRun(AgentUsage):
             return
         tail = self._tail(turn, limit)
         used = self._cut_old_arguments(turn, tail, used)
-        used = self._clear_results(turn, tail, used, limit)
+        if used > limit:  # with room for the next steps too (`CLEAR_ROOM_SHARE`)
+            used = self._clear_results(turn, tail, used, int(limit * (1 - CLEAR_ROOM_SHARE)))
         if used > limit:
             try:
                 used = self._compact_request(turn, schemas, limit, used)
