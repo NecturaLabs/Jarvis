@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Song lyrics and poems in the web chat show as a lyric sheet with the song's title. Each section's
+  name is a small label, the chorus is marked by a rule at its start, and asides in parentheses are
+  muted. The sheet has its own Copy button. The model writes them in a `lyrics` block; lyrics it
+  writes as Markdown, with section names in brackets, bold or parentheses, get the same sheet.
+
 - Web chats quiet for seven days are compressed and restored on demand: the transcript with
   Zstandard, the recordings to Opus at 32 kbit/s (about a twelfth of a WAV), by FFmpeg when it is
   installed. Jarvis reads a compressed transcript as it is; opening the chat restores the
@@ -157,6 +162,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- Web chat replies are parsed as CommonMark with GitHub's tables (markdown-it). A numbered step now
+  keeps its code block, and Copy gives code that runs. The following now render as written: `C#` in
+  a heading, escaped `\$`, `$50k-$80k` as money, `$n$` as math, bold inside italics, entities,
+  `<sub>`, `<sup>`, `<u>`, `<mark>`, footnotes, `1)` lists, one-column tables, and pipes inside code
+  in a table. Math is typeset by KaTeX, loaded only when a reply holds a formula. Tables fit the
+  reply's width with a fade where they scroll, and a right-to-left reply's lists, tables and callouts
+  run right to left. The local
+  preview (`--local`) now draws replies as the signed-in chat does. CI now runs the web UI's tests
+  and fails on a built file left uncommitted.
 
 - In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
   the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the

@@ -136,11 +136,21 @@ def _machine_rules() -> list[Rule]:
     return rules
 
 
+def _written_tld(address: str) -> bool:
+    """Whether the address ends as written: its top-level domain in one case or capitalised.
+
+    Packed data in a bundled script (an entity table) can hold `z@aPeb95Si.ebcpputyvjB`; no one
+    writes a top-level domain with its case mixed like that.
+    """
+    tld = address.rsplit(".", 1)[-1]
+    return tld.islower() or tld.isupper() or tld.istitle()
+
+
 def find(place: str, lines: Iterable[tuple[int, str]], rules: Sequence[Rule]) -> Iterator[Finding]:
     """Findings in numbered lines of one place."""
     for number, line in lines:
         for address in EMAIL.findall(line):
-            if not ALLOWED_EMAIL.fullmatch(address):
+            if not ALLOWED_EMAIL.fullmatch(address) and _written_tld(address):
                 yield Finding(place, number, "an e-mail address outside the example domains")
         for user in HOME_PATH.findall(line):
             if user.casefold() not in PLACEHOLDER_USERS:

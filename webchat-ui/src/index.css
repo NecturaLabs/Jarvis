@@ -714,6 +714,10 @@
 .reply-prose ul li::marker { color: var(--muted); }
 .reply-prose ol li::marker { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
 
+/* KaTeX math: sized to the reply's text, with the reader's spacing settings kept out of its own. */
+.reply-prose .katex { font-size: 1.08em; letter-spacing: normal; word-spacing: normal; overflow-wrap: normal; }
+.reply-prose .katex-display { margin: 0; }
+
 .tok-kw { color: var(--tok-kw); font-weight: 600; }
 .tok-str { color: var(--tok-str); }
 .tok-num { color: var(--tok-num); }

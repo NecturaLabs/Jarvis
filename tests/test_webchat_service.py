@@ -564,6 +564,55 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert "/voice-demos/*\n  Cache-Control: public, max-age=86400" in headers
 
 
+def _files_the_page_loads(css: str, js: str) -> set[str]:
+    """Name every file the stylesheet and script fetch by themselves: fonts and script chunks."""
+    import re  # ruff: ignore[import-outside-top-level] - local regex check
+
+    fonts = re.findall(r"url\(/([^)]+)\)", css)
+    chunks = re.findall(r"import\(\"\./([^\"]+)\"\)", js)
+    return set(fonts) | set(chunks)
+
+
+def test_backend_serves_every_file_the_page_loads() -> None:
+    from jarvis.webchat import server  # ruff: ignore[import-outside-top-level]
+
+    ui = server.ASSET_DIR
+    named = _files_the_page_loads(
+        (ui / "chat.css").read_text(encoding="utf-8"), (ui / "chat.js").read_text(encoding="utf-8")
+    )
+    assert "KaTeX_Main-Regular.woff2" in named
+    assert "chat-katex.js" in named
+    for name in named:
+        assert (ui / name).is_file(), name
+        mime = "font/woff2" if name.endswith(".woff2") else "text/javascript; charset=utf-8"
+        assert server.ASSETS.get(f"/{name}") == (name, mime)
+
+
+def test_static_site_ships_every_file_the_page_loads(tmp_path: Path) -> None:
+    import importlib.util  # ruff: ignore[import-outside-top-level] - the tool is a script
+    import re  # ruff: ignore[import-outside-top-level] - local regex check
+
+    spec = importlib.util.spec_from_file_location(
+        "webchat_site", Path(__file__).parents[1] / "tools" / "webchat_site.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    tool.build("https://chat-api.example.com", tmp_path)
+    headers = (tmp_path / "_headers").read_text()
+    named = _files_the_page_loads(
+        next(tmp_path.glob("chat.*.css")).read_text(encoding="utf-8"),
+        next(tmp_path.glob("chat.*.js")).read_text(encoding="utf-8"),
+    )
+    assert any(name.startswith("KaTeX_Main-Regular.") for name in named)
+    assert any(name.startswith("chat-katex.") for name in named)
+    for name in named:
+        assert re.search(r"\.[0-9a-f]{8}\.(?:woff2|js)$", name), name
+        assert (tmp_path / name).is_file(), name
+        assert f"/{name}\n  Cache-Control: public, max-age=31536000, immutable" in headers
+
+
 def test_static_site_script_runs_stdlib_only(tmp_path: Path) -> None:
     """The static-site script runs on hosts like Netlify using plain stdlib python3."""
     import subprocess  # ruff: ignore[import-outside-top-level]
@@ -1752,6 +1801,35 @@ def test_the_preview_answers_as_the_profile_named_its_assistant(
     assert "Every other rule here comes first" in system
     assert "Earlier replies in this chat may use another name" in system
     assert "Name the model, its ID, Strata or the version only when asked about them." in system
+
+
+def test_the_preview_draws_what_the_signed_in_chat_draws(tmp_path: Path) -> None:
+    """The loopback preview, where replies are looked at, gets the browser chat's drawing rules."""
+    root = tmp_path / "profiles" / "local"
+    root.mkdir(parents=True)
+    seen: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture-model", "status": {"value": "loaded"}}]}
+            )
+        seen.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    ChatService(model).reply(
+        Chats(root / "chat.sqlite3"), None, "chart it", lambda: False, lambda *_a, **_k: None
+    )
+    system = cast("list[dict[str, str]]", seen[-1]["messages"])[0]["content"]
+    for rule in ("fenced `chart` JSON block", "fenced `mermaid` block", "fenced `lyrics` block"):
+        assert rule in system
+    assert "answer in text" not in system
 
 
 def test_a_reply_is_spoken_again_after_the_voice_changes(tmp_path: Path) -> None:

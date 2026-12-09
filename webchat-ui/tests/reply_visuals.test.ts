@@ -6,7 +6,8 @@ import {
   isDiagramCodeBlock,
   shouldShowLineNumbers,
 } from "../src/markdown/highlight";
-import { parseMathAst } from "../src/markdown/math";
+import katex from "katex";
+import { MATH_OPTIONS } from "../src/markdown/math";
 import { inlinePlainText, parseInlines, parseReply } from "../src/markdown/parse";
 
 describe("markdown parser fixes", () => {
@@ -158,19 +159,18 @@ describe("syntax highlighter & diagram detection", () => {
   });
 });
 
-describe("structured math parser", () => {
-  test("parses nested fractions, radicals, scripts, blackboard bold, and matrices", () => {
-    const ast = parseMathAst("\\frac{1}{\\sqrt{x_i^2 + 1}} \\in \\mathbb{R}");
-    expect(ast[0].type).toBe("frac");
-    if (ast[0].type === "frac") {
-      expect(ast[0].den[0].type).toBe("sqrt");
-    }
-    const mat = parseMathAst("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}");
-    expect(mat[0].type).toBe("matrix");
-    if (mat[0].type === "matrix") {
-      expect(mat[0].delim).toBe("(");
-      expect(mat[0].rows).toHaveLength(2);
-    }
+describe("math typesetting", () => {
+  // KaTeX replaced the hand-written math renderer; these are the same formulas the old test parsed.
+  test("typesets nested fractions, radicals, scripts, blackboard bold, and matrices", () => {
+    const strict = { ...MATH_OPTIONS, throwOnError: true };
+    const frac = katex.renderToString("\\frac{1}{\\sqrt{x_i^2 + 1}} \\in \\mathbb{R}", strict);
+    expect(frac).toContain("<mfrac>");
+    expect(frac).toContain("<msqrt>");
+    expect(frac).toContain("<msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup>");
+    expect(frac).toContain('<mi mathvariant="double-struck">R</mi>');
+    const mat = katex.renderToString("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}", strict);
+    expect(mat).toContain("<mtable");
+    expect(mat.match(/<mtr>/g)).toHaveLength(2);
   });
 });
 

@@ -14,7 +14,10 @@ import {
   Image as ImageIcon,
   Info,
   Lightbulb,
+  Music2,
   Search,
+  Square,
+  SquareCheck,
   Table2,
   WrapText,
 } from "lucide-react";
@@ -32,8 +35,10 @@ import {
   type HighlightToken,
 } from "@/markdown/highlight";
 import { MathExpression } from "@/markdown/math";
+import { isBackingLine, LYRIC_FENCES, parseLyrics } from "@/markdown/lyrics";
 import {
   inlinePlainText,
+  parseInlines,
   parseReply,
   type BlockNode,
   type CalloutTone,
@@ -46,6 +51,9 @@ import type {
   ResponseMode,
   StepItem,
 } from "@/types";
+
+/** The reply's own writing direction, from its first strong letter: tables and callouts follow it. */
+const ReplyDirContext = React.createContext<"ltr" | "rtl">("ltr");
 
 /* --- Inline renderer (supports subtle word-reveal animation while streaming) --------- */
 
@@ -127,7 +135,7 @@ function InlineNodes({
                 key={idx}
                 dir="ltr"
                 translate="no"
-                className="inline-block rounded-md border border-border bg-subtle px-1.5 py-0.5 text-foreground [box-decoration-break:clone] [unicode-bidi:isolate]"
+                className="text-foreground [unicode-bidi:isolate]"
               >
                 <MathExpression latex={node.value} />
               </span>
@@ -149,6 +157,45 @@ function InlineNodes({
               <del key={idx} className="text-muted-foreground line-through">
                 <InlineNodes nodes={node.children} animateTail={isLast} />
               </del>
+            );
+          case "sup":
+          case "sub":
+            return React.createElement(
+              node.type,
+              { key: idx, className: "text-[0.75em] leading-none" },
+              <InlineNodes nodes={node.children} animateTail={isLast} />,
+            );
+          case "mark":
+            return (
+              <mark key={idx} className="rounded-[3px] bg-warn-tint px-0.5 text-foreground">
+                <InlineNodes nodes={node.children} animateTail={isLast} />
+              </mark>
+            );
+          case "ins":
+            return (
+              <ins key={idx} className="underline decoration-border-strong underline-offset-[3px]">
+                <InlineNodes nodes={node.children} animateTail={isLast} />
+              </ins>
+            );
+          case "footnoteRef":
+            return (
+              <sup key={idx} className="ms-0.5 text-[0.72em] leading-none">
+                <a
+                  href={`#note-${node.n}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    const target = event.currentTarget
+                      .closest(".reply-prose")
+                      ?.querySelector<HTMLElement>(`[data-footnote="${node.n}"]`);
+                    target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                    target?.focus({ preventScroll: true });
+                  }}
+                  aria-label={`Note ${node.n}`}
+                  className="font-semibold text-accent-text no-underline hover:underline"
+                >
+                  [{node.n}]
+                </a>
+              </sup>
             );
           case "link":
             if (node.isImageRef) {
@@ -415,6 +462,105 @@ export const CodeCard = React.memo(function CodeCard({
 
 /* --- Visual Block Dispatcher (Chart, Mermaid, or CodeCard) --------------------------- */
 
+/* --- Lyrics and poems --------------------------------------------------------------- */
+
+/** The title a model gives a lyrics block: `lyrics Rainy Monday`, `lyrics "Rainy Monday"` or `title="…"`. */
+function lyricsTitle(meta?: string): string {
+  const raw = extractMetaLabel(meta) || (meta ?? "");
+  return raw.trim().replace(/^title=/i, "").replace(/^["'“‘]+|["'”’]+$/g, "").trim().slice(0, 80);
+}
+
+/* Lyrics read like a lyric sheet, not like code: the reply's own typeface, one sung line per line,
+   a gap between stanzas, each section's name as a small label, and the chorus marked by a rule at
+   its start so it is easy to find again. A line that is only a sung aside, "(oh-oh)", is muted. */
+const LyricsCard = React.memo(function LyricsCard({
+  kind,
+  meta,
+  text,
+}: {
+  kind: string;
+  meta?: string;
+  text: string;
+}) {
+  const [copied, setCopied] = React.useState(false);
+  const stanzas = React.useMemo(() => parseLyrics(text), [text]);
+  const dir = React.useMemo(() => detectTextDir(text.replace(/\[[^\]\n]*\]|[*_>#]/g, " ")), [text]);
+  const heading = lyricsTitle(meta) || (kind === "poem" ? "Poem" : "Lyrics");
+
+  const handleCopy = React.useCallback(async () => {
+    if (!navigator.clipboard?.writeText) return;
+    const sheet = stanzas
+      .map((stanza) =>
+        [stanza.label ? `[${stanza.label}]` : "", ...stanza.lines.map((line) => inlinePlainText(parseInlines(line)))]
+          .filter(Boolean)
+          .join("\n"),
+      )
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(sheet);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  }, [stanzas]);
+
+  return (
+    <figure dir={dir} className="m-0 min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
+      <figcaption className="flex items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <Music2 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+          <span dir="auto" title={heading} className="min-w-0 truncate text-xs font-semibold text-foreground">
+            {heading}
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={`Copy ${kind === "poem" ? "poem" : "lyrics"}`}
+          className="hit-expand-sm inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        >
+          {copied ? (
+            <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </figcaption>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 py-4 text-start">
+        {stanzas.map((stanza, idx) => (
+          <section
+            key={idx}
+            aria-label={stanza.label || undefined}
+            className={cn("grid gap-1", stanza.chorus && "border-s-2 border-accent-border ps-3.5")}
+          >
+            {stanza.label ? (
+              <p dir="auto" className="m-0 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                {stanza.label}
+              </p>
+            ) : null}
+            <div>
+              {stanza.lines.map((line, lineIdx) => (
+                <p
+                  key={lineIdx}
+                  dir="auto"
+                  className={cn(
+                    "m-0 text-start text-[0.975rem] leading-[1.7] text-foreground",
+                    isBackingLine(line) && "italic text-muted-foreground",
+                  )}
+                >
+                  <InlineNodes nodes={parseInlines(line)} />
+                </p>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </figure>
+  );
+});
+
 function FencedBlock({
   lang,
   meta,
@@ -429,6 +575,10 @@ function FencedBlock({
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const key = lang.trim().toLowerCase();
+
+  if (LYRIC_FENCES.has(key)) {
+    return <LyricsCard kind={key} meta={meta} text={value} />;
+  }
 
   if (key === "chart") {
     const spec = parseChartSpec(value);
@@ -526,11 +676,60 @@ function tableToCsv(headers: string[], rows: string[][]): string {
   return [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
 }
 
+/** Whether a horizontally scrolling box has more to show before or after what is in view. */
+function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
+  const [edges, setEdges] = React.useState({ before: false, after: false });
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      const pos = Math.abs(el.scrollLeft); // negative in right-to-left boxes
+      const next = { before: max > 1 && pos > 1, after: max > 1 && pos < max - 1 };
+      setEdges((prev) => (prev.before === next.before && prev.after === next.after ? prev : next));
+    };
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [ref]);
+  return edges;
+}
+
+/** Soft fades at the ends of a sideways-scrolling box, shown only while there is more to that side. */
+function ScrollFades({ before, after }: { before: boolean; after: boolean }) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-y-0 start-0 w-8 bg-linear-to-r from-surface to-transparent transition-opacity duration-150 rtl:bg-linear-to-l",
+          before ? "opacity-100" : "opacity-0",
+        )}
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-y-0 end-0 w-8 bg-linear-to-l from-surface to-transparent transition-opacity duration-150 rtl:bg-linear-to-r",
+          after ? "opacity-100" : "opacity-0",
+        )}
+      />
+    </>
+  );
+}
+
 const DataTableCard = React.memo(function DataTableCard({
   headers,
   aligns,
   rows,
+  dir = "ltr",
 }: {
+  dir?: "ltr" | "rtl";
   headers: InlineNode[][];
   aligns: ("left" | "center" | "right")[];
   rows: InlineNode[][][];
@@ -539,6 +738,8 @@ const DataTableCard = React.memo(function DataTableCard({
   const [sortDir, setSortDir] = React.useState<"ascending" | "descending" | "none">("none");
   const [filter, setFilter] = React.useState("");
   const [copied, setCopied] = React.useState(false);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scrollRef);
 
   const plainHeaders = React.useMemo(() => headers.map(inlinePlainText), [headers]);
   const plainRows = React.useMemo(
@@ -608,7 +809,7 @@ const DataTableCard = React.memo(function DataTableCard({
         <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-muted-foreground">
           <Table2 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
           <span>
-            {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} cols
+            {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} {headers.length === 1 ? "col" : "cols"}
           </span>
         </span>
         {rows.length >= 6 ? (
@@ -642,13 +843,15 @@ const DataTableCard = React.memo(function DataTableCard({
         </button>
       </div>
 
+      <div className="relative" dir={dir}>
       <div
+        ref={scrollRef}
         className="max-w-full overflow-x-auto overscroll-x-contain"
         tabIndex={0}
         role="region"
         aria-label="Data table"
       >
-        <table className="w-full min-w-max border-collapse text-start text-[0.865rem] leading-snug">
+        <table className="w-full border-collapse text-start text-[0.865rem] leading-snug">
           <thead>
             <tr className="border-b border-border bg-subtle">
               {headers.map((hNodes, colIdx) => {
@@ -658,7 +861,6 @@ const DataTableCard = React.memo(function DataTableCard({
                   <th
                     key={colIdx}
                     scope="col"
-                    dir="auto"
                     aria-sort={isSorted ? sortDir : "none"}
                     className={cn(
                       "whitespace-nowrap text-xs font-semibold text-foreground",
@@ -676,7 +878,9 @@ const DataTableCard = React.memo(function DataTableCard({
                           align === "right" && "justify-end",
                         )}
                       >
-                        <InlineNodes nodes={hNodes} />
+                        <span dir="auto">
+                          <InlineNodes nodes={hNodes} />
+                        </span>
                         {isSorted ? (
                           sortDir === "ascending" ? (
                             <ArrowUp className="size-3 shrink-0 text-accent-text" aria-hidden="true" />
@@ -688,7 +892,9 @@ const DataTableCard = React.memo(function DataTableCard({
                         )}
                       </button>
                     ) : (
-                      <InlineNodes nodes={hNodes} />
+                      <span dir="auto">
+                        <InlineNodes nodes={hNodes} />
+                      </span>
                     )}
                   </th>
                 );
@@ -719,14 +925,16 @@ const DataTableCard = React.memo(function DataTableCard({
                     return (
                       <td
                         key={cIdx}
-                        dir="auto"
                         className={cn(
-                          "max-w-[18rem] px-3.5 py-2.5 align-top text-foreground [overflow-wrap:break-word]",
+                          "px-3.5 py-2.5 align-top text-foreground [overflow-wrap:break-word]",
                           align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
                           num && "whitespace-nowrap tabular-nums",
+                          !num && plain.length > 28 && "min-w-[9rem]",
                         )}
                       >
-                        <InlineNodes nodes={cellNodes} />
+                        <span dir="auto">
+                          <InlineNodes nodes={cellNodes} />
+                        </span>
                       </td>
                     );
                   })}
@@ -735,6 +943,8 @@ const DataTableCard = React.memo(function DataTableCard({
             )}
           </tbody>
         </table>
+      </div>
+      <ScrollFades {...edges} />
       </div>
     </div>
   );
@@ -768,8 +978,10 @@ function CalloutCard({
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const { wrap, head, Icon } = CALLOUT_STYLES[tone];
+  const dir = React.useContext(ReplyDirContext);
   return (
     <aside
+      dir={dir}
       className={cn(
         "grid gap-1.5 rounded-xl border px-4 py-3",
         wrap,
@@ -780,7 +992,7 @@ function CalloutCard({
         <Icon className="size-4 shrink-0" aria-hidden="true" />
         <span>{title}</span>
       </div>
-      <div className="grid gap-2 text-[0.9375rem] text-foreground">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 text-[0.9375rem] text-foreground">
         <BlockList blocks={blocks} streaming={streaming} onExpandVisual={onExpandVisual} />
       </div>
     </aside>
@@ -824,7 +1036,7 @@ function DetailsCard({
           <InlineNodes nodes={summary} />
         </span>
       </summary>
-      <div className="grid gap-2.5 border-t border-border bg-surface/50 px-4 py-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border bg-surface/50 px-4 py-3">
         <BlockList blocks={blocks} streaming={streaming} onExpandVisual={onExpandVisual} />
       </div>
     </details>
@@ -902,11 +1114,9 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
                   <InlineNodes nodes={item.inlines} />
                 </span>
               </label>
-              {item.children.length > 0 ? (
-                <div className="pb-1.5 pe-2 ps-9">
-                  {item.children.map((sub, si) => (
-                    <ListBlock key={si} list={sub} nested />
-                  ))}
+              {item.blocks.length > 0 ? (
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-2 pb-1.5 pe-2 ps-9">
+                  <BlockList blocks={item.blocks} nested />
                 </div>
               ) : null}
             </li>
@@ -922,47 +1132,72 @@ function ListBlock({
   nested = false,
   animateTail = false,
   animateBlock = false,
+  streaming = false,
+  onExpandVisual,
 }: {
   list: ListNode;
   nested?: boolean;
   animateTail?: boolean;
   animateBlock?: boolean;
+  streaming?: boolean;
+  onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
+  const replyDir = React.useContext(ReplyDirContext);
   const isChecklist =
     !nested &&
     !list.ordered &&
     list.items.length >= 2 &&
-    list.items.every((it) => it.task !== null);
+    list.items.every((it) => it.task !== null && it.blocks.length === 0);
 
   if (isChecklist) {
     return <InteractiveChecklistCard list={list} animateBlock={animateBlock} />;
   }
 
   const Tag = list.ordered ? "ol" : "ul";
+  const lastNumber = list.start + list.items.length - 1;
+  // The list takes the reply's direction, so its markers sit on the side its padding makes room on.
   return (
     <Tag
-      dir="auto"
+      dir={replyDir}
       start={list.ordered && list.start !== 1 ? list.start : undefined}
       className={cn(
-        "m-0 grid gap-1.5 ps-5.5 text-start",
-        list.ordered ? "list-decimal" : "list-disc",
+        "m-0 grid grid-cols-[minmax(0,1fr)] gap-1.5 text-start",
+        !list.ordered ? "ps-5.5" : lastNumber >= 100 ? "ps-9" : lastNumber >= 10 ? "ps-7" : "ps-5.5",
+        list.ordered ? "list-decimal" : nested ? "list-[circle]" : "list-disc",
         nested && "mt-1.5",
         animateBlock && "animate-block-reveal",
       )}
     >
       {list.items.map((item, idx) => {
         const isLastItem = animateTail && idx === list.items.length - 1;
+        const onlySublist = item.blocks.length > 0 && item.blocks.every((b) => b.type === "list");
         return (
-          <li key={idx} dir="auto" className="min-w-0 text-start">
-            <InlineNodes nodes={item.inlines} animateTail={isLastItem && item.children.length === 0} />
-            {item.children.map((sub, si) => (
-              <ListBlock
-                key={si}
-                list={sub}
-                nested
-                animateTail={isLastItem && si === item.children.length - 1}
-              />
-            ))}
+          <li key={idx} className="min-w-0 text-start">
+            {item.task !== null ? (
+              <span
+                role="img"
+                aria-label={item.task ? "Done" : "Not done"}
+                className="me-1.5 inline-flex translate-y-0.5 text-muted-foreground"
+              >
+                {item.task ? (
+                  <SquareCheck className="size-4" aria-hidden="true" />
+                ) : (
+                  <Square className="size-4" aria-hidden="true" />
+                )}
+              </span>
+            ) : null}
+            <InlineNodes nodes={item.inlines} animateTail={isLastItem && item.blocks.length === 0} />
+            {item.blocks.length > 0 ? (
+              <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-2.5", onlySublist ? "" : item.inlines.length ? "mt-2" : "")}>
+                <BlockList
+                  blocks={item.blocks}
+                  nested
+                  streaming={streaming && isLastItem}
+                  animateWords={isLastItem}
+                  onExpandVisual={onExpandVisual}
+                />
+              </div>
+            ) : null}
           </li>
         );
       })}
@@ -977,14 +1212,17 @@ function BlockList({
   streaming = false,
   animateWords = false,
   animateBlocks = false,
+  nested = false,
   onExpandVisual,
 }: {
   blocks: BlockNode[];
+  nested?: boolean;
   streaming?: boolean;
   animateWords?: boolean;
   animateBlocks?: boolean;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
+  const replyDir = React.useContext(ReplyDirContext);
   return (
     <>
       {blocks.map((block, idx) => {
@@ -1039,7 +1277,7 @@ function BlockList({
           case "table":
             return (
               <div key={idx} className={enterCls}>
-                <DataTableCard headers={block.headers} aligns={block.aligns} rows={block.rows} />
+                <DataTableCard headers={block.headers} aligns={block.aligns} rows={block.rows} dir={replyDir} />
               </div>
             );
           case "callout":
@@ -1060,7 +1298,7 @@ function BlockList({
                 key={idx}
                 dir="auto"
                 className={cn(
-                  "m-0 grid gap-2 rounded-xl border border-border bg-subtle px-4 py-3 text-start text-muted-foreground",
+                  "m-0 grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border border-border bg-subtle px-4 py-3 text-start text-muted-foreground",
                   enterCls,
                 )}
               >
@@ -1089,14 +1327,36 @@ function BlockList({
               <ListBlock
                 key={idx}
                 list={block}
+                nested={nested}
                 animateTail={tailWords}
                 animateBlock={animateBlocks}
+                streaming={streaming}
+                onExpandVisual={onExpandVisual}
               />
             );
           case "hr":
             return <hr key={idx} className={cn("my-1.5 border-0 border-t border-border", enterCls)} />;
           case "math":
             return <DisplayMathCard key={idx} latex={block.value} enterCls={enterCls} />;
+          case "footnotes":
+            return (
+              <ol
+                key={idx}
+                aria-label="Notes"
+                className={cn(
+                  "m-0 grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-2.5 ps-5.5 text-[0.84rem] text-muted-foreground list-decimal",
+                  enterCls,
+                )}
+              >
+                {block.items.map((item) => (
+                  <li key={item.n} value={item.n} data-footnote={item.n} tabIndex={-1} className="min-w-0 outline-none">
+                    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+                      <BlockList blocks={item.blocks} nested onExpandVisual={onExpandVisual} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            );
         }
       })}
     </>
@@ -1124,6 +1384,15 @@ export const ReplyContent = React.memo(function ReplyContent({
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
+  const replyDir = React.useMemo(() => detectTextDir(content.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|[#>*_|[\]()-]/g, " ")), [content]);
+  const citedSources = React.useMemo(() => {
+    const seen = new Set<string>();
+    return parsed.sources.filter((src) => {
+      if (src.image || seen.has(src.host)) return false;
+      seen.add(src.host);
+      return true;
+    });
+  }, [parsed.sources]);
   const [live] = React.useState(streaming);
   const [revealed, setRevealed] = React.useState(0);
   const isBlockModeStreaming = streaming && responseMode === "blocks";
@@ -1150,6 +1419,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   const lastBlockIsPara = visibleBlocks.at(-1)?.type === "paragraph";
 
   return (
+    <ReplyDirContext.Provider value={replyDir}>
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <div className="grid min-w-0 gap-1 empty:hidden">
         {steps?.length ? <StepLog steps={steps} lang={lang} /> : null}
@@ -1186,11 +1456,11 @@ export const ReplyContent = React.memo(function ReplyContent({
         </div>
       ) : null}
 
-      {!streaming && !waitingForBlocks && parsed.sources.length >= 2 ? (
+      {!streaming && !waitingForBlocks && citedSources.length >= 2 ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
           <span className="text-xs font-semibold text-muted-foreground">Sources</span>
           <div className="flex flex-wrap gap-1.5">
-            {parsed.sources.map((src) => (
+            {citedSources.map((src) => (
               <a
                 key={src.href}
                 href={src.href}
@@ -1215,5 +1485,6 @@ export const ReplyContent = React.memo(function ReplyContent({
         />
       ) : null}
     </div>
+    </ReplyDirContext.Provider>
   );
 });

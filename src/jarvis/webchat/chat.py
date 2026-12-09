@@ -8,6 +8,7 @@ import time
 from collections import deque
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
+from importlib.resources import files
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -49,9 +50,12 @@ SYSTEM = (
     "someone asks which model is running. Strata serves the model locally. Name the model, its "
     "ID, Strata or the version only when asked about them. "
     "Answer directly in a clear written style. Acknowledge uncertainty. "
-    "This chat can answer in text and use earlier messages from this conversation. "
+    "This chat can use earlier messages from this conversation. "
     "It has no desktop controls or external tools. Do not claim to have taken actions elsewhere."
 )
+# The preview draws replies as the signed-in chat does, so it gets the same rules for charts,
+# diagrams, math and lyrics.
+WEB_RULES = files("jarvis").joinpath("prompts", "chat-web.md").read_text(encoding="utf-8").strip()
 
 
 def state_folder(root: Path) -> Path:
@@ -850,6 +854,7 @@ def _persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -
             identity_line(persona, described=True),
             SYSTEM,
             browser_audience(owner=web_owner),
+            WEB_RULES,
             block,
         )
         if part

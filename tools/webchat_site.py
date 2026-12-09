@@ -27,8 +27,11 @@ FONT_ASSETS = (
     "ibm-plex-mono-400-latin.woff2",
     "ibm-plex-mono-500-latin.woff2",
 )
+# Math typesetting: KaTeX's fonts, and its script, which loads only when a reply holds math.
+KATEX_ASSETS = (*sorted(font.name for font in UI.glob("KaTeX_*.woff2")), "chat-katex.js")
 LEAF_ASSETS = (
     *FONT_ASSETS,
+    *KATEX_ASSETS,
     "theme.js",
     "recorder.js",
     "mark.svg",
@@ -69,6 +72,7 @@ def _rewrite(text: str, mapping: dict[str, str]) -> str:
         text = text.replace(f'"/{original}"', f'"/{hashed}"')
         text = text.replace(f"'/{original}'", f"'/{hashed}'")
         text = text.replace(f"url(/{original})", f"url(/{hashed})")
+        text = text.replace(f'import("./{original}")', f'import("./{hashed}")')
     return text
 
 

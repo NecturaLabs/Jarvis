@@ -35,6 +35,23 @@ def test_a_real_address_is_refused() -> None:
     ]
 
 
+def test_an_address_is_refused_in_any_case_it_can_be_written() -> None:
+    for user, host in (
+        ("Jane.Doe", "Mailbox.Net"),
+        ("JANE", "MAILBOX.NET"),
+        ("jane", "mailbox.net"),
+    ):
+        assert problems(user + "@" + host) == [
+            "f.md:1: an e-mail address outside the example domains"
+        ]
+
+
+def test_packed_data_that_only_looks_like_an_address_passes() -> None:
+    # Bundled table data (the HTML entity table in the web chat's script): no address has a
+    # top-level domain with its case mixed like this.
+    assert problems("'B&!*Sh?eb@Wl'z@aPeb95Si.ebcpputyvjB)!,&a+0a%") == []
+
+
 def test_a_real_home_folder_is_refused_and_a_placeholder_passes() -> None:
     assert problems("/home/me/x /home/someone /Users/you/y") == []
     assert problems("cd /home/" + "jdoe/projects") == [

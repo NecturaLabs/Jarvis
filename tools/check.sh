@@ -41,8 +41,19 @@ workflows() {
 
 webchat_ui() {
   bun run --cwd webchat-ui check \
+    && (cd webchat-ui && bun test) \
     && bun run --cwd webchat-ui build \
-    && git diff --exit-code src/jarvis/webchat/ui
+    && fresh_bundle
+}
+
+# The committed bundle is what the build makes: no file changed, removed or left uncommitted.
+fresh_bundle() {
+  local stale
+  stale=$(git status --porcelain -- src/jarvis/webchat/ui)
+  [[ -z ${stale} ]] || {
+    printf '%s\n' "${stale}"
+    return 1
+  }
 }
 
 not_run=0

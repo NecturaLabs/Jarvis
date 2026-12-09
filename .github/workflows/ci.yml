@@ -107,13 +107,15 @@ jobs:
       - name: Lint and type check with ty
         run: uv run .lint/check.sh
 
-      - name: Webchat UI typecheck and bundle freshness
+      - name: Webchat UI typecheck, tests and bundle freshness
         run: |
           set -euo pipefail
           bun install --cwd webchat-ui --frozen-lockfile
           bun run --cwd webchat-ui check
+          (cd webchat-ui && bun test)
           bun run --cwd webchat-ui build
-          git diff --exit-code src/jarvis/webchat/ui
+          # A built file left uncommitted (a new font or script chunk) fails too, not only a changed one.
+          git status --porcelain -- src/jarvis/webchat/ui | tee /dev/stderr | (! grep -q .)
 
       - name: Licence information (REUSE)
         run: uv run reuse lint

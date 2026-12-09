@@ -28,8 +28,21 @@ function normalizeOutputPlugin(): Plugin {
   };
 }
 
+/** KaTeX's stylesheet lists each font as woff2, woff and ttf; every browser the page supports
+    takes woff2, so the other two are left out of the build. */
+function katexWoff2OnlyPlugin(): Plugin {
+  return {
+    name: "jarvis-katex-woff2-only",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/katex(\.min)?\.css$/.test(id.split("?")[0])) return null;
+      return code.replace(/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\("(?:woff|truetype)"\)/g, "");
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), normalizeOutputPlugin()],
+  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), normalizeOutputPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
@@ -44,12 +57,14 @@ export default defineConfig({
     outDir: OUT_DIR,
     emptyOutDir: true,
     cssCodeSplit: false,
+    // Fonts stay files: the Content-Security-Policy refuses data: fonts.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
     sourcemap: false,
     rollupOptions: {
       input: path.resolve(__dirname, "index.html"),
       output: {
         format: "es",
-        inlineDynamicImports: true,
+        // One script file, except KaTeX: it loads on its own the first time a reply holds math.
         entryFileNames: "chat.js",
         chunkFileNames: "chat-[name].js",
         assetFileNames: (assetInfo) => {

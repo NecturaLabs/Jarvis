@@ -291,7 +291,8 @@ never fetches remote images from Markdown; a Markdown image reference renders as
 instead.
 
 Replies render rich visuals natively in React and SVG with zero raw HTML or inline script
-injection:
+injection. The browser chat's instructions (`src/jarvis/prompts/chat-web.md`) tell the model which
+blocks the chat draws, and the local preview (`--local`) gets the same instructions:
 
 - **Charts** (`chart` fenced JSON blocks): interactive bar, horizontal bar, line, area, donut, and
   scatter plots with hover/keyboard tooltips, a tabular **Data** view with CSV copy, **Source**
@@ -300,12 +301,22 @@ injection:
   pie charts, and timelines with **Diagram/Source** tabs, lightbox expansion, and PNG/SVG export.
   Text trees and sketches (`ascii`, `diagram`, `tree`, or box-drawing blocks) render in a tight
   left-to-right monospaced frame without line numbers or wrapping.
-- **Math and prose formatting**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`)
-  LaTeX formulas render as structured fractions, scripts, roots, and matrices with a **LaTeX**
-  copy button; replies also support collapsible `<details>` sections, `<kbd>` keycaps, inline hex
-  color swatches, titled links, `<https://...>` autolinks, multi-line list items, fenced code
-  inside blockquotes/callouts, and unit-aware sortable tables whose links appear in the **Sources**
-  bar.
+- **Math**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX is typeset by
+  KaTeX (MIT), with a **LaTeX** copy button. Its script loads the first time a reply holds math;
+  until then the formula shows as its source. A dollar amount such as `$5` or `$50k-$80k` stays
+  text.
+- **Lyrics and poems** (`lyrics` or `poem` fenced blocks, with the title after the block's name):
+  a lyric sheet in the reply's typeface, with each section's name as a small label, the chorus
+  marked by a rule at its start, sung asides in parentheses muted, and a **Copy** button. Lyrics
+  written as Markdown, with section names alone on their lines in square brackets or bold, get the
+  same card.
+- **Prose**: replies are parsed as CommonMark with GitHub's tables and strikethrough (markdown-it,
+  MIT), so a list item keeps its code blocks, paragraphs and nested lists. Footnotes, `<sub>`,
+  `<sup>`, `<u>`, `<mark>`, `<kbd>`, `<br>` and collapsible `<details>` sections render; any other
+  HTML shows as text. Replies also support inline hex color swatches, titled links,
+  `<https://...>` autolinks, fenced code inside blockquotes and callouts, and unit-aware sortable
+  tables. Links appear in the **Sources** bar, without image links or a second link to the same
+  site. In a right-to-left reply, lists, tables and callouts run right to left.
 
 ## Conversation titles
 

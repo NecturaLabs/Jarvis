@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
+ASSET_DIR = Path(__file__).parent / "ui"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/chat.css": ("chat.css", "text/css; charset=utf-8"),
@@ -91,6 +92,12 @@ ASSETS = {
     "/ibm-plex-mono-400-latin.woff2": ("ibm-plex-mono-400-latin.woff2", "font/woff2"),
     "/ibm-plex-mono-500-latin.woff2": ("ibm-plex-mono-500-latin.woff2", "font/woff2"),
     "/terms": ("terms.html", "text/html; charset=utf-8"),
+    # Math typesetting: the script loads when a reply first holds math, each font when it is used.
+    "/chat-katex.js": ("chat-katex.js", "text/javascript; charset=utf-8"),
+    **{
+        f"/{font.name}": (font.name, "font/woff2")
+        for font in sorted(ASSET_DIR.glob("KaTeX_*.woff2"))
+    },
     **{
         f"/voice-demos/{voice.id}.mp3": (f"voice-demos/{voice.id}.mp3", "audio/mpeg")
         for voice in voices.VOICES
@@ -111,7 +118,6 @@ CSP = (
 )
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
-ASSET_DIR = Path(__file__).parent / "ui"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
