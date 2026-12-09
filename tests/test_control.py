@@ -1376,6 +1376,23 @@ def test_a_settled_status_is_read_again_only_after_the_refresh_interval(
         server.close()
 
 
+@pytest.mark.parametrize("model", ["unreachable", "failed", "missing"])
+def test_a_model_server_that_is_down_is_probed_only_at_the_refresh_interval(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(model=model), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        time.sleep(3 * control.STREAM_POLL_S)  # three ticks of the stream, nothing rung
+
+        assert status.reads == 1
+    finally:
+        conn.close()
+        server.close()
+
+
 def test_a_stream_without_status_neither_listens_for_the_bell_nor_sends_one() -> None:
     hub, bell = announce.Hub(), statusbell.Bell()
     server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)

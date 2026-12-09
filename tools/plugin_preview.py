@@ -109,6 +109,7 @@ class Scenario:
     said: list[Line] = field(default_factory=list[Line])
     sets: Line = field(default_factory=dict[str, object])
     units: list[Line] = field(default_factory=_units)
+    refuses: bool = False  # the fake Jarvis turns the subscription away
 
 
 SCENARIOS = {
@@ -122,11 +123,14 @@ SCENARIOS = {
     "coding-sandbox": Scenario(_status("idle", mode="coding", profile="sandbox")),
     "hostile": Scenario(_status("idle"), _HOSTILE),
     "keyboard": Scenario(
-        _status("idle"), _SAID, {"cursorActive": True, "cursorRow": "actions", "cursorCol": 1}
+        _status("idle"),
+        _SAID,
+        {"cursorActive": True, "keyboardCursor": True, "cursorRow": "actions", "cursorCol": 1},
     ),
     "voices": Scenario(_status("idle"), [], {"__call": "openVoices"}),
     "checked": Scenario(_status("idle"), _SAID[:1], {"__call": "runChecks"}),
     "not-running": Scenario(None, units=_units(voice="failed")),
+    "refused": Scenario(_status("idle"), refuses=True),
 }
 
 _VOICES = {
@@ -201,9 +205,15 @@ ShellRoot {
 class FakeJarvis:
     """Serves the control socket the way the running Jarvis does, for one scenario."""
 
-    def __init__(self, path: Path, status: Line, said: list[Line]) -> None:
-        """Listen on `path`; a subscriber gets `status`, then `said` oldest first."""
+    def __init__(
+        self, path: Path, status: Line, said: list[Line], *, refuses: bool = False
+    ) -> None:
+        """Listen on `path`; a subscriber gets `status`, then `said` oldest first.
+
+        With `refuses`, a subscriber is turned away as another profile's would be.
+        """
         super().__init__()
+        self.refuses = refuses
         self.status = status
         self.said = said
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -225,6 +235,9 @@ class FakeJarvis:
             request = json.loads(conn.makefile("rb").readline() or b"{}")
             if request.get("command") != "subscribe":
                 conn.sendall(json.dumps({"ok": True, **self.status}).encode() + b"\n")
+                return
+            if self.refuses:
+                conn.sendall(b'{"ok": false, "error": "another environment"}\n')
                 return
             lines: list[Line] = [{"ok": True, "subscribed": True}]
             lines.append({"status": {"ok": True, **self.status}})
@@ -366,7 +379,12 @@ def capture(name: str, out: Path, scale: int) -> list[str]:
     try:
         (runtime / "jarvis").mkdir(mode=0o700)
         if scenario.status is not None:
-            fake = FakeJarvis(runtime / "jarvis" / "control.sock", scenario.status, scenario.said)
+            fake = FakeJarvis(
+                runtime / "jarvis" / "control.sock",
+                scenario.status,
+                scenario.said,
+                refuses=scenario.refuses,
+            )
         cli = _fake_cli(runtime / "bin", scenario.units)
         desktop.open()
         env = desktop.env() | {

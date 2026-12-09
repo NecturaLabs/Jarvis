@@ -64,7 +64,7 @@ MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
 STREAM_POLL_S = 1.0  # how often a stream looks whether its client has gone
 STATUS_REFRESH_S = 10.0  # how often a status stream reads the status with nothing rung
-STATUS_LOADING_S = 1.0  # ... and while the model loads or its server cannot be reached
+STATUS_LOADING_S = 1.0  # ... and while the model loads
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
@@ -545,7 +545,8 @@ class _StatusWatch:
 
     `rung` is the bell's listener: it marks the status for reading and wakes the stream. With
     nothing rung, the status is read every `STATUS_REFRESH_S`, or every `STATUS_LOADING_S` while
-    the model loads or cannot be reached, so a change nobody rang for still shows.
+    the model loads, so a change nobody rang for still shows. A model server that is down is
+    probed at the slower pace: it may stay down for hours.
     """
 
     def __init__(
@@ -580,9 +581,8 @@ class _StatusWatch:
         return status
 
     def _interval(self) -> float:
-        sent = self._sent or {}
-        settled = sent.get("ok") is True and sent.get("model") in {"loaded", "unloaded"}
-        return STATUS_REFRESH_S if settled else STATUS_LOADING_S
+        loading = self._sent is None or self._sent.get("model") == "loading"
+        return STATUS_LOADING_S if loading else STATUS_REFRESH_S
 
 
 class ControlServer:

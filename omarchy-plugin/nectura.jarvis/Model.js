@@ -55,6 +55,7 @@ var FACES = {
   "unavailable": { glyph: GLYPH.alert, key: "state.unavailable", tone: "alert" },
   "starting": { glyph: GLYPH.timerSand, key: "state.starting", tone: "quiet" },
   "not running": { glyph: GLYPH.robotOff, key: "state.notRunning", tone: "quiet" },
+  "refused": { glyph: GLYPH.robotConfused, key: "state.refused", tone: "alert" },
   "unreadable": { glyph: GLYPH.robotConfused, key: "state.unreadable", tone: "alert" }
 }
 
@@ -151,14 +152,16 @@ function statusReply(line) {
   return normalizeStatus(value)
 }
 
-// `list` with `item` added: newest first, each id once, at most `keep`.
+// `list` with `item` added: newest first, each announcement once, at most
+// `keep`. A restarted Jarvis numbers from 1 again, so an announcement is its
+// id and its time, and the order is by time.
 function withAnnouncement(list, item, keep) {
   var limit = keep || KEEP
   var out = [item]
   for (var i = 0; i < list.length && out.length < limit; i++) {
-    if (list[i].id !== item.id) out.push(list[i])
+    if (list[i].id !== item.id || list[i].at !== item.at) out.push(list[i])
   }
-  out.sort(function(a, b) { return b.id - a.id })
+  out.sort(function(a, b) { return b.at - a.at || b.id - a.id })
   return out
 }
 
@@ -169,10 +172,12 @@ function subscribeRequest(lastId) {
   return JSON.stringify(request) + "\n"
 }
 
-// Seconds before reconnect attempt `n` (from 0): quick at first, then every half minute.
+// Seconds before reconnect attempt `n` (from 0): 2, 4, then every 5. Trying
+// a socket that is not there costs nothing, and Jarvis started some other
+// way shows within seconds.
 function reconnectDelay(attempt) {
   var n = Math.max(0, Math.floor(attempt || 0))
-  return Math.min(30, 2 * Math.pow(2, n))
+  return Math.min(5, 2 * Math.pow(2, n))
 }
 
 // How long ago `at` (seconds since the epoch) was, as an i18n key and a count.
@@ -387,6 +392,30 @@ function themeGreen(text) {
   return found.green || found.color2 || FALLBACK_GREEN
 }
 
+// WCAG contrast of two colours, each {r, g, b} from 0 to 1 (a QML color has these).
+function luminance(c) {
+  function channel(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+  return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+}
+
+function contrast(a, b) {
+  var la = luminance(a)
+  var lb = luminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+// Text quieter than the body: the foreground mixed toward the background, as
+// far as it can go and still read (4.6:1), on a dark theme or a light one.
+var DIM_CONTRAST = 4.6
+
+function dimColor(fg, bg) {
+  for (var mix = 0.4; mix > 0; mix -= 0.05) {
+    var c = { r: fg.r + (bg.r - fg.r) * mix, g: fg.g + (bg.g - fg.g) * mix, b: fg.b + (bg.b - fg.b) * mix }
+    if (contrast(c, bg) >= DIM_CONTRAST) return c
+  }
+  return { r: fg.r, g: fg.g, b: fg.b }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     STATES: STATES, STEPS: STEPS, FACES: FACES, GLYPH: GLYPH, KEEP: KEEP, MAX_LINE: MAX_LINE,
@@ -395,6 +424,7 @@ if (typeof module !== "undefined") {
     withAnnouncement: withAnnouncement, subscribeRequest: subscribeRequest,
     reconnectDelay: reconnectDelay, ago: ago, voiceOptions: voiceOptions, voiceTitle: voiceTitle,
     speedFrom: speedFrom, speedArgument: speedArgument,
-    UNITS: UNITS, unitNames: unitNames, unitRows: unitRows, micRow: micRow, serviceRows: serviceRows, themeGreen: themeGreen, doctorSummary: doctorSummary
+    UNITS: UNITS, unitNames: unitNames, unitRows: unitRows, micRow: micRow, serviceRows: serviceRows, themeGreen: themeGreen, doctorSummary: doctorSummary,
+    contrast: contrast, dimColor: dimColor
   }
 }

@@ -1719,12 +1719,14 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 |---|---|
 | Header | The state in words, `Sandbox` or `Coding` when either applies, and the switch that pauses (lets go of the microphone and frees the model) and resumes. |
 | Steps | Wake word, listening, thinking, speaking, the current one lit and pulsing while a request runs. Under them, what to do when something is wrong (a model server not answering, a missing model file, a lost microphone). |
-| Hush, Chat, Log | Stop the speech now; open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open). |
-| Said on its own | The latest reminders and alerts Jarvis announced, with how long ago. |
-| Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; **Check** runs `jarvis doctor` and lists what failed with its fix. **Restart** and **Stop** act on the service. |
-| Setup | Normal or coding mode, the voice (searchable) and the speaking speed. A new voice or speed restarts the voice service, as `jarvis voice` and `jarvis speed` do. |
+| Chat, Log, Hush | Open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open), whether Jarvis runs or not; stop the speech now, while Jarvis thinks or speaks. |
+| Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
+| Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; **Check** runs `jarvis doctor` and lists what failed with its fix. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
+| Setup | Normal or coding mode, the voice (searchable) and the speaking speed. A new voice or speed restarts the voice service, as `jarvis voice` and `jarvis speed` do; the panel keeps its layout, dimmed, meanwhile. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
 
-With Jarvis stopped, the panel offers **Start Jarvis**, the services, the checks and the voice settings.
+With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
+settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
+instead of offering a start, and tries again every few seconds.
 
 Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
 Enter or Space acts, `p` pauses or resumes, `s` hushes, `c` opens the chat, `o` the log, Escape closes. To open
@@ -1733,11 +1735,12 @@ the panel from a key of your own, bind `omarchy-shell nectura.jarvis toggle` in 
 **What it costs.** The plugin follows Jarvis over its control socket with `subscribe` and `"status": true`
 (`src/jarvis/control.py`): Jarvis writes its status when it changes, so the bar shows a state the moment it starts
 and nothing polls. Jarvis reads its status for the stream when the voice loop moves, a pause or resume lands or a
-model load starts or ends, and otherwise every 10 seconds (every second while the model loads or its server cannot
-be reached), each read one `GET /models` to Strata that generates nothing. With Jarvis stopped, the plugin tries
-the socket again after 2 seconds, then less often, up to every 30. One stream serves every monitor's bar. The
-voice list, the speed and the service states are read with `jarvis --agent voice`, `jarvis --agent speed` and one
-`systemctl --user list-units` when the panel opens (the units every 10 seconds while it is open); `jarvis doctor`
+model load starts or ends, and otherwise every 10 seconds (every second while the model
+loads), each read one `GET /models` to Strata that generates nothing. With Jarvis stopped, the plugin tries
+the socket again after 2 seconds, then every 5: a missing socket costs nothing to try. One stream serves every monitor's bar. The
+voice list and the speed are read with `jarvis --agent voice` and `jarvis --agent speed` when the panel opens, at
+most once a minute, and after the panel changes them; the service states with one `systemctl --user list-units` when
+it opens and every 10 seconds while it is open. A command that hangs is ended after 5 minutes, a check after 2; `jarvis doctor`
 runs only when you press **Check**, since it takes seconds.
 
 Everything it reads is checked against what Jarvis can send and shown as plain text: an announcement holding

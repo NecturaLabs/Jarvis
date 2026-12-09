@@ -29,7 +29,11 @@ Panel {
   readonly property color background: bar ? bar.background : Commons.Color.background
   readonly property color accent: Commons.Color.accent
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
-  readonly property color dim: Qt.darker(foreground, 1.4)
+  // Quieter text that still reads on every theme, dark or light (Model.dimColor).
+  readonly property color dim: {
+    var c = Model.dimColor(foreground, background)
+    return Qt.rgba(c.r, c.g, c.b, 1)
+  }
   readonly property color faint: Util.alpha(foreground, 0.35)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property string socketPath: Quickshell.env("XDG_RUNTIME_DIR") + "/jarvis/control.sock"
@@ -81,8 +85,10 @@ Panel {
   // Restart is the way out when Jarvis cannot work or a unit failed: then it is the primary button.
   readonly property bool needsRestart: running && (status.state === "unavailable" || status.state === "unreadable"
     || units.some(function(u) { return u.health === "failed" }))
+  // The service turned the bar away: another profile's Jarvis, or too many followers.
+  readonly property bool refused: link === "refused"
   readonly property string shownState: running ? status.state
-    : (starting ? "starting" : "not running")
+    : starting ? "starting" : refused ? "refused" : "not running"
   readonly property var face: Model.face(shownState)
   readonly property bool paused: running && status.paused
   readonly property bool listeningOn: running && !status.paused
@@ -96,6 +102,7 @@ Panel {
 
   // ---- Following Jarvis (the leading widget only) ---------------------------
   property int attempts: 0
+  property bool turnedAway: false // the last connection was refused, not lost
 
   function lead() { retryNow() }
 
@@ -110,7 +117,9 @@ Panel {
     if (!Store.isLeader(root)) return
     // While a start or restart is under way the last status stays, so the panel keeps its layout.
     var keep = Store.state.starting ? Store.state.status : null
-    if (Store.state.link !== "down" || Store.state.status !== keep) Store.update({ link: "down", status: keep })
+    var link = turnedAway ? "refused" : "down"
+    turnedAway = false
+    if (Store.state.link !== link || Store.state.status !== keep) Store.update({ link: link, status: keep })
     if (!retry.running && !stream.connected) {
       // While a start or restart is under way, look every 2 s: it is coming.
       retry.interval = Model.reconnectDelay(Store.state.starting ? 0 : attempts) * 1000
@@ -132,13 +141,11 @@ Panel {
       Store.update({ link: "up", status: read.status, starting: false })
       break
     case "announcement":
-      Store.update({
-        announcements: Model.withAnnouncement(Store.state.announcements, read.item),
-        lastId: Math.max(Store.state.lastId, read.item.id)
-      })
+      Store.update({ announcements: Model.withAnnouncement(Store.state.announcements, read.item) })
       break
     case "refused":
-      stream.connected = false // another profile's Jarvis, or too many followers: try later
+      turnedAway = true // another profile's Jarvis, or too many followers: say so, and try later
+      stream.connected = false
       break
     }
   }
@@ -149,7 +156,9 @@ Panel {
     parser: SplitParser { onRead: function(line) { root.streamLine(line) } }
     onConnectionStateChanged: {
       if (connected) {
-        write(Model.subscribeRequest(Store.state.lastId))
+        // All Jarvis remembers, every time: a restarted Jarvis numbers from 1 again,
+        // and what came before is kept once (Model.withAnnouncement).
+        write(Model.subscribeRequest(0))
         flush()
       } else {
         statusWait.stop()
@@ -221,13 +230,23 @@ Panel {
   Socket {
     id: commandSocket
     property string pending: ""
+    property bool answered: true
     path: root.socketPath
-    parser: SplitParser { onRead: function(line) { commandSocket.connected = false } }
+    parser: SplitParser {
+      onRead: function(line) {
+        commandSocket.answered = true
+        commandSocket.connected = false
+        var reply = null
+        try { reply = JSON.parse(line) } catch (e) {}
+        if (!reply || reply.ok === false) root.commandFailed()
+        else root.optimistic = null
+      }
+    }
     onError: function(error) {
-      if (pending === "") return
+      if (answered) return
+      answered = true
       pending = ""
-      Store.update({ status: root.confirmedStatus, failure: "failed.command" })
-      failureTimeout.restart()
+      root.commandFailed()
     }
     onConnectionStateChanged: {
       if (connected && pending !== "") {
@@ -241,19 +260,30 @@ Panel {
   function control(command) {
     if (!running) return
     commandSocket.connected = false
+    commandSocket.answered = false
     commandSocket.pending = JSON.stringify({ command: command }) + "\n"
     commandSocket.connected = true
   }
 
-  // The status Jarvis last sent, to go back to when an optimistic change could not be sent.
-  property var confirmedStatus: null
+  // A pause or resume shows at once; the stream confirms it as soon as Jarvis has done it.
+  // `optimistic` is the status shown meanwhile and `beforeOptimistic` the one it replaced.
+  property var optimistic: null
+  property var beforeOptimistic: null
+
+  function commandFailed() {
+    // Back to what Jarvis last said, unless the stream has said something newer since.
+    if (optimistic !== null && Store.state.status === optimistic) Store.update({ status: beforeOptimistic })
+    optimistic = null
+    Store.update({ failure: "failed.command" })
+    failureTimeout.restart()
+  }
 
   function toggleListening() {
     if (!canToggle) return
-    confirmedStatus = status
     var resume = status.paused
-    // Shown at once; the stream confirms it as soon as Jarvis has done it.
-    Store.update({ status: Object.assign({}, status, { paused: !resume, state: resume ? "idle" : "paused" }) })
+    beforeOptimistic = status
+    optimistic = Object.assign({}, status, { paused: !resume, state: resume ? "idle" : "paused" })
+    Store.update({ status: optimistic })
     control(resume ? "resume" : "pause")
   }
 
@@ -264,6 +294,7 @@ Panel {
 
   function hush() {
     if (!canHush) return
+    optimistic = null
     control("hush")
     hushed = true
     hushAck.restart()
@@ -301,19 +332,31 @@ Panel {
     }
     Store.update(patch)
     actionProc.kind = next.kind
+    actionProc.timedOut = false
     actionProc.command = ["jarvis"].concat(next.args)
     actionProc.running = true
+    actionWatchdog.restart()
+  }
+
+  // A command that hangs is ended, so the buttons come back. A mode switch loads
+  // a model, which can take minutes.
+  Timer {
+    id: actionWatchdog
+    interval: 300000
+    onTriggered: if (actionProc.running) { actionProc.timedOut = true; actionProc.running = false }
   }
 
   Process {
     id: actionProc
     property string kind: ""
+    property bool timedOut: false
     onExited: function(exitCode, exitStatus) {
-      if (exitCode !== 0) {
-        Store.update({ failure: root.failureKeys[kind] || "failed.restart", starting: false })
+      actionWatchdog.stop()
+      if (timedOut || exitCode !== 0) {
+        Store.update({ failure: timedOut ? "failed.slow" : (root.failureKeys[kind] || "failed.restart"), starting: false })
         failureTimeout.restart()
       }
-      root.refreshSettings()
+      root.refreshAfter(kind)
       root.nextAction()
     }
   }
@@ -383,10 +426,27 @@ Panel {
     if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-log jarvis logs")
   }
 
-  // The voice list and the speed come from `jarvis --agent`, read when the panel opens.
+  // The voice list and the speed come from `jarvis --agent`: each a Python start,
+  // so they are read when the panel opens at most once a minute, and after the
+  // panel changed them.
+  property real settingsAt: 0
+
   function refreshSettings() {
-    if (!voicesProc.running) voicesProc.running = true
-    if (!speedProc.running) speedProc.running = true
+    var nowS = Date.now() / 1000
+    if (voices.length === 0 || speed === null || nowS - settingsAt > 60) {
+      settingsAt = nowS
+      readVoices()
+      readSpeed()
+    }
+    refreshUnits()
+  }
+
+  function readVoices() { if (!voicesProc.running) voicesProc.running = true }
+  function readSpeed() { if (!speedProc.running) speedProc.running = true }
+
+  function refreshAfter(kind) {
+    if (kind === "voice") readVoices()
+    else if (kind === "speed") readSpeed()
     refreshUnits()
   }
 
@@ -398,6 +458,7 @@ Panel {
     if (Store.state.checking) return
     Store.update({ checking: true })
     doctorProc.running = true
+    doctorWatchdog.restart()
   }
 
   // Jarvis's own units, read when the panel opens, every 10 s while it is
@@ -427,7 +488,13 @@ Panel {
     stdout: StdioCollector {
       onStreamFinished: Store.update({ doctor: Model.doctorSummary(text), doctorAt: Date.now() / 1000 })
     }
-    onExited: Store.update({ checking: false })
+    onExited: { doctorWatchdog.stop(); Store.update({ checking: false }) }
+  }
+
+  Timer {
+    id: doctorWatchdog
+    interval: 120000
+    onTriggered: if (doctorProc.running) doctorProc.running = false
   }
 
   function healthColor(health) {
@@ -436,8 +503,9 @@ Panel {
 
   function checksText() {
     if (checking) return strings.t("checks.running")
-    if (doctor === null) return doctorAt > 0 ? strings.t("checks.unreadable") : strings.t("checks.never")
-    var when = agoText(doctorAt)
+    if (doctor === null || doctor.total === 0) return doctorAt > 0 ? strings.t("checks.unreadable") : strings.t("checks.never")
+    var a = Model.ago(doctorAt, now)
+    var when = a.key === "ago.now" ? strings.t("checks.justNow") : strings.t("checks.ago").arg(agoText(doctorAt))
     if (doctor.failed === 0) return strings.tn("checks.passed", doctor.total).arg(Commons.I18n.formatNumber(doctor.total)).arg(when)
     return strings.tn("checks.failed", doctor.failed).arg(Commons.I18n.formatNumber(doctor.failed))
       .arg(Commons.I18n.formatNumber(doctor.total)).arg(when)
@@ -489,7 +557,8 @@ Panel {
 
   // What the panel says under the steps: only when there is more to say than the state.
   function explanation() {
-    if (!running) return starting ? strings.t("explain.starting") : strings.t("explain.notRunning")
+    if (!running) return starting ? strings.t("explain.starting")
+      : refused ? strings.t("explain.refused") : strings.t("explain.notRunning")
     switch (status.state) {
     case "paused": return strings.t("explain.paused")
     case "model loading": return strings.t("explain.loading")
@@ -554,20 +623,34 @@ Panel {
   property int cursorCol: 0
   property real pendingSpeed: -1
 
-  readonly property var cursorRows: running
-    ? ["listen", "actions", "service", "mode", "voice", "speed"]
-    : ["start", "service", "voice", "speed"]
-  onCursorRowsChanged: if (cursorRows.indexOf(cursorRow) < 0) cursorRow = cursorRows[0]
+  // The rows the cursor walks are the rows the panel shows.
+  readonly property bool showsStart: !running && !refused
+  readonly property var cursorRows: (laidOut ? ["listen"] : showsStart ? ["start"] : [])
+    .concat(["actions", "service"], laidOut ? ["mode"] : [], ["voice", "speed"])
+  onCursorRowsChanged: {
+    if (cursorRows.indexOf(cursorRow) < 0) cursorRow = cursorRows[0]
+    clampCursor()
+  }
+  onLaidOutChanged: clampCursor()
 
   function rowColumns(row) {
     if (row === "actions") return 3
-    if (row === "service") return running ? 3 : 1
+    if (row === "service") return laidOut ? 3 : 1
     return 1
   }
+
+  function clampCursor() {
+    cursorCol = Math.max(0, Math.min(cursorCol, rowColumns(cursorRow) - 1))
+  }
+
+  // The accent ring marks the cursor only while the keyboard drives it; under the
+  // pointer the kit's own hover shows.
+  property bool keyboardCursor: false
 
   function setCursor(row, col) {
     if (voiceDropdown && voiceDropdown.popupOpen) return
     cursorActive = true
+    keyboardCursor = false
     cursorRow = row
     cursorCol = col || 0
   }
@@ -597,18 +680,24 @@ Panel {
     case "listen": toggleListening(); break
     case "start": start(); break
     case "mode": setMode(coding ? "normal" : "coding"); break
-    case "voice": if (voiceDropdown) voiceDropdown.toggle(); break
-    case "actions":
-      if (cursorCol === 0) hush()
-      else if (cursorCol === 1) openChat()
-      else openLog()
-      break
-    case "service":
-      if (cursorCol === 0) runChecks()
-      else if (cursorCol === 1) restartJarvis()
-      else stopJarvis()
-      break
+    case "voice": if (voiceDropdown && voices.length > 0) voiceDropdown.toggle(); break
+    case "speed": if (speedDefault !== null) setSpeed(speedDefault); break
+    case "actions": pickAction(cursorCol); break
+    case "service": pickService(cursorCol); break
     }
+  }
+
+  // One map from a column to its action, for the pointer and the keyboard alike.
+  function pickAction(col) {
+    if (col === 0) openChat()
+    else if (col === 1) openLog()
+    else hush()
+  }
+
+  function pickService(col) {
+    if (col === 0) runChecks()
+    else if (col === 1) restartJarvis()
+    else stopJarvis()
   }
 
   // The keyboard's speed steps land as one change, not a restart per key.
@@ -646,6 +735,18 @@ Panel {
     font.family: root.fontFamily
     font.pixelSize: Style.font.body
     elide: Text.ElideRight
+  }
+
+  // The keyboard cursor, drawn in the accent so it reads on every theme.
+  component CursorRing: Rectangle {
+    property bool shown: false
+    visible: shown && root.keyboardCursor
+    anchors.fill: parent
+    anchors.margins: -Math.max(1, Style.space(2))
+    radius: Style.cornerRadius + Math.max(1, Style.space(2))
+    color: "transparent"
+    border.width: Math.max(2, Style.space(2))
+    border.color: root.accent
   }
 
   component SectionTitle: PanelSectionHeader {
@@ -693,8 +794,10 @@ Panel {
       onHoveredChanged: if (hovered) root.setCursor(row.rowKey)
     }
 
+    CursorRing { shown: row.hasCursor && row.rowKey !== "mode" }
+
     PanelToolTip {
-      visible: row.hint !== "" && rowHover.hovered
+      visible: row.hint !== "" && (rowHover.hovered || (row.hasCursor && root.keyboardCursor))
       text: row.hint
       fontFamily: root.fontFamily
     }
@@ -714,11 +817,14 @@ Panel {
     width: parent.width - root.rowInset * 2
     spacing: Style.spacing.sm
 
+    // Counted, not the items themselves: a change of label or state keeps the
+    // buttons, with their hover and tooltip, instead of making new ones.
     Repeater {
-      model: buttons.items
+      model: buttons.items.length
       delegate: Button {
-        required property var modelData
+        id: rowButton
         required property int index
+        readonly property var modelData: buttons.items[index] || ({})
         width: index === buttons.items.length - 1
           ? buttons.width - (Math.floor((buttons.width - buttons.spacing * (buttons.items.length - 1)) / buttons.items.length) + buttons.spacing) * index
           : Math.floor((buttons.width - buttons.spacing * (buttons.items.length - 1)) / buttons.items.length)
@@ -739,6 +845,14 @@ Panel {
         onHovered: function(isHovered) {
           if (isHovered) root.setCursor(buttons.rowKey, index)
           else if (modelData.danger) root.stopArmed = false // an armed Stop the pointer leaves disarms
+        }
+
+        CursorRing { shown: rowButton.hasCursor }
+
+        PanelToolTip {
+          visible: rowButton.hasCursor && root.keyboardCursor && (rowButton.modelData.hint || "") !== ""
+          text: rowButton.modelData.hint || ""
+          fontFamily: root.fontFamily
         }
       }
     }
@@ -777,7 +891,7 @@ Panel {
         required property var modelData
         required property int index
         readonly property bool isLit: index === track.lit
-        x: index * track.cell
+        x: (track.LayoutMirroring.enabled ? Model.STEPS.length - 1 - index : index) * track.cell
         width: track.cell
         height: track.height
 
@@ -851,11 +965,12 @@ Panel {
       implicitHeight: column.implicitHeight
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
+        root.keyboardCursor = true
         if (!root.cursorActive) { root.cursorActive = true; return }
         if (dy !== 0) root.moveCursor(dy)
         else if (dx !== 0) root.adjustCursor(dx)
       }
-      onActivateRequested: if (root.cursorActive) root.activateCursor()
+      onActivateRequested: if (root.cursorActive) { root.keyboardCursor = true; root.activateCursor() }
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
@@ -892,6 +1007,7 @@ Panel {
             fontFamily: root.fontFamily
             iconComponent: Component {
               Text {
+                id: heroGlyph
                 textFormat: Text.PlainText
                 text: root.face.glyph
                 color: root.faceColor
@@ -903,7 +1019,7 @@ Panel {
                 SequentialAnimation on opacity {
                   running: root.opened && root.shownState === "model loading" && Style.duration(1400) > 0
                   loops: Animation.Infinite
-                  onRunningChanged: if (!running) parent.opacity = 1
+                  onRunningChanged: if (!running) heroGlyph.opacity = 1
                   NumberAnimation { from: 1; to: 0.45; duration: Style.duration(1400); easing.type: Easing.InOutSine }
                   NumberAnimation { from: 0.45; to: 1; duration: Style.duration(1400); easing.type: Easing.InOutSine }
                 }
@@ -928,6 +1044,8 @@ Panel {
                 accent: root.accent
                 onHovered: function(isHovered) { if (isHovered) root.setCursor("listen") }
                 onToggled: root.toggleListening()
+
+                CursorRing { shown: listenSwitch.hasCursor }
 
                 PanelToolTip {
                   visible: listenSwitch.containsMouse
@@ -967,7 +1085,7 @@ Panel {
           // ---- Not running: one way forward -------------------------------------
           Button {
             id: startButton
-            visible: !root.running
+            visible: root.showsStart
             x: root.rowInset
             width: parent.width - root.rowInset * 2
             iconText: root.starting ? Model.GLYPH.loading : Model.GLYPH.play
@@ -983,6 +1101,8 @@ Panel {
             fontFamily: root.fontFamily
             onClicked: root.start()
             onHovered: function(isHovered) { if (isHovered) root.setCursor("start") }
+
+            CursorRing { shown: startButton.hasCursor }
           }
 
           // ---- Quick actions -----------------------------------------------------
@@ -997,11 +1117,7 @@ Panel {
                 enabled: root.canHush || root.hushed, primary: root.canHush && !root.hushed
               }
             ]
-            onPicked: function(index) {
-              if (index === 0) root.openChat()
-              else if (index === 1) root.openLog()
-              else root.hush()
-            }
+            onPicked: function(index) { root.pickAction(index) }
           }
 
           // ---- What Jarvis said on its own -------------------------------------
@@ -1084,10 +1200,13 @@ Panel {
             SectionTitle { text: strings.t("section.services") }
 
             Repeater {
-              model: Model.serviceRows(root.units, root.running ? root.status : null)
+              id: serviceList
+              readonly property var rows: Model.serviceRows(root.units, root.running ? root.status : null)
+              model: rows.length
               delegate: Item {
                 id: unitRow
-                required property var modelData
+                required property int index
+                readonly property var modelData: serviceList.rows[index] || ({ health: "off", key: "", word: "" })
                 x: root.rowInset
                 width: column.width - root.rowInset * 2
                 implicitHeight: Style.space(26)
@@ -1169,14 +1288,14 @@ Panel {
               delegate: Column {
                 id: problem
                 required property var modelData
-                x: root.rowInset + Style.space(18)
+                x: LayoutMirroring.enabled ? root.rowInset : root.rowInset + Style.space(18)
                 width: column.width - root.rowInset * 2 - Style.space(18)
                 bottomPadding: Style.space(4)
 
                 Txt {
                   width: parent.width
                   wrapMode: Text.WordWrap
-                  maximumLineCount: 2
+                  elide: Text.ElideNone
                   text: problem.modelData.what
                   font.pixelSize: Style.font.bodySmall
                 }
@@ -1185,7 +1304,7 @@ Panel {
                   visible: problem.modelData.fix !== ""
                   width: parent.width
                   wrapMode: Text.WordWrap
-                  maximumLineCount: 3
+                  elide: Text.ElideNone
                   text: problem.modelData.fix
                   color: root.dim
                   font.pixelSize: Style.font.caption
@@ -1220,11 +1339,7 @@ Panel {
                     }
                   ]
                 : [checkItem]
-              onPicked: function(index) {
-                if (index === 0) root.runChecks()
-                else if (index === 1) root.restartJarvis()
-                else root.stopJarvis()
-              }
+              onPicked: function(index) { root.pickService(index) }
             }
 
             // What the last command that failed says, until the next one or for 12 s.
@@ -1282,6 +1397,7 @@ Panel {
                     { value: "coding", label: strings.t("mode.coding") }
                   ]
                   delegate: Button {
+                    id: modeChip
                     required property var modelData
                     required property int index
                     width: index === 1 ? modeChips.width - modeChips.chipWidth - modeChips.spacing : modeChips.chipWidth
@@ -1303,6 +1419,8 @@ Panel {
                     fontSize: Style.font.bodySmall
                     onClicked: root.setMode(modelData.value)
                     onHovered: function(isHovered) { if (isHovered) root.setCursor("mode") }
+
+                    CursorRing { shown: modeChip.hasCursor }
                   }
                 }
               }
@@ -1382,9 +1500,25 @@ Panel {
                 onRightClicked: if (root.speedDefault !== null) root.setSpeed(root.speedDefault)
               }
 
+              // Back to the default speed, shown only when the speed is another.
+              PanelActionButton {
+                id: speedReset
+                visible: root.speedDefault !== null && root.speed !== null
+                  && Model.speedArgument(root.speed) !== Model.speedArgument(root.speedDefault)
+                width: visible ? implicitWidth : 0
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                iconText: Model.GLYPH.restart
+                tooltipText: strings.t("speed.reset").arg(Commons.I18n.formatNumber(root.speedDefault || 1, 2))
+                foreground: root.dim
+                fontFamily: root.fontFamily
+                onClicked: root.setSpeed(root.speedDefault)
+              }
+
               Txt {
                 id: speedValue
-                anchors.right: parent.right
+                anchors.right: speedReset.left
+                anchors.rightMargin: speedReset.visible ? Style.space(4) : 0
                 anchors.verticalCenter: parent.verticalCenter
                 width: Style.space(40)
                 horizontalAlignment: Text.AlignRight

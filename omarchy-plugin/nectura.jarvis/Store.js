@@ -12,7 +12,6 @@ var state = {
   link: "connecting", // "connecting", "up" or "down": the stream, not Jarvis
   status: null, // Model.normalizeStatus of the last status line, null while down
   announcements: [], // newest first
-  lastId: 0, // the newest announcement seen, so a reconnect asks only for later ones
   voices: [], // dropdown options from `jarvis --agent voice`
   voice: "",
   speed: null,

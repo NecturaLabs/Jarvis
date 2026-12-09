@@ -11,6 +11,7 @@
   "state.unavailable": "Needs attention",
   "state.starting": "Starting",
   "state.notRunning": "Not running",
+  "state.refused": "Turned the bar away",
   "state.unreadable": "Not answering clearly",
 
   "step.wake": "Wake word",
@@ -28,10 +29,11 @@
   "explain.noMic": "The microphone is gone. Jarvis listens again as soon as it's back.",
   "explain.unreadable": "Jarvis answered with something this panel can't read. Restarting it usually helps.",
   "explain.notRunning": "Start Jarvis to talk to it by voice.",
+  "explain.refused": "Jarvis is running for another profile, or too many windows follow it. The bar tries again every few seconds.",
   "explain.starting": "Jarvis is starting. This takes a few seconds.",
 
-  "listen.pause": "Pause: let go of the microphone and free the model",
-  "listen.resume": "Resume listening",
+  "listen.pause": "Pause: let go of the microphone and free the model (P)",
+  "listen.resume": "Resume listening (P)",
   "listen.label": "Listening",
   "setup.note": "A new voice or speed restarts Jarvis for a few seconds.",
   "setup.restarting": "Restarting Jarvis to apply the change…",
@@ -75,8 +77,10 @@
   "checks.hint": "Run jarvis doctor: every part checked, the model left alone",
   "checks.never": "Not run yet",
   "checks.unreadable": "Doctor's answer couldn't be read",
-  "checks.passed": { "one": "%1 passed · %2", "other": "All %1 passed · %2" },
-  "checks.failed": { "one": "%1 of %2 failed · %3", "other": "%1 of %2 failed · %3" },
+  "checks.passed": { "one": "%1 passed, %2", "other": "All %1 passed, %2" },
+  "checks.failed": { "one": "%1 of %2 failed, %3", "other": "%1 of %2 failed, %3" },
+  "checks.justNow": "just now",
+  "checks.ago": "%1 ago",
 
   "section.setup": "Setup",
   "mode.label": "Mode",
@@ -94,7 +98,8 @@
   "voice.loading": "Loading…",
   "speed.label": "Speed",
   "speed.hint": "How fast Jarvis speaks; a change restarts Jarvis",
-  "speed.hintDefault": "How fast Jarvis speaks; a change restarts Jarvis. The mark is the default, %1×: right click goes back to it",
+  "speed.hintDefault": "How fast Jarvis speaks. The mark is the default, %1×; Enter goes back to it",
+  "speed.reset": "Back to the default, %1×",
   "voice.default": "%1 (default)",
   "speed.value": "%1×",
 
@@ -115,5 +120,6 @@
   "failed.voice": "The voice didn't change. Open the log to see why.",
   "failed.speed": "The speed didn't change. Open the log to see why.",
   "failed.timeout": "Jarvis didn't answer within a minute of starting. Press Check, or open the log.",
-  "failed.command": "Jarvis didn't take that. Is it still running?"
+  "failed.command": "Jarvis didn't take that. Is it still running?",
+  "failed.slow": "That took too long and was stopped. Open the log to see why."
 }

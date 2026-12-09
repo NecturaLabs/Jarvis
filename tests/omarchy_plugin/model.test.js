@@ -41,6 +41,7 @@ eq("paused only when it is true", M.normalizeStatus({ state: "paused", paused: "
 eq("a status that is not an object is unreadable", M.normalizeStatus([1]).state, "unreadable");
 for (const state of M.STATES) eq(`every state of control.STATES has a face: ${state}`, M.face(state) === M.FACES.unreadable, false);
 eq("an unknown state gets the unreadable face", M.face("weird"), M.FACES.unreadable);
+eq("a refused follow has its own face", M.face("refused").key, "state.refused");
 
 eq("a one-off status answer", M.statusReply('{"ok": true, "state": "speaking", "paused": false, "model": "loaded", "profile": "live"}'),
   { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live" });
@@ -71,12 +72,19 @@ eq("newest first", M.withAnnouncement([a(2), a(1)], a(3)).map((x) => x.id), [3, 
 eq("each id once", M.withAnnouncement([a(2), a(1)], a(2)).map((x) => x.id), [2, 1]);
 eq("a replay out of order still sorts", M.withAnnouncement([a(5)], a(3)).map((x) => x.id), [5, 3]);
 eq("at most keep", M.withAnnouncement([a(3), a(2), a(1)], a(4), 2).map((x) => x.id), [4, 3]);
+// A restarted Jarvis numbers its announcements from 1 again: the new ones still come first, and
+// an id it reuses is a new announcement, not the old one again.
+const said = (id, at) => ({ id: id, at: at, kind: "watch", text: id + "@" + at });
+eq("after a restart the new ones come first", M.withAnnouncement([said(40, 500), said(39, 400)], said(1, 900)).map((x) => x.text),
+  ["1@900", "40@500", "39@400"]);
+eq("a reused id after a restart is kept apart", M.withAnnouncement([said(1, 100)], said(1, 900)).map((x) => x.text), ["1@900", "1@100"]);
+eq("the same announcement replayed is kept once", M.withAnnouncement([said(1, 900)], said(1, 900)).map((x) => x.text), ["1@900"]);
 
 // ---- requests and timing ------------------------------------------------
 eq("the subscribe line asks for the status and what came after", M.subscribeRequest(7),
   '{"command":"subscribe","status":true,"after":7}\n');
 eq("a first subscribe replays what Jarvis remembers", M.subscribeRequest(0), '{"command":"subscribe","status":true,"after":0}\n');
-eq("reconnects back off to half a minute", [0, 1, 2, 3, 4, 9].map(M.reconnectDelay), [2, 4, 8, 16, 30, 30]);
+eq("reconnects back off to every 5 s", [0, 1, 2, 9].map(M.reconnectDelay), [2, 4, 5, 5]);
 eq("just now", M.ago(100, 130), { key: "ago.now", count: 0 });
 eq("minutes", M.ago(0, 150), { key: "ago.minutes", count: 2 });
 eq("hours", M.ago(0, 7300), { key: "ago.hours", count: 2 });
@@ -147,6 +155,24 @@ eq("the theme's green", M.themeGreen('accent = "#B18DED"\ngreen = "#6BD8AC" # le
 eq("a base16 theme's color2", M.themeGreen("color2 = '#00ff00'"), "#00ff00");
 eq("green before color2", M.themeGreen('color2 = "#111111"\ngreen = "#222222"'), "#222222");
 eq("no green in the theme", M.themeGreen("red = \"#ff0000\""), "#5fbf86");
+
+// ---- the dim text colour -------------------------------------------------
+const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 });
+const themes = {
+  "dark, low contrast (everforest)": ["#d3c6aa", "#2d353b"],
+  "dark (tokyo night)": ["#a9b1d6", "#1a1b26"],
+  "light (rose pine)": ["#575279", "#faf4ed"],
+  "light (catppuccin latte)": ["#4c4f69", "#eff1f5"],
+  "white": ["#000000", "#ffffff"]
+};
+for (const name in themes) {
+  const fg = rgb(themes[name][0]);
+  const bg = rgb(themes[name][1]);
+  const dim = M.dimColor(fg, bg);
+  eq("dim text is readable: " + name, M.contrast(dim, bg) >= 4.5, true);
+  eq("dim text is quieter than body text: " + name, M.contrast(dim, bg) < M.contrast(fg, bg), true);
+}
+eq("contrast of black on white", Math.round(M.contrast(rgb("#000000"), rgb("#ffffff"))), 21);
 const doctor = JSON.stringify({ checks: [
   { status: "ok", what: "config", fix: "" },
   { status: "fail", what: "tool pw-record", fix: "install pipewire" },
