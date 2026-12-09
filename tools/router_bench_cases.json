@@ -1876,7 +1876,14 @@
       "group": "core",
       "set": "typed",
       "turns": ["What was that soup recipe we talked about last week?"],
-      "expect": [{"tool": "search_transcripts", "args": {"query": {"contains": "soup"}}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "search_transcripts", "args": {"query": {"contains": "soup"}}},
+            {"tool": "search_transcripts", "args": {"session": "a1b2c3"}}
+          ]
+        }
+      ]
     },
     {
       "id": "say_search_transcripts_trail",
@@ -3292,7 +3299,7 @@
       "set": "spoken",
       "turns": ["what did i ask you earlier about the weekend trip", "keep digging into that one"],
       "expect": [{"tool": "search_transcripts"}],
-      "last_any": ["search_transcripts"]
+      "last_only": ["search_transcripts", "memory_search", "think_harder", "ask_owner", "no_action"]
     },
     {
       "id": "download_video_typed",

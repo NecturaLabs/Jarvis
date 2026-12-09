@@ -1478,3 +1478,18 @@ def test_reminders_and_the_date_line_keep_the_moment_the_time_stub_names(tmp_pat
 
     assert soon.text
     assert "Tuesday, 24 November 2026." in str(model.seen[0][0]["content"])
+
+
+def test_the_earlier_talks_stub_answers_as_the_real_search_does() -> None:
+    # The stub gave the coast session for any tag and a soup hit for any words, so the model
+    # searched the same session over and over for what was not there (2026-12-09).
+    listed = {session[-6:]: words for session, words, pasted in router_bench.EARLIER if not pasted}
+    assert {tag: asked for tag, _when, asked, _reply in router_bench.TALKS} == listed
+
+    talk = router_bench.STUBS["search_transcripts"]
+    soup = talk({"session": "a1b2c3"}).text
+    assert "tomato soup" in soup
+    assert "nothing more is in it" in soup
+    assert "[d4e5f6]" in talk({"query": "weekend trip"}).text
+    assert "No earlier session searched mentions" in talk({"query": "hiking trail"}).text
+    assert talk({"session": "d4e5f6", "query": "hotel"}).text.endswith(": none.")

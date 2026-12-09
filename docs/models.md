@@ -262,6 +262,30 @@ digging into that one" after a search of earlier talks), which goes either way f
 before, chat went on with web searches in all three runs and voice searched the same session up to
 six times; as shipped, chat answered from the session in two runs and voice searched the web.
 
+#### Digging further into an earlier session
+
+Measured on 2026-12-09, same server and model as above, on the same 17 cases, all tools, scored
+under the corrected cases (below). "Keep digging" is `say_go_on_after_partial_transcripts`: the
+owner asks what they asked earlier about a trip, then "keep digging into that one".
+
+| Run | Runs a case | Earlier-conversation cases right (chat / voice) | "Keep digging" right (chat / voice) |
+|---|---|---|---|
+| Before: the old stub | 3 | 41 / 40 of 42 | 2 / 1 of 3 |
+| A stub that answers as the real search | 3 | 41 / 41 of 42 | 2 / 2 of 3 |
+| And a read that says it is the whole session | 3 | 42 / 40 of 42 | 3 / 1 of 3 |
+| And what to do when asked for more (as shipped) | 5 | 69 / 68 of 70 | 4 / 3 of 5 |
+
+The first request read the whole session in every run, yet asked to keep digging, Jarvis searched it
+again up to six times or searched the web for a region and month nobody named ("best coastal towns
+UK 2026"). The old stub fed that: every search found the soup recipe whatever its words, and every
+tag read back the coast trip. As shipped, a read that shows all it found says so, and that asked
+for more, Jarvis says there is none and asks what to look into; the replies did, in 7 of 10 runs.
+Voice still searched the web for an invented region in 2 of 5 runs, after reading that line: it
+answers without thinking. No reply in the 230 turns of the last run announced a look-up and
+stopped. Two cases changed with their requirement: `search_transcripts_recipe` also takes reading
+the soup session by the tag the index gives, and "keep digging" may say there is no more and ask,
+instead of only searching again; a web search there is still wrong.
+
 #### Sampling while thinking
 
 A call that thinks sends no temperature (`model.thinking_temperature = "model"`), so Strata samples it with

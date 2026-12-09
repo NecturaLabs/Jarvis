@@ -262,6 +262,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   chats for the name before answering. A search of earlier conversations for words the
   conversation's own results already hold is now pointed to them; asked again, it runs. Three new
   tool-benchmark cases ask such a follow-up.
+- Reading an earlier session back says when it showed the whole session, and that asked for more,
+  Jarvis says there is none and asks what to look into. Asked to keep digging into a session it had
+  read whole, Jarvis searched it again and again, or searched the web for a place and month nobody
+  named. The tool benchmark's stub of that search now answers as the real one does: each session by
+  its own tag, and only for the words it was asked.
 - A spoken follow-up about a page Jarvis read no longer reads it again: speech now keeps earlier
   requests' tool calls and results, as the chat does (`agent.memory_detail` is `full`). Before, it
   read the page again in 7 of 9 runs of such a follow-up.

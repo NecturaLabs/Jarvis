@@ -851,19 +851,41 @@ def session_exchanges(  # ruff: ignore[too-many-arguments] - the session, what t
     )
     if not chosen:
         return f"{head}: none."
-    budget = min(room, EXCHANGE_CHARS) - inert_chars(head) - _HEAD_ROOM
+    budget = (
+        min(room, EXCHANGE_CHARS) - inert_chars(head) - _HEAD_ROOM - len(_whole(len(chosen), query))
+    )
     shown: list[str] = []
+    cut = False
     for exchange in reversed(chosen):
         text = exchange.shown()
         if inert_chars(text) + 2 > budget:
             if not shown:  # the newest alone is longer: its start, cut where the room ends
                 shown.append(f"{cut_inert(text, max(0, budget - len(CUT_SHORT)))}{CUT_SHORT}")
+                cut = True
             break
         shown.append(text)
         budget -= inert_chars(text) + 2
     left = len(chosen) - len(shown)
-    note = f" {left} older exchanges left out: search with words to find them." if left else ""
+    if left:
+        note = f" {left} older exchanges left out: search with words to find them."
+    else:
+        note = "" if cut else _whole(len(chosen), query)
     return f"{head}, newest first.{note}\n\n" + "\n\n".join(shown)
+
+
+# What a read that showed all it found tells the model to do when the owner asks for more of it.
+_DIG_FURTHER = (
+    " If the owner asks for more, there is none: say so,"
+    " and ask what to look into rather than guess."
+)
+
+
+def _whole(count: int, query: str) -> str:
+    """Say that a session read shows all it has, so a further dig is not taken for more to find."""
+    if query.strip():
+        return f" No other exchange in it mentions that.{_DIG_FURTHER}"
+    exchanges = f"{count} exchange{'' if count == 1 else 's'}"
+    return f" That is the whole session ({exchanges}): nothing more is in it.{_DIG_FURTHER}"
 
 
 def _summary(args: Mapping[str, Any]) -> str:
