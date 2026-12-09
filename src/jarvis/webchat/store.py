@@ -189,6 +189,10 @@ class Chats:
                             chat TEXT PRIMARY KEY, mode TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS chat_context (
+                            chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
                         """)
                 info = resolved.stat()
                 with _READY_LOCK:
@@ -408,6 +412,14 @@ class Chats:
             row = db.execute("SELECT mode FROM chat_mode WHERE chat = ?", (key,)).fetchone()
         return "coding" if row is not None and row[0] == "coding" else "normal"
 
+    def context(self, key: str) -> dict[str, int] | None:
+        """Return the context window use this chat's last measured request reported, if any."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT used, window FROM chat_context WHERE chat = ?", (key,)
+            ).fetchone()
+        return {"used": int(row[0]), "window": int(row[1])} if row is not None else None
+
     def web_state(self, key: str) -> str:
         """Return admitted link state for this profile and chat, or an empty start."""
         with self._open() as db:
@@ -434,11 +446,14 @@ class Chats:
         mode: str = "normal",
         todos: Sequence[dict[str, str]] = (),
         memory: dict[str, Any] | None = None,
+        context: object = None,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
         `sent` is when the request was sent, in Unix milliseconds (0 when not known). `memory` is
         the turn the worker kept of it (`turn_memory`), which the chat's next request reads.
+        `context` is the window use its request measured (`{"used", "window"}`), which the page
+        shows when the chat is opened again; a turn without one keeps the chat's last.
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
         yet: one chosen while the turn ran (`set_effort`) stays. `mode` is the one the turn ended
@@ -470,6 +485,12 @@ class Chats:
                 "ON CONFLICT(chat) DO UPDATE SET mode = excluded.mode",
                 (key, "coding" if mode == "coding" else "normal"),
             )
+            if (measured := _measured(context)) is not None:
+                db.execute(
+                    "INSERT INTO chat_context VALUES (?, ?, ?) ON CONFLICT(chat) "
+                    "DO UPDATE SET used = excluded.used, window = excluded.window",
+                    (key, *measured),
+                )
             if web_state is not None:
                 db.execute(
                     "INSERT INTO chat_web_state VALUES (?, ?) "
@@ -479,15 +500,7 @@ class Chats:
             turn = db.execute(
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
             ).lastrowid
-            if activity:
-                db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
-            if todos:
-                db.execute(
-                    "INSERT INTO turn_todos VALUES (?, ?)",
-                    (turn, json.dumps(list(todos), ensure_ascii=False)),
-                )
-            if sent > 0:
-                db.execute("INSERT INTO turn_sent VALUES (?, ?)", (turn, sent))
+            _keep_turn_extras(db, turn, activity=activity, todos=todos, sent=sent)
             if memory is not None:
                 db.execute(
                     "INSERT INTO turn_memory VALUES (?, ?)",
@@ -519,6 +532,36 @@ class Chats:
                 (MAX_CHATS,),
             )
         return refs
+
+
+def _keep_turn_extras(
+    db: sqlite3.Connection,
+    turn: int | None,
+    *,
+    activity: str,
+    todos: Sequence[dict[str, str]],
+    sent: int,
+) -> None:
+    """Save what the page shows of a turn besides its words: its steps, todos, when it was sent."""
+    if activity:
+        db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
+    if todos:
+        db.execute(
+            "INSERT INTO turn_todos VALUES (?, ?)",
+            (turn, json.dumps(list(todos), ensure_ascii=False)),
+        )
+    if sent > 0:
+        db.execute("INSERT INTO turn_sent VALUES (?, ?)", (turn, sent))
+
+
+def _measured(context: object) -> tuple[int, int] | None:
+    """Return `(used, window)` of a measured context figure, or None for anything else."""
+    if not isinstance(context, dict):
+        return None
+    used, window = context.get("used"), context.get("window")
+    if type(used) is int and type(window) is int and used >= 0 and window > 0:
+        return used, window
+    return None
 
 
 def _keep_effort(db: sqlite3.Connection, key: str, effort: str) -> None:

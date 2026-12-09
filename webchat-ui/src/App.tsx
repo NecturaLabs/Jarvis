@@ -44,7 +44,7 @@ import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { normalizeTodos } from "@/lib/todos";
-import { createThrottle } from "@/lib/contextMeter";
+import { createThrottle, openedContext } from "@/lib/contextMeter";
 import { streamRun } from "@/lib/runFollow";
 import { initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
@@ -128,17 +128,6 @@ const SLASH_ALIASES: Record<string, string> = {
 
 function currentUrlChatId(): string | null {
   return new URLSearchParams(window.location.search).get("chat");
-}
-
-function estimateContext(
-  messages: { role: string; content: string }[],
-  windowSize?: number,
-): ContextState | null {
-  if (!windowSize) return null;
-  if (!messages.length) return { used: 0, window: windowSize, turns: 0, estimated: false };
-  const chars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
-  const used = Math.min(windowSize, Math.round(chars / 3.8) + 600);
-  return { used, window: windowSize, turns: Math.floor(messages.length / 2), estimated: true };
 }
 
 function toChatMessages(
@@ -904,7 +893,7 @@ export function App() {
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
-      setContextState(estimateContext(chat?.messages || [], winSize ?? profile?.context_window));
+      setContextState(openedContext(chat, winSize ?? profile?.context_window));
     },
     [profile?.context_window, revokeSentBlobs],
   );

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createThrottle, meterOf, parseTokens, readContext } from "../src/lib/contextMeter";
+import { createThrottle, meterOf, openedContext, parseTokens, readContext } from "../src/lib/contextMeter";
 
 describe("the streamed token count", () => {
   test("reads whole numbers and the k form the progress events use", () => {
@@ -122,5 +122,33 @@ describe("the throttle", () => {
     throttled.cancel();
     time.advance(5000);
     expect(seen).toEqual([1, 2, 3]);
+  });
+});
+
+describe("the context an opened chat shows", () => {
+  const words = [
+    { role: "user", content: "Open the page." },
+    { role: "assistant", content: "It is about the patch." },
+  ];
+
+  test("is the figure its last request measured, not a guess from its words", () => {
+    expect(openedContext({ messages: words, context: { used: 16011, window: 66048 } }, 66048)).toEqual({
+      used: 16011, window: 66048, turns: 1, estimated: false,
+    });
+  });
+
+  test("stays inside the window served now", () => {
+    expect(openedContext({ messages: words, context: { used: 50000, window: 66048 } }, 32768)?.used).toBe(32768);
+  });
+
+  test("falls back to an estimate from the words for a chat saved without one", () => {
+    const shown = openedContext({ messages: words, context: { used: -1, window: 0 } }, 66048);
+    expect(shown?.estimated).toBe(true);
+    expect(shown?.used).toBeGreaterThan(0);
+  });
+
+  test("is empty for a new chat and absent without a window", () => {
+    expect(openedContext(null, 66048)).toEqual({ used: 0, window: 66048, turns: 0, estimated: false });
+    expect(openedContext({ messages: words }, undefined)).toBeNull();
   });
 });

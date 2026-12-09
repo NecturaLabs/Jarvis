@@ -352,7 +352,9 @@ sends itself when the run ends. The server's `busy_chat` refusal is handled the 
 
 The context meter (header, the phone's options sheet and `/context`) moves while a model call
 writes, from the last figure the server reported plus the tokens streamed so far, at most once a
-second. It always shows one figure. When Jarvis compacts a long run's context by itself, the
+second. It always shows one figure. A chat opened again shows the figure its last request
+measured, which the server keeps with the chat (`context` in `GET /api/chat`); a chat saved
+before that was kept shows a guess from its words, marked `~`. When Jarvis compacts a long run's context by itself, the
 meter drops to the new size and the step log adds one line, such as `Compacted 118k to 22k
 tokens`. A run that was cut by a restart and picked up again adds a line saying so.
 

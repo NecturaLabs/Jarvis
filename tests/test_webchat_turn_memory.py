@@ -236,6 +236,8 @@ def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) 
         ) -> str:
             self.histories.append(history)
             web_turn.memory = kept
+            stats = cast("dict[str, object]", _kw["stats"])
+            stats["context"] = {"used": 9700 + 300 * len(self.histories), "window": 66048}
             return "It is 391."
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -266,3 +268,4 @@ def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) 
 
     assert sandbox.histories[0] == []
     assert sandbox.histories[1][1].get("memory") == kept
+    assert chats.context(chat) == {"used": 10300, "window": 66048}  # what a reload shows

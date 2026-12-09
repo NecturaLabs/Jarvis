@@ -257,6 +257,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   they read go with each reply to the next request, as the desktop chat keeps them. Each web
   request runs in a fresh worker, which rebuilt the conversation from the requests' and replies'
   words alone, so a follow-up searched and read the same pages again.
+- A web chat opened again shows the context its last request measured, not a guess from the
+  chat's words. The guess left out the instructions, the tools and what earlier requests kept, so
+  a chat whose requests carried 15k tokens showed under 1k until the next reply.
 - A search or page read an earlier request already made, whose result the conversation remembers,
   is not run again the first time a request asks for it: the model is told the result is above. A
   live follow-up opened the same page again though it had that page's text. Asked again in the same

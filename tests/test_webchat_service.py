@@ -2140,6 +2140,28 @@ def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path)
         server.server_close()
 
 
+def test_a_reopened_chat_shows_the_context_its_last_request_measured(tmp_path: Path) -> None:
+    """A reload showed a guess from the chat's words alone, far below what a request carries."""
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    key, quiet = "a" * 32, "b" * 32
+    chats.add(key, "Mine", "hello", "hi", 1, context={"used": 14954, "window": 66048, "turns": 1})
+    chats.add(key, "Mine", "again", "hi", 2, context={"used": 16011, "window": 66048, "turns": 2})
+    chats.add(key, "Mine", "once more", "hi", 3)  # a reply without a figure keeps the last one
+    chats.add(quiet, "Older", "hello", "hi", 4)
+    server, origin = _consented_site(tmp_path, ChatService(_model()))
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            detail = client.get(f"/api/chat?chat={key}").json()
+            assert detail["context"] == {"used": 16011, "window": 66048}
+            assert "context" not in client.get(f"/api/chat?chat={quiet}").json()
+    finally:
+        server.shutdown()
+        server.server_close()
+    for bad in ({"used": -1, "window": 66048}, {"used": 5, "window": 0}, {"used": "5"}, "16k"):
+        chats.add(quiet, "Older", "hello", "hi", 5, context=bad)
+        assert chats.context(quiet) is None
+
+
 def test_only_the_authenticated_profiles_chat_can_be_renamed(tmp_path: Path) -> None:
     local = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
     other = Chats(tmp_path / "profiles" / "other" / "chat.sqlite3")

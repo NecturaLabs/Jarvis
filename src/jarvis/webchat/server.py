@@ -586,6 +586,8 @@ class Handler(BaseHTTPRequestHandler):
         if effort := history.effort(key):
             detail["effort"] = effort
         detail["mode"] = history.mode(key)
+        if (context := history.context(key)) is not None:
+            detail["context"] = context
         if run is not None:
             detail["running"] = run.info(chat=False)
         return detail

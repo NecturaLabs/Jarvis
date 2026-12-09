@@ -172,6 +172,8 @@ export interface ChatDetail {
   mode?: ChatMode;
   /** Set while a run goes on in this chat: the page follows it from where it left off. */
   running?: { started_at: number; seq: number; request?: string; message?: string };
+  /** The context window use the chat's last request measured, for the meter on opening it. */
+  context?: { used: number; window: number };
   messages: {
     role: "user" | "assistant";
     content: string;

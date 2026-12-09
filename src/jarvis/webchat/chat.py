@@ -1037,6 +1037,7 @@ class ChatService:
                 sent=sent,
                 mode=web_turn.mode,
                 memory=web_turn.memory,
+                context=stats.get("context"),
             ):
                 extra["reply_images"] = shown
             if isinstance(stats.get("context"), dict):

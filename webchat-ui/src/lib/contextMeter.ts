@@ -37,6 +37,31 @@ export function readContext(event: StreamEvent): ContextFigure | null {
   };
 }
 
+/** What an opened chat holds for the meter: its words, and the figure its last request measured. */
+export interface OpenedChat {
+  messages: { role: string; content: string }[];
+  context?: { used: number; window: number };
+}
+
+/**
+ * What the meter shows when a chat is opened. Its last request's own figure, kept by the server,
+ * counts what the words alone miss (the instructions, the tools, and the pages and results the
+ * chat's earlier requests kept); a chat saved without one gets a rough guess from its words.
+ */
+export function openedContext(chat: OpenedChat | null, windowSize?: number): ContextState | null {
+  if (!windowSize) return null;
+  const messages = chat?.messages ?? [];
+  if (!messages.length) return { used: 0, window: windowSize, turns: 0, estimated: false };
+  const turns = Math.floor(messages.length / 2);
+  const measured = chat?.context;
+  if (measured && whole(measured.used) && whole(measured.window) && measured.window > 0) {
+    return { used: Math.min(windowSize, measured.used), window: windowSize, turns, estimated: false };
+  }
+  const chars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+  const used = Math.min(windowSize, Math.round(chars / 3.8) + 600);
+  return { used, window: windowSize, turns, estimated: true };
+}
+
 /**
  * What the meter shows while a model call writes: the last reported figure plus what the call has
  * streamed so far, kept inside the window. It is a sum, so it counts as approximate until the call
