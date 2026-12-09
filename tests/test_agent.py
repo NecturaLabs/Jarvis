@@ -1292,9 +1292,16 @@ def test_identical_calls_in_one_reply_run_once_and_the_turn_goes_on() -> None:
     assert len(model.seen[1][-2]["tool_calls"]) == 1
 
 
-def test_repeat_in_a_later_step_is_not_run_and_ends_with_a_spoken_summary() -> None:
+def test_a_repeat_made_again_after_being_told_ends_with_a_spoken_summary() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("next"), _call("next", call_id="c2"), _say("Skipped one track.")])
+    model = ScriptedModel(
+        [
+            _call("next"),
+            _call("next", call_id="c2"),
+            _call("next", call_id="c3"),
+            _say("Skipped one track."),
+        ]
+    )
     agent, audit = _agent(model, [counter.op("next")])
 
     reply = agent.handle("skip", NO_HOOKS)
@@ -1302,9 +1309,47 @@ def test_repeat_in_a_later_step_is_not_run_and_ends_with_a_spoken_summary() -> N
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
     assert reply == "Skipped one track."
+    assert model.required[2] is False  # told once: the request goes on
     # The tools stay in the prompt, so the server reuses the pinned prompt; only a reply may come.
     assert model.tools_offered[-1] == model.tools_offered[0] > 0
     assert model.required[-1] == "no_action"
+
+
+def test_one_repeated_call_does_not_end_the_work() -> None:
+    # A model that makes a call it already made once, then goes on with new calls, was made to
+    # answer at once, so a long task ended on one stray repeat.
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("look", {"q": "a"}),
+            _call("look", {"q": "a"}, "c2"),
+            _call("look", {"q": "b"}, "c3"),
+            _say("Both read."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("look", side_effect=False)])
+
+    assert agent.handle("read both", NO_HOOKS) == "Both read."
+    assert [run["q"] for run in counter.runs] == ["a", "b"]
+    assert "tool_repeated" in _events(audit)
+    assert "no_action" not in model.required
+
+
+def test_a_repeat_beside_a_new_call_does_not_end_the_work() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("look", {"q": "a"}),
+            _together(("look", {"q": "a"}), ("look", {"q": "b"})),
+            _together(("look", {"q": "a"}), ("look", {"q": "c"})),
+            _say("All read."),
+        ]
+    )
+    agent, _ = _agent(model, [counter.op("look", side_effect=False)])
+
+    assert agent.handle("read them", NO_HOOKS) == "All read."
+    assert [run["q"] for run in counter.runs] == ["a", "b", "c"]
+    assert "no_action" not in model.required
 
 
 def test_a_reply_call_without_words_after_a_repeat_is_asked_for_words_once() -> None:

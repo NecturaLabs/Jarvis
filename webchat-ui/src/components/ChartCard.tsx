@@ -77,7 +77,8 @@ const TYPE_ALIASES: Record<string, ChartKind> = {
   xy: "scatter",
 };
 
-const PREFIX_UNITS = new Set(["$", "€", "£", "¥", "₪", "₹", "₩"]);
+/** A currency symbol, then what follows it: "$", "$k", "€M", "$/mo". */
+const CURRENCY_UNIT = /^([$€£¥₪₹₩])\s*(.*)$/;
 
 function cleanStr(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
@@ -93,13 +94,52 @@ function finiteNum(raw: unknown): number | null {
   return null;
 }
 
-export function parseChartSpec(raw: string): ChartSpec | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
+/**
+ * Rewrites what models get wrong in JSON (comments, trailing commas, single quotes) as JSON,
+ * or null where it would have to guess. The result still goes through `JSON.parse`.
+ */
+function relaxJson(raw: string): string | null {
+  const tokens = raw.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\s+|[^]/g) ?? [];
+  const out: string[] = [];
+  let closedSingle = false;
+  for (const token of tokens) {
+    if (/^(?:\s|\/\/|\/\*)/.test(token)) {
+      out.push(" ");
+      continue;
+    }
+    // `'Ann's'`: a single-quoted string must be followed by punctuation, or its end is unclear.
+    if (closedSingle && !/^[,:}\]]$/.test(token)) return null;
+    closedSingle = token.length > 1 && token.startsWith("'");
+    if (token === "}" || token === "]") {
+      let last = out.length - 1;
+      while (out[last] === " ") last--;
+      if (out[last] === ",") out[last] = " ";
+    }
+    out.push(
+      closedSingle
+        ? `"${token.slice(1, -1).replace(/\\(.)|"/g, (m, ch) => (m === '"' ? '\\"' : ch === "'" ? "'" : m))}"`
+        : token,
+    );
   }
+  return out.join("");
+}
+
+function parseLooseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const relaxed = relaxJson(raw);
+    if (relaxed === null) return null;
+    try {
+      return JSON.parse(relaxed);
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function parseChartSpec(raw: string): ChartSpec | null {
+  const parsed = parseLooseJson(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
 
@@ -114,7 +154,7 @@ export function parseChartSpec(raw: string): ChartSpec | null {
   const unitPosition: "prefix" | "suffix" =
     rawPos === "prefix" || rawPos === "suffix"
       ? rawPos
-      : unit && PREFIX_UNITS.has(unit)
+      : unit && CURRENCY_UNIT.test(unit)
         ? "prefix"
         : "suffix";
   const xLabel = cleanStr(obj.xLabel ?? obj.x_label, MAX_LABEL) || undefined;
@@ -227,12 +267,21 @@ export function parseChartSpec(raw: string): ChartSpec | null {
 const numFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 function formatMetric(value: number, unit?: string, unitPos: "prefix" | "suffix" = "suffix"): string {
+  const currency = unitPos === "prefix" ? unit?.match(CURRENCY_UNIT) : undefined;
+  const after = currency?.[2] ?? "";
+  // A unit that already names a magnitude ("$k") is not given a second one.
+  const scaled = /^(?:k|m|mn|b|bn|t|thousands?|millions?|billions?)\b/i.test(after);
+  const size = currency ? Math.abs(value) : value;
   const abs = Math.abs(value);
   let numStr: string;
-  if (abs >= 1_000_000_000) numStr = `${numFmt.format(value / 1_000_000_000)}B`;
-  else if (abs >= 1_000_000) numStr = `${numFmt.format(value / 1_000_000)}M`;
-  else numStr = numFmt.format(value);
+  if (!scaled && abs >= 1_000_000_000) numStr = `${numFmt.format(size / 1_000_000_000)}B`;
+  else if (!scaled && abs >= 1_000_000) numStr = `${numFmt.format(size / 1_000_000)}M`;
+  else numStr = numFmt.format(size);
   if (!unit) return numStr;
+  if (currency) {
+    const joined = /^(?:$|\/|(?:k|m|mn|b|bn|t)\b)/i.test(after) ? after : ` ${after}`;
+    return `${value < 0 ? "-" : ""}${currency[1]}${numStr}${joined}`;
+  }
   if (unitPos === "prefix") return `${unit}${numStr}`;
   if (unit === "%" || unit.startsWith("°")) return `${numStr}${unit}`;
   return `${numStr} ${unit}`;
@@ -271,20 +320,32 @@ function truncateLabel(text: string, maxChars: number): string {
 
 /* --- SVG Chart Renderers ------------------------------------------------------------- */
 
+const CHART_W = 640;
+
+/**
+ * The width a chart is laid out at in a card this wide (0: not measured yet). A narrow card gets
+ * a narrow drawing, so its text keeps its size instead of shrinking with a wide one.
+ */
+export function chartWidth(cardWidth: number): number {
+  return cardWidth > 0 ? Math.max(260, Math.min(CHART_W, Math.floor(cardWidth) - 24)) : CHART_W;
+}
+
+/** Room for axis text of the 11px monospace face. */
+const textRoom = (texts: string[]) => Math.ceil(Math.max(0, ...texts.map((t) => t.length)) * 6.6) + 12;
+
 interface TooltipState {
   label: string;
   entries: { name: string; value: string; color: string }[];
 }
 
-function VerticalBarOrLineSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
+interface PlotProps {
   spec: ChartSpec;
+  width: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onHover: (tip: TooltipState | null) => void;
-}) {
+}
+
+function VerticalBarOrLineSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const n = spec.labels.length;
   const seriesCount = spec.series.length;
@@ -294,11 +355,14 @@ function VerticalBarOrLineSvg({
   const rawMax = spec.type === "bar" ? Math.max(0, ...allVals) : Math.max(...allVals);
   const { min, max, ticks } = niceTicks(rawMin, rawMax, 4);
 
-  const width = 640;
-  const padLeft = 64;
+  const narrow = width < CHART_W;
+  const padLeft = narrow ? textRoom(ticks.map((t) => formatMetric(t, spec.unit, spec.unitPosition))) : 64;
   const padRight = 22;
   const padTop = 20;
-  const rotatedLabels = n > 7 || spec.labels.some((l) => l.length > 10);
+  const rotatedLabels =
+    n > 7 ||
+    spec.labels.some((l) => l.length > 10) ||
+    (narrow && textRoom(spec.labels) > (width - padLeft - padRight) / Math.max(1, n));
   const padBottom = rotatedLabels ? 62 : 42;
   const height = rotatedLabels ? 300 : 276;
   const plotW = width - padLeft - padRight;
@@ -339,7 +403,7 @@ function VerticalBarOrLineSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (${spec.type} chart)` : `${spec.type} chart`}
-      className={cn("block h-auto w-full select-none", n > 5 && "min-w-[28rem]")}
+      className="block h-auto w-full select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {/* Gridlines and Y ticks */}
@@ -474,7 +538,8 @@ function VerticalBarOrLineSvg({
 
       {/* X axis labels */}
       {spec.labels.map((lbl, idx) => {
-        const step = n > 14 ? Math.ceil(n / 10) : 1;
+        const fits = Math.max(1, Math.floor(plotW / (rotatedLabels ? 22 : 40)));
+        const step = Math.max(n > 14 ? Math.ceil(n / 10) : 1, Math.ceil(n / fits));
         if (idx % step !== 0 && idx !== n - 1) return null;
         const cx = xCenter(idx);
         const y = padTop + plotH + 14;
@@ -521,25 +586,21 @@ function VerticalBarOrLineSvg({
   );
 }
 
-function HorizontalBarSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
-  spec: ChartSpec;
-  svgRef: React.RefObject<SVGSVGElement | null>;
-  onHover: (tip: TooltipState | null) => void;
-}) {
+function HorizontalBarSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const n = spec.labels.length;
   const seriesCount = spec.series.length;
   const allVals = spec.series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const { min, max, ticks } = niceTicks(Math.min(0, ...allVals), Math.max(0, ...allVals), 4);
 
-  const width = 640;
   const maxLabelChars = Math.min(22, Math.max(8, ...spec.labels.map((l) => l.length)));
-  const padLeft = Math.min(176, Math.max(86, maxLabelChars * 7.2 + 16));
-  const padRight = 64;
+  const padLeft = Math.min(176, Math.max(86, maxLabelChars * 7.2 + 16), Math.round(width * 0.4));
+  const labelChars = Math.min(22, Math.floor((padLeft - 12) / 6.6));
+  // The value written after the longest bar, and the last tick's right half.
+  const padRight = Math.max(
+    width < CHART_W ? textRoom([formatMetric(max, spec.unit, spec.unitPosition)]) : 64,
+    textRoom(allVals.map((v) => formatMetric(v, spec.unit, spec.unitPosition))),
+  );
   const padTop = 14;
   const padBottom = 34;
   const rowH = Math.max(30, seriesCount * 16 + 14);
@@ -576,11 +637,13 @@ function HorizontalBarSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (horizontal bar chart)` : "Horizontal bar chart"}
-      className="block h-auto w-full min-w-[26rem] select-none"
+      className="block h-auto w-full select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {ticks.map((tick, ti) => {
         const x = xOf(tick);
+        // On a narrow chart the numbers would run together, so every other one is written.
+        const written = width >= 480 || ti % 2 === 0;
         const isZero = tick === 0;
         return (
           <g key={ti}>
@@ -593,17 +656,19 @@ function HorizontalBarSvg({
               strokeWidth={isZero ? 1.2 : 1}
               strokeDasharray={isZero ? undefined : "3 4"}
             />
-            <text
-              x={x}
-              y={padTop + plotH + 14}
-              textAnchor="middle"
-              dominantBaseline="hanging"
-              fill="var(--muted)"
-              fontSize="11"
-              fontFamily="var(--font-mono-stack)"
-            >
-              {formatMetric(tick, spec.unit, spec.unitPosition)}
-            </text>
+            {written ? (
+              <text
+                x={x}
+                y={padTop + plotH + 14}
+                textAnchor="middle"
+                dominantBaseline="hanging"
+                fill="var(--muted)"
+                fontSize="11"
+                fontFamily="var(--font-mono-stack)"
+              >
+                {formatMetric(tick, spec.unit, spec.unitPosition)}
+              </text>
+            ) : null}
           </g>
         );
       })}
@@ -643,7 +708,7 @@ function HorizontalBarSvg({
               fontWeight={activeIdx === idx ? "600" : "500"}
               fontFamily="var(--font-sans-stack)"
             >
-              {truncateLabel(lbl, 22)}
+              {truncateLabel(lbl, labelChars)}
             </text>
             {spec.series.map((s, si) => {
               const val = s.values[idx];
@@ -708,6 +773,10 @@ function DonutSvg({
     }))
     .filter((s) => s.value > 0);
   const total = slices.reduce((sum, s) => sum + s.value, 0) || 1;
+  // Percentages are already shares: repeating the share, or totting them up to 100, says nothing.
+  const isPercent = spec.unit === "%";
+  const isWhole = isPercent && Math.abs(total - 100) < 1;
+  const shareOf = (value: number) => `${((value / total) * 100).toFixed(1)}%`;
 
   const cx = compact ? 160 : 148;
   const cy = compact ? 104 : 128;
@@ -727,12 +796,11 @@ function DonutSvg({
       return;
     }
     const s = slices[idx];
-    const pct = ((s.value / total) * 100).toFixed(1);
     onHover({
       label: s.label,
       entries: [
         {
-          name: `${pct}%`,
+          name: isPercent ? series.name : shareOf(s.value),
           value: formatMetric(s.value, spec.unit, spec.unitPosition),
           color: s.color,
         },
@@ -815,8 +883,12 @@ function DonutSvg({
         fontFamily="var(--font-mono-stack)"
       >
         {focused
-          ? `${((focused.value / total) * 100).toFixed(1)}%`
-          : formatMetric(total, spec.unit, spec.unitPosition)}
+          ? isPercent
+            ? formatMetric(focused.value, spec.unit, spec.unitPosition)
+            : shareOf(focused.value)
+          : isWhole
+            ? ""
+            : formatMetric(total, spec.unit, spec.unitPosition)}
       </text>
       <text
         x={cx}
@@ -827,13 +899,13 @@ function DonutSvg({
         fontSize="11"
         fontFamily="var(--font-sans-stack)"
       >
-        {focused ? truncateLabel(focused.label, 14) : "Total"}
+        {focused ? truncateLabel(focused.label, 14) : isWhole ? "" : "Total"}
       </text>
 
       {/* Legend (stacked cleanly below on narrow phones, side-by-side on wider viewports) */}
       {slices.map((s, idx) => {
         const ly = legendTop + idx * legendStep;
-        const pct = ((s.value / total) * 100).toFixed(1);
+        const value = formatMetric(s.value, spec.unit, spec.unitPosition);
         const swatchX = compact ? 10 : 276;
         const labelX = compact ? 28 : 294;
         const valX = compact ? width - 10 : width - 14;
@@ -876,7 +948,7 @@ function DonutSvg({
               fontSize={compact ? "12" : "11.5"}
               fontFamily="var(--font-mono-stack)"
             >
-              {formatMetric(s.value, spec.unit, spec.unitPosition)} ({pct}%)
+              {isPercent ? value : `${value} (${shareOf(s.value)})`}
             </text>
           </g>
         );
@@ -885,26 +957,17 @@ function DonutSvg({
   );
 }
 
-function ScatterSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
-  spec: ChartSpec;
-  svgRef: React.RefObject<SVGSVGElement | null>;
-  onHover: (tip: TooltipState | null) => void;
-}) {
+function ScatterSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const series = spec.scatterSeries ?? [];
   const allPts = series.flatMap((s) => s.points);
   const xs = allPts.map((p) => p.x);
   const ys = allPts.map((p) => p.y);
-  const xAxis = niceTicks(Math.min(...xs), Math.max(...xs), 5);
+  const xAxis = niceTicks(Math.min(...xs), Math.max(...xs), width < 480 ? 3 : 5);
   const yAxis = niceTicks(Math.min(...ys), Math.max(...ys), 4);
 
-  const width = 640;
   const height = 280;
-  const padLeft = 64;
-  const padRight = 24;
+  const padLeft = width < CHART_W ? textRoom(yAxis.ticks.map((t) => formatMetric(t, spec.unit, spec.unitPosition))) : 64;
+  const padRight = Math.max(24, textRoom([numFmt.format(xAxis.max)]) / 2);
   const padTop = 20;
   const padBottom = 42;
   const plotW = width - padLeft - padRight;
@@ -920,7 +983,7 @@ function ScatterSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (scatter plot)` : "Scatter plot"}
-      className="block h-auto w-full min-w-[26rem] select-none"
+      className="block h-auto w-full select-none"
       onMouseLeave={() => onHover(null)}
     >
       {yAxis.ticks.map((t, i) => (
@@ -1032,6 +1095,13 @@ function ScatterSvg({
   );
 }
 
+/** The drawing for a chart's type, other than a donut, which stacks its own legend. */
+export function ChartPlot(props: PlotProps) {
+  if (props.spec.type === "hbar") return <HorizontalBarSvg {...props} />;
+  if (props.spec.type === "scatter") return <ScatterSvg {...props} />;
+  return <VerticalBarOrLineSvg {...props} />;
+}
+
 /* --- ChartCard Wrapper Component ----------------------------------------------------- */
 
 export const ChartCard = React.memo(function ChartCard({
@@ -1046,20 +1116,19 @@ export const ChartCard = React.memo(function ChartCard({
   const [view, setView] = React.useState<"chart" | "data" | "source">("chart");
   const [tooltip, setTooltip] = React.useState<TooltipState | null>(null);
   const [copied, setCopied] = React.useState(false);
-  const [compactDonut, setCompactDonut] = React.useState(false);
+  const [cardWidth, setCardWidth] = React.useState(0);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
 
   React.useEffect(() => {
-    if (spec.type !== "donut") return;
     const el = cardRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const sync = () => setCompactDonut(el.clientWidth > 0 && el.clientWidth < 460);
+    const sync = () => setCardWidth(el.clientWidth);
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [spec.type]);
+  }, []);
 
   const legendItems =
     spec.type === "scatter"
@@ -1248,14 +1317,15 @@ export const ChartCard = React.memo(function ChartCard({
           </div>
 
           <div className="overflow-x-auto overscroll-x-contain">
-            {spec.type === "hbar" ? (
-              <HorizontalBarSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
-            ) : spec.type === "donut" ? (
-              <DonutSvg spec={spec} svgRef={svgRef} compact={compactDonut} onHover={setTooltip} />
-            ) : spec.type === "scatter" ? (
-              <ScatterSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
+            {spec.type === "donut" ? (
+              <DonutSvg
+                spec={spec}
+                svgRef={svgRef}
+                compact={cardWidth > 0 && cardWidth < 460}
+                onHover={setTooltip}
+              />
             ) : (
-              <VerticalBarOrLineSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
+              <ChartPlot spec={spec} width={chartWidth(cardWidth)} svgRef={svgRef} onHover={setTooltip} />
             )}
           </div>
 

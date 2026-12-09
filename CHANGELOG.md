@@ -169,9 +169,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `<sub>`, `<sup>`, `<u>`, `<mark>`, footnotes, `1)` lists, one-column tables, and pipes inside code
   in a table. Math is typeset by KaTeX, loaded only when a reply holds a formula. Tables fit the
   reply's width with a fade where they scroll, and a right-to-left reply's lists, tables and callouts
-  run right to left. The local
+  run right to left. Diagrams stay readable and keep every arrow, charts fit phone screens and take
+  slightly malformed data, and short commands and text sketches lose their line numbers. The local
   preview (`--local`) now draws replies as the signed-in chat does. CI now runs the web UI's tests
   and fails on a built file left uncommitted.
+
+- Song words, poems and lists are no longer cut as "repeating myself" (#70). Only a reply that ran
+  into the reply limit while repeating the same lines right up to it is cut as a loop. A reply the
+  model ended itself is kept whole, however often its hook or chorus comes back.
+
+- One repeated tool call no longer ends the work. The model is told to use the result it already
+  has, and the request goes on. It must answer only after two messages in a row in which every
+  call was a repeat.
 
 - In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
   the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the

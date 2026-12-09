@@ -1,6 +1,8 @@
 import * as React from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
   Download,
@@ -15,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 export type FlowDirection = "TD" | "LR" | "RL" | "BT";
 export type FlowShape = "rect" | "round" | "stadium" | "diamond" | "circle" | "cylinder" | "hexagon" | "start" | "end";
-export type EdgeStyle = "solid" | "dashed" | "thick";
+export type EdgeStyle = "solid" | "dashed" | "thick" | "invisible";
 
 export interface FlowNode {
   id: string;
@@ -30,6 +32,8 @@ export interface FlowEdge {
   label?: string;
   style: EdgeStyle;
   arrow: boolean;
+  /** An end drawn as a circle (`--o`) or a cross (`--x`) instead of an arrow. */
+  head?: "circle" | "cross";
   bidirectional?: boolean;
 }
 
@@ -40,6 +44,7 @@ export interface FlowSubgraph {
 
 export interface FlowchartModel {
   kind: "flowchart";
+  variant?: "state";
   direction: FlowDirection;
   nodes: FlowNode[];
   edges: FlowEdge[];
@@ -85,162 +90,290 @@ const MAX_NODES = 60;
 const MAX_EDGES = 120;
 const MAX_SEQ_STEPS = 48;
 
-function cleanText(raw: string, max = 120): string {
-  return raw
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/^["']|["']$/g, "")
-    .trim()
-    .slice(0, max);
+const ENTITIES: Record<string, string> = { quot: '"', amp: "&", lt: "<", gt: ">", apos: "'", nbsp: " " };
+
+/** Mermaid writes characters its syntax would eat as `#quot;` or `#35;`; models also use `&amp;`. */
+function decodeEntities(text: string): string {
+  return text.replace(/[#&](?:(quot|amp|lt|gt|apos|nbsp)|#?(\d{2,6}));/g, (whole, name, code) => {
+    if (name) return ENTITIES[name];
+    return Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : whole;
+  });
 }
 
-/* --- Flowchart / State Diagram Parser ------------------------------------------------ */
+function cleanText(raw: string, max = 120): string {
+  const text = raw.replace(/<br\s*\/?>/gi, "\n").trim();
+  // Quotes delimit a label only when they wrap all of it; others are words the writer meant.
+  const wrapped = text.match(/^(["'])((?:(?!\1)[^])*)\1$/);
+  return decodeEntities(wrapped ? wrapped[2] : text).trim().slice(0, max);
+}
 
-function parseNodeToken(raw: string): { id: string; label?: string; shape?: FlowShape } | null {
-  const s = raw.trim();
-  if (!s) return null;
-  // Match id followed by optional shape delimiters
-  const patterns: [RegExp, FlowShape][] = [
-    [/^([A-Za-z0-9_.-]+)\s*\(\[([^\]]*)\]\)$/, "stadium"],
-    [/^([A-Za-z0-9_.-]+)\s*\[\(([^)]*)\)\]$/, "cylinder"],
-    [/^([A-Za-z0-9_.-]+)\s*\(\(([^)]*)\)\)$/, "circle"],
-    [/^([A-Za-z0-9_.-]+)\s*\{\{([^}]*)\}\}$/, "hexagon"],
-    [/^([A-Za-z0-9_.-]+)\s*\[\[([^\]]*)\]\]$/, "rect"],
-    [/^([A-Za-z0-9_.-]+)\s*\[([^\]]*)\]$/, "rect"],
-    [/^([A-Za-z0-9_.-]+)\s*\(([^)]*)\)$/, "round"],
-    [/^([A-Za-z0-9_.-]+)\s*\{([^}]*)\}$/, "diamond"],
-  ];
-  for (const [rx, shape] of patterns) {
-    const m = s.match(rx);
-    if (m) {
-      return { id: m[1], label: cleanText(m[2]), shape };
+function stripComment(line: string): string {
+  return line.replace(/(^|\s)%%.*$/, "").trim();
+}
+
+/* --- Flowchart Parser ---------------------------------------------------------------- */
+
+interface NodeToken {
+  id: string;
+  label?: string;
+  shape?: FlowShape;
+}
+
+type Link = Pick<FlowEdge, "style" | "arrow" | "head" | "bidirectional" | "label">;
+
+/** `incomplete` is a line that stops mid-way, as the last one does while a reply streams. */
+type Read<T> = { value: T; end: number } | "incomplete" | "invalid";
+
+const SHAPES: [string, string[], FlowShape][] = [
+  ["(((", [")))"], "circle"],
+  ["([", ["])"], "stadium"],
+  ["[(", [")]"], "cylinder"],
+  ["((", ["))"], "circle"],
+  ["{{", ["}}"], "hexagon"],
+  ["[[", ["]]"], "rect"],
+  ["[/", ["/]", "\\]"], "rect"],
+  ["[\\", ["\\]", "/]"], "rect"],
+  ["[", ["]"], "rect"],
+  ["(", [")"], "round"],
+  ["{", ["}"], "diamond"],
+  [">", ["]"], "rect"],
+];
+
+const NODE_ID = /[\p{L}\p{N}_](?:[\p{L}\p{M}\p{N}_]|[-.](?=[\p{L}\p{N}_]))*/uy;
+const FULL_LINK =
+  /(<|[ox](?=--|-\.|==))?(?:(-{2,}>|-{2,}[ox](?![\p{L}\p{N}_])|-{3,})|(={2,}>|={2,}[ox](?![\p{L}\p{N}_])|={3,})|(-\.+->|-\.+-[ox](?![\p{L}\p{N}_])|-\.+-)|(~{3,}))/uy;
+/** `-- text -->` and its dotted and thick forms: the opener, then where the label ends. */
+const LABELLED_LINKS: { open: string; style: EdgeStyle; close: RegExp }[] = [
+  { open: "-.", style: "dashed", close: /\.+->|\.+-[ox](?![\p{L}\p{N}_])|\.+-/gu },
+  { open: "--", style: "solid", close: /-{2,}>|-{2,}[ox](?![\p{L}\p{N}_])|-{3,}/gu },
+  { open: "==", style: "thick", close: /={2,}>|={2,}[ox](?![\p{L}\p{N}_])|={3,}/gu },
+];
+const IGNORED_STATEMENT =
+  /^(?:(?:style|classDef|class|click|linkStyle)[ \t]+(?![-=.<~&]|[ox]-)|(?:accTitle|accDescr)\s*[:{]|direction[ \t]+(?:TB|TD|LR|RL|BT)\b)/;
+
+function skipSpace(line: string, pos: number): number {
+  while (line[pos] === " " || line[pos] === "\t") pos++;
+  return pos;
+}
+
+/** The first position at or after `pos` where a label's own quoting has ended. */
+function afterQuoted(line: string, pos: number): number {
+  const start = skipSpace(line, pos);
+  if (line[start] !== '"') return pos;
+  const close = line.indexOf('"', start + 1);
+  return close < 0 ? line.length : close + 1;
+}
+
+function findClose(line: string, pos: number, closers: string[]): { at: number; end: number } | null {
+  const nested: string[] = [];
+  for (let i = afterQuoted(line, pos); i < line.length; i++) {
+    if (!nested.length) {
+      const closer = closers.find((c) => line.startsWith(c, i));
+      if (closer) return { at: i, end: i + closer.length };
     }
+    const opener = "([{".indexOf(line[i]);
+    if (opener >= 0) nested.push(")]}"[opener]);
+    else if (line[i] === nested[nested.length - 1]) nested.pop();
   }
-  const bare = s.match(/^([A-Za-z0-9_.-]+)$/);
-  if (bare) return { id: bare[1] };
   return null;
 }
 
-const EDGE_RE =
-  /(<-->|<==>|<-.->|-->|==>|-.->|---|===|-.-|--\s+[^-][^]*?\s+-->|==\s+[^=][^]*?\s+==>|-\.\s+[^.][^]*?\s+\.->)(?:\|([^|]*)\|)?/;
+function readNode(line: string, pos: number): Read<NodeToken> {
+  NODE_ID.lastIndex = skipSpace(line, pos);
+  if (NODE_ID.lastIndex >= line.length) return "incomplete";
+  const id = NODE_ID.exec(line)?.[0];
+  if (!id) return "invalid";
+  let end = NODE_ID.lastIndex;
+  const token: NodeToken = { id };
 
-function splitEdgeChain(line: string): { nodes: string[]; connectors: { raw: string; pipeLabel?: string }[] } | null {
-  const nodes: string[] = [];
-  const connectors: { raw: string; pipeLabel?: string }[] = [];
-  let rest = line;
-
-  while (true) {
-    const m = EDGE_RE.exec(rest);
-    if (!m || m.index === undefined) break;
-    const left = rest.slice(0, m.index).trim();
-    if (!left) return null;
-    nodes.push(left);
-    connectors.push({ raw: m[1].trim(), pipeLabel: m[2]?.trim() });
-    rest = rest.slice(m.index + m[0].length).trim();
+  const shapeAt = skipSpace(line, end);
+  let opened = false;
+  for (const [open, closers, shape] of SHAPES) {
+    if (!line.startsWith(open, shapeAt) || (open === ">" && shapeAt !== end)) continue;
+    opened = true;
+    const close = findClose(line, shapeAt + open.length, closers);
+    if (!close) continue;
+    token.label = cleanText(line.slice(shapeAt + open.length, close.at));
+    token.shape = shape;
+    end = close.end;
+    break;
   }
-  if (!connectors.length || !rest) return null;
-  nodes.push(rest);
-  return { nodes, connectors };
+  if (opened && !token.shape) return "incomplete";
+
+  if (line.startsWith(":::", end)) {
+    const className = /[\w-]*/y;
+    className.lastIndex = end + 3;
+    if (!className.exec(line)?.[0]) return "incomplete";
+    end = className.lastIndex;
+  }
+  return { value: token, end };
 }
 
-function classifyConnector(raw: string, pipeLabel?: string): { style: EdgeStyle; arrow: boolean; bidirectional: boolean; label?: string } {
-  let label = pipeLabel ? cleanText(pipeLabel, 64) : undefined;
-  let style: EdgeStyle = "solid";
-  let arrow = true;
-  let bidirectional = false;
-
-  if (raw.startsWith("<")) bidirectional = true;
-  if (raw.includes("==") || raw.startsWith("==")) style = "thick";
-  else if (raw.includes(".")) style = "dashed";
-  if (raw === "---" || raw === "===" || raw === "-.-") arrow = false;
-
-  if (!label) {
-    const inlineSolid = raw.match(/^--\s+(.+?)\s+-->?$/);
-    const inlineThick = raw.match(/^==\s+(.+?)\s+==>?$/);
-    const inlineDash = raw.match(/^-\.\s+(.+?)\s+\.->?$/);
-    const found = inlineSolid?.[1] || inlineThick?.[1] || inlineDash?.[1];
-    if (found) label = cleanText(found, 64);
+/** `A & B`: the nodes on one side of a link. */
+function readGroup(line: string, pos: number): Read<NodeToken[]> {
+  const tokens: NodeToken[] = [];
+  for (;;) {
+    const node = readNode(line, pos);
+    if (typeof node === "string") return node;
+    tokens.push(node.value);
+    const next = skipSpace(line, node.end);
+    if (line[next] !== "&") return { value: tokens, end: node.end };
+    pos = next + 1;
   }
-  return { style, arrow, bidirectional, label };
+}
+
+function linkEnds(start: string | undefined, tail: string): Pick<Link, "arrow" | "head" | "bidirectional"> {
+  const last = tail[tail.length - 1];
+  const head = last === "o" ? "circle" : last === "x" ? "cross" : undefined;
+  return { arrow: last === ">", head, bidirectional: Boolean(start) && (last === ">" || Boolean(head)) };
+}
+
+function readLink(line: string, pos: number): Read<Link> {
+  let link: Link | null = null;
+  let end = pos;
+  FULL_LINK.lastIndex = pos;
+  const full = FULL_LINK.exec(line);
+  if (full) {
+    const [, start, solid, thick, dashed, hidden] = full;
+    const style = thick ? "thick" : dashed ? "dashed" : hidden ? "invisible" : "solid";
+    link = { style, ...linkEnds(start, solid || thick || dashed || hidden) };
+    end = FULL_LINK.lastIndex;
+  } else {
+    const start = line[pos] === "<" ? "<" : undefined;
+    const from = start ? pos + 1 : pos;
+    const form = LABELLED_LINKS.find((f) => line.startsWith(f.open, from));
+    if (!form) return /^[-=.<>~:|&ox\s]*$/.test(line.slice(pos)) ? "incomplete" : "invalid";
+    form.close.lastIndex = afterQuoted(line, from + form.open.length);
+    const close = form.close.exec(line);
+    if (!close) return "incomplete";
+    const label = cleanText(line.slice(from + form.open.length, close.index), 64);
+    link = { style: form.style, ...linkEnds(start, close[0]), label: label || undefined };
+    end = form.close.lastIndex;
+  }
+
+  const pipe = skipSpace(line, end);
+  if (line[pipe] === "|") {
+    const close = line.indexOf("|", afterQuoted(line, pipe + 1));
+    if (close < 0) return "incomplete";
+    link.label = cleanText(line.slice(pipe + 1, close), 64) || undefined;
+    end = close + 1;
+  }
+  return { value: link, end };
+}
+
+/** One statement: node groups joined by links, such as `A & B --> C -- yes --> D`. */
+function readStatement(line: string, pos: number): Read<{ groups: NodeToken[][]; links: Link[] }> {
+  const first = readGroup(line, pos);
+  if (typeof first === "string") return first;
+  const groups = [first.value];
+  const links: Link[] = [];
+  let end = first.end;
+  for (;;) {
+    const next = skipSpace(line, end);
+    if (next >= line.length || line[next] === ";" || line.startsWith("%%", next)) {
+      return { value: { groups, links }, end: next };
+    }
+    const link = readLink(line, next);
+    if (typeof link === "string") return link;
+    const group = readGroup(line, link.end);
+    if (typeof group === "string") return group;
+    links.push(link.value);
+    groups.push(group.value);
+    end = group.end;
+  }
+}
+
+function skipStatement(line: string, pos: number): number {
+  let quoted = false;
+  for (; pos < line.length; pos++) {
+    if (line[pos] === '"') quoted = !quoted;
+    else if (line[pos] === ";" && !quoted) break;
+  }
+  return pos;
+}
+
+function parseSubgraph(rest: string): FlowSubgraph {
+  const named = rest.match(/^([^\s["]+)\s*\[(.*)\]$/);
+  if (named) return { id: named[1], title: cleanText(named[2], 64) };
+  const title = cleanText(rest, 64);
+  return { id: title, title };
 }
 
 function parseFlowchart(lines: string[], header: string): FlowchartModel | null {
-  const dirMatch = header.match(/^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)\b/i);
-  const rawDir = (dirMatch?.[1] || "TD").toUpperCase();
+  const head = header.match(/^(?:flowchart(?:-elk)?|graph)(?:[ \t]+(TD|TB|LR|RL|BT)\b)?(.*)$/i);
+  const rawDir = (head?.[1] || "TD").toUpperCase();
   const direction: FlowDirection = rawDir === "TB" ? "TD" : (rawDir as FlowDirection);
+  // `graph TD; A-->B` puts statements on the header line.
+  const onHeader = head?.[2]?.trim();
+  const body = onHeader ? [onHeader, ...lines] : lines;
 
   const nodeMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
   const subgraphs: FlowSubgraph[] = [];
   const subgraphStack: string[] = [];
 
-  const ensureNode = (token: string): string | null => {
-    const parsed = parseNodeToken(token);
-    if (!parsed) return null;
-    const existing = nodeMap.get(parsed.id);
+  const ensureNode = (token: NodeToken): string | null => {
+    const existing = nodeMap.get(token.id);
     if (existing) {
-      if (parsed.label) existing.label = parsed.label;
-      if (parsed.shape) existing.shape = parsed.shape;
+      if (token.label) existing.label = token.label;
+      if (token.shape) existing.shape = token.shape;
       if (!existing.subgraph && subgraphStack.length) {
         existing.subgraph = subgraphStack[subgraphStack.length - 1];
       }
-      return parsed.id;
+      return token.id;
     }
     if (nodeMap.size >= MAX_NODES) return null;
-    nodeMap.set(parsed.id, {
-      id: parsed.id,
-      label: parsed.label || parsed.id,
-      shape: parsed.shape || "rect",
+    nodeMap.set(token.id, {
+      id: token.id,
+      label: token.label || token.id,
+      shape: token.shape || "rect",
       subgraph: subgraphStack[subgraphStack.length - 1],
     });
-    return parsed.id;
+    return token.id;
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, "").trim();
-    if (!line) continue;
-    if (/^(?:style|classDef|class|click|linkStyle|direction)\b/i.test(line)) continue;
+  for (const [lineIndex, line] of body.entries()) {
+    let pos = 0;
+    for (;;) {
+      while (/[\s;]/.test(line[pos] ?? "")) pos++;
+      if (pos >= line.length || line.startsWith("%%", pos)) break;
+      const rest = line.slice(pos);
+      if (IGNORED_STATEMENT.test(rest)) {
+        pos = skipStatement(line, pos);
+        continue;
+      }
+      const subgraph = rest.match(/^subgraph\s+([^;]+)/i);
+      if (subgraph) {
+        const parsed = parseSubgraph(stripComment(subgraph[1]));
+        subgraphs.push(parsed);
+        subgraphStack.push(parsed.id);
+        pos += subgraph[0].length;
+        continue;
+      }
+      if (/^end(?=\s*(?:;|$|%%))/i.test(rest)) {
+        subgraphStack.pop();
+        pos += 3;
+        continue;
+      }
 
-    const sg = line.match(/^subgraph\s+([^\s[\]]+)(?:\s*\[([^\]]+)\])?(?:\s+(.+))?$/i);
-    if (sg) {
-      const id = sg[1].replace(/^["']|["']$/g, "");
-      const title = cleanText(sg[2] || sg[3] || sg[1], 64);
-      subgraphs.push({ id, title });
-      subgraphStack.push(id);
-      continue;
-    }
-    if (/^end$/i.test(line)) {
-      subgraphStack.pop();
-      continue;
-    }
-
-    const statements = line.split(";").map((s) => s.trim()).filter(Boolean);
-    for (const stmt of statements) {
-      const chain = splitEdgeChain(stmt);
-      if (chain) {
-        for (let i = 0; i < chain.connectors.length; i++) {
-          const fromParts = chain.nodes[i].split(/\s*&\s*/).map((p) => p.trim()).filter(Boolean);
-          const toParts = chain.nodes[i + 1].split(/\s*&\s*/).map((p) => p.trim()).filter(Boolean);
-          const conn = classifyConnector(chain.connectors[i].raw, chain.connectors[i].pipeLabel);
-          for (const fp of fromParts) {
-            const fromId = ensureNode(fp);
-            if (!fromId) continue;
-            for (const tp of toParts) {
-              const toId = ensureNode(tp);
-              if (!toId || edges.length >= MAX_EDGES) continue;
-              edges.push({
-                from: fromId,
-                to: toId,
-                label: conn.label,
-                style: conn.style,
-                arrow: conn.arrow,
-                bidirectional: conn.bidirectional,
-              });
-            }
+      const statement = readStatement(line, pos);
+      if (typeof statement === "string") {
+        // A diagram with a line silently missing would mislead; its source does not.
+        if (statement === "incomplete" && lineIndex === body.length - 1) break;
+        return null;
+      }
+      const { groups, links } = statement.value;
+      if (!links.length) groups[0].forEach(ensureNode);
+      links.forEach((link, i) => {
+        for (const fromToken of groups[i]) {
+          const from = ensureNode(fromToken);
+          for (const toToken of groups[i + 1]) {
+            const to = ensureNode(toToken);
+            if (from && to && edges.length < MAX_EDGES) edges.push({ from, to, ...link });
           }
         }
-      } else {
-        ensureNode(stmt);
-      }
+      });
+      pos = statement.end;
     }
   }
 
@@ -254,45 +387,65 @@ function parseFlowchart(lines: string[], header: string): FlowchartModel | null 
   };
 }
 
+/* --- State Diagram Parser ------------------------------------------------------------ */
+
+const STATE_TRANSITION =
+  /^(\[\*\]|[\p{L}\p{M}\p{N}_.-]+)\s*-->\s*(\[\*\]|[\p{L}\p{M}\p{N}_.-]+)(?:\s*:\s*(.+))?$/u;
+const STATE_ALIAS = /^state\s+"([^"]+)"\s+as\s+([\p{L}\p{M}\p{N}_.-]+)/iu;
+const STATE_DESCRIPTION = /^([\p{L}\p{M}\p{N}_.-]+)\s*:\s*(.+)$/u;
+
 function parseStateDiagram(lines: string[]): FlowchartModel | null {
   const nodeMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
-  let startCount = 0;
-  let endCount = 0;
+  // `[*]` is one start and one end for the diagram, and one of each inside a composite state.
+  const scopes: number[] = [0];
+  let scopeCount = 0;
+  let inNote = false;
   let direction: FlowDirection = "TD";
 
   const ensureState = (raw: string, isFrom: boolean): string | null => {
-    const trimmed = raw.trim();
-    if (trimmed === "[*]") {
-      const id = isFrom ? `__start_${startCount++}` : `__end_${endCount++}`;
-      nodeMap.set(id, { id, label: "", shape: isFrom ? "start" : "end" });
-      return id;
-    }
-    if (!/^[A-Za-z0-9_.-]+$/.test(trimmed)) return null;
-    if (!nodeMap.has(trimmed)) {
+    const pseudo = raw === "[*]";
+    const id = pseudo ? `__${isFrom ? "start" : "end"}_${scopes[scopes.length - 1]}` : raw;
+    if (!nodeMap.has(id)) {
       if (nodeMap.size >= MAX_NODES) return null;
-      nodeMap.set(trimmed, { id: trimmed, label: trimmed, shape: "round" });
+      const shape = pseudo ? (isFrom ? "start" : "end") : "round";
+      nodeMap.set(id, { id, label: pseudo ? "" : id, shape });
     }
-    return trimmed;
+    return id;
   };
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, "").trim();
-    if (!line) continue;
+    const line = stripComment(rawLine).replace(/:::[\w-]+/g, "");
+    if (inNote) {
+      if (/^end note$/i.test(line)) inNote = false;
+      continue;
+    }
+    if (!line || /^(?:classDef|class|style|accTitle|accDescr)\b(?!\s*(?:-->|:))/.test(line)) continue;
+    if (/^note\s+(?:left|right)\s+of\b/i.test(line)) {
+      inNote = !line.includes(":");
+      continue;
+    }
     const dir = line.match(/^direction\s+(LR|RL|TB|TD|BT)$/i);
     if (dir) {
       const d = dir[1].toUpperCase();
       direction = d === "TB" ? "TD" : (d as FlowDirection);
       continue;
     }
-    const alias = line.match(/^state\s+"([^"]+)"\s+as\s+([A-Za-z0-9_.-]+)$/i);
-    if (alias) {
-      if (nodeMap.size < MAX_NODES) {
-        nodeMap.set(alias[2], { id: alias[2], label: cleanText(alias[1]), shape: "round" });
-      }
+    if (line === "}") {
+      if (scopes.length > 1) scopes.pop();
       continue;
     }
-    const trans = line.match(/^(\[\*\]|[A-Za-z0-9_.-]+)\s*-->\s*(\[\*\]|[A-Za-z0-9_.-]+)(?:\s*:\s*(.+))?$/);
+    const alias = line.match(STATE_ALIAS);
+    if (alias) {
+      const id = ensureState(alias[2], true);
+      const node = id ? nodeMap.get(id) : undefined;
+      if (node) node.label = cleanText(alias[1]);
+    }
+    if (/^state\b/i.test(line)) {
+      if (line.endsWith("{")) scopes.push(++scopeCount);
+      continue;
+    }
+    const trans = line.match(STATE_TRANSITION);
     if (trans) {
       const from = ensureState(trans[1], true);
       const to = ensureState(trans[2], false);
@@ -307,18 +460,23 @@ function parseStateDiagram(lines: string[]): FlowchartModel | null {
       }
       continue;
     }
-    const desc = line.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.+)$/);
+    const desc = line.match(STATE_DESCRIPTION);
     if (desc) {
       const id = ensureState(desc[1], true);
-      if (id) {
-        const node = nodeMap.get(id);
-        if (node) node.label = `${node.id}\n${cleanText(desc[2], 64)}`;
-      }
+      const node = id ? nodeMap.get(id) : undefined;
+      if (node) node.label = `${node.id}\n${cleanText(desc[2], 64)}`;
     }
   }
 
   if (nodeMap.size === 0 || edges.length === 0) return null;
-  return { kind: "flowchart", direction, nodes: Array.from(nodeMap.values()), edges, subgraphs: [] };
+  return {
+    kind: "flowchart",
+    variant: "state",
+    direction,
+    nodes: Array.from(nodeMap.values()),
+    edges,
+    subgraphs: [],
+  };
 }
 
 /* --- Sequence Diagram Parser --------------------------------------------------------- */
@@ -341,9 +499,9 @@ function parseSequence(lines: string[]): SequenceModel | null {
   };
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, "").trim();
+    const line = stripComment(rawLine);
     if (!line) continue;
-    if (/^(?:autonumber|activate|deactivate|destroy|create|box)\b/i.test(line)) continue;
+    if (/^(?:autonumber|activate|deactivate|destroy|create|box|title)(?=\s|$)/i.test(line)) continue;
 
     const decl = line.match(/^(participant|actor)\s+([^\s]+)(?:\s+as\s+(.+))?$/i);
     if (decl) {
@@ -351,7 +509,7 @@ function parseSequence(lines: string[]): SequenceModel | null {
       continue;
     }
 
-    const blockStart = line.match(/^(loop|alt|else|opt|par|and|critical|break)\s*(.*)$/i);
+    const blockStart = line.match(/^(loop|alt|else|opt|par|and|critical|option|break)(?=\s|$)\s*(.*)$/i);
     if (blockStart && steps.length < MAX_SEQ_STEPS) {
       steps.push({
         kind: "divider",
@@ -371,7 +529,10 @@ function parseSequence(lines: string[]): SequenceModel | null {
       continue;
     }
 
-    const msg = line.match(/^([^-\s:]+)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))\s*[+-]?([^:\s]+)\s*:\s*(.*)$/);
+    // The `>` arrows are tried first: a name such as `app-xy` also contains `-x`.
+    const msg =
+      line.match(/^([^:]+?)\s*(-->>|->>|-->|->)\s*[+-]?\s*([^:]+?)\s*:\s*(.*)$/) ??
+      line.match(/^([^:]+?)\s*(--x|-x|--\)|-\))\s*[+-]?\s*([^:]+?)\s*:\s*(.*)$/);
     if (msg && steps.length < MAX_SEQ_STEPS) {
       const from = msg[1].trim();
       const arrow = msg[2];
@@ -401,7 +562,7 @@ function parsePie(lines: string[], header: string): ChartSpec | null {
   const values: number[] = [];
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, "").trim();
+    const line = stripComment(rawLine);
     if (!line) continue;
     const tm = line.match(/^title\s+(.+)$/i);
     if (tm) {
@@ -435,7 +596,7 @@ function parseTimeline(lines: string[]): TimelineModel | null {
   const entries: TimelineEntry[] = [];
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, "").trim();
+    const line = stripComment(rawLine);
     if (!line) continue;
     const tm = line.match(/^title\s+(.+)$/i);
     if (tm) {
@@ -461,13 +622,42 @@ function parseTimeline(lines: string[]): TimelineModel | null {
   return { kind: "timeline", title, entries };
 }
 
-export function parseMermaid(raw: string): MermaidModel | null {
-  const allLines = String(raw || "")
+/** The diagram's lines, without blank lines, comment lines and a front matter block. */
+function mermaidLines(raw: string): string[] {
+  const lines = String(raw || "")
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("%%"));
-  if (allLines.length < 2) return null;
+  const frontMatterEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+  return lines.slice(frontMatterEnd + 1);
+}
+
+const SOURCE_ONLY_TYPES: Record<string, string> = {
+  classDiagram: "Class diagram",
+  "classDiagram-v2": "Class diagram",
+  erDiagram: "Entity relationship diagram",
+  gantt: "Gantt chart",
+  mindmap: "Mind map",
+  journey: "User journey",
+  gitGraph: "Git graph",
+  quadrantChart: "Quadrant chart",
+  requirementDiagram: "Requirement diagram",
+  "xychart-beta": "XY chart",
+  "sankey-beta": "Sankey diagram",
+  "block-beta": "Block diagram",
+  kanban: "Kanban board",
+};
+
+/** The name of a Mermaid diagram type this page does not draw, or null. */
+export function mermaidSourceType(raw: string): string | null {
+  const type = mermaidLines(raw)[0]?.split(/[\s:;]/)[0] ?? "";
+  return Object.hasOwn(SOURCE_ONLY_TYPES, type) ? SOURCE_ONLY_TYPES[type] : null;
+}
+
+export function parseMermaid(raw: string): MermaidModel | null {
+  const allLines = mermaidLines(raw);
+  if (!allLines.length) return null;
 
   const header = allLines[0];
   const body = allLines.slice(1);
@@ -539,7 +729,229 @@ function measureNode(node: FlowNode): { w: number; h: number; lines: string[] } 
   return { w: Math.round(w), h: Math.round(h), lines };
 }
 
-function layoutFlowchart(model: FlowchartModel) {
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+}
+
+export interface EdgeRoute {
+  edge: FlowEdge;
+  d: string;
+  /** The path's corners; just its two ends where it runs straight from node to node. */
+  points: Point[];
+  label?: LabelBox;
+}
+
+const LABEL_H = 20;
+
+function labelBox(edge: FlowEdge, cx: number, cy: number): LabelBox | undefined {
+  if (!edge.label || edge.style === "invisible") return undefined;
+  const text = edge.label.length > 22 ? `${edge.label.slice(0, 21)}…` : edge.label;
+  const w = Math.min(176, Math.round(text.length * 7.2 + 16));
+  return { x: cx - w / 2, y: cy - LABEL_H / 2, w, h: LABEL_H, text };
+}
+
+/** How far a node's outline reaches from its centre, `off` away from the middle of that side. */
+function outline(shape: FlowShape, half: number, otherHalf: number, off: number): number {
+  const t = Math.min(1, Math.abs(off) / otherHalf);
+  if (shape === "diamond") return half * (1 - t);
+  if (shape === "circle" || shape === "start" || shape === "end") return half * Math.sqrt(1 - t * t);
+  return half;
+}
+
+/** A straight (curved) edge between the facing sides of two nodes. */
+function directRoute(edge: FlowEdge, a: PlacedNode, b: PlacedNode, isHorizontal: boolean) {
+  const forward = isHorizontal ? b.x >= a.x : b.y >= a.y;
+  const start = isHorizontal
+    ? { x: forward ? a.x + a.w : a.x, y: a.y + a.h / 2 }
+    : { x: a.x + a.w / 2, y: forward ? a.y + a.h : a.y };
+  const end = isHorizontal
+    ? { x: forward ? b.x : b.x + b.w, y: b.y + b.h / 2 }
+    : { x: b.x + b.w / 2, y: forward ? b.y : b.y + b.h };
+  const reach = isHorizontal ? Math.abs(end.x - start.x) : Math.abs(end.y - start.y);
+  const bend = Math.max(isHorizontal ? 24 : 22, reach * 0.45) * (forward ? 1 : -1);
+  const c1 = isHorizontal ? { x: start.x + bend, y: start.y } : { x: start.x, y: start.y + bend };
+  const c2 = isHorizontal ? { x: end.x - bend, y: end.y } : { x: end.x, y: end.y - bend };
+  const at = (t: number): Point => {
+    const u = 1 - t;
+    const mix = (p: number, q: number, r: number, v: number) =>
+      u * u * u * p + 3 * u * u * t * q + 3 * u * t * t * r + t * t * t * v;
+    return { x: mix(start.x, c1.x, c2.x, end.x), y: mix(start.y, c1.y, c2.y, end.y) };
+  };
+  const route: EdgeRoute = {
+    edge,
+    d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`,
+    points: [start, end],
+    label: labelBox(edge, (start.x + end.x) / 2, (start.y + end.y) / 2),
+  };
+  return { route, at };
+}
+
+/** How far a node's loop and its label reach past its right side; 0 without a loop. */
+function loopReach(id: string, edges: FlowEdge[]): number {
+  const loops = edges.filter((e) => e.from === id && e.to === id);
+  return Math.max(0, ...loops.map((e) => Math.max(34, 28 + (labelBox(e, 0, 0)?.w ?? 0))));
+}
+
+function selfRoute(edge: FlowEdge, a: PlacedNode): EdgeRoute {
+  const sx = a.x + a.w;
+  const sy = a.y + a.h * 0.35;
+  const ey = a.y + a.h * 0.7;
+  const label = labelBox(edge, sx, (sy + ey) / 2);
+  if (label) label.x = sx + 28;
+  return {
+    edge,
+    d: `M${sx},${sy} C${sx + 34},${sy - 12} ${sx + 34},${ey + 12} ${sx},${ey}`,
+    points: [{ x: sx, y: sy }, { x: sx + 34, y: (sy + ey) / 2 }, { x: sx, y: ey }],
+    label,
+  };
+}
+
+function roundedPath(points: Point[]): string {
+  let d = `M${points[0].x},${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const corner = points[i];
+    const toward = (p: Point) => {
+      const length = Math.hypot(p.x - corner.x, p.y - corner.y) || 1;
+      const r = Math.min(8, length / 2);
+      return { x: corner.x + ((p.x - corner.x) / length) * r, y: corner.y + ((p.y - corner.y) / length) * r };
+    };
+    const before = toward(points[i - 1]);
+    const after = toward(points[i + 1]);
+    d += ` L${before.x},${before.y} Q${corner.x},${corner.y} ${after.x},${after.y}`;
+  }
+  const last = points[points.length - 1];
+  return `${d} L${last.x},${last.y}`;
+}
+
+interface LaneEnd {
+  node: PlacedNode;
+  other: PlacedNode;
+  lane: number;
+  /** Leaves by the node's outer side; otherwise a sibling is in the way and it uses the gap. */
+  open: boolean;
+  point: Point[];
+}
+
+/**
+ * Edges that run against the flow, or would cross a node, travel in lanes beside the diagram
+ * (right of a top-down one, under a left-to-right one), so each is a path of its own.
+ */
+function laneRoutes(
+  detours: FlowEdge[],
+  placed: Map<string, PlacedNode>,
+  layers: { start: number; end: number }[],
+  from: number,
+  isHorizontal: boolean,
+  loops: FlowEdge[],
+): EdgeRoute[] {
+  // `main` runs along the flow and `cross` across it, so one routine serves both layouts.
+  const main = (p: PlacedNode) => (isHorizontal ? p.x : p.y);
+  const mainSize = (p: PlacedNode) => (isHorizontal ? p.w : p.h);
+  const cross = (p: PlacedNode) => (isHorizontal ? p.y : p.x);
+  const crossSize = (p: PlacedNode) => (isHorizontal ? p.h : p.w);
+  const point = (m: number, c: number): Point => (isHorizontal ? { x: m, y: c } : { x: c, y: m });
+
+  const items = detours.map((edge) => {
+    const a = placed.get(edge.from)!;
+    const b = placed.get(edge.to)!;
+    const ends = [main(a) + mainSize(a) / 2, main(b) + mainSize(b) / 2];
+    return { edge, a, b, lo: Math.min(...ends), hi: Math.max(...ends), lane: 0 };
+  });
+
+  const taken: { lo: number; hi: number }[][] = [];
+  for (const item of [...items].sort((x, y) => x.hi - x.lo - (y.hi - y.lo))) {
+    let lane = taken.findIndex((spans) => spans.every((s) => item.hi < s.lo || item.lo > s.hi));
+    if (lane < 0) lane = taken.push([]) - 1;
+    taken[lane].push(item);
+    item.lane = lane;
+  }
+
+  let cursor = from;
+  const lanes = taken.map((_, lane) => {
+    const half = Math.max(
+      0,
+      ...items
+        .filter((i) => i.lane === lane)
+        .map((i) => labelBox(i.edge, 0, 0))
+        .map((box) => (box ? (isHorizontal ? box.h : box.w) / 2 : 0)),
+    );
+    const at = cursor + 16 + half;
+    cursor = at + half;
+    return at;
+  });
+
+  const nodes = Array.from(placed.values());
+  const looped = new Set(loops.map((e) => e.from));
+  const end = (node: PlacedNode, other: PlacedNode, lane: number): LaneEnd => ({
+    node,
+    other,
+    lane,
+    open:
+      !nodes.some((n) => n.rank === node.rank && cross(n) > cross(node)) &&
+      // A top-down loop already uses the node's right side.
+      (isHorizontal || !looped.has(node.node.id)),
+    point: [],
+  });
+  const paired = items.map((item) => ({
+    item,
+    start: end(item.a, item.b, item.lane),
+    finish: end(item.b, item.a, item.lane),
+  }));
+
+  // Ends sharing a node's side are spread along it, ordered so that their paths do not cross.
+  const groups = new Map<string, LaneEnd[]>();
+  for (const e of paired.flatMap((p) => [p.start, p.finish])) {
+    const key = `${e.node.node.id} ${e.open ? "side" : main(e.other) < main(e.node) ? "before" : "after"}`;
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  for (const group of groups.values()) {
+    const order = (e: LaneEnd) => (main(e.other) < main(e.node) ? e.lane : 1000 - e.lane);
+    group.sort((x, y) => order(x) - order(y));
+    group.forEach((e, i) => {
+      const { node } = e;
+      const share = (i + 1) / (group.length + 1);
+      const midMain = main(node) + mainSize(node) / 2;
+      const midCross = cross(node) + crossSize(node) / 2;
+      if (e.open) {
+        const off = (share - 0.5) * mainSize(node);
+        const reach = outline(node.node.shape, crossSize(node) / 2, mainSize(node) / 2, off);
+        e.point = [point(midMain + off, midCross + reach)];
+        return;
+      }
+      const off = share * 0.4 * crossSize(node);
+      const reach = outline(node.node.shape, mainSize(node) / 2, crossSize(node) / 2, off);
+      const before = main(e.other) < main(e.node);
+      const gap = before ? layers[node.rank].start - 12 : layers[node.rank].end + 12;
+      e.point = [point(midMain + (before ? -reach : reach), midCross + off), point(gap, midCross + off)];
+    });
+  }
+
+  return paired.map(({ item, start, finish }) => {
+    const at = lanes[item.lane];
+    const along = (p: Point) => (isHorizontal ? p.x : p.y);
+    const leave = start.point[start.point.length - 1];
+    const arrive = finish.point[finish.point.length - 1];
+    const points = [
+      ...start.point,
+      point(along(leave), at),
+      point(along(arrive), at),
+      ...[...finish.point].reverse(),
+    ];
+    const middle = point((along(leave) + along(arrive)) / 2, at);
+    return { edge: item.edge, d: roundedPath(points), points, label: labelBox(item.edge, middle.x, middle.y) };
+  });
+}
+
+export function layoutFlowchart(model: FlowchartModel) {
   const { nodes, edges, direction } = model;
   const isHorizontal = direction === "LR" || direction === "RL";
   const reverse = direction === "BT" || direction === "RL";
@@ -583,6 +995,7 @@ function layoutFlowchart(model: FlowchartModel) {
   }
 
   const maxRank = Math.max(0, ...rank.values());
+  const depth = new Map(rank);
   if (reverse) {
     nodes.forEach((n) => rank.set(n.id, maxRank - (rank.get(n.id) ?? 0)));
   }
@@ -615,8 +1028,29 @@ function layoutFlowchart(model: FlowchartModel) {
   nodes.forEach((n) => measured.set(n.id, measureNode(n)));
 
   const pad = 28;
-  const gapMain = isHorizontal ? 68 : 54;
+  const gapMain: number = isHorizontal ? 68 : 54;
   const gapCross = isHorizontal ? 32 : 36;
+
+  // A label between neighbouring columns needs the room it takes.
+  const gaps = layers.map(() => gapMain);
+  if (isHorizontal) {
+    for (const e of edges) {
+      const a = rank.get(e.from) ?? 0;
+      const b = rank.get(e.to) ?? 0;
+      const box = Math.abs(a - b) === 1 ? labelBox(e, 0, 0) : undefined;
+      if (box) gaps[Math.min(a, b)] = Math.max(gaps[Math.min(a, b)], box.w + 28);
+    }
+  }
+
+  const reach = new Map(nodes.map((n) => [n.id, loopReach(n.id, edges)]));
+  if (isHorizontal) {
+    nodes.forEach((n) => {
+      const r = rank.get(n.id) ?? 0;
+      if (reach.get(n.id)) gaps[r] = Math.max(gaps[r], reach.get(n.id)! + 16);
+    });
+  }
+  /** Room a loop needs before the next node of a row. */
+  const beside = (n: FlowNode) => (isHorizontal ? 0 : reach.get(n.id)!);
 
   // Measure each layer's main & cross spans
   const layerSizes = layers.map((layer) => {
@@ -630,16 +1064,18 @@ function layoutFlowchart(model: FlowchartModel) {
     const crossSum =
       layer.reduce((sum, n) => {
         const m = measured.get(n.id)!;
-        return sum + (isHorizontal ? m.h : m.w);
+        return sum + (isHorizontal ? m.h : m.w) + beside(n);
       }, 0) +
       Math.max(0, layer.length - 1) * gapCross;
     return { mainMax, crossSum };
   });
 
-  const maxCross = Math.max(120, ...layerSizes.map((s) => s.crossSum));
+  // The least cross span fills the least width or height below, so a small diagram is centred.
+  const maxCross = Math.max(isHorizontal ? 64 : 224, ...layerSizes.map((s) => s.crossSum));
   const placed = new Map<string, PlacedNode>();
 
   let mainCursor = pad;
+  const spans: { start: number; end: number }[] = [];
   layers.forEach((layer, r) => {
     const { mainMax, crossSum } = layerSizes[r];
     let crossCursor = pad + (maxCross - crossSum) / 2;
@@ -654,16 +1090,12 @@ function layoutFlowchart(model: FlowchartModel) {
         const x = crossCursor;
         const y = mainCursor + (mainMax - m.h) / 2;
         placed.set(n.id, { node: n, x, y, w: m.w, h: m.h, rank: r });
-        crossCursor += m.w + gapCross;
+        crossCursor += m.w + gapCross + beside(n);
       }
     }
-    mainCursor += mainMax + gapMain;
+    spans.push({ start: mainCursor, end: mainCursor + mainMax });
+    mainCursor += mainMax + gaps[r];
   });
-
-  const totalMain = mainCursor - gapMain + pad;
-  const totalCross = maxCross + pad * 2;
-  const width = Math.max(280, Math.round(isHorizontal ? totalMain : totalCross));
-  const height = Math.max(120, Math.round(isHorizontal ? totalCross : totalMain));
 
   // Compute subgraph bounding boxes
   const subgraphBoxes = model.subgraphs
@@ -678,7 +1110,106 @@ function layoutFlowchart(model: FlowchartModel) {
     })
     .filter((b): b is { id: string; title: string; x: number; y: number; w: number; h: number } => Boolean(b));
 
-  return { placed, measured, subgraphBoxes, width, height, isHorizontal };
+  const direct: EdgeRoute[] = [];
+  const detours: FlowEdge[] = [];
+  const others = Array.from(placed.values());
+  for (const edge of edges) {
+    const a = placed.get(edge.from);
+    const b = placed.get(edge.to);
+    if (!a || !b) continue;
+    if (edge.from === edge.to) {
+      direct.push(selfRoute(edge, a));
+      continue;
+    }
+    const { route, at } = directRoute(edge, a, b, isHorizontal);
+    const against = (depth.get(edge.to) ?? 0) <= (depth.get(edge.from) ?? 0);
+    const crosses = () =>
+      Array.from({ length: 23 }, (_, i) => at((i + 1) / 24)).some((p) =>
+        others.some((n) => n !== a && n !== b && p.x > n.x && p.x < n.x + n.w && p.y > n.y && p.y < n.y + n.h),
+      );
+    if (against || crosses()) detours.push(edge);
+    else direct.push(route);
+  }
+
+  const boxes = [...others, ...subgraphBoxes];
+  const nodesEdge = Math.max(
+    ...boxes.map((n) => (isHorizontal ? n.y + n.h : n.x + n.w)),
+    ...direct
+      .filter((r) => r.edge.from === r.edge.to)
+      .map((r) => (isHorizontal ? 0 : Math.max(r.points[1].x, r.label ? r.label.x + r.label.w : 0))),
+  );
+  const routed = [...direct, ...laneRoutes(detours, placed, spans, nodesEdge, isHorizontal, edges.filter((e) => e.from === e.to))];
+  const routes = edges.flatMap((edge) => routed.find((r) => r.edge === edge) ?? []);
+
+  const labels = routes.flatMap((r) => r.label ?? []);
+  const points = routes.flatMap((r) => r.points);
+  const all = [...boxes, ...labels, ...points.map((p) => ({ ...p, w: 0, h: 0 }))];
+  // A label near the left or top may reach past it: move everything back into view.
+  const dx = Math.max(0, 4 - Math.min(...all.map((n) => n.x)));
+  const dy = Math.max(0, 4 - Math.min(...all.map((n) => n.y)));
+  const width = Math.round(Math.max(280, dx + Math.max(...all.map((n) => n.x + n.w)) + pad));
+  const height = Math.round(Math.max(120, dy + Math.max(...all.map((n) => n.y + n.h)) + pad));
+
+  return { placed, measured, subgraphBoxes, routes, width, height, dx, dy };
+}
+
+/** Diagram text stays readable: a wider diagram scrolls instead of shrinking past this. */
+const MIN_SCALE = 0.9;
+
+const diagramSize = (width: number): React.CSSProperties => ({
+  maxWidth: `${width}px`,
+  minWidth: `${Math.ceil(width * MIN_SCALE)}px`,
+});
+
+export function scrollCue(scrollLeft: number, clientWidth: number, scrollWidth: number) {
+  return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+}
+
+function SidewaysScroll({ children }: { children: React.ReactNode }) {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  const [cue, setCue] = React.useState({ left: false, right: false });
+
+  const sync = React.useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const next = scrollCue(el.scrollLeft, el.clientWidth, el.scrollWidth);
+    setCue((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  }, []);
+
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [sync]);
+
+  const fade = "pointer-events-none absolute inset-y-0 flex w-10 items-center from-surface to-transparent";
+  return (
+    <div dir="ltr" className="relative">
+      <div
+        ref={ref}
+        onScroll={sync}
+        role={cue.left || cue.right ? "group" : undefined}
+        aria-label={cue.left || cue.right ? "Diagram, scrolls sideways" : undefined}
+        tabIndex={cue.left || cue.right ? 0 : undefined}
+        className="overflow-x-auto overscroll-x-contain px-3 py-4"
+      >
+        {children}
+      </div>
+      {cue.left ? (
+        <span aria-hidden="true" className={cn(fade, "left-0 justify-start bg-linear-to-r")}>
+          <ChevronLeft className="size-4 text-muted-foreground" />
+        </span>
+      ) : null}
+      {cue.right ? (
+        <span aria-hidden="true" className={cn(fade, "right-0 justify-end bg-linear-to-l")}>
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function FlowchartSvg({
@@ -696,13 +1227,9 @@ function FlowchartSvg({
       ref={svgRef}
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       role="img"
-      aria-label="Flowchart diagram"
+      aria-label={model.variant === "state" ? "State diagram" : "Flowchart diagram"}
       className="mx-auto block h-auto w-full select-none"
-      style={{
-        maxHeight: "32rem",
-        maxWidth: `${layout.width}px`,
-        minWidth: layout.width > 420 ? `${Math.min(layout.width, 480)}px` : undefined,
-      }}
+      style={diagramSize(layout.width)}
     >
       <defs>
         <marker
@@ -716,7 +1243,23 @@ function FlowchartSvg({
         >
           <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="var(--muted)" />
         </marker>
+        <marker id={`${markerId}-circle`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7">
+          <circle cx="5" cy="5" r="3.6" fill="var(--muted)" />
+        </marker>
+        <marker
+          id={`${markerId}-cross`}
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="8"
+          markerHeight="8"
+          orient="auto-start-reverse"
+        >
+          <path d="M 2 2 L 8 8 M 8 2 L 2 8" stroke="var(--muted)" strokeWidth="1.6" />
+        </marker>
       </defs>
+
+      <g transform={`translate(${layout.dx} ${layout.dy})`}>
 
       {/* Subgraphs */}
       {layout.subgraphBoxes.map((sg) => (
@@ -746,85 +1289,21 @@ function FlowchartSvg({
       ))}
 
       {/* Edges */}
-      {model.edges.map((edge, idx) => {
-        const a = layout.placed.get(edge.from);
-        const b = layout.placed.get(edge.to);
-        if (!a || !b) return null;
-
-        let pathD = "";
-        let midX = 0;
-        let midY = 0;
-
-        if (edge.from === edge.to) {
-          const sx = a.x + a.w;
-          const sy = a.y + a.h * 0.35;
-          const ey = a.y + a.h * 0.7;
-          pathD = `M${sx},${sy} C${sx + 34},${sy - 12} ${sx + 34},${ey + 12} ${sx},${ey}`;
-          midX = sx + 26;
-          midY = (sy + ey) / 2;
-        } else if (layout.isHorizontal) {
-          const forward = b.x >= a.x;
-          const x1 = forward ? a.x + a.w : a.x;
-          const y1 = a.y + a.h / 2;
-          const x2 = forward ? b.x : b.x + b.w;
-          const y2 = b.y + b.h / 2;
-          const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
-          const c1x = forward ? x1 + dx : x1 - dx;
-          const c2x = forward ? x2 - dx : x2 + dx;
-          pathD = `M${x1},${y1} C${c1x},${y1} ${c2x},${y2} ${x2},${y2}`;
-          midX = (x1 + x2) / 2;
-          midY = (y1 + y2) / 2 - (forward ? 0 : 14);
-        } else {
-          const forward = b.y >= a.y;
-          const x1 = a.x + a.w / 2;
-          const y1 = forward ? a.y + a.h : a.y;
-          const x2 = b.x + b.w / 2;
-          const y2 = forward ? b.y : b.y + b.h;
-          const dy = Math.max(22, Math.abs(y2 - y1) * 0.45);
-          const c1y = forward ? y1 + dy : y1 - dy;
-          const c2y = forward ? y2 - dy : y2 + dy;
-          pathD = `M${x1},${y1} C${x1},${c1y} ${x2},${c2y} ${x2},${y2}`;
-          midX = (x1 + x2) / 2 + (forward ? 0 : 18);
-          midY = (y1 + y2) / 2;
-        }
-
+      {layout.routes.map(({ edge, d }, idx) => {
+        if (edge.style === "invisible") return null;
+        const marker = edge.head ?? (edge.arrow ? "end" : null);
+        const end = marker ? `url(#${markerId}-${marker})` : undefined;
         return (
-          <g key={idx}>
-            <path
-              d={pathD}
-              fill="none"
-              stroke="var(--muted)"
-              strokeWidth={edge.style === "thick" ? 2.6 : 1.5}
-              strokeDasharray={edge.style === "dashed" ? "5 4" : undefined}
-              markerEnd={edge.arrow ? `url(#${markerId}-end)` : undefined}
-              markerStart={edge.bidirectional ? `url(#${markerId}-end)` : undefined}
-            />
-            {edge.label ? (
-              <g>
-                <rect
-                  x={midX - Math.min(80, edge.label.length * 3.8 + 8)}
-                  y={midY - 10}
-                  width={Math.min(160, edge.label.length * 7.6 + 16)}
-                  height={20}
-                  rx={6}
-                  fill="var(--surface)"
-                  stroke="var(--rule)"
-                  strokeWidth={1}
-                />
-                <text
-                  x={midX}
-                  y={midY}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fill="var(--ink)"
-                  fontSize="11"
-                  fontFamily="var(--font-sans-stack)"
-                >
-                  {edge.label.length > 22 ? `${edge.label.slice(0, 21)}…` : edge.label}
-                </text>
-              </g>
-            ) : null}
-          </g>
+          <path
+            key={idx}
+            d={d}
+            fill="none"
+            stroke="var(--muted)"
+            strokeWidth={edge.style === "thick" ? 2.6 : 1.5}
+            strokeDasharray={edge.style === "dashed" ? "5 4" : undefined}
+            markerEnd={end}
+            markerStart={edge.bidirectional ? end : undefined}
+          />
         );
       })}
 
@@ -920,6 +1399,36 @@ function FlowchartSvg({
           </g>
         );
       })}
+
+      {/* Edge labels last, so no node or path hides one */}
+      {layout.routes.map(({ label }, idx) =>
+        label ? (
+          <g key={idx}>
+            <rect
+              x={label.x}
+              y={label.y}
+              width={label.w}
+              height={label.h}
+              rx={6}
+              fill="var(--surface)"
+              stroke="var(--rule)"
+              strokeWidth={1}
+            />
+            <text
+              x={label.x + label.w / 2}
+              y={label.y + label.h / 2}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fill="var(--ink)"
+              fontSize="11"
+              fontFamily="var(--font-sans-stack)"
+            >
+              {label.text}
+            </text>
+          </g>
+        ) : null,
+      )}
+      </g>
     </svg>
   );
 }
@@ -937,7 +1446,13 @@ function SequenceSvg({
   const count = model.participants.length;
   const colW = Math.max(132, Math.min(180, Math.round(640 / Math.max(2, count))));
   const padX = 30;
-  const width = Math.max(320, padX * 2 + count * colW);
+  // A message to oneself writes its words to the right of the lifeline, past the last column.
+  const selfRight = model.steps.map((step) =>
+    step.kind === "message" && step.from === step.to
+      ? padX * 2 + colW * (model.participants.findIndex((p) => p.id === step.from) + 0.5) + 42 + step.label.length * 6.4
+      : 0,
+  );
+  const width = Math.round(Math.max(320, padX * 2 + count * colW, ...selfRight));
   const headY = 18;
   const headH = 34;
   const rowH = 42;
@@ -957,10 +1472,7 @@ function SequenceSvg({
       role="img"
       aria-label="Sequence diagram"
       className="mx-auto block h-auto w-full select-none"
-      style={{
-        maxWidth: `${width}px`,
-        minWidth: width > 420 ? `${Math.min(width, 480)}px` : undefined,
-      }}
+      style={diagramSize(width)}
     >
       <defs>
         <marker
@@ -1193,6 +1705,66 @@ function TimelineView({ model }: { model: TimelineModel }) {
   );
 }
 
+/* --- Source view --------------------------------------------------------------------- */
+
+function CopySourceButton({ source }: { source: string }) {
+  const [copied, setCopied] = React.useState(false);
+  const handleCopy = async () => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(source);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      className="hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+    >
+      {copied ? (
+        <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
+function SourceText({ source }: { source: string }) {
+  return (
+    <pre
+      dir="ltr"
+      className="m-0 overflow-x-auto bg-code-bg px-4 py-3 font-mono text-[0.8rem] leading-relaxed text-foreground"
+    >
+      <code>{source}</code>
+    </pre>
+  );
+}
+
+/** A diagram type this page does not draw: its source, and a line saying so. */
+export function MermaidSourceCard({ type, rawSource }: { type: string; rawSource: string }) {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <GitBranch className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+          <span className="truncate text-xs font-semibold text-foreground">{type}</span>
+        </div>
+        <CopySourceButton source={rawSource} />
+      </div>
+      <p className="m-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+        This diagram type is shown as its source.
+      </p>
+      <SourceText source={rawSource} />
+    </div>
+  );
+}
+
 /* --- Public MermaidDiagramCard Component --------------------------------------------- */
 
 export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
@@ -1205,7 +1777,6 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
   onExpand?: (payload: { title: string; svg: SVGSVGElement }) => void;
 }) {
   const [view, setView] = React.useState<"diagram" | "source">("diagram");
-  const [copied, setCopied] = React.useState(false);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
 
   if (model.kind === "pie") {
@@ -1217,18 +1788,9 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
       ? "Sequence diagram"
       : model.kind === "timeline"
         ? model.title || "Timeline"
-        : "Flowchart";
-
-  const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(rawSource);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
+        : model.variant === "state"
+          ? "State diagram"
+          : "Flowchart";
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]">
@@ -1303,18 +1865,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
               ) : null}
             </>
           ) : (
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-            >
-              {copied ? (
-                <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
-              ) : (
-                <Copy className="size-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>{copied ? "Copied" : "Copy"}</span>
-            </button>
+            <CopySourceButton source={rawSource} />
           )}
           </div>
         </div>
@@ -1324,21 +1875,16 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
         model.kind === "timeline" ? (
           <TimelineView model={model} />
         ) : (
-          <div dir="ltr" className="overflow-x-auto overscroll-x-contain px-3 py-4">
+          <SidewaysScroll>
             {model.kind === "sequence" ? (
               <SequenceSvg model={model} svgRef={svgRef} />
             ) : (
               <FlowchartSvg model={model} svgRef={svgRef} />
             )}
-          </div>
+          </SidewaysScroll>
         )
       ) : (
-        <pre
-          dir="ltr"
-          className="m-0 overflow-x-auto bg-code-bg px-4 py-3 font-mono text-[0.8rem] leading-relaxed text-foreground"
-        >
-          <code>{rawSource}</code>
-        </pre>
+        <SourceText source={rawSource} />
       )}
     </div>
   );

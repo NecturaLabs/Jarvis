@@ -183,7 +183,8 @@ class ReplyStream:
         """Whether `piece`, ending `said`, waits for the whole answer instead of being spoken now.
 
         It does past the stream's cap, when it claims an action that may not have been done, when
-        it starts to loop (`looped_at`; `_final` cuts the reply there too), and when
+        it ends in a run of copies (`looped_at`: `_final` cuts it there if the reply limit ends
+        the reply in that run, and speaks the rest otherwise), and when
         it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
         """
         if call_markup(said) is not None:

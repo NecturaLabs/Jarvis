@@ -22,7 +22,12 @@ import {
   WrapText,
 } from "lucide-react";
 import { ChartCard, parseChartSpec } from "@/components/ChartCard";
-import { MermaidDiagramCard, parseMermaid } from "@/components/MermaidDiagram";
+import {
+  MermaidDiagramCard,
+  MermaidSourceCard,
+  mermaidSourceType,
+  parseMermaid,
+} from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StepLog, ThinkingStatus } from "@/components/StepLog";
 import type { ReplyLanguage } from "@/lib/replyLanguage";
@@ -603,6 +608,10 @@ function FencedBlock({
     const model = parseMermaid(value);
     if (model) {
       return <MermaidDiagramCard model={model} rawSource={value} onExpand={onExpandVisual} />;
+    }
+    const sourceType = mermaidSourceType(value);
+    if (sourceType) {
+      return <MermaidSourceCard type={sourceType} rawSource={value} />;
     }
     if (streaming) {
       return (
