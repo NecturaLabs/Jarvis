@@ -352,17 +352,34 @@ def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
     assert "password" not in json.dumps(row)
 
 
-def test_a_search_with_quotes_in_it_shows_them_plainly() -> None:
-    # The step log showed Search("Hearth and Hollow \"General Magician Changes\" 3.0").
+@pytest.mark.parametrize(
+    "query",
+    [
+        # The step log showed Search("Hearth and Hollow \"General Magician Changes\" 3.0").
+        'Hearth and Hollow patch notes "General Magician Changes" 3.0',
+        # ... and, once unescaped, Search(""Python 3.14" "what's new"").
+        '"Python 3.14" "what\'s new"',
+    ],
+)
+def test_a_search_with_quotes_in_it_shows_them_as_written(query: str) -> None:
     activity = OperationSteps()
-    query = 'Hearth and Hollow patch notes "General Magician Changes" 3.0'
     activity.call(CallShown("web_search", {"query": query}, "s"))
 
     row = activity.event({"event": "tool_call", "op": "web_search", "action": "s"})
 
     assert row is not None
-    assert row["call"] == f'"{query}"'
+    assert row["call"] == query  # its own quotes, no second pair around them
     assert "\\" not in str(row["call"])
+
+
+def test_a_search_without_quotes_is_shown_in_quotes() -> None:
+    activity = OperationSteps()
+    activity.call(CallShown("web_search", {"query": "python 3.14 release"}, "s"))
+
+    row = activity.event({"event": "tool_call", "op": "web_search", "action": "s"})
+
+    assert row is not None
+    assert row["call"] == '"python 3.14 release"'
 
 
 @pytest.mark.parametrize(

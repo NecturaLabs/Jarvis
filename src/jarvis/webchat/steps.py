@@ -249,9 +249,9 @@ def _call(args: Mapping[str, object]) -> str:
             text = " ".join(value.split())
             if key in {"url", "source"}:  # masked first: the password pattern needs the scheme
                 text = re.sub(r"\Ahttps?://", "", mask(text))
-            # Quoted as written, as a coding agent's log shows a search: quotes inside it stay
-            # plain, never escaped.
-            return f'"{text}"' if key in _QUOTED else text
+            # In quotes, as a coding agent's log shows a search; one with quotes of its own is
+            # shown as written, never escaped and never in a second pair.
+            return f'"{text}"' if key in _QUOTED and '"' not in text else text
     if type(number := args.get("result")) is int:
         return f"search result #{number}"
     return ", ".join(f"{key}={_value(value)}" for key, value in args.items())
