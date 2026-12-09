@@ -619,9 +619,10 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.face.glyph
-    active: root.face.tone === "active" || root.face.tone === "alert"
-    activeColor: root.face.tone === "alert" ? root.urgent : root.accent
-    dimmed: root.face.tone === "quiet"
+    // Paused or stopped is drawn in the dim colour, which keeps 4.6:1 on every theme;
+    // the kit's own dimming (45% opacity) left the icon at 2.8:1.
+    active: root.face.tone !== "rest"
+    activeColor: root.face.tone === "alert" ? root.urgent : root.face.tone === "quiet" ? root.dim : root.accent
     tooltipText: strings.t("tooltip").arg(strings.t(root.face.key))
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.toggleListening()
