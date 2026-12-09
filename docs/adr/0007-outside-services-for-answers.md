@@ -1,6 +1,6 @@
 # ADR: Reach outside services to answer questions: SearXNG's engines, Open-Meteo and Arctic Shift
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): any public web address may be read
 **Date:** 2026-11-21
 
 ## Context and problem statement

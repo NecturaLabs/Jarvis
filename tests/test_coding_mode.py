@@ -1191,11 +1191,11 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     coding = built.modes.setup("coding").registry
     _run(normal, "web_search", query="kettle")
 
-    assert "citric acid" in _run(coding, "web_read", url="https://kettles.example/descale").text
+    assert "citric acid" in _run(coding, "web_read", result=1).text
 
     normal.reset()
-    with pytest.raises(OperationError, match="Search for"):
-        _run(coding, "web_read", url="https://kettles.example/descale")
+    with pytest.raises(OperationError, match="no result 1"):
+        _run(coding, "web_read", result=1)
 
 
 def _run(registry: Registry, name: str, **args: object) -> Result:

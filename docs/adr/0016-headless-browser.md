@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address
 **Date:** 2026-11-26
 
 ## Context and problem statement

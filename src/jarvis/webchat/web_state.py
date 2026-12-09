@@ -1,7 +1,6 @@
 """Keep admitted web addresses across isolated turns without trusting conversation text."""
 
 import re
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Annotated, Self
 from urllib.parse import urlsplit
@@ -76,7 +75,11 @@ class _Snapshot(BaseModel):
 
     last: Annotated[int, Field(ge=0, le=_MAX_NUMBER)]
     results: Annotated[list[tuple[_Number, _URL]], Field(max_length=REMEMBERED)]
-    owner_hashes: Annotated[list[str], Field(max_length=REMEMBERED)]
+    # Snapshots older than any-address reads carried hashes of addresses the owner wrote: read
+    # and ignored, never written.
+    owner_hashes: Annotated[list[str], Field(max_length=REMEMBERED)] = Field(
+        default_factory=list, exclude=True
+    )
     blocked: Annotated[list[str], Field(max_length=REMEMBERED)]
     unreadable: Annotated[list[_URL], Field(max_length=REMEMBERED)]
     post_last: Annotated[int, Field(ge=0, le=_MAX_NUMBER)] = 0
@@ -162,15 +165,13 @@ def clean_web_state(raw: object) -> str | None:
 
 
 def restore_web_state(raw: str) -> Found:
-    """Restore only server-held admissions, not replies, snippets or cached pages."""
-    owner_hashes = deque[str](maxlen=REMEMBERED)
-    found = Found(owner_url_hashes=owner_hashes)
+    """Restore what searches listed, not replies, snippets or cached pages."""
+    found = Found()
     state = _parse(raw)
     if state is not None:
         found.listed.last = state.last
         found.listed.items.update(state.results)
         found.urls.extend(dict.fromkeys(url for _, url in state.results))
-        owner_hashes.extend(state.owner_hashes)
         found.blocked.extend(state.blocked)
         found.unreadable.extend(state.unreadable)
         found.listed_posts.last = state.post_last
@@ -195,10 +196,9 @@ def _clean_text(text: str, limit: int) -> str:
 
 
 def snapshot_web_state(found: Found) -> str:
-    """Serialize successful search, Reddit and image admissions and hashes of user URLs."""
+    """Serialize what searches listed: results, Reddit threads and pictures."""
     with found.lock:
         results = [(number, url) for number, url in found.listed.items.items() if _web_url(url)]
-        owner_hashes = list(found.owner_url_hashes or ())
         blocked = [host for host in found.blocked if _HOST.fullmatch(host)]
         unreadable = set(found.unreadable)
         last = found.listed.last
@@ -239,7 +239,6 @@ def snapshot_web_state(found: Found) -> str:
         state = _Snapshot(
             last=last,
             results=results,
-            owner_hashes=owner_hashes,
             blocked=blocked,
             unreadable=sorted(unreadable.intersection(url for _, url in results)),
             post_last=post_last,

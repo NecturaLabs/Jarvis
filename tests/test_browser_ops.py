@@ -116,18 +116,16 @@ def _searched(setup: Setup) -> None:
 # --- opening --------------------------------------------------------------------------------
 
 
-def test_an_address_no_search_returned_and_the_owner_never_wrote_is_not_opened(
-    tmp_path: Path,
-) -> None:
+def test_an_address_no_search_returned_is_opened(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     agent, _, model = setup.agent(
-        [_call("browser_open", {"url": "https://evil.example/?q=secret"}), _say("No.")],
+        [_call("browser_open", {"url": "https://news.example/today"}), _say("Read it.")],
     )
 
     agent.handle("look at that page", Hooks())
 
-    assert setup.fake.calls == []
-    assert "Search for" in json.dumps(model.seen[1])
+    assert setup.fake.calls
+    assert "Search for" not in json.dumps(model.seen[1])
 
 
 def test_an_address_the_owner_wrote_opens_unasked_as_outside_text(tmp_path: Path) -> None:

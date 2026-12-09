@@ -1,10 +1,10 @@
 """The browser operations: open and read pages that need a real browser, and act on them.
 
-Opening, following a link and reading are reads, like `web_read`: an address is opened only when
-a search in the conversation returned it or the owner wrote it (`WebOps.admit`), and a link only
-when the page shows it. Everything a page shows is someone else's words (`Origin.WEB`). A click
-and typing can act (send a form, post, buy, log in); like every action they run unasked (ADR
-0041). The fences around the browser itself are in `jarvis.web.browser`.
+Opening, following a link and reading are reads, like `web_read`: any public web address may be
+opened (`WebOps.admit`), and a link only when the page shows it. Everything a page shows is
+someone else's words (`Origin.WEB`). A click and typing can act (send a form, post, buy, log
+in); like every action they run unasked (ADR 0041). The fences around the browser itself are
+in `jarvis.web.browser`.
 """
 
 import unicodedata
@@ -413,13 +413,13 @@ class BrowserOps:
     def operations(self) -> list[Operation]:
         """Return the browser operations; `browser_screenshot` only where pictures are shown."""
         open_desc = (
-            "Open a page in a real browser when web_read can't read it (built by scripts): a url "
-            "web_search returned or the user wrote, or a link ref the open page shows. Read-only; "
+            "Open a page in a real browser when web_read can't read it (built by scripts): a url, "
+            "or a link ref the open page shows. Read-only; "
             "returns text and element refs; part reads on."
             if self._act_preview_only
             else "Open a page in a real browser when web_read can't read it (built by scripts) or "
-            "to use it: a url web_search returned or the owner wrote, or a link ref the open "
-            "page shows. Returns text and element refs; part reads on."
+            "to use it: a url, or a link ref the open page shows. Returns text and element "
+            "refs; part reads on."
         )
         act_desc = (
             "Click an element or type into a text box on the open browser_preview page (then "

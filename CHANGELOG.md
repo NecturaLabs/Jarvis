@@ -164,6 +164,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis reads and opens any public web address, not only one a search returned or you wrote
+  (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that
+  address came from neither a search in this conversation nor the owner", and `reddit_read` reads
+  any Reddit thread by its post id. Connections still reach only public addresses on ports 80 and
+  443, a result number still names only what a search listed, and a picture id must still be one a
+  search or page listed.
+
 - Pictures are read at a budget of 4,096 image tokens on the card's picture reader by default
   (#160): Jarvis now writes the budget into the Strata profile itself, and sends a picture at up to
   2,560 pixels (a 1440p screenshot at its own size) instead of 1,568. Measured on a set of eight

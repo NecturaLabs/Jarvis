@@ -15,7 +15,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0004](0004-model-free-path-for-plain-commands.md) | Answer plain commands without the model | accepted; no new shortcuts since 0013 |
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
-| [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted |
+| [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted; amended by 0053 |
 | [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner |
 | [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041; amended 2026-12-08: a search may not carry a secret, or private details after outside text |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
@@ -24,7 +24,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0013](0013-free-speech-no-new-shortcuts.md) | Understand free speech with typed tools; add no new shortcuts | accepted |
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
-| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041 |
+| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053 |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) and 0052 (long runs) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
 | [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded |
@@ -61,3 +61,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0050](0050-webchat-markdown-and-math-libraries.md) | Parse web chat replies with markdown-it and typeset their math with KaTeX | accepted |
 | [0051](0051-webchat-switches-coding-mode-itself.md) | The web chat has no Coding switch; Jarvis moves each chat into coding mode and back itself (amends 0017) | proposed |
 | [0052](0052-long-runs.md) | Long runs: time is the ceiling, the run compacts and goes on, and the model is shared per call (amends 0017, 0045, 0046) | proposed |
+| [0053](0053-any-web-address-may-be-read.md) | Any public web address may be read or opened, not only one a search returned or the owner wrote (amends 0007, 0016) | accepted |

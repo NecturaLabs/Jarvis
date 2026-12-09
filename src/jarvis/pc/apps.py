@@ -14,7 +14,7 @@ that has a fullscreen window: a game there can crash when a window joins it.
 
 `open_url` hands one web address to the owner's default browser (`xdg-open`, started the same
 way). It runs only in the owner's own request, opens only an address the web tools
-would read (`WebOps.address`: one a search returned or the owner wrote), and opens nothing while
+would read (`WebOps.address`: an address, or a search result by its number), and opens nothing while
 a workspace in sight has a fullscreen window, as the browser's window could open there.
 """
 
@@ -465,7 +465,7 @@ class PageOps:
         """Open what `address` returns for a call's arguments, through `compositor`.
 
         `address` is the web tools' rule (`WebOps.address`): it returns the address a result's
-        number or `url` names, and raises for one that came from no search and not the owner.
+        number or `url` names, and raises for a result number no search listed.
         """
         super().__init__()
         self._address = address
@@ -516,7 +516,7 @@ class PageOps:
             Operation(
                 "open_url",
                 "Open a web page in the owner's own browser, only when they ask for that: a "
-                "web_search result by its number, or an address the owner wrote.",
+                "web_search result by its number, or its address.",
                 {
                     "type": "object",
                     "properties": {

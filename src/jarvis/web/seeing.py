@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from jarvis.operations import OperationError, OperationRefusedError, Result
+from jarvis.operations import OperationError, Result
 from jarvis.pictures import MAX_SIDE, Picture, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import Origin
@@ -116,8 +116,8 @@ class Seeing:
         search `result`): a picture's own, or a page's, whose pictures are taken.
 
         Raises:
-            OperationRefusedError: an id or address came from no search, page or owner.
-            OperationError: both or neither were given, or no picture could be fetched.
+            OperationError: both or neither were given, an id is not one a search or page
+                listed, or no picture could be fetched.
         """
         ids = [str(i).strip().lower() for i in args.get("image_ids") or []]
         named = args.get("url") is not None or args.get("result") is not None
@@ -128,11 +128,8 @@ class Seeing:
             with self._found.lock:
                 hits = [self._found.images.get(i) for i in ids]
             if any(hit is None for hit in hits):
-                msg = (
-                    "an image_id came from neither a picture search nor a page read in this "
-                    "conversation. Use the ids exactly as listed."
-                )
-                raise OperationRefusedError(msg)
+                msg = "an image_id is not one listed in this conversation; use the ids as listed"
+                raise OperationError(msg)
             found = [hit for hit in hits if hit is not None]
         else:
             found = self._pictures_at(self._address(args))

@@ -82,7 +82,6 @@ class Found:
         default_factory=OrderedDict[str, tuple[float, Page]]
     )
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
-    owner_url_hashes: deque[str] | None = None  # browser turns may keep proofs without raw URLs
     posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     # What a search listed for each post: "r/<subreddit>: <title>", for a read the archive's
     # post look-up refuses while its comments still come.

@@ -1339,14 +1339,13 @@ def test_an_address_the_owner_wrote_can_be_read_again_in_a_follow_up() -> None:
     assert net.hosts() == ["kettles.example"]
 
 
-def test_an_address_no_search_returned_is_never_fetched() -> None:
+def test_an_address_no_search_returned_is_read() -> None:
     net = Net()
     ops = _ops(net)
     _run(ops, "web_search", query="kettle")
 
-    with pytest.raises(OperationError, match="Search for"):
-        _run(ops, "web_read", url="https://kettles.example/descale?owner=said-this")
-    assert net.hosts() == ["127.0.0.1"]
+    assert _run(ops, "web_read", url="https://kettles.example/descale?owner=said-this").ok
+    assert "https://kettles.example/descale?owner=said-this" in [str(r.url) for r in net.seen]
 
 
 def _listing(*urls: str) -> dict[str, list[dict[str, str]]]:
@@ -1391,88 +1390,30 @@ def test_an_address_written_another_way_reads_the_one_the_search_returned(asked:
     "asked",
     [
         "http://kettles.example/descale",
-        "https://kettles.example:8443/descale",
         "https://kettles.example/descale?leak=1",
         "https://kettles.example/descale/more",
         "https://www.kettles.example/descale",
         "https://kettles.example.evil.example/descale",
-        "https://user:pass@kettles.example/descale",
     ],
 )
-def test_an_address_that_differs_in_more_than_its_spelling_is_still_refused(asked: str) -> None:
+def test_an_address_that_differs_in_more_than_its_spelling_is_read_as_asked(asked: str) -> None:
     net = Net()
     ops = _ops(net)
     _run(ops, "web_search", query="kettle")
 
-    with pytest.raises(OperationError, match="Search for"):
-        _run(ops, "web_read", url=asked)
-    assert net.hosts() == ["127.0.0.1"]
+    assert _run(ops, "web_read", url=asked).ok
+    assert asked in [str(r.url) for r in net.seen]
 
 
-def test_a_refused_address_lists_up_to_three_the_searches_returned_on_the_same_host() -> None:
-    net = Net()
-    net.results = _listing(
-        "https://wiki.example/a",
-        "https://other.example/x",
-        "https://wiki.example/b",
-        "https://wiki.example/c",
-        "https://wiki.example/d",
-    )
-    ops = _ops(net)
-    _run(ops, "web_search", query="wiki")
-
-    with pytest.raises(OperationError) as refused:
-        _run(ops, "web_read", url="https://wiki.example/category/guessed")
-
-    text = f"{refused.value} {refused.value.note}"
-    assert "Search for" in text
-    assert re.findall(r"https://wiki\.example/(\w+)", text) == ["b", "c", "d"]  # the newest three
-    assert "other.example" not in text
-    assert refused.value.origin is Origin.WEB  # addresses a search returned are outside text
-    assert net.hosts() == ["127.0.0.1"]
-
-
-def test_a_refusal_never_lists_an_address_the_owner_wrote() -> None:
-    net = Net()
-    net.results = _listing("https://wiki.example/a")
-    ops = _ops(net)
-    _run(ops, "web_search", query="wiki")
-    signed = "https://wiki.example/private?key=s3cret"
-    with request_scope(foreign=False, words=f"read {signed}"):
-        _run(ops, "web_read", url=signed)
-
-    # A later request (one heard in PC audio, say) guesses at the same site.
-    with request_scope(foreign=True), pytest.raises(OperationError) as refused:
-        _run(ops, "web_read", url="https://wiki.example/guessed")
-
-    text = f"{refused.value} {refused.value.note}"
-    assert "https://wiki.example/a" in text  # what a search returned is offered
-    assert "s3cret" not in text  # the owner's own address is not
-    assert "private" not in text
-
-
-def test_the_address_the_owner_wrote_is_read_as_written_beside_a_search_result() -> None:
+def test_another_spelling_of_a_search_result_reads_the_address_the_search_listed() -> None:
     net = Net()
     net.results = _listing("https://wiki.example/page")
     ops = _ops(net)
     _run(ops, "web_search", query="wiki")
 
-    with request_scope(foreign=False, words="read https://wiki.example/page/ for me"):
-        _run(ops, "web_read", url="https://wiki.example/page/")
+    _run(ops, "web_read", url="https://wiki.example/page/")
 
-    assert str(net.seen[-1].url) == "https://wiki.example/page/"  # not the search's spelling
-
-
-def test_a_refusal_for_a_host_no_search_returned_lists_nothing() -> None:
-    net = Net()
-    ops = _ops(net)
-    _run(ops, "web_search", query="kettle")
-
-    with pytest.raises(OperationError) as refused:
-        _run(ops, "web_read", url="https://unknown.example/page")
-
-    assert refused.value.origin is Origin.TOOL_STATUS
-    assert "kettles.example" not in str(refused.value)
+    assert "https://wiki.example/page/" not in [str(r.url) for r in net.seen]
 
 
 @pytest.mark.parametrize(
@@ -1495,23 +1436,15 @@ def test_an_address_the_owner_wrote_in_this_request_is_read(words: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("words", "url"),
-    [
-        ("read https://kettles.example/descale", "https://kettles.example/descale?leak=1"),
-        ("read https://kettles.example/descale?a=1", "https://kettles.example/descale"),
-        ("read kettles.example/descale", "https://kettles.example/descale"),
-        ("", "https://kettles.example/descale"),
-    ],
+    "words",
+    ["read https://kettles.example/descale", "read the kettle page", ""],
 )
-def test_only_the_exact_address_the_owner_wrote_counts(words: str, url: str) -> None:
+def test_an_address_is_read_whatever_the_owner_wrote(words: str) -> None:
     net = Net()
 
-    with (
-        request_scope(foreign=False, words=words),
-        pytest.raises(OperationError, match="Search for"),
-    ):
-        _run(_ops(net), "web_read", url=url)
-    assert net.seen == []
+    with request_scope(foreign=False, words=words):
+        assert _run(_ops(net), "web_read", url="https://kettles.example/descale?a=1").ok
+    assert [str(r.url) for r in net.seen] == ["https://kettles.example/descale?a=1"]
 
 
 def test_an_address_the_owner_wrote_is_still_checked_as_public() -> None:
@@ -1565,21 +1498,12 @@ def test_a_reddit_address_built_from_a_post_id_a_reddit_search_returned_is_read(
     assert "www.reddit.com" not in net.hosts()
 
 
-@pytest.mark.parametrize(
-    "built",
-    [
-        "https://www.reddit.com/r/Coffee/comments/zzz999/guessed/",
-        "https://reddit.com.evil.example/r/Coffee/comments/abc123/",
-    ],
-)
-def test_a_reddit_address_with_a_post_id_no_search_returned_is_never_fetched(built: str) -> None:
+def test_a_reddit_address_no_search_returned_is_read_from_the_archive() -> None:
     net = Net()
     ops = _ops(net)
-    _run(ops, "web_search", query="kettle")
 
-    with pytest.raises(OperationError, match="Search for"):
-        _run(ops, "web_read", url=built)
-    assert net.hosts() == ["127.0.0.1"]
+    assert _run(ops, "web_read", url="https://www.reddit.com/r/Coffee/comments/abc123/any/").ok
+    assert "www.reddit.com" not in net.hosts()
 
 
 SCRIPT_PAGE = b"<html><head><title>App</title></head><body><script>render()</script></body></html>"
@@ -1972,10 +1896,15 @@ def test_a_thread_read_names_a_result_or_a_post_id_not_neither_or_both() -> None
             _run(ops, "reddit_read", **args)
 
 
-def test_a_thread_no_search_returned_is_never_fetched() -> None:
+def test_a_thread_no_search_returned_is_read_by_its_post_id() -> None:
     net = Net()
-    with pytest.raises(OperationError, match="Search for"):
-        _run(_ops(net), "reddit_read", post_id="abc123")
+    assert _run(_ops(net), "reddit_read", post_id="abc123").ok
+
+
+def test_a_post_id_that_is_no_post_id_is_refused_unread() -> None:
+    net = Net()
+    with pytest.raises(OperationError, match="not a Reddit post id"):
+        _run(_ops(net), "reddit_read", post_id="abc-12")
     assert net.seen == []
 
 
@@ -2168,7 +2097,7 @@ def test_a_found_picture_is_fetched_shrunk_kept_and_shown(tmp_path: Path) -> Non
 def test_only_a_picture_a_search_returned_is_fetched(tmp_path: Path) -> None:
     net = Net()
 
-    with pytest.raises(OperationError, match="Search for"):
+    with pytest.raises(OperationError, match="image_id"):
         _run(_ops(net, shown=_shown(tmp_path)), "show_image", image_id="i1")
     assert net.seen == []
 
@@ -2252,7 +2181,7 @@ def test_a_made_up_picture_id_or_an_address_fetches_nothing(tmp_path: Path) -> N
     searched = len(net.seen)
 
     for made_up in ("i99", "i0", "panda"):
-        with pytest.raises(OperationError, match="Search for"):
+        with pytest.raises(OperationError, match="image_id"):
             _run(ops, "show_image", image_id=made_up)
     with pytest.raises(ArgumentError):
         _run(ops, "show_image", image_id="https://img.example/panda.png")
@@ -2295,24 +2224,18 @@ def _web_run(registry: Registry, name: str, **args: object) -> Result:
     return op.run(validate_args(op, args))
 
 
-def test_forgetting_the_conversation_makes_an_earlier_search_result_unreadable(
+def test_forgetting_the_conversation_forgets_the_search_result_numbers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = _wired(monkeypatch, Net())
     agent = Agent(Model([]), registry, "system", AuditLog(None), {})
     _web_run(registry, "web_search", query="kettle")
-    assert (
-        "citric acid" in _web_run(registry, "web_read", url="https://kettles.example/descale").text
-    )
-    _web_run(registry, "web_read", url=SEARCH["results"][1]["url"])
-    assert _web_run(registry, "reddit_read", post_id="abc123").ok
+    assert "citric acid" in _web_run(registry, "web_read", result=1).text
 
     agent.forget()
 
-    with pytest.raises(OperationError, match="Search for"):
-        _web_run(registry, "web_read", url="https://kettles.example/descale")
-    with pytest.raises(OperationError):
-        _web_run(registry, "reddit_read", post_id="abc123")
+    with pytest.raises(OperationError, match="no result 1"):
+        _web_run(registry, "web_read", result=1)
 
 
 @pytest.mark.parametrize("channel", ["chat", "voice"])
@@ -2331,8 +2254,8 @@ def test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too(
     now[0] += 7200  # past the speech's 30 idle minutes
     agent.handle("hello again", Hooks())
 
-    with pytest.raises(OperationError, match="Search for"):
-        _web_run(registry, "web_read", url="https://kettles.example/descale")
+    with pytest.raises(OperationError, match="no result 1"):
+        _web_run(registry, "web_read", result=1)
 
 
 def test_the_voice_registry_forgets_search_results_with_the_conversation(
@@ -2341,12 +2264,12 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
     registry = _wired(monkeypatch, Net(), "voice")
     agent = Agent(Model([]), registry, "system", AuditLog(None), {})
     _web_run(registry, "web_search", query="kettle")
-    assert _web_run(registry, "web_read", url="https://kettles.example/descale").ok
+    assert _web_run(registry, "web_read", result=1).ok
 
     agent.forget()
 
-    with pytest.raises(OperationError, match="Search for"):
-        _web_run(registry, "web_read", url="https://kettles.example/descale")
+    with pytest.raises(OperationError, match="no result 1"):
+        _web_run(registry, "web_read", result=1)
 
 
 def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
@@ -2358,7 +2281,7 @@ def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
     model = Model(
         [
             {"role": "assistant", "content": "Hi."},
-            _call("web_read", {"url": "https://kettles.example/descale"}, "c1"),
+            _call("web_read", {"result": 1}, "c1"),
             {"role": "assistant", "content": "I couldn't."},
         ]
     )
@@ -2372,7 +2295,7 @@ def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
     agent.handle("read the kettle page", Hooks(), Origin.PC_AUDIO)
 
     assert sum(1 for request in net.seen if request.url.host == "kettles.example") == pages
-    assert "Search for" in str(model.seen[-1][-1]["content"])
+    assert "no result 1" in str(model.seen[-1][-1]["content"])
     assert "memory_expired" in [e["event"] for e in audit.events]
 
 
@@ -2606,40 +2529,34 @@ def test_open_url_is_wired_to_the_addresses_a_read_would_open(
     assert op is not None
     assert op.prepare is not None
 
-    with (
-        request_scope(foreign=False, words="open the kettle page"),
-        pytest.raises(OperationError, match="Search for"),
-    ):
-        op.prepare(validate_args(op, {"url": "https://kettles.example/descale"}))
+    with request_scope(foreign=False, words="open the kettle page"):
+        any_page = op.prepare(validate_args(op, {"url": "https://kettles.example/descale"}))
+        with pytest.raises(OperationError, match="no result 2"):
+            op.prepare(validate_args(op, {"result": 2}))
+    assert any_page == {"url": "https://kettles.example/descale"}
 
     _web_run(registry, "web_search", query="kettle")
     with request_scope(foreign=False):
         bound = op.prepare(validate_args(op, {"result": 2}))
-        written = op.prepare(validate_args(op, {"url": SEARCH["results"][0]["url"]}))
     assert bound == {"url": SEARCH["results"][1]["url"]}
-    assert written == {"url": SEARCH["results"][0]["url"]}
 
 
-def test_an_address_the_owner_wrote_can_be_opened_in_their_browser() -> None:
+def test_any_address_can_be_opened_in_their_browser() -> None:
     ops = _ops(Net())
 
-    with request_scope(foreign=False, words="open https://kettles.example/descale in my browser"):
-        assert ops.address({"url": "https://kettles.example/descale"}) == (
-            "https://kettles.example/descale"
+    with request_scope(foreign=False, words="open kettles.example/descale"):
+        assert ops.address({"url": "https://kettles.example/other"}) == (
+            "https://kettles.example/other"
         )
-    with (
-        request_scope(foreign=False, words="open kettles.example/descale"),
-        pytest.raises(OperationError, match="Search for"),
-    ):
-        ops.address({"url": "https://kettles.example/other"})
 
 
-def test_the_read_descriptions_say_to_pass_an_address_exactly_as_a_search_printed_it() -> None:
+def test_the_read_descriptions_no_longer_limit_which_address_is_read() -> None:
     ops = _ops(Net()).operations()
     read = next(op for op in ops if op.name == "web_read")
 
-    assert "exactly as" in read.description
-    assert "never retyped or built" in read.description
+    assert "address" in read.description
+    assert "owner wrote" not in read.description
+    assert "never retyped" not in read.description
 
 
 def test_an_archive_asked_to_wait_three_seconds_is_waited_for_once() -> None:
@@ -2745,19 +2662,6 @@ def test_two_searches_returning_one_address_each_offer_their_own_other_results()
 
     assert re.findall(r"^(\d+)\. Title of", str(from_first), re.MULTILINE) == ["2", "3"]
     assert re.findall(r"^(\d+)\. Title of", str(from_second), re.MULTILINE) == ["5", "6"]
-
-
-def test_a_refusal_lists_an_address_two_searches_returned_once() -> None:
-    net = Net()
-    net.results = _snippets("site.example")
-    ops = _ops(net)
-    _run(ops, "web_search", query="first")
-    _run(ops, "web_search", query="second")
-
-    with pytest.raises(OperationError) as refused:
-        _run(ops, "web_read", url="https://site.example/other")
-
-    assert str(refused.value).count("https://site.example/page") == 1
 
 
 # --- a page's picture passes the same checks as a page (#88) -------------------------------------
@@ -3059,26 +2963,24 @@ def test_many_pictures_are_seen_smaller_so_they_fit() -> None:
     assert all(max(look.width, look.height) <= MANY_PICTURES_SIDE for look in result.looks)
 
 
-def test_an_address_from_no_search_or_owner_fetches_no_picture() -> None:
+def test_a_picture_at_an_address_no_search_returned_is_fetched() -> None:
     net = Net()
     ops = _ops(net)
 
-    with (
-        request_scope(foreign=False, words="look at the picture"),
-        pytest.raises(OperationRefusedError),
-    ):
+    with request_scope(foreign=False, words="look at the picture"):
         _run(ops, "see_pictures", url="https://img.example/k.png")
 
-    assert net.seen == []
+    assert "img.example" in net.hosts()
 
 
-def test_a_made_up_picture_id_is_refused_to_see() -> None:
+def test_a_made_up_picture_id_fetches_nothing_to_see() -> None:
     net = Net()
     ops = _ops(net)
 
-    with pytest.raises(OperationRefusedError, match="image_id"):
+    with pytest.raises(OperationError, match="image_id") as missing:
         _run(ops, "see_pictures", image_ids=["i9"])
 
+    assert not isinstance(missing.value, OperationRefusedError)
     assert net.seen == []
 
 

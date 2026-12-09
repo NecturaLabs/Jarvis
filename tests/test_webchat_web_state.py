@@ -1,5 +1,6 @@
 """Web chat carries only approved link references within the same chat."""
 
+import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -7,7 +8,7 @@ import pytest
 
 from jarvis.app import web_ops
 from jarvis.config import Config
-from jarvis.operations import OperationError, OperationRefusedError, request_scope
+from jarvis.operations import OperationError, request_scope
 from jarvis.web.arctic import ArcticShift
 from jarvis.web.openmeteo import OpenMeteo
 from jarvis.web.ops import REMEMBERED, Clients, Found, WebOps
@@ -45,7 +46,7 @@ def _listed_state(url: str) -> str:
     return snapshot_web_state(found)
 
 
-def test_new_worker_restores_only_tool_listed_urls_and_owner_matches() -> None:
+def test_new_worker_restores_only_the_search_results() -> None:
     found = restore_web_state("")
     found.listed.add([LISTED])
     found.urls.extend((LISTED, UNLISTED))
@@ -55,13 +56,22 @@ def test_new_worker_restores_only_tool_listed_urls_and_owner_matches() -> None:
     saved = snapshot_web_state(found)
     assert OWNER_URL not in saved
     assert UNLISTED not in saved
+    assert "owner_hashes" not in saved
     restored = _ops(restore_web_state(saved))
     with request_scope(foreign=False, words="Read those again"):
-        assert restored.admit(LISTED) == LISTED
-        assert restored.admit(OWNER_URL) == OWNER_URL
-        for url in (UNLISTED, CHANGED, OWNER_URL + "-changed"):
-            with pytest.raises(OperationRefusedError, match="neither a search"):
-                restored.admit(url)
+        for url in (LISTED, UNLISTED, CHANGED, OWNER_URL):
+            assert restored.admit(url) == url
+
+
+def test_a_snapshot_saved_with_owner_hashes_still_restores() -> None:
+    found = restore_web_state("")
+    found.listed.add([LISTED])
+    saved = json.loads(snapshot_web_state(found))
+    saved["owner_hashes"] = ["a" * 64]
+
+    restored = restore_web_state(json.dumps(saved))
+
+    assert restored.listed.items == {1: LISTED}
 
 
 def test_a_restored_search_result_still_cannot_read_loopback() -> None:

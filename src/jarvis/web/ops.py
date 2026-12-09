@@ -12,7 +12,6 @@ for a picture the chat shows (`show_image`): it must come from an image search o
 When the conversation is forgotten (`reset`), so is what its searches returned.
 """
 
-import hashlib
 import logging
 import re
 import threading
@@ -87,6 +86,7 @@ MAX_SAID = 60  # characters of a search or an address a question repeats
 # A web address as the owner writes one; what a sentence puts after it is cut separately.
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING = ".,;:!?)]}"
+_POST_ID = re.compile(r"[a-z0-9]{1,12}")
 _REDDIT_POST = re.compile(r"^/r/(?P<sub>[A-Za-z0-9_]{2,21})/comments/(?P<id>[a-z0-9]{1,12})(?:/|$)")
 
 _TIME = Shortcut(
@@ -152,10 +152,6 @@ def _browsable(exc: PageError) -> bool:
     return isinstance(exc, NoTextError)
 
 
-def _url_digest(url: str) -> str:
-    return hashlib.sha256(url.encode("utf-8", errors="surrogatepass")).hexdigest()
-
-
 def _brief(text: str, limit: int = MAX_SAID) -> str:
     """Return `text` as one line of at most `limit` characters, cut between words."""
     words = " ".join(text.split())
@@ -215,7 +211,6 @@ def _reddit_thread(url: str) -> tuple[str, str] | None:
     return None if match is None else (match["id"], match["sub"])
 
 
-MAX_SAME_HOST = 3
 MAX_OFFERED = 3  # results of the same search offered when a page can't be read
 MAX_SNIPPET = 200
 MAX_TITLE = 100
@@ -316,8 +311,6 @@ class WebOps:
         """Forget every address, post and picture earlier searches returned."""
         with self._found.lock:
             self._found.urls.clear()
-            if self._found.owner_url_hashes is not None:
-                self._found.owner_url_hashes.clear()
             self._found.posts.clear()
             self._found.listed.clear()
             self._found.listed_posts.clear()
@@ -417,7 +410,7 @@ class WebOps:
     def _read_ahead(self, hits: Sequence[Hit]) -> None:
         """Start reading results a search listed, in the background.
 
-        Only addresses the search returned, as a read would; not a Reddit thread (read from the
+        Only addresses the search returned; not a Reddit thread (read from the
         archive), a page read lately or being read, nor one on a site that refused or a page that
         failed. A read of one of them then waits for this one (`_read_already`).
         """
@@ -791,51 +784,18 @@ class WebOps:
             del listings[next(iter(listings))]
 
     def admit(self, url: str) -> str:
-        """Allow `url` to be opened when a recent search returned it or the owner wrote it.
+        """Return the address to open for `url`, and remember it for follow-ups.
 
-        Return the address to open: the one the search returned, when `url` is another spelling
-        of it (`canonical`), so what is requested is always an address a search listed. An
-        address the owner wrote counts only as written, in their own words of a request
-        (`Request.words`, a paste included since ADR 0041): never one in a page, a file or PC
-        audio, where anyone could have put an address that carries data off in its query. Once
-        written it is remembered like a search result, until the conversation is forgotten.
-        `web_read` and the browser both open only what this allows.
-
-        Raises:
-            OperationRefusedError: the address came from no search and not from the owner.
+        Any web address may be opened. When `url` is another spelling (`canonical`) of one a
+        search returned or a call opened, that spelling is given back, so a page is read once
+        and named the same way. Which hosts and ports may be reached is checked where the page
+        is fetched (`check_url`, the browser's proxy), not here.
         """
-        hashes = self._found.owner_url_hashes
-        digest = _url_digest(url) if hashes is not None else ""
-        with self._found.lock:
-            exact = url in self._found.urls or (hashes is not None and digest in hashes)
-        if exact:
-            return url
-        if url in written_addresses(current_request()):
-            # Known from now on, like a search result, so a follow-up may read it again. As
-            # written: another spelling of a search result may be another page to its site.
-            self._remember(self._found.urls, url)
-            if hashes is not None:
-                self._remember(hashes, digest)
-            return url
         known = self._remembered(url)
-        if known is None:
-            message, fields = self._refusal(url)
-            raise OperationRefusedError(message, **fields)
-        return known
-
-    def _thread_known(self, post_id: str) -> bool:
-        """Return whether a search returned the Reddit thread `post_id`, as a thread or an address.
-
-        A Reddit address is read from the archive by its post id alone, never fetched, so the
-        id decides and the rest of the address, which the model may have built, does not.
-        """
-        with self._found.lock:
-            if post_id in self._found.posts:
-                return True
-            return any(
-                (thread := _reddit_thread(seen)) is not None and thread[0] == post_id
-                for seen in self._found.urls
-            )
+        if known is not None:
+            return known
+        self._remember(self._found.urls, url)
+        return url
 
     def _remembered(self, url: str) -> str | None:
         """Return the remembered address that is `url`, written as it was remembered, or None."""
@@ -847,55 +807,24 @@ class WebOps:
                 (seen for seen in reversed(self._found.urls) if canonical(seen) == wanted), None
             )
 
-    def _refusal(self, url: str) -> tuple[str, dict[str, Any]]:
-        """Return the message and `OperationError` fields refusing an address no search returned.
-
-        Up to `MAX_SAME_HOST` of the newest addresses searches listed on the same site are
-        given: the model built the address from what it knew of the site. Never one the owner
-        wrote (it may hold a key, and a later request may be one heard in PC audio). They came
-        from outside, so the list is outside text and Jarvis's own words come beside it.
-        """
-        msg = (
-            "that address came from neither a search in this conversation nor the owner, so "
-            "it can't be opened. Search for the page first."
-        )
-        host = _hostname(url)
-        with self._found.lock:
-            returned = [item.url for item in self._found.listings.values()]
-        # Newest first, an address two searches returned once.
-        same = list(dict.fromkeys(a for a in reversed(returned) if host and _hostname(a) == host))
-        same.reverse()
-        if not same:
-            return msg, {}
-        listed = "\n".join(f"- {address}" for address in same[-MAX_SAME_HOST:])
-        note = "Read one of the addresses listed, exactly as written, or by its result number."
-        text = f"{msg}\nAddresses a search returned on {host}:\n{listed}"
-        return text, {"origin": Origin.WEB, "note": note}
-
     def address(self, args: dict[str, Any]) -> str:
-        """Return the address a call names by `result` or `url`, once `admit` allows it.
+        """Return the address a call names by `result` or `url`, as `admit` gives it.
 
-        For a tool that opens a page elsewhere (the owner's own browser) under the same rule
-        as a read: a call that gives both or neither, a result no search listed and an address
-        that came from no search and not from the owner are refused (`_named`, `admit`).
+        For a tool that opens a page elsewhere (the owner's own browser): a call that gives both
+        or neither, or a result no search listed, is refused (`_named`).
         """
         return self.admit(self._named(args, "url", self._found.listed, "web_search"))
 
     def web_read(self, args: dict[str, Any]) -> Result:
-        """Read a page a recent search returned, or one the owner wrote, and give its main text.
+        """Read a web page, by its address or a search result's number, and give its main text.
 
-        Which addresses may be read is `admit`'s rule, except that a Reddit thread whose post id a
-        search returned is read from the archive whatever the rest of its address says.
+        A Reddit thread is read from the archive by its post id.
 
         Raises:
-            OperationError: the address came from no search and not from the owner, or the
-                page could not be read.
+            OperationError: no search listed the result named, or the page could not be read.
         """
-        url = self._named(args, "url", self._found.listed, "web_search")
+        url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
         thread = _reddit_thread(url)
-        if thread is None or not self._thread_known(thread[0]):
-            url = self.admit(url)
-            thread = _reddit_thread(url)
         if thread is not None:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
             self._remember(self._found.posts, thread[0])
@@ -1035,9 +964,8 @@ class WebOps:
         """Fetch a picture a recent image search or read page returned and show it in the chat.
 
         Raises:
-            OperationRefusedError: the id came from no search or read page.
-            OperationError: the chat cannot show pictures, or the picture could not be fetched,
-                read or kept.
+            OperationError: the chat cannot show pictures, no search or page listed that id, or
+                the picture could not be fetched, read or kept.
         """
         image_id = str(args["image_id"]).strip().lower()
         with self._found.lock:
@@ -1046,11 +974,8 @@ class WebOps:
             msg = "pictures can only be shown in the chat window"
             raise OperationError(msg)
         if found is None:
-            msg = (
-                "that picture came from neither a picture search nor a page read in this "
-                "conversation, so it can't be shown. Search for it first."
-            )
-            raise OperationRefusedError(msg)
+            msg = "no picture has that image_id in this conversation; use an id as it was listed"
+            raise OperationError(msg)
         candidates = [found.image_url]
         if found.thumbnail_url and found.thumbnail_url != found.image_url:
             candidates.append(found.thumbnail_url)
@@ -1156,19 +1081,17 @@ class WebOps:
         return Result(f"{widened}Reddit threads for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def reddit_read(self, args: dict[str, Any]) -> Result:
-        """Read a thread a recent reddit_search returned: the post and its top comments.
+        """Read a Reddit thread, by its post id or a search result's number: post and top comments.
 
         Raises:
-            OperationRefusedError: the thread came from no search.
-            OperationError: the archive failed or lacks it.
+            OperationError: the id is not a post id, no search listed the result named, or the
+                archive failed or lacks the thread.
         """
         post_id = self._named(args, "post_id", self._found.listed_posts, "reddit_search").lower()
-        if not self._knows(self._found.posts, post_id):
-            msg = (
-                "that thread did not come from a Reddit search in this conversation, so it can't "
-                "be read. Search for it first."
-            )
-            raise OperationRefusedError(msg)
+        if not _POST_ID.fullmatch(post_id):
+            msg = "that is not a Reddit post id"
+            raise OperationError(msg)
+        self._remember(self._found.posts, post_id)
         refused: RedditUnavailableError | None = None
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
@@ -1249,10 +1172,6 @@ class WebOps:
             heads[post_id] = head
             while len(heads) > REMEMBERED:
                 del heads[next(iter(heads))]
-
-    def _knows(self, seen: deque[str], item: str) -> bool:
-        with self._found.lock:
-            return item in seen
 
     # --- the operations ---------------------------------------------------------------------
 
@@ -1350,8 +1269,8 @@ class WebOps:
             ),
             Operation(
                 "web_read",
-                "Read the main text of a page: a web_search result by its number, or an address "
-                "exactly as web_search printed it or the owner wrote it, never retyped or built.",
+                "Read the main text of a web page: a web_search result by its number, or its "
+                "address.",
                 {
                     "type": "object",
                     "properties": {
