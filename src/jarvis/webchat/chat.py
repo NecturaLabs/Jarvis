@@ -1262,7 +1262,7 @@ class ChatService:
                     cancelled,
                     send,
                     stats,
-                    persona=_persona(root),
+                    persona=saved_persona(root),
                     pictures=pictures,
                     web_owner=web_turn.web_owner,
                     speaker=speaker,
@@ -1325,7 +1325,7 @@ class ChatService:
         return sandbox.reply(
             chats.file.parent,
             self.model,
-            _recent(history, words),
+            recent_turns(history, words),
             words,
             cancelled=cancelled,
             draft=relay,
@@ -1380,10 +1380,10 @@ class ChatService:
             if reported
             else "Strata has not reported a model ID. Say it is unavailable if asked."
         )
-        prompt = f"{_persona_prompt(persona, web_owner=web_owner)} {backend}"
-        thinking = _preview_thinking(effort)
+        prompt = f"{persona_prompt(persona, web_owner=web_owner)} {backend}"
+        thinking = preview_thinking(effort)
         result = self.model.chat(
-            _messages(history, words, prompt, pictures),
+            preview_messages(history, words, prompt, pictures),
             [],
             on_delta=delta,
             max_tokens=1024 + (thinking.tokens if thinking is not None else 0),
@@ -1391,11 +1391,11 @@ class ChatService:
             cancelled=cancelled,
             thinking=thinking,
         )
-        stats.update(_preview_stats(result, status.context, len(history) // 2 + 1))
+        stats.update(preview_stats(result, status.context, len(history) // 2 + 1))
         return result.get("content")
 
 
-def _preview_thinking(effort: str) -> Thinking | None:
+def preview_thinking(effort: str) -> Thinking | None:
     """Return how much a preview reply thinks at `effort`: none for "" and "none"."""
     level = next((known for known in ("low", "medium", "high") if known == effort), None)
     return None if level is None else Thinking(level, config.ChatConfig().thinking_tokens)
@@ -1409,7 +1409,7 @@ def _positive_float(value: object) -> float | None:
     return None
 
 
-def _preview_stats(result: dict[str, object], window: int | None, turns: int) -> dict[str, object]:
+def preview_stats(result: dict[str, object], window: int | None, turns: int) -> dict[str, object]:
     """Read generation speed and context window use from Strata's preview completion."""
     stats: dict[str, object] = {}
     timings = result.get("timings")
@@ -1431,7 +1431,7 @@ def _preview_stats(result: dict[str, object], window: int | None, turns: int) ->
     return stats
 
 
-def _recent(history: list[Message], words: str) -> list[Message]:
+def recent_turns(history: list[Message], words: str) -> list[Message]:
     """Include as many recent complete exchanges as fit the context budget."""
     room = CONTEXT_CHARS - len(words)
     kept: list[Message] = []
@@ -1444,7 +1444,7 @@ def _recent(history: list[Message], words: str) -> list[Message]:
     return kept
 
 
-def _persona(root: Path) -> config.PersonaConfig:
+def saved_persona(root: Path) -> config.PersonaConfig:
     """Return the persona the profile saved, or the default one when it has none to read."""
     try:
         return config.load(settings_path(root)).persona
@@ -1452,7 +1452,7 @@ def _persona(root: Path) -> config.PersonaConfig:
         return config.PersonaConfig()
 
 
-def _persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -> str:
+def persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -> str:
     """Return the preview's system prompt with the profile's name and described personality.
 
     The personality is framed as the user's description under the rules, as in the sandboxed
@@ -1472,9 +1472,10 @@ def _persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -
     )
 
 
-def _messages(
+def preview_messages(
     history: list[Message], words: str, prompt: str, pictures: Sequence[Picture] = ()
 ) -> list[dict[str, object]]:
+    """Return a reply's model messages without the agent: the prompt, recent turns, the request."""
     user_content: object = (
         [
             {"type": "text", "text": words},
@@ -1485,7 +1486,7 @@ def _messages(
     )
     items: list[dict[str, object]] = [{"role": "system", "content": prompt}]
     items.extend(
-        {"role": line["role"], "content": line["content"]} for line in _recent(history, words)
+        {"role": line["role"], "content": line["content"]} for line in recent_turns(history, words)
     )
     items.append({"role": "user", "content": user_content})
     return items
