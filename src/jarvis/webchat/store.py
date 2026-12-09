@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
@@ -37,6 +37,7 @@ class Message(TypedDict):
     reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
     todos: NotRequired[list[dict[str, str]]]  # the todo list the reply ended with
+    memory: NotRequired[dict[str, Any]]  # a reply's: the turn its worker kept (`turn_memory`)
 
 
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
@@ -81,6 +82,24 @@ _ACTIVITY = (
 _TODOS = (
     "SELECT a.turn, a.snapshot FROM turn_todos a JOIN turn t ON t.seq = a.turn WHERE t.chat = ?"
 )
+
+
+_MEMORY = (
+    "SELECT m.turn, m.snapshot FROM turn_memory m JOIN turn t ON t.seq = m.turn WHERE t.chat = ?"
+)
+
+
+def _kept_turns(db: sqlite3.Connection, key: str) -> dict[int, dict[str, Any]]:
+    """Read the turn each reply's worker kept, by turn; a damaged one reads as none."""
+    found: dict[int, dict[str, Any]] = {}
+    for seq, snapshot in db.execute(_MEMORY, (key,)):
+        try:
+            kept = json.loads(snapshot)
+        except ValueError:
+            continue
+        if isinstance(kept, dict):
+            found[seq] = kept
+    return found
 
 
 def _snapshots[T](
@@ -139,6 +158,10 @@ class Chats:
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
                         CREATE TABLE IF NOT EXISTS turn_todos (
+                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
+                        CREATE TABLE IF NOT EXISTS turn_memory (
                             turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
@@ -227,11 +250,14 @@ class Chats:
             ):
                 db.execute("UPDATE chat SET title = ? WHERE id = ?", (title, key))
 
-    def get(self, key: str, *, with_images: bool = False) -> tuple[str, list[Message]] | None:
+    def get(
+        self, key: str, *, with_images: bool = False, with_memory: bool = False
+    ) -> tuple[str, list[Message]] | None:
         """Find a conversation by ID within this profile.
 
         `with_images` adds what only the page shows: reply images, steps and when each request
-        was sent.
+        was sent. `with_memory` adds what only the next request reads: the turn each reply's
+        worker kept (`turn_memory`), which the page is never sent.
         """
         with self._open() as db:
             row = db.execute("SELECT title FROM chat WHERE id = ?", (key,)).fetchone()
@@ -242,6 +268,7 @@ class Chats:
             activity: dict[int, list[StepRow]] = {}
             todos: dict[int, list[dict[str, str]]] = {}
             sent: dict[int, int] = {}
+            memory = _kept_turns(db, key) if with_memory else {}
             if with_images:
                 for seq, image, caption in db.execute(
                     "SELECT i.turn, i.id, i.caption FROM reply_image i "
@@ -268,6 +295,8 @@ class Chats:
                     answer["steps"] = activity[seq]
                 if seq in todos:
                     answer["todos"] = todos[seq]
+                if seq in memory:
+                    answer["memory"] = memory[seq]
                 asked = Message(role="user", content=str(message))
                 if type(at := sent.get(seq)) is int and at > 0:
                     asked["sent"] = at
@@ -404,10 +433,12 @@ class Chats:
         sent: int = 0,
         mode: str = "normal",
         todos: Sequence[dict[str, str]] = (),
+        memory: dict[str, Any] | None = None,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
-        `sent` is when the request was sent, in Unix milliseconds (0 when not known).
+        `sent` is when the request was sent, in Unix milliseconds (0 when not known). `memory` is
+        the turn the worker kept of it (`turn_memory`), which the chat's next request reads.
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
         yet: one chosen while the turn ran (`set_effort`) stays. `mode` is the one the turn ended
@@ -457,6 +488,11 @@ class Chats:
                 )
             if sent > 0:
                 db.execute("INSERT INTO turn_sent VALUES (?, ?)", (turn, sent))
+            if memory is not None:
+                db.execute(
+                    "INSERT INTO turn_memory VALUES (?, ?)",
+                    (turn, json.dumps(memory, ensure_ascii=False)),
+                )
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
             if refs:
                 db.executemany(

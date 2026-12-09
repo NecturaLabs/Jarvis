@@ -570,6 +570,36 @@ class _Saved:
     era: str = ""
 
 
+def saved_turn(t: dict[str, Any]) -> Turn:
+    """Return a turn kept by `asdict`, read as `Conversation.read` reads one.
+
+    Only a turn's own fields are read, its work only as `_work` allows, and its marks never say
+    less than its work shows: a kept turn that holds outside or private text is marked so, whatever
+    it says of itself. A time (`at`) that is no number fails as `float` fails.
+    """
+    turn = Turn(
+        str(t.get("request", "")),
+        str(t.get("reply", "")),
+        str(t.get("actions", "")),
+        origin_name(t.get("outside", "")),
+        float(t.get("at", 0.0)),
+        private=t.get("private") is True,
+        looked=str(t.get("looked", "")),
+        work=_work(t.get("work")),
+        said=channel_name(t.get("said")),
+        answered=channel_name(t.get("answered")),
+        when=_when(t.get("when")),
+        uid=_uid(t.get("uid")),
+    )
+    origins = _wrapped_origins(turn.work)
+    listing = Origin.PROCESS.value
+    other = next((origin for origin in origins if origin != listing), "")
+    if turn.outside in {"", listing}:  # a listing alone may still be stopped by its PID
+        turn.outside = other or turn.outside or (listing if origins else "")
+    turn.private = turn.private or not PRIVATE_ORIGINS.isdisjoint(origins)
+    return turn
+
+
 def _read(path: Path) -> _Saved | None:
     """Return the saved conversation, or None if foreign.
 
@@ -584,30 +614,7 @@ def _read(path: Path) -> _Saved | None:
     if text is None:
         raise FileNotFoundError(path)
     data = conversation_file(path).parse(text)  # a `ValueError` for a damaged or newer file
-    turns = [
-        Turn(
-            str(t.get("request", "")),
-            str(t.get("reply", "")),
-            str(t.get("actions", "")),
-            origin_name(t.get("outside", "")),
-            float(t.get("at", 0.0)),
-            private=t.get("private") is True,
-            looked=str(t.get("looked", "")),
-            work=_work(t.get("work")),
-            said=channel_name(t.get("said")),
-            answered=channel_name(t.get("answered")),
-            when=_when(t.get("when")),
-            uid=_uid(t.get("uid")),
-        )
-        for t in objs(data.get("turns"))
-    ]
-    for turn in turns:  # the marks never say less than the work shows
-        origins = _wrapped_origins(turn.work)
-        listing = Origin.PROCESS.value
-        other = next((origin for origin in origins if origin != listing), "")
-        if turn.outside in {"", listing}:  # a listing alone may still be stopped by its PID
-            turn.outside = other or turn.outside or (listing if origins else "")
-        turn.private = turn.private or not PRIVATE_ORIGINS.isdisjoint(origins)
+    turns = [saved_turn(t) for t in objs(data.get("turns"))]
     marks = (data.get("summary_outside") is True, data.get("summary_private") is True)
     saved_at, revision = float(data.get("saved_at", 0.0)), str(data.get("revision", ""))
     views = {

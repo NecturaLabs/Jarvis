@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -145,6 +145,7 @@ class WebTurn:
     todos: list[dict[str, str]] = field(
         default_factory=list[dict[str, str]]
     )  # the list it ends with
+    memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
 
 
 def _parse(raw: object) -> _Snapshot | None:

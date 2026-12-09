@@ -253,6 +253,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A web chat remembers what its earlier requests did: the pages, search results and tool results
+  they read go with each reply to the next request, as the desktop chat keeps them. Each web
+  request runs in a fresh worker, which rebuilt the conversation from the requests' and replies'
+  words alone, so a follow-up searched and read the same pages again.
+- `web_read` takes `find`, the words for the part of a long page the model needs. A long page gives
+  only its parts that match the search that found it, so reading it again gave the same parts, and
+  the model read the same page over and over, searched again or opened it in the browser for a
+  section the first read left out.
+- `web_read` and `reddit_read` take a result's number beside the address or post id it stands for;
+  they refused that pair before, which cost the model a call to read it again. A pair that names
+  two different things is still refused, and says so.
+- A page that answers 202 (a bot check holding a client back) is read in the headless browser, as a
+  403 already is.
+- A web chat's worker logs to the profile's own log files (`jarvis logs`); its standard error went
+  nowhere. A browser failure Jarvis cannot name is logged there in the browser's own words, so the
+  bare "the browser couldn't open that page" (nine times in a week) can be looked into.
 - A web chat plans its memory and compaction with the window the model server serves. It used the
   web profile's own `strata.context`, 49,152 tokens by default, so a server started with a larger
   window gave web chats none of it.

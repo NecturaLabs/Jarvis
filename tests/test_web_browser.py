@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -824,6 +825,25 @@ def test_a_failure_in_the_pages_own_words_is_not_passed_on(tmp_path: Path) -> No
         made.open("https://site.example/")
 
     assert str(failed.value) == "the browser couldn't open that page"
+
+
+def test_a_failure_jarvis_cannot_name_is_logged_for_the_owner(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Nine opens failed in the web chat with no reason to find (2026-12-06 to 2026-12-09).
+    fake = FakeAgentBrowser()
+    fake.fail = "open"
+    fake.error = "Target page, context or browser has been closed"
+    made, _, _ = _browser(tmp_path, fake)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="jarvis.web.browser"),
+        pytest.raises(BrowserError) as failed,
+    ):
+        made.open("https://site.example/")
+
+    assert str(failed.value) == "the browser couldn't open that page"
+    assert "Target page, context or browser has been closed" in caplog.text
 
 
 def test_an_answer_that_is_not_rows_is_an_error(tmp_path: Path) -> None:

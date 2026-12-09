@@ -960,7 +960,7 @@ class ChatService:
         goes on from its checkpoint, in the transcript session and with the words it began with.
         """
         sent = time.time_ns() // 1_000_000 - round(waited * 1000)
-        previous = chats.get(key) if key else None
+        previous = chats.get(key, with_memory=True) if key else None
         if key and previous is None:
             send("error", error="This chat could not be found.")
             return None
@@ -1036,6 +1036,7 @@ class ChatService:
                 effort=effort,
                 sent=sent,
                 mode=web_turn.mode,
+                memory=web_turn.memory,
             ):
                 extra["reply_images"] = shown
             if isinstance(stats.get("context"), dict):

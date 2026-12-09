@@ -14,7 +14,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from jarvis import config
 from jarvis.model import ModelCancelledError, ModelError
@@ -22,6 +22,7 @@ from jarvis.modes import MODES
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import COMPACTING, clean_operation_step
+from jarvis.webchat.turn_memory import clean_turn_memory, sent_memory
 from jarvis.webchat.turns import TurnRelay, Turns
 from jarvis.webchat.usrview import view
 from jarvis.webchat.videos import TurnVideos
@@ -213,7 +214,7 @@ class Sandbox:
                 "model": model.config.model_dump(mode="json"),
                 "key": model.api_key,
                 "efforts": list(model.efforts.words),  # the served model's own, least first
-                "history": history,
+                "history": sent_memory(history),  # with the newest kept turns (`turn_memory`)
                 "words": words,
                 "shell": True,
                 "spotify": self.spotify_client_id,
@@ -504,6 +505,7 @@ class WorkerEvents:
     checkpoint: Callable[[dict[str, object]], None] | None = None
     step_bytes: int = 0
     context_sent: tuple[dict[str, int | bool], float] | None = None
+    memory: dict[str, Any] | None = None  # the turn the worker kept, sent with its reply
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -613,8 +615,10 @@ class WorkerEvents:
             self.mode(str(mode))
 
     def _done(self, event: dict[str, object]) -> str:
+        self.memory = clean_turn_memory(event.get("memory"))
         if self.web_turn is not None:
             self.web_turn.current = self.web_state
+            self.web_turn.memory = self.memory
         if self.stats is not None:
             self.stats.update(clean_stats(event.get("stats")))
         return str(event["done"])

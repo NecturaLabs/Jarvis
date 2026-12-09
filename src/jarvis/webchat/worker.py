@@ -22,9 +22,9 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.app import build
+from jarvis.cli.common import setup_logging
 from jarvis.efforts import KNOWN, Routing
 from jarvis.media import watch
-from jarvis.memory import Turn
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.spotify.auth import TokenStore
@@ -33,6 +33,7 @@ from jarvis.webchat import shell
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.steps import COMPACTING, OperationSteps
+from jarvis.webchat.turn_memory import remembered_turn, snapshot_turn
 from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent import Agent
     from jarvis.config import Effort
+    from jarvis.memory import Turn
     from jarvis.web.ops import Found
     from jarvis.webchat.store import Message
 
@@ -407,6 +409,12 @@ def served_window(window: object) -> int | None:
     return None
 
 
+def _sized(window: object) -> dict[str, int]:
+    """Return the context a request's config takes from the served window; {} keeps its own."""
+    served = served_window(window)
+    return {"context": served} if served is not None else {}
+
+
 def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to the server
     preview: Callable[[str], None],
     shown: ShownImages | None,
@@ -497,6 +505,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     turns: ModelTurns | None = None,
     report: Callable[[dict[str, object]], None] | None = None,
     window: int | None = None,
+    remembered: dict[str, object] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -515,6 +524,9 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     meter, compaction and checkpoint lines (`build_hooks`); the todo list is reported as it
     changes. `window` is the context the model server serves (`served_window`), which the request
     plans its memory and compaction with in both modes, not the profile's own `strata.context`.
+    Each earlier reply in `history` may carry the turn its worker kept (`turn_memory`), so this
+    request remembers what those did and read, not only their words; `remembered` gets this
+    request's own under "memory", for the server to keep with its reply.
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
@@ -527,8 +539,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     )
     chat_limits, coding_limits = server_limits(saved, limits)
     thinking = effort_limits(chat_limits, effort)
-    served = served_window(window)
-    sized = {"context": served} if served is not None else {}
+    sized = _sized(window)
     cfg = saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
@@ -570,11 +581,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     agent = jarvis.agent
     if report is not None and jarvis.todos is not None:
         jarvis.todos.subscribe(lambda items: report({"todos": [_todo_row(item) for item in items]}))
-    agent.memory.clear()
-    if SESSION_ID.fullmatch(session):
-        agent.memory.session = session
-    for user, assistant in zip(history[::2], history[1::2], strict=True):
-        agent.memory.add(Turn(user["content"], assistant["content"]))
+    before = _restore(agent, history, session)
     hooks = build_hooks(preview, shown, on_step, steers, turns=turns, report=report)
     try:
         reply = agent.handle(words, hooks, pictures=pictures, resume=resume or None)
@@ -582,11 +589,41 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         agent.release_operations()
     if stats is not None:
         stats.update(_stats(agent))
+    if remembered is not None:
+        _keep_newest(agent, before, remembered)
     return web_reply(reply)
 
 
+def _restore(agent: Agent, history: list[Message], session: str) -> list[Turn]:
+    """Rebuild the chat's conversation in `agent`'s memory; return the turns it then holds.
+
+    Each earlier reply comes back with the turn its worker kept (`remembered_turn`), else by its
+    words alone.
+    """
+    agent.memory.clear()
+    if SESSION_ID.fullmatch(session):
+        agent.memory.session = session
+    for user, assistant in zip(history[::2], history[1::2], strict=True):
+        agent.memory.add(remembered_turn(user, assistant))
+    return list(agent.memory.turns)
+
+
+def _keep_newest(agent: Agent, before: list[Turn], remembered: dict[str, object]) -> None:
+    """Put the turn this request added to memory, as the chat keeps it, in `remembered`."""
+    newest = agent.memory.turns[-1] if agent.memory.turns else None
+    if newest is None or any(newest is turn for turn in before):
+        return
+    if (kept := snapshot_turn(newest)) is not None:
+        remembered["memory"] = kept
+
+
 def main() -> None:
-    """Read a request from the trusted server, stream drafts and return the final reply."""
+    """Read a request from the trusted server, stream drafts and return the final reply.
+
+    Its standard error goes nowhere, so what it logs goes to the profile's own log files
+    (`<state>/logs`, as `jarvis logs` reads them), labelled `web`.
+    """
+    setup_logging("web", stderr="none")
     beating = start_heartbeat()
     try:
         _serve_request()
@@ -622,6 +659,7 @@ def _serve_request() -> None:
         mode = to
         emit({"mode": to})
 
+    remembered: dict[str, object] = {}
     reply = answer(
         model,
         request["history"],
@@ -649,10 +687,11 @@ def _serve_request() -> None:
         turns=turns,
         report=emit,
         window=served_window(request.get("window")),
+        remembered=remembered,
     )
     emit({"web_state": snapshot_web_state(found)})
     emit({"mode": mode})  # the mode the chat ends in, switched or not
-    payload: dict[str, object] = {"done": reply}
+    payload: dict[str, object] = {"done": reply, **remembered}
     if stats:
         payload["stats"] = stats
     emit(payload)

@@ -927,6 +927,51 @@ def test_a_long_page_gives_the_parts_that_best_match_its_search() -> None:
     assert result.note == web_ops.PASSAGES_NOTE
 
 
+def _long_kettle_page(net: Net) -> None:
+    """A long page whose search finds descaling and whose end alone says how to clean the lid."""
+    filler = "".join(
+        f"<p>Section {n} covers the history of the brand and the people who founded it.</p>"
+        for n in range(60)
+    )
+    descale = "<p>Descale the kettle with citric acid dissolved in warm water every month.</p>"
+    lid = "<p>Wipe the lid hinge with a damp cloth and dry it before closing.</p>"
+    net.bodies["kettles.example"] = (
+        f"<html><body><article><h1>Kettles</h1>{filler[:3000]}{descale}{filler[3000:]}{lid}"
+        "</article></body></html>"
+    ).encode()
+
+
+def test_a_long_page_read_again_with_find_gives_the_part_find_names() -> None:
+    net = Net()
+    _long_kettle_page(net)
+    ops = _ops(net, Config(research=ResearchConfig(page_chars=600)))
+    _run(ops, "web_search", query="descale kettle citric acid")
+    first = _run(ops, "web_read", result=1)
+
+    again = _run(ops, "web_read", result=1, find="lid hinge cloth")
+
+    assert "lid hinge" not in first.text
+    assert "lid hinge with a damp cloth" in again.text
+    assert "citric acid dissolved" not in again.text
+    assert "[…]" in again.text
+    assert net.hosts().count("kettles.example") == 1  # the page this conversation read is kept
+
+
+def test_find_picks_the_parts_of_a_long_page_not_found_by_a_search() -> None:
+    net = Net()
+    _long_kettle_page(net)
+    ops = _ops(net, Config(research=ResearchConfig(page_chars=600)))
+    _run(ops, "web_search", query="kettle")  # makes the address readable
+
+    result = _run(ops, "web_read", url=KETTLES, find="lid hinge")
+
+    assert "lid hinge with a damp cloth" in result.text
+
+
+def test_a_cut_page_says_how_to_read_its_other_parts() -> None:
+    assert "find" in web_ops.PASSAGES_NOTE
+
+
 # --- the browser reads what a plain read could not (#164) --------------------------------------
 
 
@@ -1025,6 +1070,21 @@ def test_a_site_that_refuses_plain_reads_is_read_in_the_browser() -> None:
     assert "Rendered: descale" in other.text
     assert browsing.asked == [KETTLES, "https://kettles.example/other"]
     assert net.hosts().count("kettles.example") == 1  # its 403 is not asked for again
+
+
+def test_a_page_held_back_with_a_202_is_read_in_the_browser() -> None:
+    # A bot check answers 202 with no page (three reads in the web chat, 2026-12-08); a browser
+    # passes many of them, as it does a 403.
+    net = Net()
+    net.statuses["kettles.example"] = 202
+    ops, browsing = _ops(net), Browsing()
+    ops.browse = browsing
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", result=1)
+
+    assert "Rendered: descale" in result.text
+    assert browsing.asked == [KETTLES]
 
 
 def test_a_site_that_refuses_the_browser_too_is_not_browsed_again() -> None:
@@ -1256,14 +1316,16 @@ def test_a_result_forgotten_to_make_room_is_said_so() -> None:
     assert _run(ops, "web_read", result=61).ok
 
 
-@pytest.mark.parametrize("args", [{}, {"result": 1, "url": "https://kettles.example/descale"}])
-def test_a_read_names_a_result_or_an_address_not_neither_or_both(args: dict[str, Any]) -> None:
+def test_a_read_names_a_result_or_an_address_and_both_only_when_they_agree() -> None:
     net = Net()
     ops = _ops(net)
     _run(ops, "web_search", query="kettle")
 
     with pytest.raises(OperationError, match="give either result"):
-        _run(ops, "web_read", **args)
+        _run(ops, "web_read")
+    with pytest.raises(OperationError, match="result 1 is another page"):
+        _run(ops, "web_read", result=1, url="https://kettles.example/other")
+    assert _run(ops, "web_read", result=1, url="https://KETTLES.example/descale/").ok
 
 
 def test_the_summary_of_a_read_by_number_names_the_site() -> None:
@@ -1932,13 +1994,24 @@ def test_a_later_reddit_search_does_not_renumber_an_earlier_one() -> None:
         _run(ops, "reddit_read", result=9)
 
 
-def test_a_thread_read_names_a_result_or_a_post_id_not_neither_or_both() -> None:
+def test_a_thread_read_names_a_result_or_a_post_id() -> None:
     ops = _ops(Net())
     _run(ops, "reddit_search", query="kettle")
 
-    for args in ({}, {"result": 1, "post_id": "abc123"}):
-        with pytest.raises(OperationError, match="give either result"):
-            _run(ops, "reddit_read", **args)
+    with pytest.raises(OperationError, match="give either result"):
+        _run(ops, "reddit_read")
+    with pytest.raises(OperationError, match="result 1 is another"):
+        _run(ops, "reddit_read", result=1, post_id="zzz999")
+
+
+def test_a_read_that_names_a_result_and_what_it_stands_for_reads_it() -> None:
+    # The model gave both, agreeing, and was refused: a wasted call (web chat, 2026-12-09).
+    ops = _ops(Net())
+    _run(ops, "reddit_search", query="kettle")
+    _run(ops, "web_search", query="kettle")
+
+    assert _run(ops, "reddit_read", result=1, post_id="abc123").ok
+    assert _run(ops, "web_read", result=1, url=KETTLES).ok
 
 
 def test_a_thread_no_search_returned_is_read_by_its_post_id() -> None:

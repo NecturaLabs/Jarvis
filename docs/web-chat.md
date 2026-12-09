@@ -224,6 +224,16 @@ which is also saved with the reply. The worker sends a heartbeat every 10 second
 silent for 60 seconds is ended. Every line a worker writes is checked: known keys, bounded sizes
 and types, and what does not pass is dropped.
 
+A request remembers what earlier requests in its chat did, not only what they said. Each worker
+starts afresh, so its last line also carries the turn the agent kept of the request (its tool
+calls and the results and pages they returned, up to 96 KiB; a larger one is kept without them).
+The server keeps it with the reply (`turn_memory`, removed with the reply or the chat, never sent
+to the page) and gives the newest back with the next request, up to 384 KiB in all; the worker
+reads each as a saved conversation's turn, in the words the chat shows, and marks it outside or
+private whenever its work holds such text. A follow-up therefore answers from a page an earlier
+request read instead of searching and reading it again; the remembered conversation's room
+(`[chat] memory_tokens`) leaves out the oldest work first, as everywhere.
+
 The worker's time limit follows the longest budget the request may reach (`[chat]`
 `max_seconds` and `thorough_seconds`, then `[coding.chat]` `max_seconds`, which a request moved
 into coding mode begins anew) plus two minutes. The same `[chat]` and `[coding.chat]` budgets that

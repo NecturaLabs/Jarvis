@@ -1,0 +1,86 @@
+"""What a web chat keeps of each request's work, so the next request remembers it.
+
+Each request runs in a fresh worker, which rebuilds the conversation from the chat. With only the
+requests' and replies' words, a follow-up had lost the pages, search results and tool results an
+earlier request read, and looked them up again. The worker now sends the turn it kept of a request
+(`Turn`, as `asdict` writes it) with its reply; the server keeps it with that reply and gives the
+newest back with the next request, where `saved_turn` reads it as a saved conversation's turn.
+"""
+
+import json
+from dataclasses import asdict, replace
+from typing import TYPE_CHECKING, Any, cast
+
+from jarvis.memory import Turn, saved_turn
+
+if TYPE_CHECKING:
+    from jarvis.webchat.store import Message
+
+MAX_TURN_MEMORY = 96 * 1024  # characters of one kept turn, as JSON
+MAX_SENT_MEMORY = 384 * 1024  # characters of kept turns one request carries, newest first
+
+
+def _size(memory: dict[str, Any]) -> int:
+    return len(json.dumps(memory, ensure_ascii=False))
+
+
+def snapshot_turn(turn: Turn) -> dict[str, Any] | None:
+    """Return `turn` as the chat keeps it; without its work when that would pass the cap."""
+    kept = asdict(turn)
+    if _size(kept) <= MAX_TURN_MEMORY:
+        return kept
+    kept = asdict(replace(turn, work=[]))
+    return kept if _size(kept) <= MAX_TURN_MEMORY else None
+
+
+def clean_turn_memory(raw: object) -> dict[str, Any] | None:
+    """Return a kept turn the server may store: a JSON object `saved_turn` can read, within the cap.
+
+    The worker that sent it is the chat's own, and what it kept is read again with `saved_turn`
+    when the next request starts, so only its shape and size are checked here.
+    """
+    if not isinstance(raw, dict) or not all(isinstance(key, str) for key in raw):
+        return None
+    if _size(raw) > MAX_TURN_MEMORY:
+        return None
+    try:
+        saved_turn(raw)
+    except TypeError, ValueError, OverflowError:
+        return None
+    return raw
+
+
+def remembered_turn(user: Message, assistant: Message) -> Turn:
+    """Return the turn a request starts from: the kept one, in the words the chat shows.
+
+    The request and reply are the chat's own (an edit there stands); what was done, looked up and
+    read comes from the kept turn. A reply kept without one is remembered by its words alone.
+    """
+    kept = assistant.get("memory")
+    if isinstance(kept, dict):
+        try:
+            turn = saved_turn(kept)
+        except TypeError, ValueError, OverflowError:
+            pass
+        else:
+            return replace(turn, request=user["content"], reply=assistant["content"], at=0.0)
+    return Turn(user["content"], assistant["content"])
+
+
+def sent_memory(history: list[Message]) -> list[Message]:
+    """Return `history` with the newest kept turns that fit `MAX_SENT_MEMORY`, the rest without."""
+    room = MAX_SENT_MEMORY
+    sent: list[Message] = []
+    for message in reversed(history):
+        kept = message.get("memory")
+        line = message
+        if kept is not None:
+            size = _size(kept)
+            if size <= room:
+                room -= size
+            else:
+                room = 0  # older turns go without theirs, so a kept turn never skips a newer one
+                line = cast("Message", {k: v for k, v in message.items() if k != "memory"})
+        sent.append(line)
+    sent.reverse()
+    return sent

@@ -22,6 +22,7 @@ these fences, each in code:
 import atexit
 import contextlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -125,6 +126,8 @@ _IN_USE: set[Path] = set()
 _IN_USE_LOCK = threading.Lock()
 _SWEEP_AT_EXIT: set[Path] = set()
 _CHROME_ERROR = "chrome-error:"
+
+log = logging.getLogger(__name__)
 
 
 class _Proxy(Protocol):
@@ -614,6 +617,10 @@ class Browser:
             return
         failed = next((row for row in rows if row.get("success") is not True), None)
         why = _why(failed.get("error")) if failed is not None else ""
+        if not why and failed is not None:
+            # Not for the model (it may hold the page's words), but kept here so a failure that
+            # names no reason can be looked into.
+            log.warning("the browser couldn't %s: %.300s", what, failed.get("error"))
         msg = f"the browser couldn't {what}" + (f": {why}" if why else "")
         raise BrowserError(msg)
 

@@ -134,7 +134,12 @@ SEARCH_NOTE = (
 REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
 # What a long page's read says when only its parts that best match the search are given.
 PASSAGES_NOTE = (
-    "Only the parts of the page that best match the search are given; […] marks what was left out."
+    "Only the parts of the page that best match the search are given; […] marks what was left out. "
+    "For another part, web_read it again with find naming what you need."
+)
+FOUND_NOTE = (
+    "Only the parts of the page that best match find are given; […] marks what was left out. "
+    "For another part, read it with other find words."
 )
 AHEAD_WAIT_S = 20.0  # a read waits this long at most for the same page being read ahead
 READ_WAIT_S = 2.5  # a search that reads its first results waits this long at most for them
@@ -144,13 +149,15 @@ _RESULT = {"type": "integer", "minimum": 1}
 
 
 def _browsable(exc: PageError) -> bool:
-    """Whether a page that failed so is read in the browser: one with no text, or a 403.
+    """Whether a page that failed so is read in the browser: one with no text, a 403 or a 202.
 
     A 403 is tried there too, by the owner's choice (2026-12-09), though on 2026-12-08 eight of
     nine sites that refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB
     a try (#164): a site that refuses the browser is not tried there again in the conversation.
+    A 202 with no page is a bot check holding a client back (three reads in the web chat on
+    2026-12-08), which a browser often passes.
     """
-    return isinstance(exc, NoTextError) or exc.status == HTTPStatus.FORBIDDEN
+    return isinstance(exc, NoTextError) or exc.status in {HTTPStatus.FORBIDDEN, HTTPStatus.ACCEPTED}
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -827,7 +834,9 @@ class WebOps:
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a web page, by its address or a search result's number, and give its main text.
 
-        A Reddit thread is read from the archive by its post id.
+        A long page gives the paragraphs that best match `find`, else the search that listed it,
+        so a later read can reach another part of a page an earlier one cut. A Reddit thread is
+        read from the archive by its post id.
 
         Raises:
             OperationError: no search listed the result named, or the page could not be read.
@@ -858,10 +867,22 @@ class WebOps:
             head += "\nPictures: " + "; ".join(listed)
         with self._found.lock:
             own = self._listing_of(url, args.get("result"))
-        room = self._research.page_chars
-        text = best(page.text, own.query, room) if own is not None else page.text
-        note = PASSAGES_NOTE if text is not page.text else ""
-        return Result(f"{head}\n{cut_inert(text, room)}", Origin.WEB, note=note)
+        text, note = self._passages(page.text, str(args.get("find") or "").strip(), own)
+        return Result(
+            f"{head}\n{cut_inert(text, self._research.page_chars)}", Origin.WEB, note=note
+        )
+
+    def _passages(self, text: str, find: str, own: Listing | None) -> tuple[str, str]:
+        """Return the parts of a page's text a read gives, and the note to say they are parts.
+
+        A long page gives the paragraphs that best match `find`, else the search that listed it
+        (`own`); a page no search listed, read without `find`, is given from its start.
+        """
+        looked_for = find or (own.query if own is not None else "")
+        kept = best(text, looked_for, self._research.page_chars) if looked_for else text
+        if kept is text:
+            return text, ""
+        return kept, FOUND_NOTE if find else PASSAGES_NOTE
 
     def _unreadable(
         self, url: str, exc: PageError, number: object = None
@@ -1140,12 +1161,16 @@ class WebOps:
         `result` is the number a search gave the result, which stands for that result's address
         or post id; the address checks still run on what it stands for.
 
+        Both may be given when the result stands for what `key` says (another spelling of one
+        address too): a model often writes the address beside its number.
+
         Raises:
-            OperationError: both or neither were given, or no search listed such a result.
+            OperationError: neither was given, both were and differ, or no search listed such a
+                result.
         """
         given, written = args.get("result"), str(args.get(key) or "").strip()
-        if (given is None) == (not written):
-            msg = f"give either result (a number from {search}) or {key}, not both."
+        if given is None and not written:
+            msg = f"give either result (a number from {search}) or {key}."
             raise OperationError(msg)
         if given is None:
             return written
@@ -1153,6 +1178,10 @@ class WebOps:
         with self._found.lock:
             found = listed.items.get(number)
             kept = (min(listed.items), max(listed.items)) if listed.items else None
+        same = canonical if key == "url" else str.lower  # a post id is one word, any case
+        if found is not None and written and same(written) != same(found):
+            msg = f"result {number} is another {'page' if key == 'url' else 'thread'}: give one."
+            raise OperationError(msg)
         if found is not None:
             return found
         if kept is None:
@@ -1289,6 +1318,8 @@ class WebOps:
                             "minLength": 1,
                             "maxLength": MAX_URL,
                         },
+                        # What it is for, the note on a page cut to its parts says
+                        "find": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
                     },
                     "additionalProperties": False,
                 },
