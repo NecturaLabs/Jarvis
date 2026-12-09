@@ -31,7 +31,14 @@ from jarvis.agent.endings import outcome_of
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.steps import AgentSteps
-from jarvis.agent.turn import Cues, TurnState, count_steered, kept_calls, kept_work
+from jarvis.agent.turn import (
+    Cues,
+    TurnState,
+    count_steered,
+    kept_calls,
+    kept_words,
+    kept_work,
+)
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
@@ -405,6 +412,7 @@ class Agent(AgentSteps):
             hooks=hooks,
             words=text,
             kept=kept_calls(remembered),  # what earlier requests read, with its results
+            kept_words=kept_words(remembered),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         if pictures:

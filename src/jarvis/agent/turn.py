@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -172,6 +173,9 @@ class TurnState:
     # them the model was already pointed to in this request.
     kept: set[str] = field(default_factory=set[str])
     reminded: set[str] = field(default_factory=set[str])
+    # The words of the results the remembered conversation keeps, but those of searches of other
+    # conversations (`kept_words`), for `Operation.looks_for`.
+    kept_words: frozenset[str] = frozenset()
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
     reads: set[str] = field(default_factory=set[str])
@@ -256,6 +260,68 @@ REMEMBERED = Result(
     "make the call again.",
     ok=False,
 )
+
+
+FOUND_ABOVE = Result(
+    "Not run: what this looks for is already in this conversation's results above. Answer from "
+    "them. Only if the owner meant an earlier conversation, make the call again.",
+    ok=False,
+)
+
+_FROM_OTHER_TALKS = f'<data origin="{Origin.TRANSCRIPT.value}"'
+
+
+def words_of(text: str) -> frozenset[str]:
+    """Return the words of `text`, lower-cased, as `kept_words` and `found_above` compare them."""
+    return frozenset(re.findall(r"\w+", text.casefold()))
+
+
+def kept_words(messages: list[dict[str, Any]]) -> frozenset[str]:
+    """Return the words of the calls and results in remembered `messages`, but other talks'.
+
+    A call's arguments count (the address of a page read, the words searched) with its result.
+    What a search of earlier conversations asked and found is left out, so digging further into
+    them is never taken for a question about this one.
+    """
+    other = {
+        str(m.get("tool_call_id", ""))
+        for m in messages
+        if m.get("role") == "tool"
+        and str(m.get("content", "")).lstrip().startswith(_FROM_OTHER_TALKS)
+    }
+    found: set[str] = set()
+    for message in messages:
+        if message.get("role") == "tool":
+            if str(message.get("tool_call_id", "")) not in other:
+                found |= words_of(str(message.get("content", "")))
+        elif message.get("role") == "assistant":
+            for call in message.get("tool_calls") or ():
+                function = call.get("function") if isinstance(call, dict) else None
+                if isinstance(function, dict) and str(call.get("id", "")) not in other:
+                    found |= words_of(str(function.get("arguments") or ""))
+    return frozenset(found)
+
+
+_STEM = 4  # letters two forms of a word share at the least ("start", "starts")
+
+
+def _same_word(wanted: str, kept: str) -> bool:
+    """Whether two words are one, or forms of one: they differ only in their last two letters."""
+    if wanted == kept:
+        return True
+    shared = next(
+        (at for at, (a, b) in enumerate(zip(wanted, kept, strict=False)) if a != b),
+        min(len(wanted), len(kept)),
+    )
+    return shared >= max(_STEM, min(len(wanted), len(kept)) - 2)
+
+
+def found_above(looked_for: str, kept: frozenset[str]) -> bool:
+    """Return whether every word of `looked_for` is among `kept`, in some form; never for none."""
+    wanted = words_of(looked_for)
+    return bool(wanted) and all(
+        word in kept or any(_same_word(word, k) for k in kept) for word in wanted
+    )
 
 
 def kept_calls(messages: list[dict[str, Any]]) -> set[str]:

@@ -530,3 +530,111 @@ def test_a_look_up_whose_result_goes_stale_runs_again_in_a_later_request() -> No
     agent.handle("and now?", NO_HOOKS)
 
     assert board.log.count("start a") == 2
+
+
+def _page_and_past(board: Board) -> list[Operation]:
+    """A page reader whose page names a boss, and a search of earlier conversations."""
+    obj = {"type": "object", "properties": {"q": {"type": "string"}}, "additionalProperties": False}
+
+    def page(_args: dict[str, Any]) -> Result:
+        board.enter("page")
+        return Result("Patch notes: the new boss King Clang waits at the beach.", Origin.WEB)
+
+    def past(args: dict[str, Any]) -> Result:
+        board.enter("past")
+        return Result(f"Earlier sessions mentioning {args['q']!r}: none.", Origin.TRANSCRIPT)
+
+    return [
+        Operation("page", "Read the page.", obj, page, side_effect=False),
+        Operation(
+            "past",
+            "Search earlier conversations.",
+            obj,
+            past,
+            side_effect=False,
+            looks_for=lambda args: str(args.get("q", "")),
+        ),
+    ]
+
+
+def test_a_search_of_earlier_talks_for_what_this_one_read_points_to_it() -> None:
+    # Asked what a page read in the web chat said of a boss, Jarvis searched earlier conversations
+    # for the boss first, though the page was in the conversation (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "notes"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": "King Clang"})),
+            _say("The page says he waits at the beach."),
+        ]
+    )
+    agent, audit = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("what did that page say about King Clang?", NO_HOOKS)
+
+    assert board.log.count("start past") == 0
+    last = [m for m in model.seen[-1] if m.get("role") == "tool"]
+    assert "already in this conversation" in last[-1]["content"]
+    assert "tool_found_above" in _events(audit)
+
+
+@pytest.mark.parametrize("query", ["harbour-update King Clang", "clangs waiting"])
+def test_a_search_for_a_read_page_s_address_or_word_forms_is_pointed_to_it(query: str) -> None:
+    # The benchmark's follow-up searched "coast-walk new schedule start spring": the address it
+    # read, and "start" where the page said "starts" (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "https://example.org/harbour-update"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": query})),
+            _say("From the page."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("what did that page say about him?", NO_HOOKS)
+
+    assert board.log.count("start past") == 0
+
+
+def test_a_search_of_earlier_talks_asked_again_runs() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "notes"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": "King Clang"})),
+            _message(("past", {"q": "King Clang"})),
+            _say("We spoke of him last week too."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("did we talk about King Clang in an earlier chat?", NO_HOOKS)
+
+    assert board.log.count("start past") == 1
+
+
+@pytest.mark.parametrize("query", ["coast trip", "Lighthouse"])
+def test_a_search_of_earlier_talks_for_what_no_result_here_holds_runs(query: str) -> None:
+    # "coast trip" is only in what an earlier search of past talks found: digging further runs.
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("past", {"q": "coast trip"})),
+            _say("We planned a coast trip."),
+            _message(("past", {"q": query})),
+            _say("Here is more."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("what did we plan for the coast trip?", NO_HOOKS)
+    agent.handle("keep digging into that", NO_HOOKS)
+
+    assert board.log.count("start past") == 2

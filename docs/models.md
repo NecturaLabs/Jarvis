@@ -234,6 +234,34 @@ thinking budgets (`thinking_tokens` 512, `thinking_raised_tokens` 1024) stay; `s
 only caps a request that names no budget, which Jarvis's never are. At `low`, the 65,536-token window was as
 quick as 49,152 on the same cases that morning (2.07 against 2.01 s median, 5.17 against 5.35 s p90).
 
+#### Follow-ups about what a request read
+
+Measured on 2026-12-09 on this PC's Strata (Control 0.1.77) with Qwen4-35B-A3B `UD-Q6_K_XL` at a
+65,536-token context: the three follow-up cases (`follow_up_page_*`: a page is read, then asked
+about, while the prompt's index lists an earlier session on the same topic) and the 14 cases that
+search earlier conversations, three runs each, all tools. "Searched" counts runs whose follow-up
+asked to search earlier conversations; "read again" counts runs where reading the page again ran.
+
+| Run | Channel | Earlier-conversation cases right | Follow-ups right | Searched | Read again | First reply, median |
+|---|---|---|---|---|---|---|
+| Before | chat | 39 of 42 | 7 of 9 | 1 | 0 | 1.14 s |
+| Before | voice | 42 of 42 | 1 of 9 | 2 | 7 | 1.09 s |
+| Stricter tool description only | chat | 40 of 42 | 4 of 9 | 2 | 0 | 1.08 s |
+| Stricter tool description only | voice | 41 of 42 | 0 of 9 | 2 | 9 | 1.22 s |
+| `FOUND_ABOVE`, first version | chat | 40 of 42 | 6 of 9 | 1 | 0 | 1.13 s |
+| `FOUND_ABOVE`, first version, voice `memory_detail = "full"` | voice | 40 of 42 | 3 of 9 | 1 | 0 | 1.11 s |
+| As shipped | chat | 41 of 42 | 6 of 9 | 0 | 0 | 1.21 s |
+| As shipped | voice | 39 of 42 | 4 of 9 | 0 | 1 | 1.18 s |
+
+The stricter description moved nothing and was dropped. The first version of the guard missed a
+search for the page's address and another form of a word on it, which it now matches. With its
+work kept, a spoken follow-up no longer reads the page again, so `agent.memory_detail` became
+`full`. The follow-ups still counted wrong asked to read the page again and were pointed to it
+(`REMEMBERED`). Every earlier-conversation miss is `say_go_on_after_partial_transcripts` ("keep
+digging into that one" after a search of earlier talks), which goes either way from run to run:
+before, chat went on with web searches in all three runs and voice searched the same session up to
+six times; as shipped, chat answered from the session in two runs and voice searched the web.
+
 #### Sampling while thinking
 
 A call that thinks sends no temperature (`model.thinking_temperature = "model"`), so Strata samples it with

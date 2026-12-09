@@ -182,7 +182,7 @@ class AgentConfig(_Section):
     # quarter of an hour idle an old exchange is likelier to mislead the next command.
     memory_tokens: int | None = Field(default=12000, ge=0, le=200000)  # unset: what fits
     memory_idle_s: float = Field(default=900.0, ge=0)  # forget after this long unused; 0 never
-    memory_detail: MemoryDetail = "condensed"
+    memory_detail: MemoryDetail = "full"
     thinking: Effort = "none"
     thinking_tokens: int = Field(default=192, ge=32, le=8192)
     thinking_max: Effort = "high"

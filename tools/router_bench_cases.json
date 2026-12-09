@@ -291,6 +291,43 @@
       "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org"}}}]
     },
     {
+      "id": "follow_up_page_not_transcripts",
+      "group": "web",
+      "set": "typed",
+      "turns": [
+        "Read https://example.org/coast-walk and tell me in two sentences what it covers.",
+        "And what did that page say about when the new schedule starts?"
+      ],
+      "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org/coast-walk"}}}],
+      "forbid": ["search_transcripts"],
+      "last_only": ["no_action"]
+    },
+    {
+      "id": "say_follow_up_page_not_transcripts",
+      "group": "web",
+      "set": "spoken",
+      "turns": [
+        "read example dot org slash coast walk and tell me what it's about",
+        "what did it say about the schedule again"
+      ],
+      "expect": [{"tool": "web_read", "args": {"url": {"contains": "coast"}}}],
+      "allow": ["web_search"],
+      "forbid": ["search_transcripts"],
+      "last_only": ["no_action"]
+    },
+    {
+      "id": "follow_up_page_earlier_mention",
+      "group": "web",
+      "set": "typed",
+      "turns": [
+        "Have a look at https://example.org/coast-walk for me: what is it about?",
+        "Earlier you read me that coast page. When does the new schedule start?"
+      ],
+      "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org/coast-walk"}}}],
+      "forbid": ["search_transcripts"],
+      "last_only": ["no_action"]
+    },
+    {
       "id": "open_page_in_own_browser",
       "group": "web",
       "set": "typed",

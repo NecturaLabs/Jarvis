@@ -23,7 +23,14 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import CallShown, Hooks, audit_args
-from jarvis.agent.turn import REMEMBERED, REPEATED, ApprovedCall, TurnState
+from jarvis.agent.turn import (
+    FOUND_ABOVE,
+    REMEMBERED,
+    REPEATED,
+    ApprovedCall,
+    TurnState,
+    found_above,
+)
 from jarvis.agent.words import AgentWords
 from jarvis.grounding import listed, owned, owns_effect, repeats, taken_from, word_from
 from jarvis.jsonutil import obj
@@ -243,6 +250,8 @@ class AgentGate(AgentWords):
         """Return what to say of a call made before, in this request or a remembered one."""
         if (pointed := self._remembered_read(op, args, asked_for, turn)) is not None:
             return pointed
+        if (pointed := self._found_above(op, args, asked_for, turn)) is not None:
+            return pointed
         # A reply call changes nothing, so saying it again is an answer, not a loop; an action
         # may be made again once another action ran since, as what it acts on may have changed.
         again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
@@ -267,6 +276,23 @@ class AgentGate(AgentWords):
         turn.reminded.add(asked_for)
         self._audit.record("tool_remembered", op=op.name, args=audit_args(op, args))
         return REMEMBERED
+
+    def _found_above(
+        self, op: Operation, args: dict[str, Any], asked_for: str, turn: TurnState
+    ) -> Result | None:
+        """Point a search of other conversations to this one's results when they hold its words.
+
+        Only for an operation that names the words it looks for (`Operation.looks_for`), when
+        every one is in the results the remembered conversation keeps (`TurnState.kept_words`),
+        and only the first time in a request: made again, it runs (the owner meant another talk).
+        """
+        if op.looks_for is None or asked_for in turn.reminded:
+            return None
+        if not found_above(op.looks_for(args), turn.kept_words):
+            return None
+        turn.reminded.add(asked_for)
+        self._audit.record("tool_found_above", op=op.name, args=audit_args(op, args))
+        return FOUND_ABOVE
 
     def _not_offered(self, op: Operation, turn: TurnState) -> Result | None:
         """Return what to tell the model for a call to a tool it was not offered, else None.

@@ -949,6 +949,7 @@ class TranscriptSearch:
             lambda args: self._run(args, room),
             side_effect=False,
             spoken_summary=_summary,
+            looks_for=lambda args: "" if args.get("session") else str(args.get("query", "")),
         )
 
     def _run(self, args: dict[str, Any], room: int) -> Result:

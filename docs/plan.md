@@ -194,8 +194,8 @@ enforced in code before any tool runs.
   nothing more of a message once a tool call follows it; what was already passed on plays to its end
   ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)).
 - Session memory: the conversation is token-budgeted (`agent.memory_tokens`, `chat.memory_tokens`). The chat
-  keeps earlier requests' tool calls and results too (`memory_detail = "full"`; speech keeps only each
-  request, reply, actions and look-ups, `condensed`); when it outgrows its room, the oldest work goes
+  keeps earlier requests' tool calls and results too (`memory_detail = "full"`, speech too since
+  2026-12-09; `condensed` keeps only each request, reply, actions and look-ups); when it outgrows its room, the oldest work goes
   first, then the model summarizes the oldest turns; speech is short-term memory for quick commands
   (8,000 tokens, forgotten after 15 min idle), the chat keeps it across sessions. Follow-up listening is built and on by default: the next request within `audio.follow_up_s`
   (6 s) of a spoken reply needs no wake word (never while Voxtype is dictating or in a meeting).

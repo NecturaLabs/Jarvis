@@ -40,8 +40,8 @@ thinking_temperature = "model"  # a call that thinks: the model card's sampling;
 # context (older turns are summarized to stay within it); memory_idle_s forgets it after that long
 # without a request (0: never), only with [channels] shared off: shared, the voice and the chat keep
 # one session that lasts until you clear it. memory_detail is what later requests keep of one:
-# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results;
-# the chat's default). thinking is how hard the model thinks at the start of each request; it may
+# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results,
+# so a follow-up has the pages it read; the default). thinking is how hard the model thinks at the start of each request; it may
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
@@ -58,7 +58,7 @@ reply_tokens = 1024
 tool_text_chars = 3000
 memory_tokens = 12000
 memory_idle_s = 900.0
-memory_detail = "condensed"
+memory_detail = "full"
 thinking = "none"
 thinking_tokens = 192
 thinking_max = "high"

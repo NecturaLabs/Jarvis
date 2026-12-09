@@ -634,6 +634,10 @@ class Operation:
     # a search): the first time a request makes that exact call again, the model is pointed to the
     # result it has instead (`REMEMBERED`); a second time, the call runs.
     kept: Callable[[dict[str, Any]], bool] | None = None
+    # The words a search of other conversations looks for (empty: none, as when it reads one by
+    # its tag). When the results this conversation keeps hold them all, the first such call in a
+    # request is not run and the model is pointed to them (`FOUND_ABOVE`); a second time, it runs.
+    looks_for: Callable[[dict[str, Any]], str] | None = None
     targets: tuple[str, ...] | None = None
 
     @property

@@ -257,6 +257,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   they read go with each reply to the next request, as the desktop chat keeps them. Each web
   request runs in a fresh worker, which rebuilt the conversation from the requests' and replies'
   words alone, so a follow-up searched and read the same pages again.
+- A follow-up about what the conversation already read no longer searches earlier conversations
+  first. Asked what a page read in the web chat said about a name on it, Jarvis searched other
+  chats for the name before answering. A search of earlier conversations for words the
+  conversation's own results already hold is now pointed to them; asked again, it runs. Three new
+  tool-benchmark cases ask such a follow-up.
+- A spoken follow-up about a page Jarvis read no longer reads it again: speech now keeps earlier
+  requests' tool calls and results, as the chat does (`agent.memory_detail` is `full`). Before, it
+  read the page again in 7 of 9 runs of such a follow-up.
 - A web chat opened again shows the context its last request measured, not a guess from the
   chat's words. The guess left out the instructions, the tools and what earlier requests kept, so
   a chat whose requests carried 15k tokens showed under 1k until the next reply.

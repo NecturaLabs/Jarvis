@@ -5625,10 +5625,8 @@ def test_turns_that_kept_their_work_can_be_summarized() -> None:
     assert "search" in json.dumps(model.seen[-1])
 
 
-@pytest.mark.parametrize(
-    ("section", "detail"), [(AgentConfig(), "condensed"), (ChatConfig(), "full")]
-)
-def test_the_chat_keeps_full_detail_and_the_voice_condensed_by_default(
+@pytest.mark.parametrize(("section", "detail"), [(AgentConfig(), "full"), (ChatConfig(), "full")])
+def test_the_chat_and_the_voice_keep_full_detail_by_default(
     section: AgentConfig, detail: str
 ) -> None:
     assert Limits.of(section, 24576).memory_detail == detail
@@ -5649,17 +5647,22 @@ def test_speech_remembers_a_quick_follow_up_and_forgets_after_fifteen_idle_minut
     clock.now += 15 * 60 + 1
     agent.handle("skip again", NO_HOOKS)
 
-    assert [m["role"] for m in model.seen[2]] == ["system", "user", "assistant", "user"]
+    # The follow-up has the first request, its work as the model read it (`memory_detail = "full"`:
+    # the call, its result, the check that asked for words) and its reply.
+    remembered = ["system", "user", "assistant", "tool", "user", "assistant", "user"]
+    assert [m["role"] for m in model.seen[2]] == remembered
     assert [m["role"] for m in model.seen[4]] == ["system", "user"]
 
 
 def test_speech_keeps_a_short_memory_and_the_chat_keeps_its_own() -> None:
+    # Speech keeps what its requests read too (2026-12-09): a spoken follow-up about a page read
+    # it again in 7 to 9 runs of 9, or searched earlier conversations for it.
     speech, chat = AgentConfig(), ChatConfig()
 
     assert (speech.memory_tokens, speech.memory_idle_s, speech.memory_detail) == (
         12000,
         900.0,
-        "condensed",
+        "full",
     )
     assert (chat.memory_idle_s, chat.memory_detail) == (0.0, "full")
     assert chat.memory_tokens is None  # the chat takes what the window leaves
