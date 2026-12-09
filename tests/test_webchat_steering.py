@@ -117,6 +117,11 @@ def test_build_hooks_hands_steers_to_the_agent() -> None:
     assert list(plain.steer()) == []
 
 
+def test_typed_steers_never_cut_an_answer_already_on_the_page() -> None:
+    hooks = worker.build_hooks(lambda _t: None, None, None, worker.SteerInbox())
+    assert hooks.steer_cuts_answer is False  # a voice's words do; typed ones wait
+
+
 def test_steered_words_reach_the_model_as_the_owners_added_words() -> None:
     payloads: list[dict[str, Any]] = []
     inbox = worker.SteerInbox()

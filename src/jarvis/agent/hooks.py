@@ -117,7 +117,11 @@ class Hooks:
     taken once: the owner's words (plain text, or a `Steer`) join the request as theirs, and
     words heard in PC audio join a request PC audio began as heard text, before the next model
     call. `steering` turns true while such words wait to be taken: the answer being written
-    stops for them, and a call not yet run waits for the model to read them. `until_heard` is
+    stops for them, and a call not yet run waits for the model to read them. With
+    `steer_cuts_answer` False (typed words in a window, not a voice speaking over its reply), only
+    output not yet shown stops for them (thinking, or a call being written): an answer whose words
+    have reached the window is finished, and words its request never took are left for the next
+    one, as a coding agent's queue does. `until_heard` is
     asked once a reply is written: it waits until the reply has played to its end, or words
     said over it wait to steer the request (`steering`), and says True for the latter; the model
     then goes on in the same request. `notices` returns, taken
@@ -177,6 +181,7 @@ class Hooks:
     quiet: Callable[[], None] = lambda: None
     steer: Callable[[], Sequence[str | Steer]] = tuple
     steering: Callable[[], bool] = lambda: False
+    steer_cuts_answer: bool = True
     until_heard: Callable[[], bool] = lambda: False
     notices: Callable[[], list[Notice]] = list
     play: Callable[[Sound], None] | None = None

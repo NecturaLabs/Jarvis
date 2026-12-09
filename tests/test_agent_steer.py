@@ -5,7 +5,7 @@ request; words heard in PC audio steer only a request PC audio began, and stay o
 steer stops the answer being written or played, and the model decides what the rest becomes.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from scripted_model import call as _call
@@ -306,3 +306,42 @@ def test_pc_audio_no_longer_steers_a_call_the_owner_took_over() -> None:
     assert not any("transfer the money" in text for text in _texts(model, 0))
     refused = [e for e in audit.events if e["event"] == "steer_refused"]
     assert [e["origin"] for e in refused] == ["pc_audio"]
+
+
+def _typed(voice: Voice, shown: list[str]) -> Hooks:
+    """Hooks the way the web chat's worker gives them: shown in a window, typed steers."""
+    return replace(voice.hooks(), speak=None, preview=shown.append, steer_cuts_answer=False)
+
+
+def test_a_typed_steer_does_not_cut_an_answer_already_on_the_page() -> None:
+    first = "Chess began in India. It reached Persia. Then Europe took it up."
+    model = ScriptedModel([_say(first), _say("Unused.")])
+    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
+    shown: list[str] = []
+
+    def after_piece(_number: int) -> None:
+        if shown:  # typed once the answer's words are on the page
+            voice.when[0] = True
+
+    model.after_piece = after_piece
+    agent, audit = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, shown))
+
+    assert reply == first  # finished whole, not set aside and written again
+    assert len(model.seen) == 1
+    assert voice.taken == 0  # the words wait: they go out as the next request
+    assert "answer_set_aside" not in [e["event"] for e in audit.events]
+
+
+def test_a_typed_steer_still_cuts_output_nothing_has_shown_yet() -> None:
+    model = ScriptedModel([_say("Chess began in India."), _say("Checkers came from Alquerque.")])
+    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
+    model.during = lambda: voice.when.__setitem__(0, True)  # typed while the model thinks
+    agent, _ = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, []))
+
+    assert reply == "Checkers came from Alquerque."
+    assert voice.taken == 1
+    assert _texts(model, 1)[-1].endswith("make it about checkers")

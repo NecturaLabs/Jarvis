@@ -459,6 +459,7 @@ def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to 
         thought=(lambda text: _relayed(operations.thought(text))) if on_step is not None else None,
         steer=steers.take if steers is not None else tuple,
         steering=steers.waiting if steers is not None else lambda: False,
+        steer_cuts_answer=False,  # typed steers never cut an answer already on the page
     )
     return dataclasses.replace(hooks, **_long_run_hooks(turns, report))
 

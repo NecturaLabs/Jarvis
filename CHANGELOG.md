@@ -319,6 +319,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   you stopped it there. This deliberately changes the earlier rule that nothing of a stopped
   request is saved; a request stopped before it wrote or did anything still saves nothing.
 
+- A steer typed in the web chat no longer throws away the answer being written. It stopped the
+  answer as a word spoken over a voice reply does, and the reply started again, twice in a row in a
+  live test. As in Claude Code, a typed steer now stops only what has not been shown (thinking, or a
+  tool call being written); an answer already showing is finished and the words are sent next.
+
 - A correct answer that tells what someone else did ("By the 1700s, the game had taken shape in
   England") is no longer replaced with "That was not done." The claim guard read "<thing> had taken"
   as Jarvis reporting a deed; a person, a pronoun or an auxiliary verb in the subject now makes it a

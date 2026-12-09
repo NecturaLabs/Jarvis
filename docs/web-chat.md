@@ -352,7 +352,10 @@ as they arrive; Blocks waits for each paragraph, list, or code block to finish. 
 
 While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
 the reply Jarvis is working on, or waiting in line for: they wait above the box until Jarvis reads
-them before its next step, then join your message in the conversation and in the saved chat.
+them before its next step, then join your message in the conversation and in the saved chat. As in
+Claude Code, a steer never throws away an answer already on the page: it stops only what has not
+been shown yet (Jarvis thinking, or writing a tool call), and once the answer's words are showing,
+the answer is finished and your words are sent next, first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send

@@ -139,9 +139,10 @@ class ReplyStream:
 
         Raises:
             StreamStopped: the request was cancelled while the answer was being written, or
-                words said over it wait to steer it (`Hooks.steering`).
+                words said over it wait to steer it (`Hooks.steering`). Typed words
+                (`Hooks.steer_cuts_answer` False) stop only what has not been shown yet.
         """
-        if self._hooks.cancelled() or self._hooks.steering():
+        if self._hooks.cancelled() or (self._hooks.steering() and self._cut_for_steer()):
             raise StreamStopped
         if delta.thinking:
             return
@@ -164,6 +165,10 @@ class ReplyStream:
             return
         self._speak_ready()
         self._preview_ready()
+
+    def _cut_for_steer(self) -> bool:
+        """Whether words waiting to steer stop this answer: always for a voice, else unshown."""
+        return self._hooks.steer_cuts_answer or not (self._previewed or self.spoken)
 
     def stop(self) -> None:
         """Speak no more of this message; hush the speaker after a reply call's words or a claim.

@@ -453,10 +453,11 @@ class Agent(AgentSteps):
         The model answers the words in the same request (`Hooks.until_heard`), told what of the
         reply was heard before them, never the rest (`_note_heard`), with the time it waited
         given back: a long reply may play past the request's own limit, and the words get a
-        step budget of their own. A stopped request is not steered.
+        step budget of their own. A stopped request is not steered, nor one whose words were
+        typed (`Hooks.steer_cuts_answer`).
         """
-        if turn.stopped or hooks.cancelled():
-            return False
+        if turn.stopped or hooks.cancelled() or not hooks.steer_cuts_answer:
+            return False  # typed words wait for the next request (`Hooks.steer_cuts_answer`)
         began = self._clock()
         if not (hooks.steering() or hooks.until_heard()):
             return False
