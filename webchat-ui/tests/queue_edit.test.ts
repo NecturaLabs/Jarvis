@@ -57,6 +57,12 @@ describe("what the queue says to a screen reader", () => {
     expect(said.length).toBeLessThan(90);
   });
 
+  test("words that end a sentence themselves get no second full stop", () => {
+    const done = item("d", "Reply with exactly the word GAMMA.");
+    expect(queueAnnouncement([], [done], "")).toBe("Queued: Reply with exactly the word GAMMA. 1 waiting.");
+    expect(startedLine("Why?", 0)).toBe("Sending: Why? Nothing is waiting.");
+  });
+
   test("a removed message says removed, a sent one says sent", () => {
     expect(queueAnnouncement([a, b], [a], "remove")).toBe("Removed. 1 waiting.");
     expect(queueAnnouncement([a, b], [b], "send")).toBe("Sent now. 1 waiting.");

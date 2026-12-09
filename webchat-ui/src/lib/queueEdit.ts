@@ -34,6 +34,12 @@ export function clipWords(text: string, max: number): string {
 
 export type QueueIntent = "" | "remove" | "send" | "edit";
 
+/** A queued message's words as a quote that ends a sentence: no second full stop after its own. */
+function quote(text: string): string {
+  const words = clipWords(text, 60);
+  return /[.!?…]$/.test(words) ? words : `${words}.`;
+}
+
 function count(n: number): string {
   return n ? `${n} waiting.` : "Nothing is waiting.";
 }
@@ -47,7 +53,7 @@ export function queueAnnouncement(prev: readonly QueueItem[], next: readonly Que
   const had = new Set(prev.map((item) => item.id));
   const has = new Set(next.map((item) => item.id));
   const added = next.find((item) => !had.has(item.id));
-  if (added) return `Queued: ${clipWords(added.text, 60)}. ${count(next.length)}`;
+  if (added) return `Queued: ${quote(added.text)} ${count(next.length)}`;
   if (prev.some((item) => !has.has(item.id))) {
     if (intent === "send") return `Sent now. ${count(next.length)}`;
     if (intent === "remove") return `Removed. ${count(next.length)}`;
@@ -77,5 +83,5 @@ export function leftLine(left: number): string {
 
 /** What is said once the reply that runs is that message: the server started it. */
 export function startedLine(text: string, left: number): string {
-  return `Sending: ${clipWords(text, 60)}. ${count(left)}`;
+  return `Sending: ${quote(text)} ${count(left)}`;
 }

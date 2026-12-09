@@ -2568,6 +2568,8 @@ export function App() {
             setChats((prev) => settleChatRow(prev, id, true));
             chatCacheRef.current.delete(id);
             if (!priorChat) void pollChatTitle(id);
+            // As after `done`: a reload opens the chat the stopped turn was saved in.
+            if (isSameView()) window.history.replaceState(null, "", `/?chat=${encodeURIComponent(id)}`);
           }
         } else if (event.type === "error") {
           end = "error";
