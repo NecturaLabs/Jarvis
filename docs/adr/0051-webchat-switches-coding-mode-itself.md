@@ -38,8 +38,8 @@ conversation's mode into an unrelated chat.
 - **The switch** is `switch_model`, with the agent's existing switch path and its guards unchanged: the call
   stands alone in its reply, before any action of the request was tried, once per request, never for a
   scheduled request or one heard in PC audio. The request is answered again in the new mode.
-  `app.ConversationModes` holds the mode in the worker: `switch` sets it and loads nothing. The worker reports
-  each switch (`{"mode": …}`) and the mode the request ended in; the server passes it to the page and saves it
+  `agentmodes.ConversationModes` holds the mode in the worker: `switch` sets it and loads nothing. The worker
+  reports each switch (`{"mode": …}`) and the mode the request ended in; the server passes it to the page and saves it
   with the turn.
 - **Leaving by context.** Where a switch loads no model, `switch_model`'s back description says to leave when
   the request is no longer programming work and the conversation has moved off it, or when the owner says the
@@ -74,6 +74,7 @@ Jarvis will not switch a chat by matching words, and will not keep a mode across
 - [ADR 0017](0017-coding-mode.md): the coding mode and `switch_model`, amended here for the web chat
 - [ADR 0046](0046-browser-chat-profiles.md): the browser chat profiles and their workspace shell
 - [ADR 0013](0013-free-speech-no-new-shortcuts.md): no phrase decides a switch
-- `src/jarvis/app.py` (`ConversationModes`, `switch_operation`, `build`), `src/jarvis/webchat/worker.py`,
+- `src/jarvis/agentmodes.py` (`ConversationModes`), `src/jarvis/app.py` (`switch_operation`, `build`),
+  `src/jarvis/webchat/worker.py`,
   `src/jarvis/webchat/sandbox.py`, `src/jarvis/webchat/store.py`, `src/jarvis/webchat/chat.py`,
   `webchat-ui/src/components/Header.tsx`, `docs/web-chat.md`
