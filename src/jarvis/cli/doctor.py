@@ -401,11 +401,17 @@ def _greedy_notes(cfg: config.Config) -> list[str]:
     notes: list[str] = []
     keys: tuple[tuple[modes.Mode, str], ...] = (
         ("normal", "model.temperature"),
+        ("normal", "model.thinking_temperature"),
         ("coding", "coding.temperature"),
     )
     for mode, key in keys:
         served = modes.effective(cfg, mode)
-        if served.model.temperature is not None:
+        sent = (
+            served.model.thinking_temperature
+            if key.endswith("thinking_temperature")
+            else served.model.temperature
+        )
+        if sent is not None and sent != "model":
             continue
         try:
             run = services.read_run_config(served)

@@ -822,7 +822,9 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"register_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    model = router_bench.with_temperature(model, base.model.temperature)
+    model = router_bench.with_temperature(
+        model, base.model.temperature, base.model.thinking_temperature
+    )
     if args.tokenizer is not None:
         model = router_bench.with_opener_bias(model, args.tokenizer, args.opener_bias)
     chosen = select(cases, args.only)
@@ -837,6 +839,7 @@ def main(
         args.thinking,
         context,
         base.model.temperature,
+        base.model.thinking_temperature,
     )
     every: list[Reply] = []
     summaries: list[Summary] = []

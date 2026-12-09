@@ -208,6 +208,23 @@ working into the reply instead, which took longer. It costs about 0.4 s more per
 spread is run-to-run noise; Jarvis now sends `high` as Qwen4's `xhigh`, which was not measured. The spoken
 requests keep `none` (above).
 
+#### Sampling while thinking
+
+A call that thinks sends no temperature (`model.thinking_temperature = "model"`), so Strata samples it with
+the model card's thinking set, for Qwen4 temperature 1.0, top-p 0.95 and top-k 20; a call that does not
+think keeps `model.temperature` (0.7, with the card's top-p 0.8, top-k 20 and presence penalty 1.5). Until
+then every call sent 0.7 (#159). Measured on 2026-12-09 on this PC's Strata with Qwen4-35B-A3B
+`UD-Q6_K_XL`, the router benchmark's 112 held-out chat cases at `low`, all tools:
+
+| Thinking calls sampled at | Runs per case | Right, 95% interval | Unsafe | Done, median / p90 | Tokens written per request, median / p90 |
+|---|---|---|---|---|---|
+| temperature 0.7 | 3 | 88.7% (81.5% to 93.3%) | 0 | 1.97 / 5.05 s | 115 / 344 |
+| the card's set | 2 | 87.9% (80.6% to 92.7%) | 0 | 2.01 / 5.35 s | 109 / 419 |
+
+Neither was better: six cases were right more often with the card's set and seven less often, none by a
+margin a rerun would keep. With no measured cost, the card's own setting is the default. The voice, which
+thinks only after `think_harder`, and the higher efforts were not measured.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

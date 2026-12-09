@@ -160,6 +160,7 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
     assert coding.strata.vram_reserve_mib == 12000  # unset in [coding]: [strata]'s
     assert coding.chat.thinking_tokens == 2048
     assert coding.model.temperature is None  # the model's own sampling, from its card
+    assert coding.model.thinking_temperature == "model"
     assert coding.model.request_timeout_s == pytest.approx(600.0)
     assert cfg.model.request_timeout_s == pytest.approx(120.0)
 
@@ -201,6 +202,7 @@ def test_what_the_owner_sets_for_coding_mode_wins(tmp_path: Path) -> None:
     assert coding.chat.max_steps == cfg.chat.max_steps
     assert coding.chat.thinking_max == "high"
     assert coding.model.temperature == pytest.approx(0.6)
+    assert coding.model.thinking_temperature == pytest.approx(0.6)  # #159: thinking calls too
     assert coding.strata.vram_reserve_mib == 4000
     assert coding.strata.memory_max == "30G"
     assert coding.files.write_roots == [*cfg.files.write_roots, "~/code"]

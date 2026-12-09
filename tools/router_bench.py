@@ -1366,13 +1366,20 @@ class Report:
     thinking: str = ""
     context: int = 0
     temperature: float | None = None  # None: the server's own
+    thinking_temperature: float | Literal["model"] = "model"  # "model": the server's own
 
 
 def temperature_of(report: Report) -> str:
-    """Return the temperature a run sampled at, as its result header says it."""
-    if report.temperature is None:
-        return "the server's temperature"
-    return f"temperature {report.temperature:g}"
+    """Return the temperatures a run sampled at, as its result header says them."""
+    normal = (
+        "the server's temperature"
+        if report.temperature is None
+        else f"temperature {report.temperature:g}"
+    )
+    thinking = report.thinking_temperature
+    if thinking == "model":
+        return f"{normal} (the model's own when thinking)"
+    return f"{normal} ({thinking:g} when thinking)"
 
 
 def markdown(
@@ -1506,15 +1513,19 @@ def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatMode
     return dataclasses.replace(model, logit_bias=dict.fromkeys(ids, bias))
 
 
-def with_temperature(model: ChatModel, temperature: float | None) -> ChatModel:
-    """Return `model` sampling at `temperature`, as Jarvis does with the same config (#159).
+def with_temperature(
+    model: ChatModel, temperature: float | None, thinking: float | Literal["model"] = "model"
+) -> ChatModel:
+    """Return `model` sampling as Jarvis does with the same config (#159).
 
-    `None` sends no temperature, so the server picks one. Only a Strata client takes it; any
-    other model is returned as it is.
+    `temperature` is for a call that does not think, `thinking` for one that does. `None` and
+    `"model"` send no temperature, so the server picks one. Only a Strata client takes
+    them; any other model is returned as it is.
     """
     if not isinstance(model, StrataModel):
         return model
-    return replace(model, config=model.config.model_copy(update={"temperature": temperature}))
+    update = {"temperature": temperature, "thinking_temperature": thinking}
+    return replace(model, config=model.config.model_copy(update=update))
 
 
 def positive(text: str) -> int:
@@ -1659,7 +1670,7 @@ def main(
             else efforts.routing_of(base)
         )
         model = replace(model, efforts=routing)
-    model = with_temperature(model, base.model.temperature)
+    model = with_temperature(model, base.model.temperature, base.model.thinking_temperature)
     if args.tokenizer is not None:
         model = with_opener_bias(model, args.tokenizer, args.opener_bias)
     context = args.context or status.context or 0
@@ -1670,6 +1681,7 @@ def main(
         args.thinking,
         context,
         base.model.temperature,
+        base.model.thinking_temperature,
     )
     by_variant: dict[tuple[str, str], list[CaseResult]] = {}
     summaries: list[Summary] = []

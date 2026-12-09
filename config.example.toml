@@ -33,6 +33,7 @@ base_url = ""
 model = "jarvis"
 request_timeout_s = 120.0
 temperature = 0.7
+thinking_temperature = "model"  # a call that thinks: the model card's sampling; a number sets one
 
 # How much one spoken request may do, and how much of the talk Jarvis remembers. reply_tokens caps
 # each answer the model writes; memory_tokens is the room the conversation may take of the model's

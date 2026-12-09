@@ -735,8 +735,11 @@ class StrataModel:
             "messages": messages,
             "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
         }
-        if self.config.temperature is not None:
-            body["temperature"] = self.config.temperature
+        temperature = (
+            self.config.temperature if thinking is None else self.config.thinking_temperature
+        )
+        if temperature is not None and temperature != "model":
+            body["temperature"] = temperature
         bias = self.logit_bias if self.bias_of is None else self.bias_of()
         if bias and not self._unbiased.refused(self.served_file()):
             body["logit_bias"] = dict(bias)

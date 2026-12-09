@@ -1058,6 +1058,30 @@ def test_a_temperature_is_sent_only_when_one_is_set() -> None:
     assert "temperature" not in bodies[1]
 
 
+def test_a_call_that_thinks_sends_the_thinking_temperature_not_the_normal_one() -> None:
+    """Regression (#159): a thinking call sent the non-thinking 0.7, not the card's thinking set."""
+    bodies: list[dict[str, object]] = []
+    for thinking_temperature, thinking in (
+        ("model", None),
+        ("model", Thinking("low", 192)),
+        (1.0, Thinking("low", 192)),
+    ):
+        seen: list[httpx.Request] = []
+        local = ModelConfig(
+            base_url=Config().model_base_url(),
+            temperature=0.7,
+            thinking_temperature=thinking_temperature,
+        )
+        StrataModel(
+            local, "key", transport=_answering({"role": "assistant", "content": "hi"}, seen)
+        ).chat(MESSAGES, TOOLS, thinking=thinking)
+        bodies.append(json.loads(seen[0].content))
+
+    assert bodies[0]["temperature"] == pytest.approx(0.7)
+    assert "temperature" not in bodies[1]  # Strata samples it as the model card says
+    assert bodies[2]["temperature"] == pytest.approx(1.0)
+
+
 def test_thinking_asks_for_its_effort_and_cap_and_keeps_the_replys_room() -> None:
     # The server's max_tokens counts the thinking too: the reply's own cap must stay whole.
     seen: list[httpx.Request] = []

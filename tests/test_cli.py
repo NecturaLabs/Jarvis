@@ -4153,6 +4153,7 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
                 run_config=_drafting_run_config(home, "normal"),
                 coding_run_config=_drafting_run_config(home, "coder", sampling),
             ),
+            model=config.ModelConfig(thinking_temperature=1.0),
             coding=config.CodingConfig(temperature=temperature),
         )
     )
@@ -4165,10 +4166,20 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
         assert "coding.temperature" in notes[0]
 
 
-def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> None:
+@pytest.mark.parametrize(
+    ("model", "key"),
+    [
+        (config.ModelConfig(temperature=None, thinking_temperature=1.0), "model.temperature"),
+        # #159: a thinking call sends no temperature by default, so it is greedy there too.
+        (config.ModelConfig(), "model.thinking_temperature"),
+    ],
+)
+def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(
+    home: Path, model: config.ModelConfig, key: str
+) -> None:
     cfg = config.Config(
         strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
-        model=config.ModelConfig(temperature=None),
+        model=model,
         coding=config.CodingConfig(temperature=0.6),
     )
 
@@ -4176,7 +4187,7 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
 
     assert len(notes) == 1
     assert notes[0].startswith("warning: the normal mode")
-    assert "model.temperature" in notes[0]
+    assert f"{key} is" in notes[0]
 
 
 def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
@@ -4185,7 +4196,7 @@ def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
     # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as the card says.
     cfg = config.Config(
         strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
-        model=config.ModelConfig(temperature=None),
+        model=config.ModelConfig(temperature=None, thinking_temperature=1.0),
         coding=config.CodingConfig(temperature=0.6),
     )
     control = services.strata_components(cfg) / "control"

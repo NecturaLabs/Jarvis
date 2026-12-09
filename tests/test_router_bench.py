@@ -764,8 +764,8 @@ def test_the_markdown_has_one_row_per_variant_one_column_per_measure_and_the_dif
 
     assert lines[0] == (
         "Router benchmark of Some-Model, 2026-11-26: 2 requests (1 typed, 1 spoken-style), 2 runs"
-        " each, thinking `none`, temperature 0.7, context 24576. A case is right when it called"
-        " what it needed and nothing else."
+        " each, thinking `none`, temperature 0.7 (the model's own when thinking), context 24576."
+        " A case is right when it called what it needed and nothing else."
     )
     header, rule = lines[2], lines[3]
     assert header.count("|") == rule.count("|") == 13
@@ -790,7 +790,10 @@ def test_the_markdown_says_when_no_case_differs() -> None:
     text = router_bench.markdown(router_bench.Report("m", "d", 1), summaries, only)
 
     assert text.splitlines()[-1] == "- none"
-    assert "1 run each, thinking `as configured`, the server's temperature." in text
+    assert (
+        "1 run each, thinking `as configured`, the server's temperature (the model's own when"
+        " thinking)."
+    ) in text
 
 
 def test_a_variant_is_written_as_json_the_report_can_be_read_back_from(tmp_path: Path) -> None:

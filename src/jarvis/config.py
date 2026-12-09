@@ -142,10 +142,10 @@ class ModelConfig(_Section):
     base_url: Endpoint = ""  # empty: the local Strata server (see `Config.model_base_url`)
     model: str = "jarvis"
     request_timeout_s: float = Field(default=120.0, gt=0, le=600)  # one model call's longest wait
-    # None (coding mode's default, `coding.temperature = "model"`): none is sent. Strata samples as
-    # the model card says, except on a run config that drafts with MTP and has no `sampling` block:
-    # Strata before 0.2.22 decodes it greedily there (`jarvis doctor` warns).
+    # For a call that does not think, and one that does. None or "model" sends none: Strata samples
+    # as the model card says (greedily before 0.2.22 when drafting with MTP; `jarvis doctor` warns).
     temperature: float | None = Field(default=0.7, ge=0, le=2)
+    thinking_temperature: Annotated[float, Field(ge=0, le=2)] | Literal["model"] = "model"
 
 
 # The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).

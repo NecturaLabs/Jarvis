@@ -268,7 +268,8 @@ date.
 | `base_url` | empty | empty, or an `http://` or `https://` URL on `127.0.0.1`, `localhost` or `::1` | Local mode only. Empty means `http://127.0.0.1:<strata.port>/v1`. |
 | `model` | `jarvis` | text | The model name sent in each request. In remote mode it is the fallback when Strata's list gives no usable model ID. |
 | `request_timeout_s` | `120.0` | above 0, up to 600 | Longest one model call may wait; a request's first call waits 180 s more when the model must load first. A request also stops after `agent.max_seconds` (`chat.max_seconds` in the chat) in total. |
-| `temperature` | `0.7` | 0 to 2 | Sampling temperature (coding mode sends the model's own unless `coding.temperature` sets one). |
+| `temperature` | `0.7` | 0 to 2 | Sampling temperature of a call that does not think (coding mode sends the model's own unless `coding.temperature` sets one). |
+| `thinking_temperature` | `"model"` | `"model"`, or 0 to 2 | Sampling temperature of a call that thinks. `"model"` sends none, so Strata samples as the model's card says for thinking (Qwen4: temperature 1.0, top-p 0.95, top-k 20). `coding.temperature`, when set, applies to both in coding mode. |
 
 Jarvis asks for thinking as `[agent]` and `[chat]` set it (`thinking`, `thinking_tokens`); with `none` it switches thinking off. The model may raise its own effort for the rest of one request, up to `thinking_max` (the `think_harder` tool); the next request starts at `thinking` again. A summary of older turns is always written without thinking.
 

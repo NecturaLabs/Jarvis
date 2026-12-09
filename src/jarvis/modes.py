@@ -159,6 +159,7 @@ def effective(config: Config, mode: Mode) -> Config:
     model: dict[str, object] = {}
     if coding.temperature is not None:
         model["temperature"] = None if coding.temperature == "model" else coding.temperature
+        model["thinking_temperature"] = coding.temperature
     if coding.request_timeout_s is not None:
         model["request_timeout_s"] = coding.request_timeout_s
     roots = list(dict.fromkeys([*config.files.write_roots, *coding.write_roots]))

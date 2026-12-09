@@ -141,6 +141,8 @@ def test_an_unknown_key_is_refused(tmp_path: Path) -> None:
         "[agent]\nreply_tokens = 0\n",
         "[chat]\nreply_tokens = 9000\n",
         "[model]\ntemperature = 3.0\n",
+        "[model]\nthinking_temperature = 3.0\n",
+        '[model]\nthinking_temperature = "card"\n',
         "[strata]\nport = 80\n",
         "[audio]\nwake_threshold = 1.0\n",
         "[audio]\npc_audio_cooldown_s = -1\n",

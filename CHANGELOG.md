@@ -91,6 +91,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A model call that thinks samples as the model's card says for thinking (Qwen4: temperature 1.0, top-p
+  0.95, top-k 20) instead of at `model.temperature`, which now applies only to calls that do not think
+  (#159). The new `model.thinking_temperature` sets another; `coding.temperature` sets both in coding mode,
+  and `jarvis doctor` warns when a thinking call would be decoded greedily. Measured on the chat's held-out
+  tool cases at `low`, the two were equal in accuracy, speed and length (`docs/models.md`).
+
 - **Play** under a web chat reply starts at once, even while the reply is still being spoken:
   the sentences spoken so far play first, then each as it is spoken (`/api/speak` with
   `stream: true`). Before, it waited for the whole recording, which on a long reply took up to
