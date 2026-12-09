@@ -83,7 +83,7 @@ class VoiceLoop(VoiceScreens):
                 self._pc_echo.expire()
             if self._slept():
                 continue
-            if self._wake.heard(frame):
+            if not self._mic_muted() and self._wake.heard(frame):  # muted: silence, no wake
                 self._microphone_woke()
                 continue
             if (

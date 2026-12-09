@@ -288,12 +288,11 @@ class VoiceRequest(VoiceAcknowledge):
         for one not captured here, with what is kept now. A check that fails leaves the request
         as it was, says it did not run, and marks it as beside PC audio: it was not cleared.
         """
-        echo = self._pc_echo
-        if echo is None:
-            return None
-        now = self._clock()
-        began = wake_at if wake_at is not None else now - samples.size / RATE
+        began = self._began(samples, wake_at)
         since = began - OVERLAP_S
+        echo = self._echo(since)
+        if echo is None:
+            return self._beside_muted_pc(began, since)
         pc_wake_at, captured_at = self._pc_wake_at, self._pc_captured_at
         overlap = self._pc_capture_at is not None or any(
             at is not None and at >= since for at in (echo.sound_at, pc_wake_at, captured_at)
@@ -316,15 +315,39 @@ class VoiceRequest(VoiceAcknowledge):
         )
         return _PcBeside(overlap, gap, "echo" if found.echo else "none")
 
-    def _sample_unchecked_audio(self, origin: Origin, wake_at: float | None) -> list[AudioSample]:
+    def _beside_muted_pc(self, began: float, since: float) -> _PcBeside | None:
+        """Say a request PC audio was muted during is beside it, unchecked, when it played since.
+
+        None without PC audio, or when nothing of it came since `since`: other audio playing then
+        marks the request (`_sample_unchecked_audio`).
+        """
+        echo, pc_wake_at = self._pc_echo, self._pc_wake_at
+        if echo is None:
+            return None
+        times = (echo.sound_at, pc_wake_at, self._pc_captured_at)
+        if self._pc_capture_at is None and not any(at is not None and at >= since for at in times):
+            return None
+        gap = None if pc_wake_at is None else round(began - pc_wake_at, 2)
+        return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
+
+    def _began(self, samples: NDArray[np.int16], wake_at: float | None) -> float:
+        """When a request began: its wake word, or, for one heard without, its first sample."""
+        return wake_at if wake_at is not None else self._clock() - samples.size / RATE
+
+    def _sample_unchecked_audio(
+        self, origin: Origin, wake_at: float | None, since: float | None = None
+    ) -> list[AudioSample]:
         """Start reading whether other audio plays for a microphone request (#114).
 
-        Only when PC audio is not listened to: then no echo check can tell a caller's voice from
-        the speakers from the owner's, and a serious call is refused while other audio plays
-        (or that cannot be told). One reading was begun at the wake word (`handle_wake`); this
-        is the second, as the capture ends. Both run off the loop's thread.
+        Only when PC audio is not listened to, or was muted since the request began (`since`,
+        else `wake_at`): then no echo check can tell a caller's voice from the speakers from the
+        owner's, and a serious call is refused while other audio plays (or that cannot be told).
+        One reading was begun at the wake word (`handle_wake`); this is the second, as the
+        capture ends. Both run off the loop's thread.
         """
-        if origin is not Origin.OWNER_SPEECH or self._pc_echo is not None:
+        began = since if since is not None else wake_at
+        checked_from = None if began is None else began - OVERLAP_S  # as `_beside_pc` checks
+        if origin is not Origin.OWNER_SPEECH or self._echo(checked_from) is not None:
             return []
         woke = None if wake_at is None else self._sample_audio_at_wake(wake_at)
         now = AudioSample(self._media_playing)
@@ -353,12 +376,17 @@ class VoiceRequest(VoiceAcknowledge):
         was heard lets it take a plain command (`Hooks.commands`). With the voice library on, the
         activation's recording is labelled with what was heard and how it ended: `recording`, a
         PC-audio one, kept here once answered, or the microphone's, which its activation's end
-        keeps.
+        keeps. One the owner muted the microphone during is dropped, not acted on.
         """
         self._reply_origin = origin
         kept = recording
         if kept is None and origin is Origin.OWNER_SPEECH and wake_at is not None:
             kept = self._recordings.get(wake_at)  # a follow-up without the keyword has none
+        if origin is Origin.OWNER_SPEECH and self._mic_muted():
+            log.info("dropped a request: the microphone was muted while it was said")
+            self._ended(kept, "cut_off")
+            self._reply_origin = None
+            return
         try:
             self._reply(
                 samples,
@@ -398,7 +426,8 @@ class VoiceRequest(VoiceAcknowledge):
         kept: Recording | None = None,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
-        audio = self._sample_unchecked_audio(origin, wake_at)  # read while it is transcribed
+        # read while it is transcribed
+        audio = self._sample_unchecked_audio(origin, wake_at, self._began(samples, wake_at))
         spoken = self._speaks()  # a spoken line, once the request is taken, in the chime's place
         if (
             self._cues_on()

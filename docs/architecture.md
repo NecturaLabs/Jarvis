@@ -145,7 +145,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
 | `modes.py`, `agentmodes.py` | Coding mode: saved, switched (ADR 0017), per web chat (0051). | Run `systemctl`; run two models. |
 | `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
-| `control.py` | The control socket of `jarvis run`, same-user peers only. | Take a command outside its list. |
+| `control.py`, `mutes.py` | The control socket, same-user only; input mutes. | Take a command outside its list. |
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |
 | `rvc.py` | Optional speech conversion of synthesized PCM. | Choose text; listen; train. |
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |

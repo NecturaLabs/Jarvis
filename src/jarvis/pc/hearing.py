@@ -347,11 +347,13 @@ class PcHearing:
 class Listening:
     """What the voice service hears PC audio with: its frames and the speech-to-text to read them.
 
-    `transcribe` raises OperationError when speech-to-text failed.
+    `transcribe` raises OperationError when speech-to-text failed. `muted` says whether the owner
+    muted PC audio: nothing is heard from it then.
     """
 
     hearing: PcHearing
     transcribe: Callable[[Sequence[Frame]], str]
+    muted: Callable[[], bool] = lambda: False
 
 
 class HearingOps:
@@ -372,8 +374,10 @@ class HearingOps:
 
         Raises:
             OperationRefusedError: a request heard in PC audio or a scheduled one.
-            OperationError: no voice service listening, or too little of the request's time left.
-            OperationStoppedError: the voice was paused or the request stopped meanwhile.
+            OperationError: no voice service listening, PC audio muted, or too little of the
+                request's time left.
+            OperationStoppedError: the voice was paused, PC audio muted or the request stopped
+                meanwhile.
         """
         request = current_request()
         if request is None or (request.foreign and not request.delegated) or request.scheduled:
@@ -382,6 +386,9 @@ class HearingOps:
             )
         if self._listening is None:
             msg = f"PC audio can be heard only while the voice service runs. {wording.TELL_OWNER}"
+            raise OperationError(msg)
+        if self._listening.muted():
+            msg = f"the owner muted PC audio, so Jarvis hears none of it. {wording.TELL_OWNER}"
             raise OperationError(msg)
         hearing = self._listening.hearing
         seconds = int(args["seconds"])
@@ -403,7 +410,7 @@ class HearingOps:
         if frames is None:
             msg = (
                 "listening ended early: the request was stopped, the voice was paused or is "
-                "stopping, or the PC slept"
+                "stopping, PC audio was muted, or the PC slept"
             )
             raise OperationStoppedError(msg)
         if not frames:

@@ -126,7 +126,7 @@ class VoiceSteer(VoiceRequest):
         if samples is None or not self._pc_may_steer() or self._locked():
             return False
         text = self._steer_words(samples)
-        if not text or is_phantom(text):
+        if not text or is_phantom(text) or self._pc_off():  # muted while made out: queue drops
             return False
 
         def queue() -> None:

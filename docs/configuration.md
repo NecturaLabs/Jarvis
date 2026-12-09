@@ -956,11 +956,11 @@ account's app settings, then run `jarvis spotify-login` again.
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvis setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. Only for a model Jarvis can find as a file (the same ones `jarvis doctor` checks). |
 | `vocabulary_hint` | `true` | true or false | Prime speech-to-text with Jarvis's name and your artist names. |
 | `hint_names` | `40` | 0 to 200 | Most artist names put in the hint (the hint also stops at 800 characters). |
-| `listen_to_pc` | `false` | true or false | Also take requests heard in PC audio. `jarvis pc-audio on`. The voice prompt tells the model either way whether it hears PC audio, whose (`pc_audio_apps`) and how such a request is treated; the chat never hears it and its prompt leaves it out. On, the voice service also has `pc_audio_listen` (`safe`): asked what is said or played there, it listens (see `pc_audio_recall_s`) and gets the words as PC-audio data, as private as a file's text; a stopped program or a shell command after them is refused. Only your own request can use it, never a scheduled one, and only the voice service hears: in `jarvis ask` every listen is refused. A stop or speaking over Jarvis ends a listen at once. |
+| `listen_to_pc` | `false` | true or false | Also take requests heard in PC audio. `jarvis pc-audio on`. The voice prompt tells the model either way whether it hears PC audio, whose (`pc_audio_apps`) and how such a request is treated; the chat never hears it and its prompt leaves it out. On, the voice service also has `pc_audio_listen` (`safe`): asked what is said or played there, it listens (see `pc_audio_recall_s`) and gets the words as PC-audio data, as private as a file's text; a stopped program or a shell command after them is refused. Only your own request can use it, never a scheduled one, and only the voice service hears: in `jarvis ask` every listen is refused. A stop or speaking over Jarvis ends a listen at once. While PC audio is muted (the plugin's switch), nothing in it is heard and every listen is refused. |
 | `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvis pc-audio on --apps discord` for Discord only. |
 | `pc_audio_name` | `""` | up to 40 characters | What the spoken acknowledgements and greetings call someone heard in PC audio, in some of their lines ("Yeah, Friend?"). Empty: "Friend". Your own name (`[owner] name`) is said in some lines after your own wake word. |
 | `pc_audio_cooldown_s` | `5.0` | 0 to 600 | Legacy setting accepted for older config files. Requests now use a queue without a cooldown. |
-| `pc_audio_recall_s` | `10.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused or speaks, and a pause or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
+| `pc_audio_recall_s` | `10.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
 
 ### Which engine hears which language
 
@@ -1718,7 +1718,8 @@ happens, and a panel for everything you would otherwise type a `jarvis` command 
 To take the plugin away, `omarchy bar remove nectura.jarvis` and delete the link.
 
 **The icon.** Lit in the theme's accent while Jarvis listens, thinks, speaks or loads the model; in the urgent colour
-when it cannot work or answers with something unreadable; dimmed while paused or stopped. The tooltip says the state.
+when it cannot work or answers with something unreadable; dimmed while paused, stopped, or idle with the microphone
+muted. The tooltip says the state.
 Left click opens the panel, right click pauses or resumes, middle click hushes Jarvis while it thinks or speaks.
 
 **The panel.**
@@ -1726,6 +1727,7 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 | Part | What it shows and does |
 |---|---|
 | Header | The state in words, `Sandbox` or `Coding` when either applies, and the switch that pauses (lets go of the microphone and frees the model) and resumes. |
+| Microphone, PC audio | One switch each: off mutes that input alone. The model stays loaded, and the other input, reminders, announcements and the chat go on. A muted microphone is closed; PC audio's switch shows only with `listen_to_pc` on. The mutes outlast a restart (`~/.local/state/jarvis/mutes.json`). |
 | Steps | Wake word, listening, thinking, speaking, the current one lit and pulsing while a request runs. Under them, what to do when something is wrong (a model server not answering, a missing model file, a lost microphone). |
 | Chat, Log, Hush | Open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open), whether Jarvis runs or not; stop the speech now, while Jarvis thinks or speaks. |
 | Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
@@ -1739,7 +1741,8 @@ instead of offering a start, and tries again every few seconds. A Jarvis that st
 Restart as the main button.
 
 Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
-Enter or Space acts, `p` pauses or resumes, `s` hushes, `c` opens the chat, `o` the log, Escape closes. To open
+Enter or Space acts, `p` pauses or resumes, `m` mutes or unmutes the microphone, `a` PC audio, `s` hushes,
+`c` opens the chat, `o` the log, Escape closes. To open
 the panel from a key of your own, bind `omarchy-shell nectura.jarvis toggle` in `~/.config/hypr/bindings.lua`.
 
 **What it costs.** The plugin follows Jarvis over its control socket with `subscribe` and `"status": true`
