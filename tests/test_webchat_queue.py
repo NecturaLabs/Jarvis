@@ -422,6 +422,20 @@ def test_a_chat_that_only_holds_a_queue_is_listed_until_its_queue_is_empty(
     assert here not in {row["id"] for row in _listed(origin)}
 
 
+def test_a_new_chat_whose_first_reply_still_runs_is_listed(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "  A first\nquestion  ", "a" * 32)
+    _until(worker.running.is_set)
+    rows = {row["id"]: row for row in _listed(origin)}  # a reload while it runs
+    assert rows[chat]["title"] == "A first question"
+    assert rows[chat]["running"] is True
+    worker.gate(worker.words[0]).set()
+    _until(lambda: service.run_of("local") is None)
+    assert "running" not in {row["id"]: row for row in _listed(origin)}[chat]
+
+
 def test_a_chat_that_only_holds_a_queue_can_be_deleted_from_the_list(
     tmp_path: Path, site: tuple[ChatService, _Worker, str]
 ) -> None:

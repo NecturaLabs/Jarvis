@@ -87,3 +87,18 @@ describe("chats that only hold a queue", () => {
     expect(mergeChatList([{ ...waiting, unsaved: true }, saved], chatRows([saved]))).toEqual([saved]);
   });
 });
+
+describe("a new chat whose first reply still runs", () => {
+  const saved = { id: "s", title: "Saved" };
+  const running = { id: "r", title: "A first question", running: true };
+
+  test("the server lists it after a reload as a row not saved yet", () => {
+    const rows = chatRows([running, saved]);
+    expect(rows[0]).toEqual({ ...running, unsaved: true });
+    expect(canRenameChat(rows[0])).toBe(false);
+  });
+
+  test("once the server no longer lists it, a refresh drops it", () => {
+    expect(mergeChatList(chatRows([running, saved]), chatRows([saved]))).toEqual([saved]);
+  });
+});

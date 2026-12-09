@@ -243,8 +243,9 @@ holds at most 20 queued messages and a profile 40. `GET /api/chat` returns the c
 (`queue: {items, held}`). A new chat is not saved until its first reply ends, so one whose
 first messages only wait for a run elsewhere is listed by `/api/me` and `/api/chats` all the
 same, first, with `waiting`, how many messages wait, and a title from its first words; it
-goes from the list with its last message, or when it is deleted. While a run goes on, each change reaches the pages following it as a
-`queue` event. When a run ends with `done` or **Stop**, the server starts the chat's next message,
+goes from the list with its last message, or when it is deleted. A new chat whose first reply
+still runs is listed first too, with `running`, so a reload keeps it. While a run goes on, each
+change reaches the pages following it as a `queue` event. When a run ends with `done` or **Stop**, the server starts the chat's next message,
 or else the one that has waited longest in another chat. Steers the request never read or refused
 go to the front of its chat's queue. After an error the queue is held (`held`), the failed message
 first again, until **Send now** or a new message there. Nothing starts after a sign-out, a revoked

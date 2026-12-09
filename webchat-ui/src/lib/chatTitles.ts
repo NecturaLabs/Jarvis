@@ -47,18 +47,22 @@ export function settleChatRow(
 }
 
 /**
- * The server's chat list as the page holds it. A chat that only holds a queue (`waiting`) has no
- * saved turn yet, so it is an unsaved row: it cannot be renamed, and it goes with its last message.
+ * The server's chat list as the page holds it. A chat that only holds a queue (`waiting`), or whose
+ * first reply still runs (`running`), has no saved turn yet, so it is an unsaved row: it cannot be
+ * renamed, and it goes when the server stops listing it.
  */
 export function chatRows(listed: readonly ChatSummary[]): ChatListItem[] {
-  return listed.map((chat) => (chat.waiting ? { ...chat, unsaved: true as const } : chat));
+  return listed.map((chat) => (chat.waiting || chat.running ? { ...chat, unsaved: true as const } : chat));
 }
 
 /**
  * The list after the page asked the server again: the server's rows, behind the page's own unsaved
- * rows (a chat just begun) the server does not list yet. A queue-only row the server dropped is gone.
+ * rows (a chat just begun) the server does not list yet. A queue-only or running row the server
+ * dropped is gone.
  */
 export function mergeChatList(prev: readonly ChatListItem[], fresh: readonly ChatListItem[]): ChatListItem[] {
-  const own = prev.filter((chat) => chat.unsaved && chat.waiting === undefined && !fresh.some((row) => row.id === chat.id));
+  const own = prev.filter(
+    (chat) => chat.unsaved && chat.waiting === undefined && !chat.running && !fresh.some((row) => row.id === chat.id),
+  );
   return [...own, ...fresh];
 }

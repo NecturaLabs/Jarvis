@@ -97,6 +97,8 @@ export interface ChatSummary {
   title_pending?: boolean;
   /** A chat with no saved turn that only holds queued messages: how many wait. */
   waiting?: number;
+  /** A new chat whose first reply still runs: listed so a reload keeps it. */
+  running?: boolean;
 }
 
 /** The line above the composer: what the last action did, and a way back from it when there is one. */

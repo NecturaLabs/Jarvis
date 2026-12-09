@@ -99,7 +99,8 @@ def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
 
     A new chat's first request is not saved until it ends, so a chat whose first messages only
     wait for a run elsewhere has no saved turn: it is listed first with `waiting`, how many wait,
-    and a title from its running request or its first words, until its queue is empty.
+    and a title from its running request or its first words, until its queue is empty. A new
+    chat whose first request still runs is listed first too, with `running`.
     """
     root = history.file.parent
     rows: list[dict[str, object]] = [dict(row) for row in history.recent()]
@@ -111,6 +112,11 @@ def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
         run = service.run_of(root.name, chat)
         title = (run.title if run else "") or provisional_title(first.text)
         only_queued.append({"id": chat, "title": title, "waiting": count})
+    listed = saved | {row["id"] for row in only_queued}
+    if (run := service.run_of(root.name)) is not None and run.chat not in listed:
+        # A new chat whose first reply still runs: a reload must not lose it from the list.
+        title = run.title or provisional_title(run.words)
+        only_queued.insert(0, {"id": run.chat, "title": title, "running": True})
     return [*only_queued, *rows]
 
 
