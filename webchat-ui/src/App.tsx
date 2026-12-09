@@ -29,6 +29,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_RECORDING_S,
   NBSP,
+  NotFoundError,
   PAGE_BUILD,
   SessionEndedError,
   apiFetch,
@@ -949,6 +950,10 @@ export function App() {
         }
         chatCacheRef.current.delete(id);
         renderLoadedChat(null);
+        if (err instanceof NotFoundError) {
+          window.history.replaceState(null, "", "/");
+          return;
+        }
         setErrorText(failureText(err, "Could not open chat."));
       } finally {
         if (epoch === sessionEpochRef.current && viewToken === chatViewTokenRef.current) {
@@ -1032,8 +1037,9 @@ export function App() {
           renderLoadedChat(next.active, next.context_window);
           void attachRunRef.current(next.active);
         } else if ("active" in next) {
+          // A link to a chat that is gone just opens the home page, with nothing to say
           renderLoadedChat(null, next.context_window);
-          setErrorText("This chat could not be found.");
+          window.history.replaceState(null, "", "/");
         } else {
           await openChat(requestedChat, false);
         }

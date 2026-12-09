@@ -400,6 +400,13 @@ def effort_limits(chat: config.ChatConfig, effort: str) -> dict[str, Effort]:
     return {"thinking": level, "thinking_max": ceiling}
 
 
+def served_window(window: object) -> int | None:
+    """Return the context window the server sent, or None when it sent none Strata could serve."""
+    if type(window) is int and config.STRATA_CONTEXT_MIN <= window <= config.STRATA_CONTEXT_MAX:
+        return window
+    return None
+
+
 def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to the server
     preview: Callable[[str], None],
     shown: ShownImages | None,
@@ -489,6 +496,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     resume: dict[str, object] | None = None,
     turns: ModelTurns | None = None,
     report: Callable[[dict[str, object]], None] | None = None,
+    window: int | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -505,7 +513,8 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     limits of its own. `resume` is the checkpoint of a run a restart cut, which this request goes
     on from. `turns` is the model's turn each model call runs inside, and `report` takes the
     meter, compaction and checkpoint lines (`build_hooks`); the todo list is reported as it
-    changes.
+    changes. `window` is the context the model server serves (`served_window`), which the request
+    plans its memory and compaction with in both modes, not the profile's own `strata.context`.
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
@@ -518,10 +527,13 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     )
     chat_limits, coding_limits = server_limits(saved, limits)
     thinking = effort_limits(chat_limits, effort)
+    served = served_window(window)
+    sized = {"context": served} if served is not None else {}
     cfg = saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
                 update={
+                    **sized,
                     "shell": saved.coding.shell.model_copy(update={"enabled": False}),
                     "write_roots": [],
                     "chat": coding_limits.model_copy(
@@ -538,14 +550,8 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
             "plugins": config.PluginsConfig(),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
-            **(
-                {
-                    "strata": saved.strata.model_copy(
-                        update={"mode": "remote", "remote_pictures": True}
-                    )
-                }
-                if vision
-                else {}
+            "strata": saved.strata.model_copy(
+                update={**sized, **({"mode": "remote", "remote_pictures": True} if vision else {})}
             ),
             "files": web_files(saved.files),
         }
@@ -642,6 +648,7 @@ def _serve_request() -> None:
         resume=resume if isinstance(resume, dict) else None,
         turns=turns,
         report=emit,
+        window=served_window(request.get("window")),
     )
     emit({"web_state": snapshot_web_state(found)})
     emit({"mode": mode})  # the mode the chat ends in, switched or not

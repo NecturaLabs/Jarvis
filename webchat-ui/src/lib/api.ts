@@ -22,6 +22,9 @@ const RATE = 16000;
 
 export class SessionEndedError extends Error {}
 
+/** The server has no such thing (404): a chat link to a deleted or unknown chat, for one. */
+export class NotFoundError extends Error {}
+
 export async function call(path: string, options: RequestInit = {}): Promise<Response> {
   try {
     return await fetch(API + path, { ...options, credentials: "include" });
@@ -64,6 +67,7 @@ export async function apiFetch(
     const err = (await response.json().catch(() => ({}))) as { error?: string; busy_chat?: unknown };
     const message = err.error || "Jarvis couldn’t complete the request. Try again.";
     if (typeof err.busy_chat === "string" && err.busy_chat) throw new BusyChatError(message, err.busy_chat);
+    if (response.status === 404) throw new NotFoundError(message);
     throw new Error(message);
   }
   return response;

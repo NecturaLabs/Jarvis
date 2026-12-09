@@ -1334,6 +1334,7 @@ class ChatService:
             todos=relay_todos,
             checkpoint=checkpoint,
             resume=resume.checkpoint if resume is not None else None,
+            window=self.model_status().context,
         )
 
     def _preview(  # ruff: ignore[too-many-arguments] - preview generation with optional images

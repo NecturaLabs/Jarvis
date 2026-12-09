@@ -187,6 +187,7 @@ class Sandbox:
         todos: Callable[[list[dict[str, str]]], None] | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
         resume: dict[str, object] | None = None,
+        window: int | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -200,7 +201,8 @@ class Sandbox:
         (None: it has the model whenever it asks); `model_wait` hears when the request waits long
         for one. `context`, `compacted`, `todos` and `checkpoint` hear what the worker reports of
         the request as it runs. A `resume` snapshot is the work of a run a restart cut, which the
-        new worker goes on from.
+        new worker goes on from. `window` is the context the model server serves (None: unknown),
+        which the worker plans the request's memory with.
 
         Raises:
             WorkspaceError: the workspace or worker pipes are unavailable.
@@ -225,6 +227,7 @@ class Sandbox:
                 "videos": self.videos is not None and self.videos.offered(),
                 "limits": self.limits.request(),
                 **({"resume": resume} if resume is not None else {}),
+                **({"window": window} if window is not None else {}),
                 "pictures": [
                     {
                         "mime": pic.mime,

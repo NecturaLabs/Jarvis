@@ -412,3 +412,60 @@ def test_the_next_request_sent_as_a_reply_ends_waits_for_its_turn(tmp_path: Path
     for thread in followers:
         thread.join(10)
     assert outcome == ["claimed"]
+
+
+@pytest.mark.parametrize(("window", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
+def test_a_web_request_plans_with_the_window_the_model_server_serves(
+    window: int | None, planned: int
+) -> None:
+    stats: dict[str, object] = {}
+    worker.answer(_model(), [], "Hello.", lambda _t: None, stats=stats, window=window)
+    assert cast("dict[str, int]", stats["context"])["window"] == planned
+
+
+def test_the_worker_takes_the_served_window_from_its_request_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_answer(*_args: object, window: int | None, **_kw: object) -> str:
+        seen["window"] = window
+        return "Done."
+
+    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
+    request |= {"history": [], "words": "hi", "shell": False, "window": 65536}
+    monkeypatch.setattr(worker, "answer", fake_answer)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
+    monkeypatch.setattr(watch, "RELAY", None)
+    worker.main()
+    assert seen == {"window": 65536}
+
+
+def test_the_server_sends_the_window_its_model_server_serves(tmp_path: Path) -> None:
+    class _Recording:
+        def __init__(self) -> None:
+            self.windows: list[int | None] = []
+
+        def reply(self, *_args: object, window: int | None = None, **_kwargs: object) -> str:
+            self.windows.append(window)
+            return "Ready."
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            loaded = {"id": "fixture-model", "status": {"value": "loaded"}}
+            return httpx.Response(200, json={"data": [loaded | {"context_length": 65536}]})
+        return httpx.Response(500)
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    sandbox = _Recording()
+    server, origin = _site(tmp_path, ChatService(model, sandbox=cast("Any", sandbox)))
+    try:
+        _post(origin, "/api/send", {"message": "Hello.", "request": "c" * 32})
+        assert sandbox.windows == [65536]
+    finally:
+        server.shutdown()
+        server.server_close()

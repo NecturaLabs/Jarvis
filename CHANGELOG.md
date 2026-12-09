@@ -253,6 +253,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A web chat plans its memory and compaction with the window the model server serves. It used the
+  web profile's own `strata.context`, 49,152 tokens by default, so a server started with a larger
+  window gave web chats none of it.
+- A link to a chat that is gone opens the home page and says nothing. It showed "This chat could
+  not be found." before.
+
 - A large workspace download in the web chat reaches a slow line whole. The server wrote a body in
   one call, and Python counts a socket's timeout over all of it, so an 11 MB file read at about
   100 KB/s stopped at 7 MB after a minute. The Files view now shows how far a download has got, and
