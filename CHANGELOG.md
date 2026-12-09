@@ -86,6 +86,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- **Play** under a web chat reply starts at once, even while the reply is still being spoken:
+  the sentences spoken so far play first, then each as it is spoken (`/api/speak` with
+  `stream: true`). Before, it waited for the whole recording, which on a long reply took up to
+  half a minute after the text was done; measured with the Kokoro voice, the first sound now
+  comes with no wait after the text ends, where the whole recording took 1.1 s for a short reply
+  and 9.7 s for a 3,600-character one. A kept reply still plays whole, so a phone keeps playing
+  it with its screen locked.
+
 - SearXNG runs the 2026.12.6 image, which fixes the language header its requests sent and with it
   most of the engines' refusals. DuckDuckGo is on again beside Yahoo and Yandex. Wikipedia,
   Wikidata and OpenStreetMap now start only with a contact address, which SearXNG sends them in its

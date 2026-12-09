@@ -37,14 +37,16 @@ export async function apiFetch(
   path: string,
   body: unknown | undefined,
   onAuthReset: () => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const options: RequestInit =
     body === undefined
-      ? {}
+      ? { signal }
       : {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal,
         };
   const response = await call(path, options);
   if (response.status === 401) {

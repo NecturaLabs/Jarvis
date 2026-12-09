@@ -1,5 +1,6 @@
 """Loopback HTTP service for Jarvis Chat."""
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -67,6 +68,7 @@ if TYPE_CHECKING:
 
     from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
+    from jarvis.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
 ASSETS = {
@@ -1388,6 +1390,9 @@ class Handler(BaseHTTPRequestHandler):
         ):
             self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
             return
+        if body.get("stream") is True:
+            self._speak_pieces(speech, history.file.parent, history.session(key), replies[turn])
+            return
         try:
             audio = speech.say(history.file.parent, history.session(key), replies[turn])
         except SpeechBusyError:
@@ -1400,6 +1405,43 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis couldn't speak this reply.")
             return
         self._send(HTTPStatus.OK, "audio/wav", audio)
+
+    def _speak_pieces(self, speech: Speech, root: Path, session: str, text: str) -> None:
+        """Stream a saved reply's speech as it is ready, one `audio` event per piece, then `done`.
+
+        The page starts playing at the first piece, so a reply still being spoken plays at once.
+        """
+        self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        try:
+            # A kept recording is sent whole: the page plays it in a media element, which a
+            # phone keeps playing with its screen locked.
+            if (kept := speech.kept_reply(root, session, text)) is not None:
+                self._event(
+                    "audio",
+                    seq=0,
+                    mime="audio/wav",
+                    data=base64.b64encode(kept).decode(),
+                    whole=True,
+                )
+                self._event("done")
+                return
+            for seq, piece in enumerate(speech.say_pieces(root, session, text)):
+                self._event(
+                    "audio", seq=seq, mime="audio/wav", data=base64.b64encode(piece).decode()
+                )
+            self._event("done")
+        except SpeechBusyError:
+            self._event("error", error="Wait for your previous reply audio to finish loading.")
+        except SpeechError:
+            self._event("error", error="Jarvis couldn't speak this reply.")
+        except OSError:  # the page went away: what was spoken is kept for the next play
+            return
+        finally:
+            if self._chunked:
+                self._chunked = False
+                with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
 
     def _check_session(self, stop: threading.Event, profile: str) -> Callable[[], bool]:
         authenticated = self._site.auth_store is not None

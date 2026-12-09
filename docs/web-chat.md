@@ -181,8 +181,12 @@ The microphone button records up to a minute in the browser. The page sends the 
 before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
 a reply's language requires it). Each new reply is synthesized sentence by sentence while its
-text streams and kept with its chat, so **Play** starts at once; played before that work ends, it
-waits for it instead of speaking the reply twice. With **Speak replies** on, the sentences also
+text streams and kept with its chat. **Play** starts at once either way: a kept reply plays whole
+(in a media element, which a phone keeps playing with its screen locked), and a reply still being
+spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything
+twice; speaking runs many times faster than playing, so playback never waits after the first
+sentence. A reply played in another voice is spoken and played sentence by sentence the same way.
+If a phone drops the connection while the audio arrives, the page asks once more for the rest. With **Speak replies** on, the sentences also
 play aloud over Web Audio as they are made. Either way the reply is over as soon as its text
 is done: the message box is free and the model takes the next request while the speech finishes.
 A reply that starts over (a later step's answer, or one given again for words steered into it)

@@ -353,6 +353,24 @@ def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server
     status, kind, audio = _call(origin, "POST", "/api/speak", speak)
     assert (status, kind) == (200, "audio/wav")
     assert audio.endswith(b"|Four.")
+    # The page asks for the pieces as they are ready, as the reply stream sends them.
+    streamed = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True}).encode()
+    status, kind, body = _call(origin, "POST", "/api/speak", streamed)
+    assert (status, kind) == (200, "application/x-ndjson; charset=utf-8")
+    events = [json.loads(line) for line in body.splitlines()]
+    assert [event["type"] for event in events] == ["audio", "done"]
+    assert base64.b64decode(events[0]["data"]) == audio  # the kept recording, as one piece
+    assert events[0]["whole"] is True
+    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
+    fresh = json.dumps({"chat": "e" * 32, "turn": 0, "stream": True}).encode()
+    events = [
+        json.loads(line) for line in _call(origin, "POST", "/api/speak", fresh)[2].splitlines()
+    ]
+    assert [(event["type"], "whole" in event) for event in events] == [
+        ("audio", False),
+        ("audio", False),
+        ("done", False),
+    ]
     for wrong in (
         {"chat": "c" * 32, "turn": 1},
         {"chat": "d" * 32, "turn": 0},
@@ -3291,3 +3309,70 @@ def test_a_spoken_reply_frees_the_model_and_still_sends_its_last_sentences(tmp_p
     release.set()
     speaking.join(10)
     assert kinds.index("audio") > kinds.index("done")
+
+
+class _GatedSpeech(_KeptSpeech):
+    """Speaks each piece only once the test lets that piece through."""
+
+    def __init__(self, cfg: Config) -> None:
+        super().__init__(cfg)
+        self.gates: list[threading.Event] = [threading.Event() for _ in range(8)]
+
+    @override
+    def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
+        del root
+        assert self.gates[len(self.pieces)].wait(10)
+        self.pieces.append(text)
+        pcm = np.full(240, len(self.pieces), np.int16)
+        return wav_bytes(pcm, 24_000), pcm, 24_000
+
+
+def _mark(wav: bytes) -> set[int]:
+    with wave.open(io.BytesIO(wav)) as kept:
+        return set(np.frombuffer(kept.readframes(kept.getnframes()), dtype=np.int16).tolist())
+
+
+def test_playing_a_reply_still_being_spoken_starts_with_what_is_spoken_already(
+    tmp_path: Path,
+) -> None:
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+
+    speech = _GatedSpeech(Config())
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    final = "First sentence here. Second sentence here."
+    stream = StreamSpeaker(speech, root, session, lambda: False, None)
+    stream.feed(final)
+    speech.gates[0].set()
+    finishing = stream.finish_later(final)
+    heard = speech.say_pieces(root, session, final)
+    assert _mark(next(heard)) == {1}  # the first piece plays while the second is still being made
+    assert speech.pieces == ["First sentence here."]
+    speech.gates[1].set()
+    assert _mark(next(heard)) == {2}
+    assert list(heard) == []
+    finishing.join(10)
+    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
+    assert list(speech.say_pieces(root, session, final)) == [kept.read_bytes()]
+    assert speech.whole == []
+
+
+def test_a_reply_not_kept_is_spoken_piece_by_piece_then_kept(tmp_path: Path) -> None:
+    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
+
+    speech = _GatedSpeech(Config())
+    for gate in speech.gates:
+        gate.set()
+    root = tmp_path / "profile"
+    root.mkdir()
+    session = new_session_id()
+    pieces = list(speech.say_pieces(root, session, "One thing first. Then another one."))
+    assert [_mark(piece) for piece in pieces] == [{1}, {2}]
+    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
+    assert _mark(kept.read_bytes()) == {0, 1, 2}  # both pieces, with the pause between them
+    assert list(speech.say_pieces(root, session, "One thing first. Then another one.")) == [
+        kept.read_bytes()
+    ]
+    assert speech.whole == []

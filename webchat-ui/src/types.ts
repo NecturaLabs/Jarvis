@@ -363,6 +363,8 @@ export interface StreamEvent {
   rate?: string;
   step?: number;
   seq?: number;
+  /** A reply's kept recording, sent whole rather than piece by piece. */
+  whole?: boolean;
   mime?: string;
   data?: string;
 }

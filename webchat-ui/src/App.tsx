@@ -41,7 +41,7 @@ import {
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
-import { loadReplyAudio } from "@/lib/replyAudio";
+import { streamReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -358,6 +358,8 @@ export function App() {
   const messagesRef = React.useRef<ChatMessage[]>(messages);
   const chatCacheRef = React.useRef<Map<string, ChatDetail>>(new Map());
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  // Ends the request for a reply's speech when its playing stops, so the server stops speaking.
+  const playAbortRef = React.useRef<AbortController | null>(null);
   const streamAudioRef = React.useRef<StreamAudioPlayer | null>(null);
   const audioReqIdRef = React.useRef(0);
   const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
@@ -541,6 +543,8 @@ export function App() {
 
   const stopAudio = React.useCallback(() => {
     audioReqIdRef.current += 1;
+    playAbortRef.current?.abort();
+    playAbortRef.current = null;
     if (streamAudioRef.current) {
       streamAudioRef.current.stop();
       streamAudioRef.current = null;
@@ -619,7 +623,8 @@ export function App() {
   const connectRef = React.useRef<() => Promise<void>>(async () => {});
 
   const api = React.useCallback(
-    (path: string, body?: unknown) => apiFetch(path, body, () => connectRef.current()),
+    (path: string, body?: unknown, signal?: AbortSignal) =>
+      apiFetch(path, body, () => connectRef.current(), signal),
     [],
   );
 
@@ -1622,22 +1627,47 @@ export function App() {
       if (!targetChat) return;
       const req = ++audioReqIdRef.current;
       setLoadingTurn(turn);
-      try {
-        const audioBlob = await loadReplyAudio(() => api("/api/speak", { chat: targetChat, turn }));
+      // Each piece plays as it arrives: a reply still being spoken starts at its first piece.
+      const player = new StreamAudioPlayer((playing) => {
         if (req !== audioReqIdRef.current) return;
-        const url = URL.createObjectURL(audioBlob);
-        if (req !== audioReqIdRef.current) {
-          URL.revokeObjectURL(url);
-          return;
+        if (playing) {
+          setLoadingTurn(null);
+          setPlayingTurn(turn);
+        } else {
+          stopAudio();
         }
-        const audio = new Audio(url);
-        audioRef.current = audio;
-        setPlayingTurn(turn);
-        audio.addEventListener("ended", stopAudio);
-        await audio.play();
+      });
+      player.prime(); // in the click itself, so the browser lets it play
+      streamAudioRef.current = player;
+      const abort = new AbortController();
+      playAbortRef.current = abort;
+      try {
+        let kept: Blob | null = null;
+        await streamReplyAudio(
+          () => api("/api/speak", { chat: targetChat, turn, stream: true }, abort.signal),
+          (data, whole) => {
+            if (whole) kept = new Blob([Uint8Array.from(window.atob(data), (c) => c.charCodeAt(0))], { type: "audio/wav" });
+            else player.enqueueBase64(data);
+          },
+        );
+        if (req !== audioReqIdRef.current) return;
+        if (kept) {
+          // A kept reply plays in a media element, which a phone keeps playing when it locks.
+          player.stop();
+          streamAudioRef.current = null;
+          const audio = new Audio(URL.createObjectURL(kept));
+          audioRef.current = audio;
+          setPlayingTurn(turn);
+          audio.addEventListener("ended", stopAudio);
+          await audio.play();
+        } else {
+          player.markStreamDone();
+        }
       } catch (err) {
-        if (req === audioReqIdRef.current) stopAudio();
-        if (err instanceof Error && err.name !== "NotAllowedError" && !(err instanceof SessionEndedError)) {
+        if (req !== audioReqIdRef.current) return; // stopped, or another reply is playing
+        stopAudio();
+        const quiet = err instanceof Error && (err.name === "AbortError" || err.name === "NotAllowedError");
+        if (err instanceof Error && !quiet && !(err instanceof SessionEndedError)) {
           setErrorText(failureText(err, "Couldn’t play the reply. Try again."));
         }
       } finally {

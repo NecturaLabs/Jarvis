@@ -38,7 +38,7 @@ from jarvis.webchat.chat import state_folder, transcript_folder
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -134,14 +134,19 @@ class Speech:
     _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
     _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
     _streams_done: threading.Condition = field(default_factory=threading.Condition)
+    _live: dict[tuple[str, str], StreamSpeaker] = field(
+        default_factory=dict[tuple[str, str], "StreamSpeaker"]
+    )
 
-    def stream_began(self, root: Path, session: str) -> None:
+    def stream_began(self, root: Path, session: str, speaker: StreamSpeaker | None = None) -> None:
         """Note a reply of this chat being spoken as it streams, until `stream_ended`."""
         key = (str(root), session)
         with self._streams_done:
             self._streams[key] = self._streams.get(key, 0) + 1
+            if speaker is not None:
+                self._live[key] = speaker
 
-    def stream_ended(self, root: Path, session: str) -> None:
+    def stream_ended(self, root: Path, session: str, speaker: StreamSpeaker | None = None) -> None:
         """Note that a reply `stream_began` for is kept, failed or was stopped."""
         key = (str(root), session)
         with self._streams_done:
@@ -150,7 +155,15 @@ class Speech:
                 self._streams[key] = left
             else:
                 self._streams.pop(key, None)
+            if speaker is not None and self._live.get(key) is speaker:
+                del self._live[key]
             self._streams_done.notify_all()
+
+    def _live_speaker(self, root: Path, session: str, text: str) -> StreamSpeaker | None:
+        """Return the chat's reply still being spoken as it streamed, when it is this one."""
+        with self._streams_done:
+            speaker = self._live.get((str(root), session))
+        return speaker if speaker is not None and speaker.text == text else None
 
     def _await_streams(self, root: Path, session: str) -> None:
         key = (str(root), session)
@@ -249,6 +262,68 @@ class Speech:
             if keep:
                 self._store_kept(root, session, name, data)
             return data
+
+    def kept_reply(self, root: Path, session: str, text: str) -> bytes | None:
+        """Return a saved reply's kept recording in the profile's voice, or None."""
+        if SESSION_ID.fullmatch(session) is None:
+            return None
+        try:
+            return _read_kept(root, session, self._reply_cache_name(root, text)[2])
+        except OSError:
+            return None
+
+    def say_pieces(self, root: Path, session: str, text: str) -> Iterator[bytes]:
+        """Yield a saved reply spoken in the profile's voice, piece by piece, as soon as each is.
+
+        A kept recording is one piece. A reply still being spoken as it streamed gives the
+        pieces spoken so far at once, then each one as it is spoken: speaking runs many times
+        faster than playing, so playback never waits after the first. Any other reply is spoken
+        sentence by sentence, each sent as it is ready, and kept once whole; that raises
+        `SpeechBusyError` while the profile already speaks one, and `SpeechError` when the
+        voice could not be loaded or said nothing.
+        """
+        name = self._reply_cache_name(root, text)[2]
+        keep = SESSION_ID.fullmatch(session) is not None
+        if keep:
+            with contextlib.suppress(OSError):
+                yield _read_kept(root, session, name)
+                return
+            if (live := self._live_speaker(root, session, text)) is not None:
+                given = 0
+                for piece in live.pieces():
+                    given += 1
+                    yield piece
+                if given:
+                    return
+        yield from self._speak_anew(root, session, text, name if keep else "")
+
+    def _speak_anew(self, root: Path, session: str, text: str, name: str) -> Iterator[bytes]:
+        """Speak `text` sentence by sentence, yielding each, and keep it as `name` when given."""
+        with self._claim(self._speaking_profiles, root.name):
+            if name:
+                with contextlib.suppress(OSError):
+                    yield _read_kept(root, session, name)
+                    return
+            from jarvis.sentences import split_sentences  # ruff: ignore[import-outside-top-level]
+            from jarvis.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
+
+            parts: list[NDArray[np.int16]] = []
+            rates: set[int] = set()
+            room = MAX_SPOKEN_CHARS
+            for sentence in split_sentences(text):
+                piece = speakable(sentence)[:room].strip()
+                if not piece:
+                    continue
+                room -= len(piece)
+                wav, pcm, rate = self.say_piece(root, piece)
+                if pcm is not None and rate > 0:
+                    parts.append(pcm)
+                rates.add(rate if pcm is not None else 0)
+                yield wav
+                if room <= 0:
+                    break
+            if name and parts and len(rates) == 1 and (rate := rates.pop()) > 0:
+                self._store_kept(root, session, name, wav_bytes(_joined(parts, rate), rate))
 
     def say_piece(self, root: Path, text: str) -> tuple[bytes, NDArray[np.int16] | None, int]:
         """Speak one streaming sentence or clause in the profile's voice.
@@ -640,6 +715,17 @@ def clip_id(value: object) -> str:
 _FENCE_LINE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 
 
+def _joined(parts: list[NDArray[np.int16]], rate: int) -> NDArray[np.int16]:
+    """Join spoken pieces into one recording, with a short pause between them."""
+    gap = np.zeros(int(rate * 0.12), dtype=np.int16)
+    joined: list[NDArray[np.int16]] = []
+    for idx, part in enumerate(parts):
+        if idx:
+            joined.append(gap)
+        joined.append(part)
+    return np.concatenate(joined)
+
+
 def _unclosed_fence_start(text: str) -> int | None:
     """Return the index where an unclosed Markdown code fence begins, or None."""
     matches = list(_FENCE_LINE.finditer(text))
@@ -666,8 +752,12 @@ class StreamSpeaker:
     ) -> None:
         """Prepare a per-reply streaming TTS worker."""
         super().__init__()
-        speech.stream_began(root, session)
+        speech.stream_began(root, session, self)
         self._open = True
+        self.text: str | None = None  # the whole reply, once its text is final
+        self._wavs: list[tuple[int, bytes]] = []
+        self._produced = threading.Condition()
+        self._done = False
         self._speech = speech
         self._root = root
         self._session = session
@@ -727,6 +817,7 @@ class StreamSpeaker:
 
     def finish(self, final_text: str) -> None:
         """Flush any trailing text, wait for synthesis to finish, and cache the full WAV."""
+        self.text = final_text
         try:
             self._flush_remaining(final_text)
             if self._thread is not None:
@@ -742,6 +833,7 @@ class StreamSpeaker:
         The page has the whole reply by then, so ending the request no longer stops this.
         """
         self._cancelled = lambda: False
+        self.text = final_text
         thread = threading.Thread(
             target=self.finish, args=(final_text,), name="jarvis-webchat-keep-reply", daemon=True
         )
@@ -750,9 +842,32 @@ class StreamSpeaker:
 
     def close(self) -> None:
         """Let a play of this chat's reply go on: this reply is kept, failed or was stopped."""
+        with self._produced:
+            self._done = True
+            self._produced.notify_all()
         if self._open:
             self._open = False
-            self._speech.stream_ended(self._root, self._session)
+            self._speech.stream_ended(self._root, self._session, self)
+
+    def pieces(self) -> Iterator[bytes]:
+        """Yield the final answer's spoken pieces in order, each as soon as it is spoken."""
+        given = 0
+        while True:
+            with self._produced:
+                self._produced.wait_for(
+                    lambda given=given: self._done or len(self._spoken()) > given,
+                    timeout=STREAM_WAIT_S,
+                )
+                ready = self._spoken()[given:]
+                over = self._done or not ready
+            for piece in ready:
+                given += 1
+                yield piece
+            if over:
+                return
+
+    def _spoken(self) -> list[bytes]:
+        return [wav for answer, wav in self._wavs if answer == self._answer]
 
     def _flush_remaining(self, final_text: str) -> None:
         if self._cancelled() or self._failed:
@@ -778,17 +893,8 @@ class StreamSpeaker:
         parts = [pcm for answer, pcm in self._pcm_parts if answer == self._answer]
         if not parts:
             return
-        gap = np.zeros(int(self._rate * 0.12), dtype=np.int16)
-        joined: list[NDArray[np.int16]] = []
-        for idx, part in enumerate(parts):
-            if idx:
-                joined.append(gap)
-            joined.append(part)
         self._speech.keep_reply(
-            self._root,
-            self._session,
-            final_text,
-            wav_bytes(np.concatenate(joined), self._rate),
+            self._root, self._session, final_text, wav_bytes(_joined(parts, self._rate), self._rate)
         )
 
     def abort(self) -> None:
@@ -840,6 +946,9 @@ class StreamSpeaker:
             return False
         if answer != self._answer:
             return True
+        with self._produced:
+            self._wavs.append((answer, wav))
+            self._produced.notify_all()
         if self._emit is not None:
             try:
                 self._emit(self._seq, wav)
