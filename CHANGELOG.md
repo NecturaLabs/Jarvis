@@ -189,7 +189,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   one line on what the current level does, so the panel keeps its size at every level. It replaces
   a full-width panel that pushed into the page. The panel opens with the slider in focus: the arrow
   keys, Home and End set the level, and Enter or Escape closes it. On a phone it sits on the message
-  box, as wide as it; it scrolls when it does not fit above the button, and in a window under 30rem
+  box, as wide as the box; it scrolls when it does not fit above the button, and in a window under 30rem
   tall it drops the line. The button and panel stay left to right in a right-to-left message. The
   context meter says "Context" rather than "Ctx".
 

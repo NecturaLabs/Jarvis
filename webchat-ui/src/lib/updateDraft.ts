@@ -7,7 +7,6 @@
 const NOTE_KEY = "jarvis-update-draft";
 const DB_NAME = "jarvis-update-draft";
 const STORE = "images";
-const FILES_KEY = "files";
 
 export interface KeptDraft {
   text: string;
@@ -24,10 +23,10 @@ function session(): TextStore | null {
   }
 }
 
-/** What sessionStorage keeps: the text, and whether images wait in IndexedDB. */
+/** What sessionStorage keeps: the text, and the IndexedDB key its images wait under, if any. */
 export interface DraftNote {
   text: string;
-  images: boolean;
+  images: string | null;
 }
 
 /** Keep the note; an empty draft leaves nothing behind. */
@@ -42,7 +41,7 @@ export function keepNote(note: DraftNote, store: TextStore | null = session()): 
 
 /** The kept note, once: taking it removes it. Anything else under the key reads as no draft. */
 export function takeNote(store: TextStore | null = session()): DraftNote {
-  const none = { text: "", images: false };
+  const none = { text: "", images: null };
   if (!store) return none;
   try {
     const raw = store.getItem(NOTE_KEY);
@@ -51,12 +50,29 @@ export function takeNote(store: TextStore | null = session()): DraftNote {
     const note: unknown = JSON.parse(raw);
     if (typeof note !== "object" || note === null) return none;
     const { text, images } = note as Record<string, unknown>;
-    return { text: typeof text === "string" ? text : "", images: images === true };
+    return { text: typeof text === "string" ? text : "", images: typeof images === "string" && images ? images : null };
   } catch {
     return none;
   }
 }
 
+/** Whether the page may take the draft back: signed in, terms agreed, no reply running. */
+export function draftRestorable(profile: { name: string | null; consented?: boolean } | null, busy: boolean): boolean {
+  return Boolean(profile?.name && profile.consented && !busy);
+}
+
+/** Images older than this were left by a tab that closed before taking them back. */
+const STALE_MS = 60 * 60 * 1000;
+
+interface StoredImages {
+  files: File[];
+  at: number;
+}
+
+/**
+ * Run one request on the image store and wait for its transaction to commit (a write is durable
+ * only then). Storage the browser refuses, or one that never answers, gives `undefined`.
+ */
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
   return new Promise((resolve) => {
     let open: IDBOpenDBRequest;
@@ -68,15 +84,17 @@ function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => 
     }
     open.onupgradeneeded = () => open.result.createObjectStore(STORE);
     open.onerror = () => resolve(undefined);
+    open.onblocked = () => resolve(undefined);
     open.onsuccess = () => {
       const db = open.result;
       try {
-        const request = run(db.transaction(STORE, mode).objectStore(STORE));
-        request.onsuccess = () => {
+        const tx = db.transaction(STORE, mode);
+        const request = run(tx.objectStore(STORE));
+        tx.oncomplete = () => {
           db.close();
           resolve(request.result);
         };
-        request.onerror = () => {
+        tx.onerror = tx.onabort = () => {
           db.close();
           resolve(undefined);
         };
@@ -88,17 +106,47 @@ function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => 
   });
 }
 
-/** Keep the draft before reloading: the text, and the attached images' files. */
-export async function keepDraft(text: string, files: File[]): Promise<void> {
-  const stored = files.length > 0 && (await withStore("readwrite", (store) => store.put(files, FILES_KEY))) !== undefined;
-  keepNote({ text, images: stored });
+/** Wait for `work`, but no longer than `ms`: a Reload button must always reload. */
+export function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
-/** The kept draft, once, after the reload. IndexedDB is opened only when images were kept. */
+/** Keep the draft before reloading: the text, and the attached images' files under this tab's own key. */
+export async function keepDraft(text: string, files: File[]): Promise<void> {
+  let images: string | null = null;
+  if (files.length) {
+    const key = crypto.randomUUID();
+    const stored: StoredImages = { files, at: Date.now() };
+    if ((await withStore("readwrite", (store) => store.put(stored, key))) !== undefined) images = key;
+  }
+  keepNote({ text, images });
+}
+
+/**
+ * The kept draft, once, after the reload. IndexedDB is opened only when images were kept; taking
+ * them also clears images other tabs left behind over an hour ago.
+ */
 export async function takeDraft(): Promise<KeptDraft> {
   const note = takeNote();
   if (!note.images) return { text: note.text, files: [] };
-  const files = await withStore<unknown>("readonly", (store) => store.get(FILES_KEY));
-  await withStore("readwrite", (store) => store.delete(FILES_KEY));
+  const key = note.images;
+  const stored = await withStore<unknown>("readonly", (store) => store.get(key));
+  await withStore("readwrite", (store) => {
+    store.delete(key);
+    const cursor = store.openCursor();
+    cursor.onsuccess = () => {
+      const at = cursor.result?.value?.at;
+      if (cursor.result && (typeof at !== "number" || Date.now() - at > STALE_MS)) cursor.result.delete();
+      cursor.result?.continue();
+    };
+    return cursor;
+  });
+  const files = (stored as Partial<StoredImages> | undefined)?.files;
   return { text: note.text, files: Array.isArray(files) ? files.filter((file): file is File => file instanceof File) : [] };
 }

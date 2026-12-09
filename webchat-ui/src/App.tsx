@@ -58,7 +58,7 @@ import {
 } from "@/lib/preferences";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
-import { keepDraft, takeDraft } from "@/lib/updateDraft";
+import { draftRestorable, keepDraft, takeDraft, withDeadline } from "@/lib/updateDraft";
 import { markSteersTaken, nextBlocked, queueOf, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
   AccessData,
@@ -1637,24 +1637,31 @@ export function App() {
 
   /** Reload for an update, keeping the message being written: its text and attached images. */
   const reloadForUpdate = React.useCallback(async () => {
-    await keepDraft(
-      inputRef.current?.value ?? inputValue,
-      pendingImages.map((image) => image.file),
-    );
+    const files = pendingImages.map((image) => image.file);
+    await withDeadline(keepDraft(inputRef.current?.value ?? inputValue, files), 1500);
     window.location.reload();
   }, [inputValue, pendingImages]);
 
-  // After such a reload, once the profile is back and no reply runs (images attach only then),
-  // the kept draft returns to the message box, the images uploaded again.
+  // After such a reload, once the user is signed in, has agreed to the terms and no reply runs
+  // (images attach only then), the kept draft returns to the message box, the images uploaded again.
+  // Until then it stays kept: a sign-in page or the terms come first.
+  const attachFilesRef = React.useRef(attachFiles);
+  attachFilesRef.current = attachFiles;
   const draftTakenRef = React.useRef(false);
   React.useEffect(() => {
-    if (!profile || busy || draftTakenRef.current) return;
+    if (!draftRestorable(profile, busy) || draftTakenRef.current) return;
     draftTakenRef.current = true;
+    const vision = Boolean(profile?.vision);
     void takeDraft().then(({ text, files }) => {
-      if (text && !(inputRef.current?.value ?? "").trim()) setInputValue(text);
-      if (files.length) attachFiles(files);
+      if (text) {
+        const typed = (inputRef.current?.value ?? "").trim();
+        setInputValue(typed ? `${text}\n${typed}` : text);
+      }
+      if (!files.length) return;
+      if (vision) attachFilesRef.current(files);
+      else setErrorText("The images attached before the reload could not be attached again.");
     });
-  }, [profile, busy, attachFiles]);
+  }, [profile, busy]);
 
   const removeImage = React.useCallback((localId: string) => {
     setPendingImages((prev) => {

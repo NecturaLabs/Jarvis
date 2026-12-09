@@ -18,9 +18,9 @@ export const EFFORT_LABELS: Record<EffortLevel, string> = {
 
 /** One line each in the effort panel, so its height stays put as the level changes. */
 export const EFFORT_ABOUT: Record<EffortLevel, string> = {
-  none: "Answers at once, thinks only if needed.",
+  none: "Answers at once; thinks only if needed.",
   low: "Thinks briefly before each answer.",
-  medium: "Thinks longer, steadier on hard requests.",
+  medium: "Thinks longer; steadier on hard requests.",
   high: "Thinks the longest. Slowest to answer.",
 };
 
