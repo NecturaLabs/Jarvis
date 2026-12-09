@@ -591,3 +591,42 @@ def test_revoking_a_person_keeps_owners_and_the_caller(tmp_path: Path) -> None:
     with pytest.raises(LookupError):
         store.revoke_entry("discord", "999")
     assert store.session(discord_cookie) is not None
+
+
+def test_revoking_a_person_ends_a_linked_sign_in_that_was_never_approved(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord = Identity("1200", "Discord name", email="d@example.com")
+    google = Identity("google:" + "a" * 64, "Google name", email="g@example.com")
+    store.allow_discord(discord.principal, permitted=True)
+    discord_cookie = store.grant(discord)
+    assert discord_cookie is not None
+    assert store.link(hashlib.sha256(discord_cookie.encode()).hexdigest(), google)
+    google_cookie = store.grant(google)
+    assert google_cookie is not None
+    (person,) = store.list_access()
+    assert person["linked_providers"] == ["discord", "google"]
+
+    store.revoke_entry("discord", discord.principal)
+
+    assert store.session(google_cookie) is None
+    assert store.grant(google) is None
+    assert store.list_access() == []
+
+
+def test_a_discord_email_change_onto_an_approved_email_joins_that_person(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord = Identity("1200", "Discord name", email="old@example.com")
+    store.allow_discord(discord.principal, permitted=True)
+    assert store.grant(discord) is not None
+    store.approve_entry("google", "shared@example.com")
+    google = Identity("google:" + "a" * 64, "Google name", email="shared@example.com")
+    assert store.grant(google) is not None
+    assert len(store.list_access()) == 2
+
+    assert store.grant(replace(discord, email="shared@example.com")) is not None
+
+    (person,) = store.list_access()
+    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
+    store.revoke_entry("discord", discord.principal)
+    assert store.grant(google) is None
+    assert store.list_access() == []
