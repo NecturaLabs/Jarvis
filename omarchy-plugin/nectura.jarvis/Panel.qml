@@ -643,9 +643,11 @@ Panel {
     cursorCol = Math.max(0, Math.min(cursorCol, rowColumns(cursorRow) - 1))
   }
 
-  // The accent ring marks the cursor only while the keyboard drives it; under the
-  // pointer the kit's own hover shows.
+  // The cursor is drawn only while the keyboard drives it. Under the pointer the kit's
+  // own hover shows, so a button the pointer left is not still lit, and two never are;
+  // hovering still moves the cursor, so the keys go on from where the pointer was.
   property bool keyboardCursor: false
+  readonly property bool showCursor: cursorActive && keyboardCursor
 
   function setCursor(row, col) {
     if (voiceDropdown && voiceDropdown.popupOpen) return
@@ -768,7 +770,7 @@ Panel {
     implicitHeight: root.rowHeight
     foreground: root.foreground
     accent: root.accent
-    hasCursor: root.cursorActive && root.cursorRow === rowKey
+    hasCursor: root.showCursor && root.cursorRow === rowKey
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(row)
 
     Txt {
@@ -811,7 +813,7 @@ Panel {
     property bool quiet: false // a secondary row: borders only on the primary and hot buttons
     signal picked(int index)
 
-    readonly property bool hasCursor: root.cursorActive && root.cursorRow === rowKey
+    readonly property bool hasCursor: root.showCursor && root.cursorRow === rowKey
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(buttons)
     x: root.rowInset
     width: parent.width - root.rowInset * 2
@@ -1039,7 +1041,7 @@ Panel {
                 id: listenSwitch
                 checked: root.listeningOn
                 interactive: root.canToggle
-                hasCursor: root.cursorActive && root.cursorRow === "listen"
+                hasCursor: root.showCursor && root.cursorRow === "listen"
                 foreground: root.foreground
                 accent: root.accent
                 onHovered: function(isHovered) { if (isHovered) root.setCursor("listen") }
@@ -1094,7 +1096,7 @@ Panel {
             enabled: !root.starting && !root.busy
             selected: true
             bordered: true
-            hasCursor: root.cursorActive && root.cursorRow === "start"
+            hasCursor: root.showCursor && root.cursorRow === "start"
             foreground: root.foreground
             background: root.background
             accent: root.accent
@@ -1408,7 +1410,7 @@ Panel {
                     enabled: root.running && !root.busy
                     opacity: enabled || going || selected ? 1 : 0.4
                     selected: root.pendingMode !== "" ? going : (root.running && root.status.mode === modelData.value)
-                    hasCursor: root.cursorActive && root.cursorRow === "mode" && selected
+                    hasCursor: root.showCursor && root.cursorRow === "mode" && selected
                     bordered: true
                     horizontalPadding: Style.spacing.sm
                     verticalPadding: Style.space(4)
