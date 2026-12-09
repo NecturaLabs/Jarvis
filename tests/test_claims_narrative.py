@@ -60,6 +60,8 @@ NARRATIVE = [
     "The king had stopped the war.",
     "The players had started the game.",
     "The village had been paused by the snow.",
+    "They had been sent to the front.",
+    "We had been updated on the plan.",
 ]
 
 STILL_CLAIMS = [
@@ -74,6 +76,9 @@ STILL_CLAIMS = [
     "I've taken a screenshot.",
     "The file has been written.",
     "Your reminder is set for five.",
+    "They are sent.",
+    "They are removed from the list.",
+    "We have been updated.",
 ]
 
 
