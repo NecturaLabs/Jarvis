@@ -402,7 +402,7 @@ class AppOps:
                             "description": (
                                 f"The program's name: {', '.join(sorted(self._apps))}"
                                 + (
-                                    ", or any installed program by the name the launcher shows"
+                                    ", or any installed program or Steam game by its name"
                                     if self._installed is not None
                                     else ""
                                 )

@@ -1460,12 +1460,16 @@ browser closes (`browser.idle_close_s`), marked "voice too": each change is save
 ## Opening a program
 
 Jarvis opens a program only when you ask it to, in any words: one listed in `[apps]`, or, with
-`[apps] installed = true` (the default), any installed program by the name the app launcher shows.
-Jarvis reads the installed ones from their desktop entries and starts one as Omarchy's menu does
-(`uwsm-app -- <entry>`); a name no program has opens nothing, and Jarvis hears the closest names. It
-needs to know where: a workspace from 1 to 10, or the background (Hyprland's special workspace
-`jarvis`: running, out of sight until you show it). When you did not say where, it asks; it never
-picks one itself. Nothing else opens a program: with Spotify closed, a request to play says so and
+`[apps] installed = true` (the default), any installed program by the name the app launcher shows,
+and any game installed through Steam by its name. Jarvis reads the installed programs from their
+desktop entries and starts one as Omarchy's menu does (`uwsm-app -- <entry>`); it reads Steam's
+games from Steam's own library files (`libraryfolders.vdf` and each library's `appmanifest_*.acf`,
+Steam's tools such as Proton left out) and starts one as Steam's links do
+(`steam steam://rungameid/<id>`). A launcher shortcut of a game wins over the game of the same
+name. A name no program has opens nothing, and Jarvis hears the closest names. It opens on the
+workspace you say, from 1 to 10, or in the background (Hyprland's special workspace `jarvis`:
+running, out of sight until you show it); when you say none, on workspace 1. A game that takes
+longer than 15 seconds to show a window, or that opens fullscreen, is left where it opens. Nothing else opens a program: with Spotify closed, a request to play says so and
 asks whether to open it.
 
 Hyprland itself starts the program, with a `[workspace N silent]` rule so it does not take focus.

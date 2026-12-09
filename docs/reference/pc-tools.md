@@ -42,6 +42,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run an entry's `Exec` line itself.
 
+### `pc/steamgames.py`
+
+**Owns.** The games installed through Steam (ADR 0054): the library folders `libraryfolders.vdf` lists under Steam's data folder and `~/.steam/steam`, each read once, and in each the `appmanifest_<id>.acf` of every app with `StateFlags` bit 4 (fully installed) whose name is not one of Steam's own tools (Proton, Steam Linux Runtime, Steamworks Common Redistributables); started with `uwsm-app -- steam steam://rungameid/<id>`, its window known by the class `steam_app_<id>`. A file over 256 KiB or not UTF-8 is skipped; at most 2,000 games. `app.installed_programs` adds them under the desktop entries, which win on a shared name.
+
+**Must not.** Start a game itself, read Steam's binary app database or anything outside the library files.
+
 ### `pc/spawned.py`
 
 **Owns.** `CallerSpawns`: the windows and programs that requests heard in PC audio opened (`open_app` adds them), the only ones such a request may change (`pc_window`), close (`pc_window_close`) or stop (`stop_process`), granted or not (#81, ADR 0031). Kept by identity, as addresses and PIDs are reused: a window by address, Hyprland's stable id, class and PID, forgotten once a window listing no longer shows it; a program by PID and start time, only when it started after `open_app` was asked (one already running stays the owner's).

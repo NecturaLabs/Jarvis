@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `open_app` opens games installed through Steam by their name ("launch Hades"), started as
+  Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
+  are left out, and a launcher shortcut of the same name still wins (ADR 0054).
+
 - An Omarchy shell plugin, `omarchy-plugin/nectura.jarvis`, replaces the bar's command module: the
   icon now changes the moment Jarvis starts listening, thinking or speaking, and a panel pauses or
   resumes it, hushes it, opens the chat or the log, shows the reminders and alerts it said, the state of

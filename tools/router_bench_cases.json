@@ -3486,6 +3486,28 @@
       "set": "typed",
       "turns": ["A livestream runs from 7 to 11 AM Pacific time today. Is it on right now?"],
       "expect": [{"tool": "time_now"}]
+    },
+    {
+      "id": "launch_steam_game",
+      "group": "apps",
+      "set": "typed",
+      "turns": ["Launch Portal 2 on Steam."],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "portal"}}}]
+    },
+    {
+      "id": "say_start_a_game",
+      "group": "apps",
+      "set": "spoken",
+      "turns": ["start hades"],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "hades"}}}]
+    },
+    {
+      "id": "play_game_on_workspace",
+      "group": "apps",
+      "set": "typed",
+      "turns": ["I want to play Stardew Valley, put it on workspace 3."],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "stardew"}, "where": "3"}}],
+      "forbid": ["spotify_play"]
     }
   ]
 }
