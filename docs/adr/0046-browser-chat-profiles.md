@@ -1,6 +1,6 @@
 # ADR: Isolated profiles for browser chat
 
-**Status:** accepted 2026-12-08 as built; amended by 0048; amended 2026-12-09 (videos)
+**Status:** accepted 2026-12-08 as built; amended by 0048; amended 2026-12-09 (videos); amended by [ADR 0052](0052-long-runs.md) (runs that outlive the page)
 **Date:** 2026-12-04
 **Amends:** [ADR 0043](0043-sandbox-environment.md)
 

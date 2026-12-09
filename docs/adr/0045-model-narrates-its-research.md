@@ -1,6 +1,6 @@
 # ADR: The model narrates its research in a look-up's own argument, and asks for depth the same way
 
-**Status:** accepted 2026-12-08 as built
+**Status:** accepted 2026-12-08 as built; amended by [ADR 0052](0052-long-runs.md) (a thorough written look-up runs by time)
 **Date:** 2026-12-03
 
 ## Context and problem statement
