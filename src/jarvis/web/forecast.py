@@ -41,6 +41,15 @@ def spoken_time(moment: datetime, *, twelve_hour: bool) -> str:
     return f"{hour}:{moment.minute:02d} {'AM' if moment.hour < NOON else 'PM'}"
 
 
+def utc_offset(moment: datetime) -> str:
+    """Return the offset of `moment`'s zone from UTC: "UTC+2", "UTC-3:30", "UTC+0"."""
+    offset = moment.utcoffset()
+    minutes = round(offset.total_seconds() / 60) if offset is not None else 0
+    sign = "-" if minutes < 0 else "+"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 def spoken_date(day: date) -> str:
     """Return a date as it is said: "Saturday, 21 November"."""
     return f"{day:%A}, {day.day} {day:%B}"

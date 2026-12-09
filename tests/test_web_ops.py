@@ -36,6 +36,7 @@ from jarvis.shortcuts import match
 from jarvis.web import forecast
 from jarvis.web import ops as web_ops
 from jarvis.web.arctic import ArcticShift, RedditBusyError
+from jarvis.web.forecast import utc_offset
 from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis.web.ops import (
     MAX_RESULTS,
@@ -362,6 +363,29 @@ def test_the_local_time_needs_no_network() -> None:
     assert result.text == "Time: 3:05 PM."  # the owner asked for the time, not the date
     assert result.origin is Origin.TOOL_STATUS
     assert net.seen == []
+
+
+def test_the_time_tells_the_model_its_zone_to_compare_with_another() -> None:
+    # 2026-12-09: asked whether a game's maintenance, 7 to 11 AM PST, was over at 7:04 PM here
+    # (UTC+2), the model was given only "7:04 PM" and said it had ended: it was mid-way.
+    result = _run(_ops(Net()), "time_now")
+    summer = _run(_ops(Net(), now=datetime(2026, 7, 1, 14, 5, tzinfo=UTC)), "time_now")
+    tokyo = _run(_ops(Net()), "time_now", place="Tokyo")
+
+    assert result.text == "Time: 3:05 PM."  # what may be said aloud stays the time alone
+    assert "UTC+1" in result.note
+    assert "14:05 UTC" in result.note
+    assert "UTC+2" in summer.note
+    assert "UTC+9" in tokyo.note
+    assert "convert" in result.note
+
+
+def test_a_zone_off_the_hour_keeps_its_minutes() -> None:
+    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))) == "UTC+5:30"
+    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=ZoneInfo("America/St_Johns"))) == (
+        "UTC-3:30"
+    )
+    assert utc_offset(datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) == "UTC+0"
 
 
 def test_the_clock_is_twelve_hour_unless_set_otherwise() -> None:

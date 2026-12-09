@@ -70,7 +70,7 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 ### `web/forecast.py`
 
-**Owns.** How `time_now` and `weather` put their answers into words: `spoken_time` and `spoken_date`, `place_named` (a place with its country, and the city a region is answered at), `spoken_list`, `weather_result` (now, today, tomorrow or the week, for the model and as one spoken sentence) and `hour_result` (one hour of today or tomorrow); the wind and the rain are said only when strong or likely enough, or asked for.
+**Owns.** How `time_now` and `weather` put their answers into words: `spoken_time` and `spoken_date`, `utc_offset` (a clock's zone as `UTC+2` or `UTC-3:30`, which `time_now` tells the model in its note with the time in UTC, so a time given in another zone is converted before it is compared; the text that may be said stays the time alone), `place_named` (a place with its country, and the city a region is answered at), `spoken_list`, `weather_result` (now, today, tomorrow or the week, for the model and as one spoken sentence) and `hour_result` (one hour of today or tomorrow); the wind and the rain are said only when strong or likely enough, or asked for.
 
 **Must not.** Take free text from a forecast: it words numbers, codes and checked names only.
 
