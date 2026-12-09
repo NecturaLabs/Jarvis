@@ -300,6 +300,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the request itself refuses them, as for every other action (ADR 0042, amended). That refusal now
   names what was read and tells the model asking again will do it, so it no longer guesses where
   the request came from.
+- The web chat's Bash in coding mode is no longer refused because an earlier request of the chat
+  read a web page or search results: a chat that read one page used to lose Bash until it was
+  forgotten. Only outside text read in the request itself refuses a command now (ADR 0042, amended),
+  and that refusal says asking again in a new message will run it.
 - Asked whether something given in another time zone has started or ended ("7 to 11 AM PST"),
   Jarvis compared it with the local clock as if both were the same zone. `time_now` now tells the
   model which zone its clock is in and the time in UTC, and to convert the other time first.

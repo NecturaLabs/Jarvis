@@ -114,8 +114,10 @@ mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat
 mode adds the programming prompt, a workspace skill, Bash and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
 finalizing output. It uses the same loaded model. Commands have limits for time (180 seconds by default;
-`--command-seconds` sets it, 1 to 3600), output and memory. Proxy-aware commands such as curl can use
-public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
+`--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
+itself read outside text before it (a web page, search results, a picture); what earlier requests of
+the chat read does not count, so asking again in a new message runs it. Proxy-aware commands such
+as curl can use public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
 and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
 programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
