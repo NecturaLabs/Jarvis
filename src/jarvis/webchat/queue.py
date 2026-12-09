@@ -117,6 +117,8 @@ class Queues:
                 if not found.items:
                     del chats[chat]
                 raise QueueFullError
+            if found.held and not found.items and at is None and not front:
+                found.held = False  # a new message, not one put back where the pause left it
             if front:
                 found.items.insert(0, item)
             elif at is None:

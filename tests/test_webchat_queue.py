@@ -798,3 +798,15 @@ def test_undoing_the_removal_of_a_paused_queues_only_message_keeps_it_paused(
     assert back["queue"]["held"] is True
     assert "run" not in back
     assert worker.words == ["Long.", "Broken."]
+
+
+def test_a_new_message_in_a_paused_queue_emptied_by_remove_is_not_paused(tmp_path: Path) -> None:
+    queues = Queues()
+    root, chat = tmp_path / "profiles" / "mine", "a" * 32
+    queues.add(root, chat, Queued("Failed."))
+    queues.hold(root, chat, held=True)
+    removed = queues.view(root, chat)["items"][0]["id"]
+    assert queues.remove(root, chat, removed) is not None
+    queues.add(root, chat, Queued("Fresh."))  # typed anew, not an Undo
+    assert queues.view(root, chat)["held"] is False
+    assert queues.has(root, chat)
