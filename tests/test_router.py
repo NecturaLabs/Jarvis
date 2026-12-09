@@ -204,8 +204,8 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-09, long runs): the chat prompt asks for a todo list on long
 # research and says when a search may go thorough (`depth`).
 _PROMPT_SHA256 = {
-    "voice": "ea62e5db248ba7da10295ddc006a4bfa0f97c47092ef7115384ea68083282256",
-    "chat": "9f5b979b5eb6f9744833bac97096894067425048dc6f9987d9bfbd917356ac95",
+    "voice": "24bd20faa70f359e37781646637123e24770d0f83f49ec3a460d7b6ed31a59b6",
+    "chat": "3d921e2fbc8ec32654cf39728a024f455d8da9bed2111dbdf89f6f0a45bf7af8",
 }
 
 

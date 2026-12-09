@@ -47,8 +47,11 @@ from jarvis.memory import tokens
 # first results (#163, the owner's request, 2026-12-08: 62 tokens in `web_search`'s `read`),
 # measured 18,755 on 2026-12-08; and to 19,120 for watching videos and seeing web pictures
 # (`watch_video`, `see_pictures`, the owner's request, 2026-12-09, #112: 364 tokens in their
-# schemas and the web group's lines), measured 19,119 on 2026-12-09.
-VOICE_FIRST_CALL_CEILING = 19_120
+# schemas and the web group's lines), measured 19,119 on 2026-12-09; and to 19,340 for the fixes
+# from the owner's live session of 2026-12-09 (221 tokens: acting instead of asking, misheard words,
+# times in another zone, a refusal's own reason, workspace 1 by default, and `program` on the two
+# window tools so a window command needs no listing first), measured 19,331 on 2026-12-09.
+VOICE_FIRST_CALL_CEILING = 19_340
 
 
 @pytest.fixture(scope="module")

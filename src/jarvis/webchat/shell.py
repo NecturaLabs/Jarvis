@@ -10,7 +10,14 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis.operations import Operation, OperationError, Request, Result, current_request
+from jarvis.operations import (
+    REMEMBERED_ORIGINS,
+    Operation,
+    OperationError,
+    Request,
+    Result,
+    current_request,
+)
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.web.proxy import EgressProxy
@@ -326,12 +333,18 @@ def _filter_fd() -> int:
         raise OperationError(msg) from exc
 
 
+# The outside text that does not refuse a command: its own workspace's output and files, and text
+# the request only remembers from earlier turns, since the request is the tester's new words
+# (ADR 0042). A page read in the request itself still refuses it.
+_ALLOWED_OUTSIDE = frozenset({Origin.SHELL.value, Origin.FILE.value, *REMEMBERED_ORIGINS})
+
+
 def _run(args: dict[str, Any]) -> Result:
     request = current_request()
     refuse_unless_owner(
         request,
         "run a Bash command",
-        allowed_outside=frozenset({Origin.SHELL, Origin.FILE}),
+        allowed_outside=_ALLOWED_OUTSIDE,
         allow_overlap=False,
     )
     if not os.path.ismount(WORKSPACE):

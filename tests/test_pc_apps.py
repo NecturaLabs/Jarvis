@@ -174,6 +174,29 @@ def test_no_window_in_time_is_said_plainly() -> None:
     assert clock.now >= 1000.0 + OPEN_WAIT_S
 
 
+def test_without_a_workspace_named_it_opens_on_workspace_one() -> None:
+    # The owner's choice (2026-12-09): no workspace said is workspace 1, never a question.
+    fake = FakeHyprland(opens_on="1")
+    (op,) = _ops(fake).operations()
+
+    with request_scope(foreign=False):
+        result = op.run(validate_args(op, {"app": "spotify"}))
+
+    assert result.text == "Opened spotify on workspace 1."
+    assert "[workspace 1 silent]" in fake.ran[0]
+
+
+def test_an_open_program_with_no_workspace_named_is_not_offered_a_move() -> None:
+    fake = FakeHyprland(open=[Placed("0x1", "5", "Spotify", "Spotify")])
+    (op,) = _ops(fake).operations()
+
+    with request_scope(foreign=False):
+        result = op.run(validate_args(op, {"app": "spotify"}))
+
+    assert result.text == "spotify is already open on workspace 5; nothing was opened."
+    assert not result.note  # the owner named no place, so it is where they want it
+
+
 def test_an_open_program_is_not_opened_again() -> None:
     fake = FakeHyprland(open=[Placed("0x1", "5", "Spotify", "Spotify")])
 
@@ -247,7 +270,6 @@ def test_hyprland_refusing_the_command_is_an_error() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        {"app": "spotify"},  # where is required: the model must have asked
         {"app": "spotify", "where": "11"},
         {"app": "spotify", "where": "0"},
         {"app": "spotify", "where": "3", "class": "x"},

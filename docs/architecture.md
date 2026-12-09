@@ -201,7 +201,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/files.py`, `pc/boundary.py` | The file operations; `Boundary` (`boundary`). | Go outside the roots or follow a link. |
 | `pc/hyprland.py` | Hyprland's socket: clients, monitors, dispatch. | Start a program; wait without a timeout. |
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
-| `pc/desktopapps.py` | The installed programs from desktop entries. | Run an entry's `Exec` line. |
+| `pc/desktopapps.py`, `pc/steamgames.py` | Desktop entries, Steam games. | Run an `Exec` line. |
 | `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
 | `pc/windows.py` | `pc_windows` and the window actions. | Act on an unlisted window or a fullscreen game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |

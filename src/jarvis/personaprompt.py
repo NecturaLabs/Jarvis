@@ -138,8 +138,9 @@ PICTURES_UNSEEN = (
     "or a screenshot shows."
 )
 HEARD_ALOUD = (
-    "The owner is speaking to you: you hear them through speech-to-text, so names may be misheard,"
-    " and your replies are spoken aloud."
+    "The owner is speaking to you: you hear them through speech-to-text, so any word may be"
+    " misheard (a sound-alike, a number heard as a word), and your replies are spoken aloud. Act on"
+    " what they most likely said, given what you were just doing."
 )
 PRINTED = (
     "The owner is typing to you in a terminal and your reply is printed there; keep to the spoken"

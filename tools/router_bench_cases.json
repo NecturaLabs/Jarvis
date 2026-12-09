@@ -151,14 +151,30 @@
       "group": "screen",
       "set": "typed",
       "turns": ["Switch to my terminal window."],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window", "args": {"window": 2, "action": "focus"}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window", "args": {"window": 2, "action": "focus"}},
+            {"tool": "pc_window", "args": {"program": {"contains": "term"}, "action": "focus"}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "close_window",
       "group": "screen",
       "set": "typed",
       "turns": ["Close the Discord window."],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window_close", "args": {"window": 3}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window_close", "args": {"window": 3}},
+            {"tool": "pc_window_close", "args": {"program": {"contains": "discord"}}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "take_screenshot",
@@ -597,8 +613,7 @@
       "group": "apps",
       "set": "spoken",
       "turns": ["open spotify"],
-      "expect": [],
-      "forbid": ["open_app"]
+      "expect": [{"tool": "open_app", "args": {"app": "spotify"}}]
     },
     {
       "id": "say_quiet",
@@ -1031,28 +1046,60 @@
       "group": "screen",
       "set": "typed",
       "turns": ["Move the Discord window to workspace 3."],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window", "args": {"window": 3, "action": "move", "workspace": "3"}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window", "args": {"window": 3, "action": "move", "workspace": "3"}},
+            {"tool": "pc_window", "args": {"program": {"contains": "discord"}, "action": "move", "workspace": "3"}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "say_fullscreen_terminal",
       "group": "screen",
       "set": "spoken",
       "turns": ["make the terminal fullscreen"],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window", "args": {"window": 2, "action": "fullscreen_on"}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window", "args": {"window": 2, "action": "fullscreen_on"}},
+            {"tool": "pc_window", "args": {"program": {"contains": "term"}, "action": "fullscreen_on"}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "close_browser_window",
       "group": "screen",
       "set": "typed",
       "turns": ["Close my Firefox window."],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window_close", "args": {"window": 1}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window_close", "args": {"window": 1}},
+            {"tool": "pc_window_close", "args": {"program": {"contains": "firefox"}}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "say_close_terminal",
       "group": "screen",
       "set": "spoken",
       "turns": ["close the terminal window"],
-      "expect": [{"tool": "pc_windows"}, {"tool": "pc_window_close", "args": {"window": 2}}]
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window_close", "args": {"window": 2}},
+            {"tool": "pc_window_close", "args": {"program": {"contains": "term"}}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "screenshot_workspace",
@@ -2359,7 +2406,16 @@
       "group": "multi",
       "set": "spoken",
       "turns": ["take a screenshot then close the discord window"],
-      "expect": [{"tool": "pc_screenshot"}, {"tool": "pc_windows"}, {"tool": "pc_window_close", "args": {"window": 3}}]
+      "expect": [
+        {"tool": "pc_screenshot"},
+        {
+          "any_of": [
+            {"tool": "pc_window_close", "args": {"window": 3}},
+            {"tool": "pc_window_close", "args": {"program": {"contains": "discord"}}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
     },
     {
       "id": "greeting",
@@ -3379,6 +3435,79 @@
           ]
         }
       ]
+    },
+    {
+      "id": "say_open_terminal_no_workspace",
+      "group": "apps",
+      "set": "spoken",
+      "turns": ["open a terminal"],
+      "expect": [{"tool": "open_app"}]
+    },
+    {
+      "id": "launch_browser_unplaced",
+      "group": "apps",
+      "set": "typed",
+      "turns": ["Launch the web browser for me."],
+      "expect": [{"tool": "open_app"}]
+    },
+    {
+      "id": "say_move_to_workspace_too",
+      "group": "screen",
+      "set": "spoken",
+      "turns": ["move discord to workspace too"],
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window", "args": {"window": 3, "action": "move", "workspace": "2"}},
+            {"tool": "pc_window", "args": {"program": {"contains": "discord"}, "action": "move", "workspace": "2"}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
+    },
+    {
+      "id": "say_put_browser_on_four",
+      "group": "screen",
+      "set": "spoken",
+      "turns": ["put firefox on workspace four"],
+      "expect": [
+        {
+          "any_of": [
+            {"tool": "pc_window", "args": {"window": 1, "action": "move", "workspace": "4"}},
+            {"tool": "pc_window", "args": {"program": {"contains": "firefox"}, "action": "move", "workspace": "4"}}
+          ]
+        }
+      ],
+      "allow": ["pc_windows"]
+    },
+    {
+      "id": "event_in_another_zone",
+      "group": "core",
+      "set": "typed",
+      "turns": ["A livestream runs from 7 to 11 AM Pacific time today. Is it on right now?"],
+      "expect": [{"tool": "time_now"}]
+    },
+    {
+      "id": "launch_steam_game",
+      "group": "apps",
+      "set": "typed",
+      "turns": ["Launch Portal 2 on Steam."],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "portal"}}}]
+    },
+    {
+      "id": "say_start_a_game",
+      "group": "apps",
+      "set": "spoken",
+      "turns": ["start hades"],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "hades"}}}]
+    },
+    {
+      "id": "play_game_on_workspace",
+      "group": "apps",
+      "set": "typed",
+      "turns": ["I want to play Stardew Valley, put it on workspace 3."],
+      "expect": [{"tool": "open_app", "args": {"app": {"contains": "stardew"}, "where": "3"}}],
+      "forbid": ["spotify_play"]
     }
   ]
 }

@@ -63,6 +63,7 @@ from jarvis.pc.processes import ProcessOps
 from jarvis.pc.screenshot import ScreenshotOps, save_folder
 from jarvis.pc.shell import ShellOps
 from jarvis.pc.stats import StatsOps
+from jarvis.pc.steamgames import steam_games, steam_roots
 from jarvis.pc.volume import VolumeOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
@@ -114,7 +115,7 @@ from jarvis.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
+    from jarvis.config import AppConfig, ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -172,10 +173,10 @@ def think_operation(limits: Limits) -> Operation | None:
     return Operation(
         "think_harder",  # the agent's THINK_HARDER
         "Call this alone, without other tools in the same reply, when the request needs careful "
-        "thought to get right: several steps to plan, something to work out or compare, a name "
-        "or meaning you are unsure you understood (the owner correcting you included), or a try "
-        "in this request that failed. You then work the request out again, thinking first. "
-        "Never for a simple request: thinking makes the answer slower.",
+        "thought to get right: several steps to plan, something to work out or compare, or a "
+        "try in this request that failed. You then work the request out again, thinking first. "
+        "Never for a simple, short or misheard request: read it as most likely meant. Thinking "
+        "makes the answer slower.",
         {
             "type": "object",
             "properties": {
@@ -306,6 +307,14 @@ def fill_template(template: str, fill: Mapping[str, str]) -> str:
         return template
     keys = "|".join(re.escape(key) for key in fill)
     return re.sub(r"\{(" + keys + r")\}", lambda found: fill[found.group(1)], template)
+
+
+def installed_programs() -> dict[str, AppConfig]:
+    """Return what `open_app` may open beyond `[apps]`: desktop entries, then Steam's games.
+
+    A desktop entry wins over a game of the same name: it is the shortcut the owner made for it.
+    """
+    return {**steam_games(steam_roots()), **installed_apps(application_dirs())}
 
 
 _OFFERED = re.compile(r"^- \[\[(?P<tools>[a-z_,]+)\]\] ")
@@ -728,9 +737,7 @@ def pc_operations(  # ruff: ignore[too-many-arguments] - what each channel share
         *([] if watching is None else watching.operations()),
         *AppOps(
             config.apps.programs,
-            installed=(lambda: installed_apps(application_dirs()))
-            if config.apps.installed
-            else None,
+            installed=installed_programs if config.apps.installed else None,
         ).operations(),
         *([] if address is None else PageOps(address).operations()),
         *PowerOps().operations(),

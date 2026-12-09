@@ -13,7 +13,13 @@ from typing import Self, cast, override
 
 import pytest
 
-from jarvis.operations import request_scope
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_ORIGINS,
+    OperationRefusedError,
+    request_scope,
+)
+from jarvis.policy import Origin
 from jarvis.web.proxy import EgressProxy
 from jarvis.webchat import shell, workspaces
 
@@ -54,7 +60,8 @@ class _Process:
         return None
 
 
-def _argv(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _argv(monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = ()) -> list[str]:
+    """Run `ls` as the owner's request that read `outside` first; return the argv it started."""
     started: list[list[str]] = []
 
     def popen(argv: list[str], **kwargs: object) -> _Process:
@@ -67,9 +74,43 @@ def _argv(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(shell.subprocess, "Popen", popen)
     monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
     monkeypatch.setattr(shell.os, "read", lambda _fd, _n: b"")
-    with request_scope(foreign=False, words="list my files"):
+    with request_scope(foreign=False, words="list my files") as request:
+        for origin in outside:
+            request.saw(origin)
         shell.operation().run({"command": "ls"})
     return started[0]
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        *((origin,) for origin in sorted(REMEMBERED_ORIGINS)),
+        (Origin.SHELL.value, Origin.FILE.value),
+    ],
+)
+def test_a_command_runs_after_earlier_turns_and_its_own_output(
+    monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...]
+) -> None:
+    # Text only remembered from earlier turns starts no refusal: the request is the tester's new
+    # words (ADR 0042). A chat that read a page once would otherwise lose Bash until forgotten.
+    assert _argv(monkeypatch, outside)[-1] == "ls"
+
+
+@pytest.mark.parametrize("origin", ["web", "picture", "spotify", "transcript"])
+def test_outside_text_read_in_the_same_request_still_refuses_a_command(
+    monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    with pytest.raises(OperationRefusedError, match="asking for it again on its own will do it"):
+        _argv(monkeypatch, (origin,))
+
+
+def test_text_read_now_still_refuses_when_earlier_turns_are_remembered_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(
+        OperationRefusedError, match=r"\(a web page\)\. .*asking for it again on its own"
+    ):
+        _argv(monkeypatch, (REMEMBERED, "web"))
 
 
 def test_a_command_cannot_make_user_namespaces_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:

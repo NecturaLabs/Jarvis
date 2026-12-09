@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `open_app` opens games installed through Steam by their name ("launch Hades"), started as
+  Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
+  are left out, and a launcher shortcut of the same name still wins (ADR 0054).
+
 - An Omarchy shell plugin, `omarchy-plugin/nectura.jarvis`, replaces the bar's command module: the
   icon now changes the moment Jarvis starts listening, thinking or speaking, and a panel pauses or
   resumes it, hushes it, opens the chat or the log, shows the reminders and alerts it said, the state of
@@ -182,6 +186,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `open_app` opens on workspace 1 when the owner names no workspace, instead of asking where.
+- `pc_window` and `pc_window_close` take the program's name: a program with one window open is
+  changed or closed in one call, with no window list first. A number from `pc_windows` still names
+  one of several windows.
+- Moving a fullscreen window on the owner's own request is done in one call: it is taken out of
+  fullscreen, moved and made fullscreen again. A schedule, PC audio or a request PC audio played
+  over still cannot move one.
+- The prompt tells the model to act rather than ask whether to (a step a request needs first
+  included), to read a spoken request as most likely said when a word was misheard, to convert a
+  time given in another zone before comparing it, and to give a refusal's reason as the tool said
+  it. `think_harder` is no longer for working out what a short or misheard request means.
 - The web chat's thinking effort is a button beside the message box (its level as three bars and a
   name, Med for Medium, the same width at every level) that opens a small panel above it with a
   slider from Off to High. The slider's track is cut into three segments that light up to the level,
@@ -293,6 +308,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the request itself refuses them, as for every other action (ADR 0042, amended). That refusal now
   names what was read and tells the model asking again will do it, so it no longer guesses where
   the request came from.
+- The web chat's Bash in coding mode is no longer refused because an earlier request of the chat
+  read a web page or search results: a chat that read one page used to lose Bash until it was
+  forgotten. Only outside text read in the request itself refuses a command now (ADR 0042, amended),
+  and that refusal says asking again in a new message will run it.
 - Asked whether something given in another time zone has started or ended ("7 to 11 AM PST"),
   Jarvis compared it with the local clock as if both were the same zone. `time_now` now tells the
   model which zone its clock is in and the time in UTC, and to convert the other time first.

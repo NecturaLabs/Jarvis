@@ -871,7 +871,7 @@ STUBS: dict[str, Stub] = {
     "media_download": _of(
         lambda a: f"Started downloading the {a.get('kind')}. I'll say when it is in Downloads."
     ),
-    "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where')}."),
+    "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where', '1')}."),
     "find_processes": _of(
         lambda a: (
             f"1 match for {a.get('name')}: PID 4242 discord (window 'Discord'), started 09:14."
