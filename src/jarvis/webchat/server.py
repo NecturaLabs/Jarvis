@@ -31,7 +31,6 @@ from jarvis.webchat.auth import (
     read_cookie,
 )
 from jarvis.webchat.chat import (
-    MAX_INPUT,
     ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
@@ -49,6 +48,7 @@ from jarvis.webchat.images import (
 )
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
+from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import (
     MAX_AUDIO_BYTES,

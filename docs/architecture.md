@@ -44,7 +44,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/steer.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
 | `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, Voxtype runs, status, the speaker, its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
-| `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
+| `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `vendor/renikud_onnx.py` | Kokoro (timed) and BlueTTS v3 ONNX speech (RenikudPlus G2P). | Play audio; download. |
@@ -80,7 +80,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
-| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
+| `numbersource.py` | `Sources`: numbers given to the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
@@ -173,7 +173,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `config_merge.py`, `config_migrate.py` | `config.toml`: the validated, versioned schema, saves, and steps to the current schema (`config_migrate`). | Accept an unknown key; save a stale snapshot; change a key's meaning without a step. |
+| `config.py`, `config_merge.py`, `config_migrate.py` | `config.toml`: the validated, versioned schema, saves, and steps to the current one (`config_migrate`). | Accept an unknown key; save a stale snapshot; change a key's meaning without a step. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### The chat window
@@ -182,7 +182,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual window for `jarvis chat`: layers `base` to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual `jarvis chat` window: layers `base` to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
@@ -210,7 +210,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
-| `pc/background.py` | Commands `run_command` keeps running (servers): each recorded with its scope and PID, ended by that scope, or at once if it listens off this PC. | Stop anything but its own scope; leave a server reachable from the network. |
+| `pc/background.py` | Commands `run_command` keeps running (servers): each kept with its scope and PID, ended by that scope, or at once if it listens off this PC. | Stop anything but its own scope; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
@@ -226,7 +226,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `server.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `server.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `run_meta.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |

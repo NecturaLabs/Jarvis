@@ -11,12 +11,11 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from jarvis import config
 from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.modes import MODES
 from jarvis.policy import Origin
-from jarvis.transcript import SESSION_ID, Transcript, new_session_id
+from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.preview import (
     persona_prompt,
@@ -26,18 +25,25 @@ from jarvis.webchat.preview import (
     recent_turns,
     saved_persona,
 )
+from jarvis.webchat.run_meta import (
+    MAX_RESUMES,
+    META_VERSION,
+    Resume,
+    read_meta,
+    request_words,
+)
 from jarvis.webchat.runs import Run, runs_folder, write_private
 from jarvis.webchat.steering import Steering
-from jarvis.webchat.store import MAX_TURNS, chat_id
+from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
 from jarvis.webchat.web_state import WebTurn
-from jarvis.webchat.wire import clean_checkpoint
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
+    from jarvis import config
     from jarvis.model import Delta, StrataModel
     from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
@@ -45,7 +51,6 @@ if TYPE_CHECKING:
     from jarvis.webchat.store import Chats, Message
 
 LOG = logging.getLogger(__name__)
-MAX_INPUT = 10_000
 MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connections at most
 MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model server to come back
 MODEL_POLL_S = 2.0
@@ -157,60 +162,6 @@ class _TitleJob:
     retried: bool = False
 
 
-def read_meta(file: Path) -> dict[str, object] | None:
-    """Read a cut run's kept request, or None when it is not one this service wrote."""
-    try:
-        raw = json.loads(file.read_text(encoding="utf-8"))
-    except ValueError, OSError:
-        return None
-    try:
-        return _checked_meta(raw, file)
-    except KeyError, TypeError, ValueError:
-        return None
-
-
-def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | None:
-    chat, request = chat_id(raw["chat"]), chat_id(raw["request"])
-    session, effort = raw["session"], raw["effort"]
-    texts = (raw["display"], raw["prompt"], raw["title"], effort)
-    numbers = (raw["resumes"], raw["sent_ms"], raw["started_at"])
-    valid = (
-        raw["version"] == META_VERSION
-        and all(isinstance(text, str) and len(text) <= MAX_INPUT * 2 for text in texts)
-        and isinstance(session, str)
-        and (not session or SESSION_ID.fullmatch(session) is not None)
-        and effort in {"", *config.EFFORTS}
-        and all(isinstance(n, int | float) and not isinstance(n, bool) for n in numbers)
-        and int(str(raw["resumes"])) >= 0
-        and isinstance(raw["web_owner"], bool)
-        and isinstance(raw["existing"], bool)
-        and file.stem == chat
-    )
-    if not valid:
-        return None
-    checkpoint = raw.get("checkpoint")
-    return {
-        **{key: raw[key] for key in ("version", "display", "prompt", "title", "session", "effort")},
-        **{key: raw[key] for key in ("resumes", "sent_ms", "started_at", "web_owner", "existing")},
-        "chat": chat,
-        "request": request,
-        "checkpoint": clean_checkpoint(checkpoint) if checkpoint is not None else None,
-    }
-
-
-def request_words(words: str, images: int) -> tuple[str, str]:
-    """Return how a request reads in the chat and to the model, standing in for a picture alone."""
-    if words:
-        return words, words
-    if images == 1:
-        return "[Image]", "What is in this picture?"
-    return f"[{images} images]", "What is in these pictures?"
-
-
-MAX_RESUMES = 3  # a run that a restart cut this often is given up: it may be what brings it down
-META_VERSION = 1
-
-
 @dataclass(slots=True, eq=False)
 class _Job:
     """A run, the request it serves and what is kept of it to resume it after a restart."""
@@ -219,18 +170,6 @@ class _Job:
     ticket: _Ticket
     meta: dict[str, object]
     file: Path | None = None  # where `meta` is kept
-
-
-@dataclass(frozen=True, slots=True)
-class Resume:
-    """What a run cut by a restart carries into the worker that takes it up again."""
-
-    checkpoint: dict[str, object] | None
-    display: str  # the request's words as the chat shows them
-    prompt: str  # and as the model reads them
-    session: str  # the chat's transcript session
-    sent_ms: int  # when the request was first sent
-    steers: tuple[str, ...] = ()  # the words steered in before the cut, taken by the agent
 
 
 @dataclass(frozen=True, slots=True)
