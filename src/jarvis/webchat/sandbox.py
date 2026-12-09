@@ -12,22 +12,33 @@ import sys
 import threading
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jarvis import config
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.modes import MODES
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import clean_operation_step
+from jarvis.webchat.turns import TurnRelay, Turns
 from jarvis.webchat.usrview import view
 from jarvis.webchat.videos import TurnVideos
 from jarvis.webchat.web_state import clean_web_state
+from jarvis.webchat.wire import (
+    MAX_CHECKPOINT,
+    clean_checkpoint,
+    clean_compacted,
+    clean_context,
+    clean_todos,
+)
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    from pydantic import BaseModel
 
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
@@ -39,14 +50,29 @@ if TYPE_CHECKING:
 
 MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
+MAX_LINE = max(MAX_IMAGE_EVENT, MAX_CHECKPOINT + 8192)  # the longest line a worker may write
 MAX_TPS = 100_000
-MAX_STEP_EVENTS = 400  # calls, their outcomes and results, and thoughts
+# A long run's log is bounded by bytes, not by a count a run reaches: each kind of event has a
+# generous count that only a runaway worker passes, and all of them share one byte budget.
+MAX_STEP_EVENTS = 1_000_000  # calls, their outcomes and results, and thoughts
+MAX_PROGRESS_EVENTS = 1_000_000  # ticks of the working line, apart from the steps
+MAX_STEP_BYTES = 48 * 1024 * 1024  # all the steps and ticks one request may send on
+CONTEXT_EVERY_S = 0.25  # a context estimate is sent on at most this often
 _STEP_KINDS = frozenset({"tool", "tool_done", "tool_detail", "thought", "progress", "status"})
-# The worker's own limits (`worker.answer`): 90 s in normal mode, and a request the model moves to
-# coding mode begins anew there with 170 s more; the margin covers starting and stopping it.
-WORKER_S = 90 + 170 + 20
+WORKER_MARGIN_S = 120.0  # starting and stopping the worker, beyond the budgets it runs under
+ALIVE_S = 60.0  # a worker that says nothing for this long (its heartbeat is every 10 s) is ended
+LIMIT_KEYS = frozenset(
+    {
+        "max_seconds",
+        "max_steps",
+        "max_tool_calls",
+        "max_lookups",
+        "thorough_seconds",
+        "thorough_lookups",
+        "no_progress_calls",
+    }
+)
 WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
-MAX_PROGRESS_EVENTS = 1000  # ticks of the working line, apart from the steps
 SOURCE = Path(__file__).resolve().parents[2]
 
 
@@ -72,6 +98,57 @@ def find_agent_browser(explicit: Path | None = None) -> Path | None:
     return resolved if resolved.is_file() else None
 
 
+def _budgets(section: BaseModel) -> dict[str, float | int | None]:
+    """Return the limits a config section sets, by name: only the ones this version has."""
+    found: dict[str, float | int | None] = {}
+    for name in LIMIT_KEYS & set(type(section).model_fields):
+        value = getattr(section, name, None)
+        if value is None or (isinstance(value, int | float) and not isinstance(value, bool)):
+            found[name] = value
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """The budgets a web request runs under: the server's `[chat]` and `[coding.chat]`.
+
+    The worker applies them over its own config (the profile's, which it can write), so the
+    server's settings hold, and the server's time limit for the worker follows the longest
+    budget the request may reach (`worker_s`).
+    """
+
+    chat: dict[str, float | int | None]
+    coding: dict[str, float | int | None]
+    shell_s: int = 180
+
+    @classmethod
+    def from_config(cls, cfg: config.Config, shell_s: int = 180) -> Limits:
+        """Take the budgets from `cfg`."""
+        return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
+
+    def worker_s(self) -> float:
+        """Return how long a worker may run: the longest it can work in each mode, plus a margin.
+
+        A request that starts in normal mode may be moved to coding mode, which begins anew with
+        its own time, so the two add up.
+        """
+        day = 86_400.0
+
+        def longest(budgets: dict[str, float | int | None], *names: str) -> float:
+            values = [budgets[name] for name in names if name in budgets]
+            return max((day if v is None else float(v) for v in values), default=0.0)
+
+        return (
+            longest(self.chat, "max_seconds", "thorough_seconds")
+            + longest(self.coding, "max_seconds")
+            + WORKER_MARGIN_S
+        )
+
+    def request(self) -> dict[str, object]:
+        """Return what the worker is told (`worker.apply_limits` checks it again)."""
+        return {"chat": self.chat, "coding": self.coding, "shell_s": self.shell_s}
+
+
 @dataclass(frozen=True, slots=True)
 class Sandbox:
     """Mount a single profile's storage and launch the normal written agent."""
@@ -81,8 +158,9 @@ class Sandbox:
     search_url: str = ""
     agent_browser: Path | None = None
     videos: VideoHost | None = None  # watches a video a worker asks for (`watch_video`)
+    limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
 
-    def reply(  # ruff: ignore[too-many-arguments] - one profile turn and its callbacks
+    def reply(  # ruff: ignore[too-many-arguments, complex-structure] - one profile turn and its callbacks
         self,
         profile: Path,
         model: StrataModel,
@@ -101,6 +179,13 @@ class Sandbox:
         steering: Steering | None = None,
         steered: Callable[[int], None] | None = None,
         mode: Callable[[str], None] | None = None,
+        turns: Turns | None = None,
+        model_wait: Callable[[int | None], None] | None = None,
+        context: Callable[[dict[str, int | bool]], None] | None = None,
+        compacted: Callable[[dict[str, int]], None] | None = None,
+        todos: Callable[[list[dict[str, str]]], None] | None = None,
+        checkpoint: Callable[[dict[str, object]], None] | None = None,
+        resume: dict[str, object] | None = None,
     ) -> str:
         """Run the agent and relay its final reply after its last preview.
 
@@ -110,6 +195,11 @@ class Sandbox:
         ("" for the config's). Words added to `steering` while it runs go to the worker as they
         come; `steered` hears how many the agent has taken. The request starts in the chat's mode
         (`web_turn.mode`), which the worker reports when the model switches it; `mode` hears that.
+        The worker asks `turns` for the model before each model call and gives it back after
+        (None: it has the model whenever it asks); `model_wait` hears when the request waits long
+        for one. `context`, `compacted`, `todos` and `checkpoint` hear what the worker reports of
+        the request as it runs. A `resume` snapshot is the work of a run a restart cut, which the
+        new worker goes on from.
 
         Raises:
             WorkspaceError: the workspace or worker pipes are unavailable.
@@ -132,6 +222,8 @@ class Sandbox:
                 "vision": vision,
                 "effort": effort,
                 "videos": self.videos is not None and self.videos.offered(),
+                "limits": self.limits.request(),
+                **({"resume": resume} if resume is not None else {}),
                 "pictures": [
                     {
                         "mime": pic.mime,
@@ -173,6 +265,12 @@ class Sandbox:
                 if self.videos is not None
                 else None
             )
+            relay = TurnRelay(turns, write, waiting=model_wait)
+
+            def tick() -> None:
+                feed()
+                relay.tick()
+
             try:
                 # The request is one line; the input stays open for the words added while it runs.
                 write(request + b"\n")
@@ -188,11 +286,17 @@ class Sandbox:
                         steered=steered,
                         videos=videos,
                         mode=mode,
+                        relay=relay,
+                        context=context,
+                        compacted=compacted,
+                        todos=todos,
+                        checkpoint=checkpoint,
                     ),
-                    timeout=WORKER_S,
-                    feed=feed,
+                    timeout=self.limits.worker_s(),
+                    feed=tick,
                 )
             finally:
+                relay.close()  # a worker that ended holding the model's turn gives it back
                 if videos is not None:
                     videos.end()
                 if process.poll() is None:  # ended first, so a write still waiting fails at once
@@ -381,6 +485,13 @@ class WorkerEvents:
     steered: Callable[[int], None] | None = None
     videos: TurnVideos | None = None
     mode: Callable[[str], None] | None = None  # hears the mode the chat moved to
+    relay: TurnRelay | None = None  # answers the worker's turn lines
+    context: Callable[[dict[str, int | bool]], None] | None = None
+    compacted: Callable[[dict[str, int]], None] | None = None
+    todos: Callable[[list[dict[str, str]]], None] | None = None
+    checkpoint: Callable[[dict[str, object]], None] | None = None
+    step_bytes: int = 0
+    context_sent: tuple[dict[str, int | bool], float] | None = None
 
     def accept(self, line: bytes) -> str | None:
         """Accept one worker event and return text only on completion.
@@ -394,7 +505,7 @@ class WorkerEvents:
             raise WorkspaceError from exc
         if not isinstance(event, dict):
             raise WorkspaceError
-        if len(line) > MAX_EVENT and set(event) != {"shown_image", "caption"}:
+        if len(line) > MAX_EVENT and set(event) not in ({"shown_image", "caption"}, {"checkpoint"}):
             raise WorkspaceError
         if "shown_image" in event:
             self._image(event)
@@ -413,7 +524,7 @@ class WorkerEvents:
         return None
 
     def _control(self, event: dict[str, object]) -> bool:
-        """Act on a steer count, a video to watch or a mode; return whether `event` was one."""
+        """Act on a steer count, video, mode, turn or report; say whether `event` was one."""
         if "mode" in event:
             self._mode(event["mode"])
             return True
@@ -424,7 +535,60 @@ class WorkerEvents:
             if self.videos is not None:
                 self.videos.asked(event["watch"])
             return True
-        return False
+        if "turn" in event:
+            self._turn(event["turn"])
+            return True
+        return self._report(event)
+
+    def _turn(self, value: object) -> None:
+        """Answer a worker's `want` and `done` for the model's turn.
+
+        Raises:
+            WorkspaceError: the worker said something else.
+        """
+        if value == "want":
+            if self.relay is not None:
+                self.relay.want()
+        elif value == "done":
+            if self.relay is not None:
+                self.relay.done()
+        else:
+            raise WorkspaceError
+
+    def _report(self, event: dict[str, object]) -> bool:
+        """Pass on what the worker reports of its request (meter, compaction, todos, checkpoint).
+
+        A report that is not well formed is dropped, as is the heartbeat, which only shows the
+        worker is alive. Returns whether `event` was one of them.
+        """
+        if "alive" in event:
+            return True
+        if "context" in event:
+            self._context(clean_context(event["context"]))
+        elif "compacted" in event:
+            if (done := clean_compacted(event["compacted"])) is not None and self.compacted:
+                self.compacted(done)
+        elif "todos" in event:
+            if (rows := clean_todos(event["todos"])) is not None and self.todos is not None:
+                self.todos(rows)
+        elif "checkpoint" in event:
+            if (snapshot := clean_checkpoint(event["checkpoint"])) is not None and self.checkpoint:
+                self.checkpoint(snapshot)
+        else:
+            return False
+        return True
+
+    def _context(self, reading: dict[str, int | bool] | None) -> None:
+        """Pass the meter on: an estimate no faster than `CONTEXT_EVERY_S`, a repeat never."""
+        if reading is None or self.context is None:
+            return
+        now = time.monotonic()
+        if self.context_sent is not None:
+            last, at = self.context_sent
+            if reading == last or (reading["estimated"] and now - at < CONTEXT_EVERY_S):
+                return
+        self.context_sent = (reading, now)
+        self.context(reading)
 
     def _mode(self, mode: object) -> None:
         """Keep a mode the worker reports, when it is one of Jarvis's, and pass it on."""
@@ -444,7 +608,11 @@ class WorkerEvents:
     def _step(self, raw: object) -> None:
         if self.step is None or (cleaned := clean_step(raw)) is None:
             return
-        # Progress ticks have their own budget, so a long request's ticks never crowd out a step.
+        # Progress ticks have their own count, so a long request's ticks never crowd out a step;
+        # all of them share one byte budget, which a long run's log is bounded by.
+        size = len(json.dumps(cleaned, ensure_ascii=False))
+        if self.step_bytes + size > MAX_STEP_BYTES:
+            return
         if cleaned["kind"] == "progress":
             if self.progress_events >= MAX_PROGRESS_EVENTS:
                 return
@@ -453,6 +621,7 @@ class WorkerEvents:
             return
         else:
             self.step_events += 1
+        self.step_bytes += size
         self.step(cleaned)
 
     def _steered(self, count: object) -> None:
@@ -485,39 +654,53 @@ def write_within(fd: int, data: bytes, seconds: float) -> bool:
     return True
 
 
-def read_reply(
+def _waited(events: WorkerEvents) -> float:
+    """Return the seconds a request was not working: watching videos, waiting for model turns."""
+    return (events.videos.spent() if events.videos else 0) + (
+        events.relay.waited_s if events.relay is not None else 0.0
+    )
+
+
+def read_reply(  # ruff: ignore[too-many-arguments] - the worker's pipe and what limits it
     fd: int,
     cancelled: Callable[[], bool],
     events: WorkerEvents,
     *,
-    timeout: int,
+    timeout: float,
     feed: Callable[[], None] = lambda: None,
+    silent_s: float = ALIVE_S,
 ) -> str:
     """Read the worker's events from `fd` until its reply is done; return the reply.
 
-    The worker has `timeout` seconds, and the time its videos took to watch besides.
+    The worker has `timeout` seconds, and the time its videos took to watch and its turns took to
+    come besides. One that writes nothing for `silent_s` (its heartbeat comes every 10 s) is ended.
 
     Raises:
         ModelCancelledError: the turn was stopped.
         ModelError: the worker ended, or ran out of time, before its reply.
         WorkspaceError: it wrote a line too long.
     """
-    start = time.monotonic()
+    start = seen = time.monotonic()
     pending = b""
-    # The time a video takes to watch is the turn's waiting, as it is the request's in the worker.
-    while time.monotonic() < start + timeout + (events.videos.spent() if events.videos else 0):
+    relay = events.relay
+    # The time a video takes to watch, or the request waits for the model's turn, is the turn's
+    # waiting, as it is the request's own in the worker.
+    while time.monotonic() < start + timeout + _waited(events):
         if cancelled():
             raise ModelCancelledError
         feed()
-        if not select.select([fd], [], [], 0.2)[0]:
+        if not select.select([fd], [], [], 0.05 if relay is not None and relay.asking else 0.2)[0]:
+            if time.monotonic() - seen > silent_s:
+                break  # no line, not even the heartbeat: the worker hangs
             continue
+        seen = time.monotonic()
         chunk = os.read(fd, 16384)
-        if not chunk or len(pending) > MAX_IMAGE_EVENT:
+        if not chunk or len(pending) > MAX_LINE:
             break
         lines = (pending + chunk).split(b"\n")
         pending = lines.pop()
         for line in lines:
-            if len(line) > MAX_IMAGE_EVENT:
+            if len(line) > MAX_LINE:
                 raise WorkspaceError
             if (reply := events.accept(line)) is not None:
                 return reply

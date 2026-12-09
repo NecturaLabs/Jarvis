@@ -1,6 +1,7 @@
 """Conversations kept in a separate database for each authenticated profile."""
 
 import contextlib
+import json
 import os
 import sqlite3
 import threading
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis.webchat.steps import StepRow, read_trace
+from jarvis.webchat.wire import read_todos
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -34,6 +36,7 @@ class Message(TypedDict):
     sent: NotRequired[int]  # a request's: when it was sent, Unix milliseconds
     reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
+    todos: NotRequired[list[dict[str, str]]]  # the todo list the reply ended with
 
 
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
@@ -70,6 +73,25 @@ def chat_id(value: object) -> str:
     if UUID(value).hex != value:
         raise ValueError
     return value
+
+
+_ACTIVITY = (
+    "SELECT a.turn, a.snapshot FROM turn_activity a JOIN turn t ON t.seq = a.turn WHERE t.chat = ?"
+)
+_TODOS = (
+    "SELECT a.turn, a.snapshot FROM turn_todos a JOIN turn t ON t.seq = a.turn WHERE t.chat = ?"
+)
+
+
+def _snapshots[T](
+    db: sqlite3.Connection, sql: str, key: str, read: Callable[[str], list[T]]
+) -> dict[int, list[T]]:
+    """Read what one kind of snapshot a chat's turns kept, by turn; damaged ones read as none."""
+    found: dict[int, list[T]] = {}
+    for seq, snapshot in db.execute(sql, (key,)):
+        if rows := read(snapshot):
+            found[seq] = rows
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +135,10 @@ class Chats:
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
                         CREATE TABLE IF NOT EXISTS turn_activity (
+                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
+                        CREATE TABLE IF NOT EXISTS turn_todos (
                             turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
@@ -214,6 +240,7 @@ class Chats:
             messages: list[Message] = []
             images: dict[int, list[ReplyImage]] = {}
             activity: dict[int, list[StepRow]] = {}
+            todos: dict[int, list[dict[str, str]]] = {}
             sent: dict[int, int] = {}
             if with_images:
                 for seq, image, caption in db.execute(
@@ -222,13 +249,8 @@ class Chats:
                     (key,),
                 ):
                     images.setdefault(seq, []).append(ReplyImage(id=image, caption=caption))
-                for seq, snapshot in db.execute(
-                    "SELECT a.turn, a.snapshot FROM turn_activity a "
-                    "JOIN turn t ON t.seq = a.turn WHERE t.chat = ?",
-                    (key,),
-                ):
-                    if rows := read_trace(snapshot):
-                        activity[seq] = rows
+                activity = _snapshots(db, _ACTIVITY, key, read_trace)
+                todos = _snapshots(db, _TODOS, key, read_todos)
                 sent.update(
                     db.execute(
                         "SELECT s.turn, s.at FROM turn_sent s "
@@ -244,6 +266,8 @@ class Chats:
                     answer["reply_images"] = images[seq]
                 if seq in activity:
                     answer["steps"] = activity[seq]
+                if seq in todos:
+                    answer["todos"] = todos[seq]
                 asked = Message(role="user", content=str(message))
                 if type(at := sent.get(seq)) is int and at > 0:
                     asked["sent"] = at
@@ -379,6 +403,7 @@ class Chats:
         effort: str = "",
         sent: int = 0,
         mode: str = "normal",
+        todos: Sequence[dict[str, str]] = (),
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
@@ -425,6 +450,11 @@ class Chats:
             ).lastrowid
             if activity:
                 db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
+            if todos:
+                db.execute(
+                    "INSERT INTO turn_todos VALUES (?, ?)",
+                    (turn, json.dumps(list(todos), ensure_ascii=False)),
+                )
             if sent > 0:
                 db.execute("INSERT INTO turn_sent VALUES (?, ?)", (turn, sent))
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]

@@ -1,5 +1,6 @@
 """Run follow-up web requests through fresh browser workers."""
 
+import contextlib
 import io
 import json
 import sys
@@ -17,14 +18,30 @@ from jarvis.web.ops import Found
 from jarvis.web.page import Page, PageReader
 from jarvis.web.searxng import Hit, ImageHit, Searched, Searxng
 from jarvis.webchat import sandbox, worker
+from jarvis.webchat import worker as worker_module
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.store import Chats
 from jarvis.webchat.web_state import WebTurn, snapshot_web_state
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
+
 
 _PAGE = "https://example.com/source"
 _PASTED = "https://example.com/typed?proof=do-not-store-this"

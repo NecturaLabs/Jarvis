@@ -1,5 +1,6 @@
 """Words typed while a web chat reply runs join it, and each request can start at its own effort."""
 
+import contextlib
 import io
 import json
 import threading
@@ -14,6 +15,7 @@ from jarvis.media import watch
 from jarvis.memory import STEERED
 from jarvis.model import StrataModel
 from jarvis.webchat import worker
+from jarvis.webchat import worker as worker_module
 from jarvis.webchat.chat import ChatBusyError, ChatService
 from jarvis.webchat.sandbox import WorkerEvents
 from jarvis.webchat.server import Server, Site
@@ -22,8 +24,22 @@ from jarvis.webchat.store import Chats
 from jarvis.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def _model(payloads: list[dict[str, Any]] | None = None) -> StrataModel:
@@ -251,7 +267,7 @@ def test_words_steered_into_a_running_reply_join_its_request(tmp_path: Path) -> 
         sandbox.steered.set()
         sending.join(10)
         events = [json.loads(line) for line in replies[0].content.splitlines()]
-        assert {"type": "steered", "count": 2} in events
+        assert {"type": "steered", "seq": 2, "count": 2} in events
         done = events[-1]
         assert (done["type"], done["steered"]) == ("done", 2)
         assert sandbox.efforts == ["high"]

@@ -110,8 +110,8 @@ switch to set. A new chat starts in normal mode, and each chat keeps its own: th
 mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
 mode adds the programming prompt, a workspace skill, Bash and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
-finalizing output. It uses the same loaded model. Commands have limits for time (30 seconds),
-output and memory. Proxy-aware commands such as curl can use
+finalizing output. It uses the same loaded model. Commands have limits for time (180 seconds by default;
+`--command-seconds` sets it, 1 to 3600), output and memory. Proxy-aware commands such as curl can use
 public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
 and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
 programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
@@ -181,11 +181,64 @@ version change together.
 ## Line, voice and diagnostics
 
 Requests wait in one first-come line for the model (--slots, default 1). A profile has one
-request in line or running at a time. While a request waits, the page shows how many requests
-are ahead of it. A request at the front waits up to ten minutes while Strata is unreachable or
-loading. It checks the model list only and generates nothing. While a reply runs, the tester can
-open other chats or start a new one; a dot marks the chat that is replying, and its reply is in
-place when they come back to it. Sending waits until the reply is done.
+request in line or running at a time. While a request waits for its first turn, the page shows how
+many requests are ahead of it (`queued`). A request at the front waits up to ten minutes while
+Strata is unreachable or loading. It checks the model list only and generates nothing. While a
+reply runs, the tester can open other chats or start a new one; a dot marks the chat that is
+replying, and its reply is in place when they come back to it. Sending waits until the reply is
+done: a message to another chat of the same profile is refused with "Jarvis is working in another
+chat. Your message will send when it finishes." and the id of the chat that is busy (`busy_chat`),
+and the page sends it when that reply is done.
+
+### Long runs share the model
+
+The model is held one call at a time, not for a whole request. A request's worker asks for the
+model before each model call (`{"turn": "want"}`), the server grants it first come, first served
+across every profile (`{"turn": "go"}`), and the worker gives it back after the call
+(`{"turn": "done"}`). A long run therefore lets other profiles' requests be answered between its
+calls, and goes on after them. The turn is also given back when the worker ends, when it is
+stopped, and when one call holds it for more than half an hour. Making a chat's title takes a turn
+the same way, and gives way to a request that is waiting. A running request that waits more than
+two seconds for its next turn tells the page (`model_wait`: `waiting`, and `ahead`, the requests
+in front of it), and again when the wait ends; that waiting time does not count against its
+limits. The model keeps no prefix pinned for the run: Strata's own parking keeps it.
+
+### Runs outlive the page
+
+A request is a **run** the server owns, for one profile and one chat. Every event it makes gets a
+number (`seq`, from 1). The newest events are kept in memory, up to 4 MiB, and every one is also
+written to a file in `runs/<profile>/` of the service's state folder, outside the profile's
+workspace, so a closed tab, a sleeping phone or a lost connection does not end the run. The page
+joins it again with `POST /api/run/follow` (`{"chat": id, "after": seq}`): it gets the events
+after `seq`, then the live ones, until the run ends. Only **Stop**, signing out of the browser
+session that sent it, or a revoked profile ends a run. `GET /api/chat?chat=<id>` says
+`running: {started_at, seq}` when that chat has a run going on, and `/api/me` says
+`run: {chat, title, started_at}` when any chat of the profile does. A run belongs to its profile:
+another profile's follow, stop or chat load finds nothing. A stream that falls more than 8 MiB
+behind is let go; the page follows again from the last number it read.
+
+The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
+`estimated`) after every model call and, as an estimate, after every tool result; `compacted`
+(`before`, `after`) when the request's own history was compacted; and `todos` for the todo list,
+which is also saved with the reply. The worker sends a heartbeat every 10 seconds; one that is
+silent for 60 seconds is ended. Every line a worker writes is checked: known keys, bounded sizes
+and types, and what does not pass is dropped.
+
+The worker's time limit follows the longest budget the request may reach (`[chat]`
+`max_seconds` and `thorough_seconds`, then `[coding.chat]` `max_seconds`, which a request moved
+into coding mode begins anew) plus two minutes. The same `[chat]` and `[coding.chat]` budgets that
+the desktop uses apply to every profile; the profile's own copy of them is ignored.
+
+### Restarts
+
+On SIGTERM the service takes no new request (it says "Jarvis is restarting. Try again in a
+moment."), keeps each running run's latest checkpoint and event file, ends its worker without
+telling the page the run stopped, and exits. The agent makes a checkpoint at every compaction and
+every 8 model calls, so a restart loses at most a few steps. On the next start the service finds
+runs that were cut (not stopped) and resumes each by itself in a new worker (`"resume"` in the
+request): the event numbers continue, a `resumed` event (`after_s`) tells the page, and the page
+follows it as it would any run. A run that a restart cut three times is given up, as is one whose
+profile is gone.
 
 The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
 no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`
@@ -325,7 +378,9 @@ how much was left out, and whatever would show how the service is set up is mask
 folders, Jarvis's own folders and keys, and internal addresses. The workspace stays as it is
 ([ADR 0049](adr/0049-webchat-shows-steps-in-full.md)).
 Reopening a chat restores the steps of completed replies; older replies keep the shorter rows they
-were saved with. A missing result never counts as a success.
+were saved with. A long run keeps its whole log: it is bounded by size, not by a count of steps,
+so the oldest steps give up their arguments and results first and keep their lines, which the
+page folds. A missing result never counts as a success.
 
 ### Image result links, charts, diagrams and math
 

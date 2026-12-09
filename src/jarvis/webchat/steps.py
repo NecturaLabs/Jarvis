@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit
 
 from jarvis import config, paths
@@ -20,11 +20,11 @@ from jarvis.jsonutil import obj
 from jarvis.redact import MARK, redact
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, MutableMapping, Sequence
 
     from jarvis.agent.hooks import CallShown, Progress
 
-MAX_STEPS = 96  # calls and thoughts of one request
+MAX_STEPS = 100_000  # calls and thoughts of one request: a runaway's ceiling, bytes are the bound
 MAX_TARGET = 80
 MAX_CALL = 240  # the argument shown beside the tool's name
 MAX_SUMMARY = 200  # the result's line under it
@@ -33,8 +33,10 @@ MAX_OUTPUT = 12_000
 MAX_THOUGHT = 8000
 MAX_SECONDS = 86_400.0
 _MAX_RESULT = 9999
-_MAX_SAVED = 160_000  # one reply's saved steps, as JSON
+_MAX_SAVED = 640_000  # one reply's saved steps, as JSON
+_MAX_LIVE = 8_000_000  # the steps of a request still running, kept in memory, as text
 _MIN_CUT = 200  # an output this short is kept whole when saved steps are cut to fit
+_HEAVY = ("output", "input", "text", "call", "summary")  # what old steps lose first when too long
 _NAME = re.compile(r"[\w][\w .-]*\Z")
 _HOST = re.compile(r"[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*\Z")
 _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
@@ -532,15 +534,22 @@ def clean_operation_step(raw: dict[str, object]) -> dict[str, object] | None:
 
 @dataclass(slots=True)
 class StepTrace:
-    """Keep a reply's checked step events as an append-only, bounded view for chat history."""
+    """Keep a reply's checked step events as an append-only, bounded view for chat history.
+
+    A long run has thousands of steps, so the bound is bytes: while it runs, the oldest steps
+    give up their arguments and results first (`_MAX_LIVE`), and so do they when saved
+    (`_MAX_SAVED`); a step's row is kept as long as it fits, so the page can fold the old ones.
+    """
 
     rows: dict[int, StepRow] = field(default_factory=dict)
+    size: int = 0
 
     def observe(self, raw: dict[str, object]) -> None:
         """Retain only checked fields; an outcome or a result is written once."""
         kind = raw.get("kind")
         step_id = raw.get("step_id")
         old = self.rows.get(step_id) if type(step_id) is int else None
+        before = _weight(old) if old is not None else 0
         if kind == "tool":
             status = "blocked" if raw.get("outcome") == "blocked" else "running"
             if row := _row(raw, status):
@@ -561,11 +570,16 @@ class StepTrace:
                     old["seconds"] = seconds
         elif kind == "tool_detail" and old is not None and old["action"] != "thought":
             _add_results(old, raw)
+        now = self.rows.get(step_id) if type(step_id) is int else None
+        self.size += (_weight(now) if now is not None else 0) - before
+        if self.size > _MAX_LIVE:
+            self.size = _lighten(list(self.rows.values()), _MAX_LIVE * 3 // 4)
 
     def saved(self) -> str:
         """Save confirmed outcomes, label unfinished attempts honestly, and stay within bounds.
 
-        When the steps are too long to keep whole, the longest outputs are cut first.
+        When the steps are too long to keep whole, the longest outputs are cut first, then the
+        oldest steps give up their arguments and results, then the oldest steps themselves.
         """
         if not self.rows:
             return ""
@@ -582,7 +596,33 @@ class StepTrace:
                 break
             longest[key] = shown(body, len(body) // 2)
             text = json.dumps(rows, ensure_ascii=False)
-        return text if len(text) <= _MAX_SAVED else ""
+        if len(text) > _MAX_SAVED:  # a long run: the oldest steps keep only their line
+            _lighten(rows, _MAX_SAVED * 3 // 4)
+            text = json.dumps(rows, ensure_ascii=False)
+        while len(text) > _MAX_SAVED and rows:  # then the oldest steps go
+            del rows[: max(1, len(rows) // 10)]
+            text = json.dumps(rows, ensure_ascii=False)
+        return text
+
+
+def _weight(row: Mapping[str, object]) -> int:
+    """Return about how many bytes a step holds (the text it carries)."""
+    return 80 + sum(len(str(row.get(key, ""))) for key in _HEAVY)
+
+
+def _lighten(rows: Sequence[Mapping[str, object]], limit: int) -> int:
+    """Strip arguments and results from the oldest steps until the rest weigh at most `limit`.
+
+    Returns the weight left.
+    """
+    total = sum(_weight(row) for row in rows)
+    for row in rows:
+        if total <= limit:
+            break
+        total -= sum(len(str(row.get(key, ""))) for key in _HEAVY)
+        for key in _HEAVY:
+            cast("MutableMapping[str, object]", row).pop(key, None)
+    return total
 
 
 def read_trace(value: str) -> list[StepRow]:

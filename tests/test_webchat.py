@@ -1,6 +1,7 @@
 """Verified Discord identities and independent browser chats."""
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
@@ -16,12 +17,28 @@ import pytest
 from jarvis.config import ModelConfig
 from jarvis.media import watch
 from jarvis.model import StrataModel
+from jarvis.webchat import worker as worker_module
 from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis.webchat.chat import ChatBusyError, ChatService
 from jarvis.webchat.store import Chats
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def test_jarvis_sends_its_identity_and_the_actual_strata_model(tmp_path: Path) -> None:

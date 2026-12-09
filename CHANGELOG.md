@@ -20,8 +20,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the context size, compactions, the model's turn and checkpoints a restarted process can resume from.
   The spoken channel keeps its short limits.
 
-||||||| dda22adf
-
 - The web chat page follows a long run. A run goes on when the tab closes or the phone sleeps: the
   page asks for it again from the last event it saw, and opening the chat shows `Working, 42 min`
   and follows it; Stop still works. The working line now says what is waited for ("Waiting for the
@@ -31,6 +29,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The context meter moves while Jarvis writes and drops at a compaction, which the step log notes
   in one line. The run's todo list shows as a checklist, and a long step log folds older steps into
   groups so it stays fast.
+
+- A web chat request is a run the server owns, so Jarvis can work for hours: it goes on when the
+  tab is closed or the phone sleeps, and the page joins it again with `POST /api/run/follow` from
+  the last event it read. Every event is numbered, kept in memory and in a file under the service's
+  state folder, and the chat load and `/api/me` say when a run is going on. The model is held one
+  call at a time, so other profiles' requests are answered between a long run's calls, and the
+  page hears when the run waits for its turn (`model_wait`). The meter (`context`), compactions
+  (`compacted`) and the todo list (`todos`, saved with the reply) reach the page while the run
+  works. The web chat runs under the configured `[chat]` and `[coding.chat]` budgets instead of
+  fixed 90 and 170 seconds, and one shell command may run 180 seconds (`--command-seconds`). On
+  SIGTERM the service sets running runs aside and resumes them by itself at the next start. A
+  message to another chat of a profile that is working is refused until that run ends. A long
+  run's step log is bounded by size, not cut at 96 steps.
 
 - The web chat has no **Coding** switch any more (ADR 0051): Jarvis moves a chat into coding mode by
   itself when a request is programming work, and back once the conversation has moved on. Each chat

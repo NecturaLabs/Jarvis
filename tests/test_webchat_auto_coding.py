@@ -1,25 +1,41 @@
 """The web chat has no Coding switch: Jarvis moves each chat into coding mode and back by itself."""
 
+import contextlib
 import io
 import json
 import sys
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
+import pytest
 
 from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.media import watch
 from jarvis.model import StrataModel
 from jarvis.webchat import sandbox, worker
+from jarvis.webchat import worker as worker_module
 from jarvis.webchat.steps import OperationSteps
 from jarvis.webchat.store import Chats
 from jarvis.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
-    import pytest
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def _model(payloads: list[dict[str, Any]], *actions: tuple[str, dict[str, object]]) -> StrataModel:
