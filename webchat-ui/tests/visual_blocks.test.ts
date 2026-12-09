@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChartCard, parseChartSpec } from "../src/components/ChartCard";
+import { ChartCard, ChartPlot, chartWidth, parseChartSpec } from "../src/components/ChartCard";
 import {
   type FlowchartModel,
   layoutFlowchart,
@@ -403,6 +403,36 @@ describe("C3 percentage donuts", () => {
   test("keeps a total that says something, and shares of plain amounts", () => {
     expect(donut("%", [40, 20])).toEqual(expect.arrayContaining(["60%", "Total", "40%"]));
     expect(donut(undefined, [45, 55])).toEqual(expect.arrayContaining(["100", "Total", "45 (45.0%)"]));
+  });
+});
+
+describe("charts on a narrow screen", () => {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
+  const specs = [
+    { type: "bar", unit: "$k", labels: months, series: [{ values: [12, 14, 15, 19, 22, 24] }] },
+    { type: "line", labels: months, series: [{ values: [1, 2, 3, 4, 5, 6] }] },
+    { type: "hbar", labels: ["A very long repository name number one", "Short"], series: [{ values: [120000, 3400] }] },
+    { type: "scatter", series: [{ points: [{ x: 600, y: 3.8 }, { x: 2100, y: 4.6 }] }] },
+  ];
+
+  test("draws at the card's width and not a shrunk desktop drawing", () => {
+    expect(chartWidth(0)).toBe(640);
+    expect(chartWidth(342)).toBe(318);
+    expect(chartWidth(900)).toBe(640);
+    for (const raw of specs) {
+      const spec = parseChartSpec(JSON.stringify(raw));
+      if (!spec) throw new Error("not parsed");
+      const html = renderToStaticMarkup(
+        createElement(ChartPlot, { spec, width: 318, svgRef: { current: null }, onHover: () => {} }),
+      );
+      expect(html).toContain('viewBox="0 0 318 ');
+      expect(html).not.toContain("min-w-");
+      // Every upright piece of text ends inside the drawing.
+      for (const [, x, anchor, text] of html.matchAll(/<text x="([\d.]+)"[^>]*?text-anchor="(start|middle)"[^>]*>([^<]*)<\/text>/g)) {
+        const room = anchor === "start" ? text.length * 6.6 : (text.length * 6.6) / 2;
+        expect(Number(x) + room).toBeLessThanOrEqual(318);
+      }
+    }
   });
 });
 

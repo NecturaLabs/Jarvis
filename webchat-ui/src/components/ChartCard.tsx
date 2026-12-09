@@ -320,20 +320,32 @@ function truncateLabel(text: string, maxChars: number): string {
 
 /* --- SVG Chart Renderers ------------------------------------------------------------- */
 
+const CHART_W = 640;
+
+/**
+ * The width a chart is laid out at in a card this wide (0: not measured yet). A narrow card gets
+ * a narrow drawing, so its text keeps its size instead of shrinking with a wide one.
+ */
+export function chartWidth(cardWidth: number): number {
+  return cardWidth > 0 ? Math.max(260, Math.min(CHART_W, Math.floor(cardWidth) - 24)) : CHART_W;
+}
+
+/** Room for axis text of the 11px monospace face. */
+const textRoom = (texts: string[]) => Math.ceil(Math.max(0, ...texts.map((t) => t.length)) * 6.6) + 12;
+
 interface TooltipState {
   label: string;
   entries: { name: string; value: string; color: string }[];
 }
 
-function VerticalBarOrLineSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
+interface PlotProps {
   spec: ChartSpec;
+  width: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onHover: (tip: TooltipState | null) => void;
-}) {
+}
+
+function VerticalBarOrLineSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const n = spec.labels.length;
   const seriesCount = spec.series.length;
@@ -343,11 +355,14 @@ function VerticalBarOrLineSvg({
   const rawMax = spec.type === "bar" ? Math.max(0, ...allVals) : Math.max(...allVals);
   const { min, max, ticks } = niceTicks(rawMin, rawMax, 4);
 
-  const width = 640;
-  const padLeft = 64;
+  const narrow = width < CHART_W;
+  const padLeft = narrow ? textRoom(ticks.map((t) => formatMetric(t, spec.unit, spec.unitPosition))) : 64;
   const padRight = 22;
   const padTop = 20;
-  const rotatedLabels = n > 7 || spec.labels.some((l) => l.length > 10);
+  const rotatedLabels =
+    n > 7 ||
+    spec.labels.some((l) => l.length > 10) ||
+    (narrow && textRoom(spec.labels) > (width - padLeft - padRight) / Math.max(1, n));
   const padBottom = rotatedLabels ? 62 : 42;
   const height = rotatedLabels ? 300 : 276;
   const plotW = width - padLeft - padRight;
@@ -388,7 +403,7 @@ function VerticalBarOrLineSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (${spec.type} chart)` : `${spec.type} chart`}
-      className={cn("block h-auto w-full select-none", n > 5 && "min-w-[28rem]")}
+      className="block h-auto w-full select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {/* Gridlines and Y ticks */}
@@ -523,7 +538,8 @@ function VerticalBarOrLineSvg({
 
       {/* X axis labels */}
       {spec.labels.map((lbl, idx) => {
-        const step = n > 14 ? Math.ceil(n / 10) : 1;
+        const fits = Math.max(1, Math.floor(plotW / (rotatedLabels ? 22 : 40)));
+        const step = Math.max(n > 14 ? Math.ceil(n / 10) : 1, Math.ceil(n / fits));
         if (idx % step !== 0 && idx !== n - 1) return null;
         const cx = xCenter(idx);
         const y = padTop + plotH + 14;
@@ -570,25 +586,21 @@ function VerticalBarOrLineSvg({
   );
 }
 
-function HorizontalBarSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
-  spec: ChartSpec;
-  svgRef: React.RefObject<SVGSVGElement | null>;
-  onHover: (tip: TooltipState | null) => void;
-}) {
+function HorizontalBarSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const n = spec.labels.length;
   const seriesCount = spec.series.length;
   const allVals = spec.series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const { min, max, ticks } = niceTicks(Math.min(0, ...allVals), Math.max(0, ...allVals), 4);
 
-  const width = 640;
   const maxLabelChars = Math.min(22, Math.max(8, ...spec.labels.map((l) => l.length)));
-  const padLeft = Math.min(176, Math.max(86, maxLabelChars * 7.2 + 16));
-  const padRight = 64;
+  const padLeft = Math.min(176, Math.max(86, maxLabelChars * 7.2 + 16), Math.round(width * 0.4));
+  const labelChars = Math.min(22, Math.floor((padLeft - 12) / 6.6));
+  // The value written after the longest bar, and the last tick's right half.
+  const padRight = Math.max(
+    width < CHART_W ? textRoom([formatMetric(max, spec.unit, spec.unitPosition)]) : 64,
+    textRoom(allVals.map((v) => formatMetric(v, spec.unit, spec.unitPosition))),
+  );
   const padTop = 14;
   const padBottom = 34;
   const rowH = Math.max(30, seriesCount * 16 + 14);
@@ -625,11 +637,13 @@ function HorizontalBarSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (horizontal bar chart)` : "Horizontal bar chart"}
-      className="block h-auto w-full min-w-[26rem] select-none"
+      className="block h-auto w-full select-none"
       onMouseLeave={() => handleSelect(null)}
     >
       {ticks.map((tick, ti) => {
         const x = xOf(tick);
+        // On a narrow chart the numbers would run together, so every other one is written.
+        const written = width >= 480 || ti % 2 === 0;
         const isZero = tick === 0;
         return (
           <g key={ti}>
@@ -642,17 +656,19 @@ function HorizontalBarSvg({
               strokeWidth={isZero ? 1.2 : 1}
               strokeDasharray={isZero ? undefined : "3 4"}
             />
-            <text
-              x={x}
-              y={padTop + plotH + 14}
-              textAnchor="middle"
-              dominantBaseline="hanging"
-              fill="var(--muted)"
-              fontSize="11"
-              fontFamily="var(--font-mono-stack)"
-            >
-              {formatMetric(tick, spec.unit, spec.unitPosition)}
-            </text>
+            {written ? (
+              <text
+                x={x}
+                y={padTop + plotH + 14}
+                textAnchor="middle"
+                dominantBaseline="hanging"
+                fill="var(--muted)"
+                fontSize="11"
+                fontFamily="var(--font-mono-stack)"
+              >
+                {formatMetric(tick, spec.unit, spec.unitPosition)}
+              </text>
+            ) : null}
           </g>
         );
       })}
@@ -692,7 +708,7 @@ function HorizontalBarSvg({
               fontWeight={activeIdx === idx ? "600" : "500"}
               fontFamily="var(--font-sans-stack)"
             >
-              {truncateLabel(lbl, 22)}
+              {truncateLabel(lbl, labelChars)}
             </text>
             {spec.series.map((s, si) => {
               const val = s.values[idx];
@@ -941,26 +957,17 @@ function DonutSvg({
   );
 }
 
-function ScatterSvg({
-  spec,
-  svgRef,
-  onHover,
-}: {
-  spec: ChartSpec;
-  svgRef: React.RefObject<SVGSVGElement | null>;
-  onHover: (tip: TooltipState | null) => void;
-}) {
+function ScatterSvg({ spec, width, svgRef, onHover }: PlotProps) {
   const series = spec.scatterSeries ?? [];
   const allPts = series.flatMap((s) => s.points);
   const xs = allPts.map((p) => p.x);
   const ys = allPts.map((p) => p.y);
-  const xAxis = niceTicks(Math.min(...xs), Math.max(...xs), 5);
+  const xAxis = niceTicks(Math.min(...xs), Math.max(...xs), width < 480 ? 3 : 5);
   const yAxis = niceTicks(Math.min(...ys), Math.max(...ys), 4);
 
-  const width = 640;
   const height = 280;
-  const padLeft = 64;
-  const padRight = 24;
+  const padLeft = width < CHART_W ? textRoom(yAxis.ticks.map((t) => formatMetric(t, spec.unit, spec.unitPosition))) : 64;
+  const padRight = Math.max(24, textRoom([numFmt.format(xAxis.max)]) / 2);
   const padTop = 20;
   const padBottom = 42;
   const plotW = width - padLeft - padRight;
@@ -976,7 +983,7 @@ function ScatterSvg({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={spec.title ? `${spec.title} (scatter plot)` : "Scatter plot"}
-      className="block h-auto w-full min-w-[26rem] select-none"
+      className="block h-auto w-full select-none"
       onMouseLeave={() => onHover(null)}
     >
       {yAxis.ticks.map((t, i) => (
@@ -1088,6 +1095,13 @@ function ScatterSvg({
   );
 }
 
+/** The drawing for a chart's type, other than a donut, which stacks its own legend. */
+export function ChartPlot(props: PlotProps) {
+  if (props.spec.type === "hbar") return <HorizontalBarSvg {...props} />;
+  if (props.spec.type === "scatter") return <ScatterSvg {...props} />;
+  return <VerticalBarOrLineSvg {...props} />;
+}
+
 /* --- ChartCard Wrapper Component ----------------------------------------------------- */
 
 export const ChartCard = React.memo(function ChartCard({
@@ -1102,20 +1116,19 @@ export const ChartCard = React.memo(function ChartCard({
   const [view, setView] = React.useState<"chart" | "data" | "source">("chart");
   const [tooltip, setTooltip] = React.useState<TooltipState | null>(null);
   const [copied, setCopied] = React.useState(false);
-  const [compactDonut, setCompactDonut] = React.useState(false);
+  const [cardWidth, setCardWidth] = React.useState(0);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
 
   React.useEffect(() => {
-    if (spec.type !== "donut") return;
     const el = cardRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const sync = () => setCompactDonut(el.clientWidth > 0 && el.clientWidth < 460);
+    const sync = () => setCardWidth(el.clientWidth);
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [spec.type]);
+  }, []);
 
   const legendItems =
     spec.type === "scatter"
@@ -1304,14 +1317,15 @@ export const ChartCard = React.memo(function ChartCard({
           </div>
 
           <div className="overflow-x-auto overscroll-x-contain">
-            {spec.type === "hbar" ? (
-              <HorizontalBarSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
-            ) : spec.type === "donut" ? (
-              <DonutSvg spec={spec} svgRef={svgRef} compact={compactDonut} onHover={setTooltip} />
-            ) : spec.type === "scatter" ? (
-              <ScatterSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
+            {spec.type === "donut" ? (
+              <DonutSvg
+                spec={spec}
+                svgRef={svgRef}
+                compact={cardWidth > 0 && cardWidth < 460}
+                onHover={setTooltip}
+              />
             ) : (
-              <VerticalBarOrLineSvg spec={spec} svgRef={svgRef} onHover={setTooltip} />
+              <ChartPlot spec={spec} width={chartWidth(cardWidth)} svgRef={svgRef} onHover={setTooltip} />
             )}
           </div>
 
