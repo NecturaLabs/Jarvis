@@ -19,6 +19,7 @@ import { MemoryView } from "@/components/MemoryView";
 import { MobileNav } from "@/components/MobileNav";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
 import { Sidebar } from "@/components/Sidebar";
+import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
 import { StreamAudioPlayer } from "@/lib/streamAudio";
@@ -34,13 +35,18 @@ import {
   call,
   describeTimings,
   numberFormat,
-  readReplyStream,
   resampleChunks,
   writeWav,
 } from "@/lib/api";
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
-import { failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { normalizeTodos } from "@/lib/todos";
+import { createThrottle } from "@/lib/contextMeter";
+import { streamRun } from "@/lib/runFollow";
+import { initialRun, meterNow, reduceRun } from "@/lib/runState";
+import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
+import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
 import { streamReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
@@ -50,7 +56,7 @@ import {
 } from "@/lib/preferences";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort } from "@/lib/effort";
-import { markSteersTaken, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
+import { markSteersTaken, nextBlocked, queueOf, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
   AccessData,
   AccessibilityPrefs,
@@ -71,15 +77,40 @@ import type {
   Profile,
   ProfileSettingsData,
   QueuedMessage,
+  RunInfo,
   ServiceStatus,
   SlashCommand,
   SteerNote,
+  StreamEvent,
   TurnTimings,
   WorkspaceDirData,
   WorkspaceFileData,
 } from "@/types";
 
 const MAX_CACHE_CHATS = 20;
+
+/** A run going on that this page did not start: followed from its start to show it as it goes. */
+interface AttachedRun {
+  chat: string;
+  title: string;
+  /** When the run began, in Unix seconds. */
+  startedAt: number;
+  /** The words of the request, when the page knows them. */
+  words?: string;
+  sent?: number;
+  request?: string;
+}
+
+/** The reply this page is reading the stream of, so it can be stopped, cut or taken over. */
+interface Driver {
+  chat: string | undefined;
+  words: string;
+  sent: number;
+  attached: boolean;
+  superseded: boolean;
+  abort: AbortController;
+  cut?: () => void;
+}
 
 const SLASH_ALIASES: Record<string, string> = {
   "/?": "/help",
@@ -119,6 +150,7 @@ function toChatMessages(
     thumbs: m.images?.length ? m.images : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
+    todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
     sent: m.role === "user" && typeof m.sent === "number" && Number.isSafeInteger(m.sent) && m.sent > 0 ? m.sent : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
   }));
@@ -224,7 +256,7 @@ export function App() {
   // Counts sends: a reply's ending checks that no later message has started since.
   const sendSeqRef = React.useRef(0);
   const submitOverrideRef = React.useRef<
-    ((overrideText?: string, action?: BusySendMode, followUp?: boolean) => Promise<void>) | null
+    ((overrideText?: string, action?: BusySendMode, followUp?: boolean, attach?: AttachedRun) => Promise<void>) | null
   >(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
@@ -233,6 +265,19 @@ export function App() {
   const [speakReplies, setSpeakReplies] = React.useState(false);
   const [coding, setCoding] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  // A run going on in one of the profile's chats (this page's own, or one found on the server).
+  const [runInfo, setRunInfoState] = React.useState<RunInfo | null>(null);
+  const runInfoRef = React.useRef<RunInfo | null>(null);
+  const setRunInfo = React.useCallback((next: RunInfo | null) => {
+    runInfoRef.current = next;
+    setRunInfoState(next);
+  }, []);
+  // What the reply on screen waits for, and the link to the server.
+  const [liveRun, setLiveRun] = React.useState<LiveRun | null>(null);
+  const driverRef = React.useRef<Driver | null>(null);
+  const attachRunRef = React.useRef<(chat: ChatDetail) => Promise<void>>(async () => {});
+  const refreshRunRef = React.useRef<() => Promise<void>>(async () => {});
+  const hiddenAtRef = React.useRef(0);
   const [liveChatId, setLiveChatId] = React.useState<string | undefined>(undefined);
 
   // Images & Lightbox
@@ -428,13 +473,13 @@ export function App() {
   }, [prefs]);
 
   // Dynamic page title, favicon & background-tab notifications
-  const [unreadReply, setUnreadReply] = React.useState(false);
+  const [unread, setUnread] = React.useState<Unread>("");
   const activeNotifRef = React.useRef<Notification | null>(null);
   const prefsRef = React.useRef(prefs);
   prefsRef.current = prefs;
 
   const dismissNotification = React.useCallback(() => {
-    setUnreadReply(false);
+    setUnread("");
     if (activeNotifRef.current) {
       activeNotifRef.current.close();
       activeNotifRef.current = null;
@@ -457,10 +502,11 @@ export function App() {
     };
   }, [dismissNotification]);
 
-  const notifyBackground = React.useCallback((title: string, body: string) => {
+  const notifyBackground = React.useCallback((title: string, body: string, kind: Unread = "replied") => {
     if (!document.hidden) return;
-    setUnreadReply(true);
+    setUnread(kind);
     if (
+      kind === "stopped" ||
       !prefsRef.current.notifications ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
@@ -478,7 +524,7 @@ export function App() {
       n.onclick = () => {
         window.focus();
         n.close();
-        setUnreadReply(false);
+        setUnread("");
       };
       activeNotifRef.current = n;
     } catch {
@@ -531,24 +577,16 @@ export function App() {
       baseTitle = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
     }
 
-    if (busy) {
-      const stage = /in line/i.test(statusText)
-        ? "Queued…"
-        : /waiting for the model/i.test(statusText)
-          ? "Loading model…"
-          : /replying/i.test(statusText)
-            ? "Replying…"
-            : "Working…";
-      document.title = `${stage} · ${baseTitle}`;
-      setFavicon("/mark-busy.svg");
-    } else if (unreadReply) {
-      document.title = `● ${baseTitle}`;
-      setFavicon("/mark-ready.svg");
-    } else {
-      document.title = baseTitle;
-      setFavicon("/mark.svg");
-    }
-  }, [gateState, activeView, activeChatTitle, selectedFile?.name, busy, statusText, unreadReply]);
+    const stage = liveRun?.queuedPlace != null
+      ? "Waiting…"
+      : /waiting for the model to start/i.test(statusText)
+        ? "Loading model…"
+        : /replying/i.test(statusText)
+          ? "Replying…"
+          : "Working…";
+    document.title = tabTitle({ base: baseTitle, stage, busy, unread });
+    setFavicon(busy ? "/mark-busy.svg" : unread ? "/mark-ready.svg" : "/mark.svg");
+  }, [gateState, activeView, activeChatTitle, selectedFile?.name, busy, statusText, unread, liveRun?.queuedPlace]);
 
   const stopAudio = React.useCallback(() => {
     audioReqIdRef.current += 1;
@@ -856,6 +894,7 @@ export function App() {
   const renderLoadedChat = React.useCallback(
     (chat: ChatDetail | null, winSize?: number) => {
       revokeSentBlobs();
+      activeChatIdRef.current = chat?.id;
       setActiveChatId(chat?.id);
       setLoadedChatTitle(chat?.title || "");
       effortRef.current = chatEffort(chat?.effort);
@@ -899,6 +938,7 @@ export function App() {
         if (epoch !== sessionEpochRef.current || viewToken !== chatViewTokenRef.current) return;
         cacheChat(chat);
         renderLoadedChat(chat);
+        void attachRunRef.current(chat);
       } catch (err) {
         if (
           err instanceof SessionEndedError ||
@@ -938,6 +978,7 @@ export function App() {
       }
       setProfile(next);
       setAssistantName(next.assistant?.trim() || "Jarvis");
+      if (!driverRef.current) setRunInfo(next.run ?? null);
 
       if (!next.name) {
         activeSubjectRef.current = null;
@@ -989,6 +1030,7 @@ export function App() {
         if (next.active) {
           cacheChat(next.active);
           renderLoadedChat(next.active, next.context_window);
+          void attachRunRef.current(next.active);
         } else if ("active" in next) {
           renderLoadedChat(null, next.context_window);
           setErrorText("This chat could not be found.");
@@ -1041,7 +1083,7 @@ export function App() {
       );
       setLoading(false);
     }
-  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, stopAudio]);
+  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
 
   connectRef.current = connect;
 
@@ -1062,10 +1104,15 @@ export function App() {
       void openChat(currentUrlChatId(), false);
     };
     const onVisibility = () => {
-      if (!document.hidden) {
-        void pollStatus();
-        void checkFrontendUpdate(true);
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+        return;
       }
+      void pollStatus();
+      void checkFrontendUpdate(true);
+      // A phone that slept leaves a connection that looks open: read the run again from where it was.
+      if (Date.now() - hiddenAtRef.current > 3000) driverRef.current?.cut?.();
+      void refreshRunRef.current();
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === "jarvis-auth-event") void connect();
@@ -1428,11 +1475,10 @@ export function App() {
           return;
         }
         const pct = Math.min(100, Math.round((contextState.used / contextState.window) * 100));
-        const kind = contextState.estimated && contextState.used > 0 ? "estimated from chat length" : "reported by the model";
         addSystemNote(
           "Context window",
           [
-            `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%, ${kind})`,
+            `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%)`,
             `Remaining: ${numberFormat.format(Math.max(0, contextState.window - contextState.used))} tokens`,
             `Turns in this chat: ${numberFormat.format(contextState.turns || 0)}`,
           ].join("\n"),
@@ -1792,7 +1838,9 @@ export function App() {
     const reqId = requestIdRef.current;
     if (!reqId) return;
     try {
-      await api("/api/stop", { request: reqId });
+      // A page that took over a run it did not start knows the run by its chat.
+      const driver = driverRef.current;
+      await api("/api/stop", { request: reqId, ...(driver?.attached ? { chat: driver.chat } : {}) });
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
         setErrorText(failureText(err, "Could not stop reply."));
@@ -1823,7 +1871,10 @@ export function App() {
     const note: SteerNote = { text, taken: false };
     liveSteersRef.current = [...liveSteersRef.current, note];
     showSteers(liveSteersRef.current);
-    const sent = steerChainRef.current.then(() => api("/api/steer", { request: reqId, message: text }));
+    const driver = driverRef.current;
+    const sent = steerChainRef.current.then(() => api("/api/steer", {
+      request: reqId, message: text, ...(driver?.attached ? { chat: driver.chat } : {}),
+    }));
     steerChainRef.current = sent.then(() => undefined, () => undefined);
     let joined = false;
     try {
@@ -1835,7 +1886,7 @@ export function App() {
     if (joined || !liveSteersRef.current.includes(note)) return;
     liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
     showSteers(liveSteersRef.current);
-    updateQueue((q) => [queuedMessage(text), ...q]);
+    updateQueue((q) => [queuedMessage(text, activeChatIdRef.current), ...q]);
   }, [api, showSteers, updateQueue]);
 
   /**
@@ -1843,25 +1894,36 @@ export function App() {
    * steer it or wait in the queue. A `followUp` was queued for after the reply before it: its
    * speech waits for that reply to be heard instead of cutting it off.
    */
-  const handleSubmit = React.useCallback(async (overrideText?: string, action?: BusySendMode, followUp = false) => {
-    const trimmed = (overrideText !== undefined ? overrideText : inputValue).trim();
-    if (pendingImages.some((i) => i.uploading)) return;
-    const attached = overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
-    if (!trimmed && !attached.length) return;
+  const handleSubmit = React.useCallback(async (
+    overrideText?: string,
+    action?: BusySendMode,
+    followUp = false,
+    attach?: AttachedRun,
+  ) => {
+    const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
+    if (!attach && pendingImages.some((i) => i.uploading)) return;
+    const attached = attach || overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
+    if (!attach && !trimmed && !attached.length) return;
     const isSlashCommand =
       Boolean(trimmed) && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
 
     // A request runs from its send until its reply's text is done (`requestIdRef`), which can be
-    // before this render's `busy` says so.
-    if (requestIdRef.current) {
+    // before this render's `busy` says so. Jarvis may also work in another chat of the profile:
+    // what is typed here then waits in this chat's queue, and sends when that run ends.
+    const here = activeChatIdRef.current;
+    const runChat = runInfoRef.current?.chat;
+    const elsewhere = Boolean(runChat) && runChat !== here;
+    if (attach) {
+      if (requestIdRef.current) return;
+    } else if (requestIdRef.current || elsewhere) {
       if (!trimmed) return;
       if (overrideText === undefined) setInputValue("");
       if (overrideText !== undefined) {
         // A message sent from the queue while another reply runs waits first in line again.
-        updateQueue((q) => [queuedMessage(trimmed), ...q]);
-      } else if (isSlashCommand || (action ?? prefs.busySendMode) === "queue") {
+        updateQueue((q) => [queuedMessage(trimmed, here, elsewhere), ...q]);
+      } else if (isSlashCommand || elsewhere || (action ?? prefs.busySendMode) === "queue") {
         // A command runs once the reply is done, never as words for it.
-        updateQueue((q) => [...q, queuedMessage(trimmed)]);
+        updateQueue((q) => [...q, queuedMessage(trimmed, here, elsewhere)]);
       } else {
         void steerReply(trimmed);
       }
@@ -1881,37 +1943,74 @@ export function App() {
     }
 
     const sendSeq = ++sendSeqRef.current;
-    const reqId = crypto.randomUUID().replaceAll("-", "");
+    const reqId = attach ? attach.request || attach.chat : crypto.randomUUID().replaceAll("-", "");
     requestIdRef.current = reqId;
+    const driver: Driver = {
+      chat: attach?.chat ?? activeChatIdRef.current,
+      words: attach?.words ?? trimmed,
+      sent: attach?.sent ?? Date.now(),
+      attached: Boolean(attach),
+      superseded: false,
+      abort: new AbortController(),
+    };
+    driverRef.current = driver;
+    let startedAtMs = attach ? attach.startedAt * 1000 : Date.now();
     setBusy(true);
     setErrorText("");
-    setStatusText(`Waiting for ${assistantName}…`);
-    setInputValue("");
-    setPendingImages([]);
+    setStatusText(attach ? `Following ${assistantName}’s work…` : `Waiting for ${assistantName}…`);
+    if (!attach) {
+      setInputValue("");
+      setPendingImages([]);
+    }
+    if (attach) setRunInfo({ chat: attach.chat, title: attach.title, started_at: attach.startedAt });
+    else if (activeChatIdRef.current) {
+      setRunInfo({ chat: activeChatIdRef.current, title: activeChatTitle, started_at: startedAtMs / 1000 });
+    }
 
     const userMsgId = `u-${reqId}`;
     const asstMsgId = `a-${reqId}`;
-    liveUserMsgRef.current = userMsgId;
+    const showsRequest = !attach || Boolean(attach.words);
+    liveUserMsgRef.current = showsRequest ? userMsgId : null;
     liveSteersRef.current = [];
     const sentUrls = attached.map((i) => i.url);
     for (const u of sentUrls) {
       if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
     }
     const imageIds = attached.map((i) => i.id);
-    const priorChat = activeChatIdRef.current;
+    const priorChat = attach?.chat ?? activeChatIdRef.current;
     const viewToken = chatViewTokenRef.current;
     const sessionEpoch = sessionEpochRef.current;
     const subject = activeSubjectRef.current;
     const priorAssistantCount = messagesRef.current.filter((m) => m.role === "assistant").length;
     const sameSession = () =>
-      sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
+      !driver.superseded && sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
     const isSameView = () => sameSession() && chatViewTokenRef.current === viewToken;
 
     setMessages((prev) => [
       ...prev,
-      { id: userMsgId, role: "user", content: trimmed, thumbs: sentUrls, sent: Date.now() },
+      ...(showsRequest
+        ? [{ id: userMsgId, role: "user" as const, content: driver.words, thumbs: sentUrls, sent: driver.sent }]
+        : []),
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
+
+    let busyChat: string | undefined;
+    let run = initialRun();
+    let shownLive = "";
+    const syncLive = () => {
+      const key = `${run.queuedPlace}|${run.modelBusySince}|${startedAtMs}`;
+      if (key === shownLive || !isSameView()) return;
+      shownLive = key;
+      setLiveRun({ startedAt: startedAtMs, queuedPlace: run.queuedPlace, modelBusySince: run.modelBusySince });
+    };
+    // The meter moves with the figure the run reports, and while a call writes, at most once a second.
+    const showMeter = () => {
+      const meter = meterNow(run);
+      if (!meter || !isSameView()) return;
+      setContextState((prev) => ({ ...meter, turns: run.turns ?? prev?.turns ?? 0 }));
+    };
+    const moveMeter = createThrottle(showMeter, 1000);
+    syncLive();
 
     let startedChat = priorChat;
     let firstTurnPersisted = false;
@@ -2038,25 +2137,47 @@ export function App() {
     try {
       const sentClip = clipRef.current;
       clipRef.current = null;
-      const res = await api("/api/send", {
-        chat: priorChat ?? null,
-        message: trimmed,
-        request: reqId,
-        clip: sentClip,
-        effort,
-        ...(wantStreamSpeak ? { speak: true } : {}),
-        ...(imageIds.length ? { images: imageIds } : {}),
-      });
+      const res = attach
+        ? null
+        : await api("/api/send", {
+            chat: priorChat ?? null,
+            message: trimmed,
+            request: reqId,
+            clip: sentClip,
+            effort,
+            ...(wantStreamSpeak ? { speak: true } : {}),
+            ...(imageIds.length ? { images: imageIds } : {}),
+          }, driver.abort.signal);
 
-      const stream = readReplyStream(res, (event) => {
+      const handleEvent = (event: StreamEvent) => {
         if (!sameSession()) return;
+        run = reduceRun(run, event, Date.now());
+        if (event.type === "run" && typeof event.started_at === "number") {
+          startedAtMs = event.started_at * 1000;
+          if (event.request) requestIdRef.current = event.request;
+          if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
+        }
+        syncLive();
+        if (event.type === "context" || event.type === "compacted") {
+          moveMeter();
+          moveMeter.flush();
+        } else if (event.type === "step" && event.kind === "progress") {
+          moveMeter();
+        }
         if (event.type === "queued") {
-          const ahead = (event.place || 1) - 1;
-          setStatusText(
-            ahead
-              ? `In line behind ${ahead} ${ahead === 1 ? "request" : "requests"}…`
-              : "You’re next in line…",
-          );
+          setStatusText(waitingLine(run.queuedPlace ?? 1));
+        } else if (event.type === "compacted" && typeof event.before === "number" && typeof event.after === "number") {
+          const note = compactionNote(event.before, event.after);
+          if (isSameView()) {
+            setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote(m.steps ?? [], note) } : m));
+          }
+        } else if (event.type === "resumed") {
+          if (isSameView()) {
+            setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote(m.steps ?? [], resumedNote()) } : m));
+          }
+        } else if (event.type === "todos") {
+          const todos = run.todos;
+          if (isSameView()) setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, todos } : m));
         } else if (event.type === "steered" && typeof event.count === "number") {
           liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
           if (isSameView()) showSteers(liveSteersRef.current);
@@ -2067,8 +2188,10 @@ export function App() {
         } else if (event.type === "started" && event.id) {
           imagesTaken = true;
           startedChat = event.id;
+          driver.chat = event.id;
           startedTitle = event.title || startedTitle || "New chat";
           setLiveChatId(event.id);
+          setRunInfo({ chat: event.id, title: startedTitle, started_at: startedAtMs / 1000 });
           if (isSameView()) {
             setActiveChatId(event.id);
             setLoadedChatTitle(startedTitle);
@@ -2144,6 +2267,7 @@ export function App() {
                     : m,
                 ),
               );
+              moveMeter.cancel();
               if (event.context?.window) {
                 setContextState({ ...event.context, estimated: false });
               }
@@ -2159,8 +2283,24 @@ export function App() {
           stopPacer();
           streamPlayer?.stop(false);
           if (event.reattach) imagesTaken = true;
+          if (event.busy_chat) throw new BusyChatError(event.error || "Jarvis is working in another chat.", event.busy_chat);
           throw new Error(event.error || "Jarvis couldn’t finish that reply.");
         }
+      };
+
+      const stream = streamRun(res, {
+        follow: (after) => {
+          const chat = startedChat;
+          if (!chat) throw new Error("The connection ended before Jarvis finished. Try again.");
+          return api("/api/run/follow", { chat, after }, driver.abort.signal);
+        },
+        onEvent: handleEvent,
+        onLink: (link) => {
+          setStatusText(link === "lost" ? "Reconnecting to Jarvis…" : `${assistantName} is working…`);
+        },
+        onReader: (cut) => {
+          driver.cut = cut;
+        },
       });
 
       await Promise.race([stream, replyDone]);
@@ -2171,25 +2311,42 @@ export function App() {
     } catch (err) {
       stopPacer();
       streamPlayer?.stop(false);
-      if (sameSession() && !(err instanceof SessionEndedError)) {
+      if (err instanceof BusyChatError) {
+        busyChat = err.chat;
+      } else if (sameSession() && !(err instanceof SessionEndedError)) {
         const errMsg = failureText(err, "Could not send message.");
         setErrorText(errMsg);
-        notifyBackground(`${assistantName} couldn’t finish`, errMsg);
+        notifyBackground(`${assistantName} couldn’t finish`, errMsg, "failed");
       }
     } finally {
       stopPacer();
+      moveMeter.cancel();
+      // Another reader took the run over: it owns the page's state from here.
+      if (driver.superseded) return;
+      driverRef.current = null;
       requestIdRef.current = null;
       setBusy(false);
       setLiveChatId(undefined);
+      setLiveRun(null);
       setStatusText(outcome);
+      if (busyChat) {
+        setRunInfo({ chat: busyChat, title: "", started_at: Date.now() / 1000 });
+        void refreshRunRef.current();
+      } else if (runInfoRef.current?.chat === (startedChat ?? driver.chat)) {
+        setRunInfo(null);
+        if (startedChat) chatCacheRef.current.delete(startedChat);
+      }
+      if (outcome === "Reply stopped." && sameSession()) notifyBackground(`${assistantName} stopped`, "", "stopped");
 
       // Words the request never read are not part of it: they go first in the queue.
       const { taken: takenSteers, left: unreadSteers } = settleSteers(liveSteersRef.current);
       if (isSameView()) showSteers(takenSteers);
       liveSteersRef.current = [];
       liveUserMsgRef.current = null;
-      if (sameSession() && unreadSteers.length) updateQueue((q) => requeueFirst(q, unreadSteers));
-      const nextQueued = isSameView() ? queueRef.current[0] : undefined;
+      if (sameSession() && unreadSteers.length) updateQueue((q) => requeueFirst(q, unreadSteers, startedChat));
+      const nextQueued = isSameView()
+        ? queueOf(queueRef.current, startedChat).find((item) => !item.blocked)
+        : undefined;
       const hasFollowUp = outcome === "Reply ready." && Boolean(nextQueued);
 
       if (outcome === "Reply ready.") {
@@ -2216,11 +2373,19 @@ export function App() {
       } else {
         if (isSameView()) {
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
-          // The request is gone, so its steers are too: they wait first in the queue.
-          if (takenSteers.length) updateQueue((q) => requeueFirst(q, takenSteers.map((n) => n.text)));
-          // Words typed meanwhile stay in the box; the failed message then waits in the queue.
-          if (!(inputRef.current?.value ?? "").trim()) setInputValue(trimmed);
-          else updateQueue((q) => [queuedMessage(trimmed), ...q]);
+          if (attach) {
+            // A run that is gone by the time it is followed: the chat as saved is what there is to show.
+            void openChat(attach.chat, false);
+          } else if (busyChat) {
+            // Jarvis works in another chat: the message waits here and sends when that run ends.
+            updateQueue((q) => [...q, queuedMessage(trimmed, priorChat, true)]);
+          } else {
+            // The request is gone, so its steers are too: they wait first in the queue.
+            if (takenSteers.length) updateQueue((q) => requeueFirst(q, takenSteers.map((n) => n.text), priorChat));
+            // Words typed meanwhile stay in the box; the failed message then waits in the queue.
+            if (!(inputRef.current?.value ?? "").trim()) setInputValue(trimmed);
+            else updateQueue((q) => [queuedMessage(trimmed, priorChat), ...q]);
+          }
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
             setPendingImages(attached);
@@ -2264,13 +2429,112 @@ export function App() {
     updateQueue,
     effort,
     keepEffort,
+    openChat,
+    setRunInfo,
   ]);
 
   submitOverrideRef.current = handleSubmit;
 
+  /* --- A run that goes on while the page looks away ---------------------------------- */
+
+  /** Ask the server which chat of the profile has a run going, and what is left to show of it. */
+  const refreshRun = React.useCallback(async () => {
+    try {
+      const next = (await (await api("/api/me?init=1")).json()) as Profile;
+      // This page reads its own run as it goes.
+      if (driverRef.current) return;
+      const before = runInfoRef.current;
+      setRunInfo(next.run ?? null);
+      if (next.status) applyServiceStatus(next.status);
+      if (before && !next.run) chatCacheRef.current.delete(before.chat);
+      if (Array.isArray(next.chats) && (before?.chat !== next.run?.chat || !next.run)) {
+        const fresh = next.chats;
+        setChats((prev) => [...prev.filter((chat) => chat.unsaved), ...fresh]);
+      }
+      // A run begun elsewhere in the chat that is open: load it and follow it.
+      if (next.run && next.run.chat === activeChatIdRef.current) void openChat(next.run.chat, false);
+    } catch {
+      // Unreachable for now; the next check asks again.
+    }
+  }, [api, applyServiceStatus, openChat, setRunInfo]);
+  refreshRunRef.current = refreshRun;
+
+  /**
+   * Follow a run the chat says is going on: after a reload, or on coming back to the chat while this
+   * page was reading it from afar. The page reads it from its start, so the log, the todo list and
+   * the meter are as they would have been had it watched all along.
+   */
+  const attachRun = React.useCallback(async (chat: ChatDetail) => {
+    const running = chat.running;
+    if (!running || activeChatIdRef.current !== chat.id) return;
+    let words = running.message;
+    let sent: number | undefined;
+    let request = running.request;
+    const own = driverRef.current;
+    if (own) {
+      if (own.chat !== chat.id) return;
+      // The reply this page was reading cannot show the chat it left: read the run afresh.
+      words = own.words || words;
+      sent = own.sent;
+      if (!own.attached) request = requestIdRef.current ?? request;
+      own.superseded = true;
+      own.abort.abort();
+      const { left } = settleSteers(liveSteersRef.current);
+      if (left.length) updateQueue((q) => requeueFirst(q, left, chat.id));
+      liveSteersRef.current = [];
+      liveUserMsgRef.current = null;
+      requestIdRef.current = null;
+      driverRef.current = null;
+    }
+    await submitOverrideRef.current?.(undefined, undefined, false, {
+      chat: chat.id, title: chat.title, startedAt: running.started_at, words, sent, request,
+    });
+  }, [updateQueue]);
+  attachRunRef.current = attachRun;
+
+  // While a run goes on that this page does not read, ask now and then whether it is over.
+  React.useEffect(() => {
+    if (!runInfo || busy) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) void refreshRun();
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [runInfo, busy, refreshRun]);
+
+  // A message held back by a run in another chat sends itself when that run is over.
+  React.useEffect(() => {
+    if (runInfo || busy || requestIdRef.current) return;
+    const held = nextBlocked(queue, activeChatId);
+    if (!held) return;
+    updateQueue((q) => q.filter((item) => item.id !== held.id));
+    void submitOverrideRef.current?.(held.text);
+  }, [runInfo, busy, queue, activeChatId, updateQueue]);
+
+  const stopOtherRun = React.useCallback(async () => {
+    if (driverRef.current) {
+      await handleStop();
+      return;
+    }
+    const run = runInfoRef.current;
+    if (!run) return;
+    try {
+      await api("/api/stop", { chat: run.chat });
+    } catch (err) {
+      if (!(err instanceof SessionEndedError)) setErrorText(failureText(err, "Could not stop the run."));
+    }
+  }, [api, handleStop]);
+
   /* --- Render ------------------------------------------------------------------------ */
 
   const derivedStatus = deriveStatus(statusData);
+  // Jarvis works in another chat of the profile: this one says so before anything is sent.
+  const otherRun = runInfo && runInfo.chat !== activeChatId
+    ? {
+        chat: runInfo.chat,
+        title: runInfo.title || chats.find((chat) => chat.id === runInfo.chat)?.title || "",
+        startedAt: runInfo.started_at * 1000,
+      }
+    : null;
 
   const handleDismissSystemNote = React.useCallback((id: string) => {
     setMessages((prev) => prev.filter((m) => m.id !== id));
@@ -2325,8 +2589,8 @@ export function App() {
         profile={profile}
         chats={chats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
-        liveChatId={liveChatId}
-        busy={busy}
+        liveChatId={liveChatId ?? runInfo?.chat}
+        busy={busy || Boolean(runInfo)}
         drawerOpen={drawerOpen}
         theme={prefs.theme}
         onCloseDrawer={closeDrawer}
@@ -2412,11 +2676,15 @@ export function App() {
               messages={messages}
               chatLoading={chatLoading}
               chatViewKey={chatViewTokenRef.current}
-              busy={busy}
+              busy={busy && !otherRun}
               inputValue={inputValue}
               errorText={errorText}
               statusText={statusText}
               contextState={contextState}
+              liveRun={otherRun ? null : liveRun}
+              otherRun={otherRun}
+              onOpenOtherRun={() => otherRun && void openChat(otherRun.chat, true)}
+              onStopOtherRun={() => void stopOtherRun()}
               pendingImages={pendingImages}
               recording={recording}
               micDisabled={micDisabled}
@@ -2425,7 +2693,7 @@ export function App() {
               slashCommands={slashCommands}
               responseMode={prefs.responseMode}
               busySendMode={prefs.busySendMode}
-              queue={queue}
+              queue={queueOf(queue, activeChatId)}
               effort={effort}
               onEffortChange={changeEffort}
               reduceMotion={effectiveReduceMotion}

@@ -38,3 +38,18 @@ export async function loadInitialProfile(request: () => Promise<Response>): Prom
   if (!response.ok) throw new Error("Couldn’t load Jarvis Chat.");
   return (await response.json()) as Profile;
 }
+
+/** The send was refused because Jarvis is working in another chat of the profile. */
+export class BusyChatError extends Error {
+  readonly chat: string;
+
+  constructor(message: string, chat: string) {
+    super(message);
+    this.chat = chat;
+  }
+}
+
+/** Whether a failure is the connection, not the server's answer: worth following the run again. */
+export function isTransient(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof ServiceUnavailableError;
+}

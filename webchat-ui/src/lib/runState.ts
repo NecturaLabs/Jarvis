@@ -1,0 +1,105 @@
+import { meterOf, parseTokens, readContext, type ContextFigure } from "@/lib/contextMeter";
+import { normalizeTodos } from "@/lib/todos";
+import type { StreamEvent, TodoItem } from "@/types";
+
+/**
+ * What the page knows of a run from its stream: where it waits, the window's last figure and what
+ * the call streaming now has added, the todo list. A pure reducer over the events, so the page's
+ * handling of a recorded run is tested without a browser.
+ */
+export interface RunState {
+  /** The last event number applied; an event at or before it is one already seen. */
+  seq: number;
+  /** In line for the first model turn: 1 is next. None once the run has had it. */
+  queuedPlace: number | null;
+  /** When the run began to wait for the model between its own calls (ms), if it does. */
+  modelBusySince: number | null;
+  /** The model call the progress events count (the call's number in the request). */
+  step: number;
+  /** Tokens the current call has written so far. */
+  streamed: number;
+  context: ContextFigure | null;
+  turns: number | undefined;
+  todos: TodoItem[];
+  resumed: number;
+  /** From the `run` event of a follow. */
+  run: { chat: string; title: string; started_at: number; request?: string } | null;
+}
+
+export function initialRun(): RunState {
+  return {
+    seq: 0, queuedPlace: null, modelBusySince: null, step: 0, streamed: 0,
+    context: null, turns: undefined, todos: [], resumed: 0, run: null,
+  };
+}
+
+/** Events that show the request has had its model turn (or is past needing one). */
+const PAST_THE_LINE = new Set<StreamEvent["type"]>([
+  "started", "waiting", "step", "draft", "text", "audio", "done", "stopped", "error",
+  "context", "compacted", "todos", "resumed",
+]);
+
+export function reduceRun(state: RunState, event: StreamEvent, now: number): RunState {
+  if (typeof event.seq === "number") {
+    if (event.seq <= state.seq) return state;
+    state = { ...state, seq: event.seq };
+  }
+  if (PAST_THE_LINE.has(event.type) && state.queuedPlace !== null) state = { ...state, queuedPlace: null };
+  switch (event.type) {
+    case "queued": {
+      const place = Number.isInteger(event.place) && (event.place ?? 0) > 0 ? event.place! : 1;
+      return { ...state, queuedPlace: place };
+    }
+    case "model_wait":
+      if (event.waiting === true) return { ...state, queuedPlace: null, modelBusySince: state.modelBusySince ?? now };
+      return state.modelBusySince === null ? state : { ...state, modelBusySince: null };
+    case "context":
+    case "done": {
+      const figure = readContext(event);
+      if (!figure) return state;
+      const { turns, ...reported } = figure;
+      return { ...state, context: reported, streamed: 0, turns: turns ?? state.turns };
+    }
+    case "compacted": {
+      const after = event.after;
+      if (!state.context || typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) return state;
+      return { ...state, context: { ...state.context, used: after, estimated: false }, streamed: 0 };
+    }
+    case "todos":
+      return { ...state, todos: normalizeTodos(event.todos) };
+    case "resumed":
+      return { ...state, resumed: state.resumed + 1 };
+    case "run":
+      if (typeof event.chat !== "string" || typeof event.started_at !== "number") return state;
+      return {
+        ...state,
+        run: {
+          chat: event.chat,
+          title: event.title ?? "",
+          started_at: event.started_at,
+          ...(event.request ? { request: event.request } : {}),
+        },
+      };
+    case "step": {
+      // The run is writing again, so any wait for the model is over.
+      const next = state.modelBusySince === null ? state : { ...state, modelBusySince: null };
+      if (event.kind !== "progress") return next;
+      const tokens = parseTokens(event.tokens);
+      const call = typeof event.step === "number" && event.step > 0 ? event.step : next.step;
+      const fresh = call !== next.step;
+      // Within one call the count only grows; a smaller one is the same call changing what it writes.
+      const streamed = Math.max(fresh ? 0 : next.streamed, tokens ?? 0);
+      return { ...next, step: call, streamed };
+    }
+    case "draft":
+    case "text":
+      return state.modelBusySince === null ? state : { ...state, modelBusySince: null };
+    default:
+      return state;
+  }
+}
+
+/** The meter's figure now: the last report plus what the current call has streamed. */
+export function meterNow(state: RunState): { used: number; window: number; estimated: boolean } | null {
+  return meterOf(state.context, state.streamed);
+}

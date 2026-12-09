@@ -261,6 +261,44 @@ now** otherwise), edited or removed, and ↑ in an empty box takes the last one 
 Jarvis could not read before the reply ended, and commands typed while it runs, wait first in the
 queue. Esc stops the reply. **Accessibility** chooses what Enter does while Jarvis replies.
 
+The queue is headed **Your next messages** and says when they send: `Sends when Jarvis finishes`,
+with the working time added once a run has gone on for a minute (`Sends when Jarvis finishes,
+working 42 min`). Steers stay under **Joins at the next step**. The working line
+about waiting for the model uses other words, so the two are never mixed up.
+
+### A run that goes on
+
+A run belongs to its chat on the server, not to the page. Closing the tab, a phone going to
+sleep or a lost connection does not stop it: the page asks for the run again from the last event
+it has (`POST /api/run/follow`, each event carries a `seq`), waits longer between tries while the
+server cannot be reached, and shows no error. Opening a chat whose run is still going shows the
+working line with its time (`Working, 42 min`) and follows it the same way. **Stop** still works
+while following. When a run ends while the tab is hidden, the tab's title says so
+(`● Done · Jarvis Chat`).
+
+The working line says what is waited for. A request that has had no model turn yet reads
+`Waiting for the model: Jarvis is finishing a step for someone else`, and adds `N requests
+ahead, each waits one step` only when more than one is ahead. Between its own calls a run
+may wait for the model while another profile's request has a turn; the line adds `(model busy, a
+moment)` only if that lasts more than a few seconds, and drops it by itself.
+
+Jarvis works in one chat of a profile at a time. In another chat of the same profile, a line
+says `Jarvis is working in <chat title>, 42 min`, with a link to that chat and **Stop**. What
+you type there waits in that chat's queue (`Sends when Jarvis finishes in <chat title>`) and
+sends itself when the run ends. The server's `busy_chat` refusal is handled the same way.
+
+The context meter (header, the phone's options sheet and `/context`) moves while a model call
+writes, from the last figure the server reported plus the tokens streamed so far, at most once a
+second. It always shows one figure. When Jarvis compacts a long run's context by itself, the
+meter drops to the new size and the step log adds one line, such as `Compacted 118k to 22k
+tokens`. A run that was cut by a restart and picked up again adds a line saying so.
+
+The run's todo list shows above the working line as a compact checklist: the task being done is
+marked and reads as what Jarvis is doing (`Running the tests`), finished tasks are struck
+through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the list the run left.
+A long run's step log keeps its newest 30 steps in view and folds older ones into groups
+(`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
+
 The gauge button beside the message box sets the chat's **thinking effort**: **Off**, **Low**,
 **Medium** or **High**. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each chat

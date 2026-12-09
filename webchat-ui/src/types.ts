@@ -14,6 +14,26 @@ export interface SteerNote {
 export interface QueuedMessage {
   id: string;
   text: string;
+  /** The chat it was typed in (none: a new chat): it sends there, and shows only there. */
+  chat?: string;
+  /** Held because Jarvis works in another chat of the profile: it sends itself when that ends. */
+  blocked?: boolean;
+}
+
+/** One task of a run's todo list, as `todo_write` keeps it. */
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  /** What the task reads as while it is being done ("Running the tests"). */
+  activeForm?: string;
+}
+
+/** A run going on in one of the profile's chats: what the page needs to say so and follow it. */
+export interface RunInfo {
+  chat: string;
+  title: string;
+  /** When it began, in Unix seconds. */
+  started_at: number;
 }
 export type ActiveView = "chat" | "files" | "memory" | "voices";
 
@@ -136,6 +156,8 @@ export interface ChatMessage {
   timings?: TurnTimings | null;
   streaming?: boolean;
   steps?: StepItem[];
+  /** The run's todo list as it stands. */
+  todos?: TodoItem[];
   systemTitle?: string;
   systemRows?: [string, string][];
 }
@@ -148,6 +170,8 @@ export interface ChatDetail {
   effort?: EffortLevel;
   /** The mode Jarvis keeps this chat in; it switches by itself. */
   mode?: ChatMode;
+  /** Set while a run goes on in this chat: the page follows it from where it left off. */
+  running?: { started_at: number; seq: number; request?: string; message?: string };
   messages: {
     role: "user" | "assistant";
     content: string;
@@ -155,6 +179,7 @@ export interface ChatDetail {
     images?: string[];
     reply_images?: ReplyImageRef[];
     steps?: StepItem[];
+    todos?: TodoItem[];
   }[];
 }
 
@@ -182,6 +207,8 @@ export interface Profile {
   status?: ServiceStatus;
   chats?: ChatSummary[];
   active?: ChatDetail | null;
+  /** A run going on in one of the profile's chats, if any. */
+  run?: RunInfo | null;
 }
 
 export interface VoiceInfo {
@@ -341,7 +368,13 @@ export interface StreamEvent {
     | "mode"
     | "stopped"
     | "error"
-    | "ping";
+    | "ping"
+    | "context"
+    | "compacted"
+    | "todos"
+    | "model_wait"
+    | "resumed"
+    | "run";
   place?: number;
   count?: number;
   mode?: ChatMode;
@@ -373,6 +406,27 @@ export interface StreamEvent {
   rate?: string;
   step?: number;
   seq?: number;
+  /** `context`: tokens in the window now (the figure may also arrive as `context`). */
+  used?: number;
+  window?: number;
+  estimated?: boolean;
+  /** `compacted`: tokens before and after. */
+  before?: number;
+  after?: number;
+  /** `todos`: the whole list. */
+  todos?: TodoItem[];
+  /** `model_wait`: whether the run waits for the model, and the requests ahead of it. */
+  waiting?: boolean;
+  ahead?: number;
+  /** `resumed`: seconds the run had gone when it was picked up again. */
+  after_s?: number;
+  /** `run`: the run being followed. */
+  chat?: string;
+  started_at?: number;
+  request?: string;
+  message?: string;
+  /** `error`: the chat whose run refused this send. */
+  busy_chat?: string;
   /** A reply's kept recording, sent whole rather than piece by piece. */
   whole?: boolean;
   mime?: string;

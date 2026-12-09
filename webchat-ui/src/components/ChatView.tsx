@@ -15,9 +15,11 @@ import {
 } from "lucide-react";
 import { EffortPanel, EffortTrigger } from "@/components/EffortPanel";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { OtherRunNotice } from "@/components/OtherRunNotice";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
+import type { LiveRun } from "@/components/StepLog";
 import { Button } from "@/components/ui/button";
 import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
@@ -27,6 +29,7 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { contextFigure } from "@/lib/runWords";
 import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { cn, detectTextDir } from "@/lib/utils";
@@ -63,6 +66,12 @@ interface ChatViewProps {
   errorText: string;
   statusText: string;
   contextState: ContextState | null;
+  /** What the reply on screen waits for and how long its run has gone on; none when nothing runs. */
+  liveRun: LiveRun | null;
+  /** Jarvis works in another chat of the profile: what a message typed here waits for. */
+  otherRun: { chat: string; title: string; startedAt: number } | null;
+  onOpenOtherRun: () => void;
+  onStopOtherRun: () => void;
   pendingImages: PendingImage[];
   recording: boolean;
   micDisabled: boolean;
@@ -131,6 +140,18 @@ const STARTER_PROMPTS = [
 ] as const;
 
 /** The composer's status, announced to screen readers only: the step log shows what Jarvis is doing. */
+/** Seconds a run has worked since `startedAt` (ms), refreshed twice a minute. */
+function useWorkedSeconds(startedAt: number | undefined): number | undefined {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (startedAt === undefined) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  return startedAt === undefined ? undefined : Math.max(0, (now - startedAt) / 1000);
+}
+
 export function ComposerStatus({ text }: { text: string }) {
   return (
     <span role="status" className="sr-only">
@@ -163,6 +184,7 @@ export const MessageRow = React.memo(function MessageRow({
   onOpenLightbox,
   onExpandVisual,
   asked = "",
+  live,
 }: {
   msg: ChatMessage;
   assistantName: string;
@@ -177,6 +199,8 @@ export const MessageRow = React.memo(function MessageRow({
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
   /** The request a reply answers: its language stands in until the reply has words of its own. */
   asked?: string;
+  /** What this reply's run waits for, while it runs. */
+  live?: LiveRun;
 }) {
   const copyText = msg.role === "user"
     ? [msg.content, ...(msg.steers ?? []).filter((steer) => steer.taken).map((steer) => steer.text)]
@@ -298,6 +322,8 @@ export const MessageRow = React.memo(function MessageRow({
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
+        todos={msg.todos}
+        run={live}
         lang={lang}
         onExpandVisual={onExpandVisual}
       />
@@ -339,6 +365,10 @@ export function ChatView({
   errorText,
   statusText,
   contextState,
+  liveRun,
+  otherRun,
+  onOpenOtherRun,
+  onStopOtherRun,
   pendingImages,
   recording,
   micDisabled,
@@ -624,14 +654,12 @@ export function ChatView({
     }
   };
 
-  const ctxPct =
-    contextState?.window
-      ? Math.min(100, Math.round((contextState.used / contextState.window) * 100))
-      : 0;
+  const { pct: ctxPct, level: ctxLevel } = contextState?.window ? contextFigure(contextState) : { pct: 0, level: "" };
   const ctxRemaining = contextState?.window
     ? Math.max(0, contextState.window - contextState.used)
     : 0;
-  const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
+  // The run's own working time, for the queue's line, moving as the run goes on.
+  const workedSeconds = useWorkedSeconds(liveRun?.startedAt);
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
   const composerSection = (
@@ -703,10 +731,22 @@ export function ChatView({
           />
         ) : null}
 
+        {otherRun ? (
+          <OtherRunNotice
+            chat={otherRun.chat}
+            title={otherRun.title}
+            startedAt={otherRun.startedAt}
+            onOpen={onOpenOtherRun}
+            onStop={onStopOtherRun}
+          />
+        ) : null}
+
         <FollowUpQueue
           queue={queue}
           pendingSteers={pendingSteers}
           busy={busy}
+          workedSeconds={workedSeconds}
+          elsewhere={otherRun ? otherRun.title : undefined}
           onSend={onSendQueued}
           onEdit={onEditQueued}
           onRemove={onRemoveQueued}
@@ -1082,9 +1122,7 @@ export function ChatView({
                   </dl>
 
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    {contextState.estimated && contextState.used > 0
-                      ? "Rough estimate until your next reply. Start a new chat when this fills up."
-                      : "Measured from this conversation. Start a new chat to reset the window."}
+                    Jarvis compacts a long run by itself. Start a new chat to reset the window.
                   </p>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
@@ -1242,6 +1280,7 @@ export function ChatView({
                   key={msg.id}
                   msg={msg}
                   asked={msg.role === "assistant" ? askedBefore[i] : undefined}
+                  live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
                   speechEnabled={Boolean(profile.speech)}
                   responseMode={responseMode}

@@ -20,6 +20,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the context size, compactions, the model's turn and checkpoints a restarted process can resume from.
   The spoken channel keeps its short limits.
 
+||||||| dda22adf
+
+- The web chat page follows a long run. A run goes on when the tab closes or the phone sleeps: the
+  page asks for it again from the last event it saw, and opening the chat shows `Working, 42 min`
+  and follows it; Stop still works. The working line now says what is waited for ("Waiting for the
+  model: Jarvis is finishing a step for someone else"), your queued messages say when they send
+  ("Sends when Jarvis finishes"), and in another chat of the same profile a line names the chat
+  where Jarvis works, with a link and Stop; what you type there sends itself when the run ends.
+  The context meter moves while Jarvis writes and drops at a compaction, which the step log notes
+  in one line. The run's todo list shows as a checklist, and a long step log folds older steps into
+  groups so it stays fast.
+
 - The web chat has no **Coding** switch any more (ADR 0051): Jarvis moves a chat into coding mode by
   itself when a request is programming work, and back once the conversation has moved on. Each chat
   keeps its own mode, and a new chat starts in normal mode; the header shows a **Coding** mark while

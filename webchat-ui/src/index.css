@@ -711,6 +711,46 @@
   .step-panel > header button { min-block-size: 2.25rem; }
 }
 
+/* A long run: older steps fold into groups that open on demand, and the log's own lines sit between rules. */
+.step-group > summary, .todo-list > summary { display: flex; align-items: center; gap: 0.5rem; min-inline-size: 0; list-style: none; cursor: pointer; }
+.step-group > summary::-webkit-details-marker, .todo-list > summary::-webkit-details-marker { display: none; }
+.step-group > summary { padding-block: 0.3125rem; padding-inline: 0.375rem 0.5rem; margin-inline: -0.375rem; border-radius: 0.5rem; color: var(--muted); }
+.step-group > summary:hover { background: var(--hover); color: var(--ink); }
+.step-group > summary:focus-visible, .todo-list > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.step-group .step-chev, .todo-list .step-chev { opacity: 1; margin: 0; flex-shrink: 0; }
+.step-group[open] > summary .step-chev, .todo-list[open] > summary .step-chev { rotate: 90deg; }
+.step-group[open] > summary .step-chev:dir(rtl), .todo-list[open] > summary .step-chev:dir(rtl) { rotate: -90deg; }
+.step-group-title { color: var(--ink); }
+.step-group-detail { font-size: 0.75rem; }
+.step-log-nested { margin-inline-start: 0.625rem; padding-inline-start: 0.5rem; border-inline-start: 1px solid var(--rule); }
+.step-log-nested > li { content-visibility: auto; contain-intrinsic-size: auto 2.25rem; }
+.step-note { display: flex; align-items: center; gap: 0.625rem; padding-block: 0.25rem; color: var(--muted); font-size: 0.75rem; }
+.step-note::before, .step-note::after { content: ""; flex: 1; border-block-start: 1px solid var(--rule); }
+.step-status-wait { align-items: flex-start; min-block-size: 0; padding-block: 0.375rem; line-height: 1.375rem; }
+.step-status-wait .step-glyph { flex-shrink: 0; margin-block-start: 0.1875rem; }
+
+/* The run's todo list: a compact checklist, the task in hand marked, done tasks struck through. */
+.todo-list { border: 1px solid var(--rule); border-radius: 0.75rem; background: var(--subtle); font-size: 0.8125rem; line-height: 1.25rem; color: var(--ink); }
+.todo-list > summary { padding: 0.4375rem 0.75rem; border-radius: 0.75rem; }
+.todo-list > summary:hover { background: var(--hover); }
+.todo-count { flex-shrink: 0; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.todo-now { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-list[open] .todo-now { display: none; }
+.todo-list > ol { display: grid; gap: 0.0625rem; margin: 0; padding: 0 0.375rem 0.375rem; list-style: none; max-block-size: 14rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--strong-rule) transparent; }
+.todo-list li { display: grid; grid-template-columns: 0.875rem minmax(0, 1fr); gap: 0.5rem; padding: 0.25rem 0.375rem; border-radius: 0.5rem; }
+.todo-box { display: grid; place-items: center; inline-size: 0.875rem; block-size: 0.875rem; margin-block-start: 0.1875rem; border: 1.5px solid var(--strong-rule); border-radius: 0.25rem; color: var(--rail); }
+.todo-text { min-inline-size: 0; overflow-wrap: anywhere; }
+.todo-list li[data-status="in_progress"] { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent-border); font-weight: 500; }
+.todo-list li[data-status="in_progress"] .todo-box { border-color: var(--accent-text); }
+.todo-list li[data-status="completed"] .todo-box { border-color: var(--ok); background: var(--ok); }
+.todo-list li[data-status="completed"] .todo-text { color: var(--muted); text-decoration: line-through; }
+@media (prefers-reduced-motion: no-preference) {
+  .step-group .step-chev, .todo-list .step-chev { transition: rotate 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@media (pointer: coarse) {
+  .step-group > summary, .todo-list > summary { min-block-size: 2.75rem; }
+}
+
 .reply-prose ul li::marker { color: var(--muted); }
 .reply-prose ol li::marker { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
 

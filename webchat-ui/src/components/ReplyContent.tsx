@@ -29,7 +29,8 @@ import {
   parseMermaid,
 } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
-import { StepLog, ThinkingStatus } from "@/components/StepLog";
+import { RunStatus, StepLog, ThinkingStatus, type LiveRun } from "@/components/StepLog";
+import { TodoList } from "@/components/TodoList";
 import type { ReplyLanguage } from "@/lib/replyLanguage";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -55,6 +56,7 @@ import type {
   ExpandedVisualPayload,
   ResponseMode,
   StepItem,
+  TodoItem,
 } from "@/types";
 
 /** The reply's own writing direction, from its first strong letter: tables and callouts follow it. */
@@ -1380,6 +1382,8 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode = "streamed",
   reduceMotion = false,
   steps,
+  todos,
+  run,
   lang = "en",
   onExpandVisual,
 }: {
@@ -1388,6 +1392,10 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode?: ResponseMode;
   reduceMotion?: boolean;
   steps?: StepItem[];
+  /** The run's todo list as it stands. */
+  todos?: TodoItem[];
+  /** What the run waits for and how long it has gone on, while it runs. */
+  run?: LiveRun;
   /** The reply's language, for the step log's own words. */
   lang?: ReplyLanguage;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
@@ -1431,9 +1439,14 @@ export const ReplyContent = React.memo(function ReplyContent({
     <ReplyDirContext.Provider value={replyDir}>
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <div className="grid min-w-0 gap-1 empty:hidden">
+        {todos?.length ? <TodoList todos={todos} live={streaming} /> : null}
         {steps?.length ? <StepLog steps={steps} lang={lang} /> : null}
-        {streaming && visibleBlocks.length === 0 && !steps?.some((step) => step.status === "running") ? (
-          <ThinkingStatus lang={lang} />
+        {streaming && visibleBlocks.length === 0 ? (
+          run ? (
+            <RunStatus live={run} stepRunning={Boolean(steps?.some((step) => step.status === "running"))} lang={lang} />
+          ) : !steps?.some((step) => step.status === "running") ? (
+            <ThinkingStatus lang={lang} />
+          ) : null
         ) : null}
       </div>
       {visibleBlocks.length > 0 ? (
