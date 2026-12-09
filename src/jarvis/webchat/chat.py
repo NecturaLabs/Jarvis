@@ -157,7 +157,7 @@ class _TitleJob:
     retried: bool = False
 
 
-def _read_meta(file: Path) -> dict[str, object] | None:
+def read_meta(file: Path) -> dict[str, object] | None:
     """Read a cut run's kept request, or None when it is not one this service wrote."""
     try:
         raw = json.loads(file.read_text(encoding="utf-8"))
@@ -198,7 +198,7 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
     }
 
 
-def _request_words(words: str, images: int) -> tuple[str, str]:
+def request_words(words: str, images: int) -> tuple[str, str]:
     """Return how a request reads in the chat and to the model, standing in for a picture alone."""
     if words:
         return words, words
@@ -688,7 +688,7 @@ class ChatService:
         effort: str,
         images: int,
     ) -> _Job:
-        display, prompt = _request_words(words, images)
+        display, prompt = request_words(words, images)
         found = chats.get(key) if key else None
         folder = runs_folder(chats.file.parent)
         run = Run(
@@ -883,7 +883,7 @@ class ChatService:
 
     def _resume_one(self, meta_file: Path, chats: Chats, alive: Callable[[], bool] | None) -> bool:
         profile = chats.file.parent.name
-        meta = _read_meta(meta_file)
+        meta = read_meta(meta_file)
         events = meta_file.with_suffix(".ndjson")
         if meta is None or int(str(meta["resumes"])) >= MAX_RESUMES:
             meta_file.unlink(missing_ok=True)
@@ -964,7 +964,7 @@ class ChatService:
             send("error", error="This chat could not be found.")
             return None
         display_words, prompt_words = (
-            (resume.display, resume.prompt) if resume else _request_words(words, len(images))
+            (resume.display, resume.prompt) if resume else request_words(words, len(images))
         )
         if resume and resume.sent_ms > 0:
             sent = resume.sent_ms
