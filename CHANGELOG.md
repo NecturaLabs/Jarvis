@@ -157,7 +157,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Ctrl+Enter queues a message to send once the reply finishes. Queued messages go one at a time,
   in order, and each can be sent at once, edited in its row (Enter saves it where it is, Esc
   cancels) or removed, with **Undo** for a few seconds. A long message shows two lines and all of
-  its words on hover, and the queue says what changed to a screen reader. Steering used to stop the
+  its words on hover, and screen readers hear each change to the queue. Steering used to stop the
   reply and send your words as a new request; a steer that arrives too late now waits first in the queue. A
   **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
   thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
@@ -344,7 +344,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   old.
 
 - On a phone, the message box shows **Queue** or **Steer** and **Stop** as words while a reply
-  runs. They were icons alone once you typed.
+  runs. **Queue** and **Steer** were icons alone there, and **Stop** became one once you typed.
 
 - A steer typed in the web chat no longer throws away the answer being written. It cut off the
   answer, as a word spoken over a voice reply does, and the reply started over. This happened twice

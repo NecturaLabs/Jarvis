@@ -365,15 +365,14 @@ the answer is finished and your words are sent next, first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
-now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Words
-Jarvis could not read before the reply ended wait first in the queue. A steer the server could not
-hand to a reply (it had ended, or the reply was in another tab) is put first in the queue too, and
-words steered when no reply runs are sent as a new message. A command (`/new`, `/theme`) typed
+now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Steered words wait first in the
+queue if the reply ended before it read them, or if the server could not hand them to it. Words
+steered when no reply runs are sent as a new message. A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
 Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
 **Steer** are written out on a phone too, next to **Stop**. While Jarvis works in another chat,
-nothing can join its reply: the send button and the hint say **Queue** (`Enter queue`).
+nothing can join its reply: the send button and the hint say **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
 on another device, and each message is sent when the reply before it ends, even when the chat is not
@@ -389,9 +388,9 @@ about waiting for the model uses other words, so the two are never mixed up.
 A queued message is edited in its row: the pencil, or ↑ in an empty box for the last one, turns the
 row into a text field. Enter saves it where it is, so the order never changes, Shift+Enter makes a
 line, and Esc cancels without stopping the reply. Leaving the field saves what was typed (an empty
-or unchanged field goes back to the message). A long message shows two lines, and all of it as the
-row's title; below 480 px of width the row's buttons take a line of their own, and on a touch screen
-they are at least 44 px high. After **Remove** or **Send now**, focus goes to the same button of the
+or unchanged field goes back to the message). A long message shows two lines, and all of it on
+hover. Below 480 px of width the row's buttons take a line of their own, and on a touch screen they
+are at least 44 px high. After **Remove** or **Send now**, focus goes to the same button of the
 next row, else the previous one, else the message box. **Remove** shows `Removed: …` with **Undo** in
 the line above the box for six seconds (longer while the pointer or focus is on it), which puts the
 message back at its place; changing chat or doing something else clears it. A hidden status line
@@ -415,12 +414,12 @@ while following. A reply you stop stays on the page with its steps, in its chat,
 **Stopped** under it, also when the chat is opened again; one stopped before it made anything is not
 kept and its words return to the message box, and the line above the box says `Stopped before Jarvis
 wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
-else another chat's (ADR 0055), and says so there too: `Stopped. Sending your next message.` or
+else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
 `Stopped. Jarvis is now working in <chat title>.` A steer the reply could not take, because it was
 already writing its answer, says `Jarvis is already writing its answer. Your message goes next.`
 **Stop** from a tab or after a reload that did not
-send the run says `Nothing was running.` when it had already ended, and the page asks the server which
-run is going on, so the other chat's line does not keep counting. When a run ends while the tab is
+start the run says `Nothing was running.` if the run had already ended. The page then asks the server
+which run is going, so the other chat's timer stops. When a run ends while the tab is
 hidden, the tab's title says so (`● Done · Jarvis Chat`).
 
 The working line says what is waited for. A request that has had no model turn yet reads

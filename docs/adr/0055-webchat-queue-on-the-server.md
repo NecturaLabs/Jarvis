@@ -64,7 +64,7 @@ message twice.
 - **Good:** a queued message is sent whoever is watching, after a reload, on another device, or with the
   page closed. Every page shows the same queue.
 - **Bad:** a Stop no longer pauses the queue, so a message queued for a reply that was going wrong is sent
-  after it. Remove it before or right after pressing Stop; it starts as the next run at once. A queued
+  after it. A message removed in time does not start: the next one starts as soon as the reply stops. A queued
   message's reply after a restart runs with no browser session bound to it, and a sign-out of any
   browser of the profile drops that message.
 
