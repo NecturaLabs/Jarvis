@@ -40,12 +40,15 @@ def test_the_title_uses_the_first_exchange_after_done(tmp_path: Path) -> None:
     events: list[tuple[str, dict[str, object]]] = []
     title_requests: list[dict[str, object]] = []
     ordering: list[str] = []
+    checked = threading.Event()
 
     def incoming(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": "model"}]})
         body = json.loads(request.content)
         if body["max_tokens"] == 40:
+            # The title waits until the pending mark was read: a quick title cleared it first.
+            assert checked.wait(5)
             ordering.append("model title")
             title_requests.append(body)
             return _response("Title: PostgreSQL Backups", stream=False)
@@ -68,6 +71,7 @@ def test_the_title_uses_the_first_exchange_after_done(tmp_path: Path) -> None:
         service.reply(chats, None, "How can I protect my database?", lambda: False, send)
         assert ordering == ["done"]
         assert chats.recent()[0]["title_pending"] is True
+        checked.set()
 
     _wait_for(lambda: chats.recent()[0]["title"] == "PostgreSQL Backups")
     assert ordering == ["done", "model title"]
