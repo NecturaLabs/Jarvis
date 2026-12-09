@@ -178,10 +178,11 @@ class AgentCalls(AgentGate):
 
         A model that can see pictures gets it in the next message (`_show_looks`).
         """
-        if result.look is None:
+        pictures = ([] if result.look is None else [result.look]) + list(result.looks)
+        if not pictures:
             return result.text
         if self._pictures:
-            turn.looks.append(result.look)
+            turn.looks.extend(pictures)
         return f"{result.text} {SEEN_NEXT if self._pictures else CANT_SEE}"
 
     def _printed(self, name: str, call: dict[str, Any], body: str) -> set[str] | None:

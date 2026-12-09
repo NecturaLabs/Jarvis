@@ -13,6 +13,7 @@ from PIL import Image
 
 from jarvis.pictures import (
     MAX_SIDE,
+    PICTURE_TOKENS,
     Picture,
     PictureCache,
     PictureError,
@@ -20,6 +21,7 @@ from jarvis.pictures import (
     pasted_path,
     prepare,
     read_file,
+    tokens_of,
 )
 
 if TYPE_CHECKING:
@@ -249,3 +251,45 @@ def test_the_cache_keeps_the_newest_pictures_privately_once_each(tmp_path: Path)
     assert cache.holds(paths[2])
     assert not cache.holds(paths[0])
     assert not cache.holds(tmp_path / "shown" / ".." / "shown" / paths[2].name)
+
+
+def test_a_png_counts_one_token_for_each_32_pixel_square() -> None:
+    url = prepare(_png(1280, 720), "frame").data_url()
+
+    assert tokens_of(url) == 40 * 23  # 720 / 32 = 22.5, a part square counts whole
+
+
+def test_a_picture_counts_at_most_the_reader_budget() -> None:
+    url = prepare(_png(MAX_SIDE, MAX_SIDE), "square").data_url()
+
+    assert tokens_of(url) == PICTURE_TOKENS
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "data:image/jpeg;base64," + base64.b64encode(_png()).decode(),  # not said to be a PNG
+        "data:image/png;base64," + base64.b64encode(b"GIF89a" + bytes(40)).decode(),
+        "data:image/png;base64,%%%",
+        "https://example.org/a.png",
+    ],
+)
+def test_a_picture_whose_size_cannot_be_read_counts_the_whole_budget(url: str) -> None:
+    assert tokens_of(url) == PICTURE_TOKENS
+
+
+def test_a_message_costs_its_words_and_each_picture_by_its_size() -> None:
+    from jarvis.agent.content import message_cost  # ruff: ignore[import-outside-top-level] - the agent's own counting
+
+    frame = prepare(_png(1280, 720), "frame").data_url()
+    words = {"role": "user", "content": "look"}
+    shown = {
+        "role": "user",
+        "content": [
+            {"type": "image_url", "image_url": {"url": frame}},
+            {"type": "image_url", "image_url": {"url": frame}},
+            {"type": "text", "text": "look"},
+        ],
+    }
+
+    assert message_cost(shown) == message_cost(words) + 2 * 40 * 23

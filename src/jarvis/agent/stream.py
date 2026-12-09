@@ -179,19 +179,32 @@ class ReplyStream:
             return None if words is None else words.lstrip()
         return None
 
+    @staticmethod
+    def _in_run(words: str, end: int, written: int) -> bool:
+        """Whether the piece ending at `end` copies a run (`looped_at`) the words still end in."""
+        return looped_at(words[:end]) is not None and looped_at(words[:written]) is not None
+
+    def _written(self, words: str) -> int:
+        """Return where the last whole sentence written so far ends in `words`."""
+        written = len(self.spoken)
+        while (end := sentence_end(words, written)) is not None:
+            written = end
+        return written
+
     def _holds_back(self, said: str, piece: str) -> bool:
         """Whether `piece`, ending `said`, waits for the whole answer instead of being spoken now.
 
-        It does past the stream's cap, when it claims an action that may not have been done, when
-        it ends in a run of copies (`looped_at`: `_final` cuts it there if the reply limit ends
-        the reply in that run, and speaks the rest otherwise), and when
-        it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
+        It does past the stream's cap, when it claims an action that may not have been done, and
+        when it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
+        A piece that makes a run of copies (`looped_at`) only waits while the words written so far
+        still end in that run: a song's hook goes on once its next line comes, and a model that
+        loops writes none, so `_final` cuts its reply where speech stopped.
         """
         if call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or claimed_deeds(said) > self._claims_allowed:
             return True
-        return looped_at(said) is not None or is_offer(piece)
+        return is_offer(piece)
 
     def _next_end(self, words: str) -> int | None:
         """Return where the next piece to speak ends in `words`, or None when it is not whole.
@@ -245,6 +258,12 @@ class ReplyStream:
             self._previewed = words
             preview(words)
 
+    def _tell_answering(self, words: str) -> None:
+        """Tell `Hooks.answering`, once, that the answer's words began."""
+        if not self._told and words and not words.startswith("<"):  # "<": a mark, or markup
+            self._told = True
+            self._hooks.answering()
+
     def _speak_ready(self) -> None:
         if self._held:
             return
@@ -252,14 +271,15 @@ class ReplyStream:
         if words is None:  # not a reply
             self._held = self._source == "reply"
             return
-        if not self._told and words and not words.startswith("<"):  # "<": a mark, or markup
-            self._told = True
-            self._hooks.answering()
+        self._tell_answering(words)
         words = self._answer(words)
         if words is None:
             return
+        written = self._written(words)
         while (end := self._next_end(words)) is not None:
             piece = words[len(self.spoken) : end]
+            if self._in_run(words, end, written):
+                return  # a run of copies still going: said once new words follow it (`_final`)
             if self._holds_back(words[:end], piece):
                 self._held = True
                 return

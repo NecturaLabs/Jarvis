@@ -107,7 +107,8 @@ _OFFER = re.compile(
 )
 # The start of a reply that may still become one of `_LEAD`'s interjections as it is written.
 _LEAD_OPEN = re.compile(_LEAD.pattern.removesuffix(r"\s+(?=\S)") + r"\s*\Z", re.IGNORECASE)
-_BREAK = re.compile(r"[.!?,:;\u2014\u2013-]\s")  # a sentence or clause ended: the stream may speak
+# A sentence, clause or line ended: the stream may speak.
+_BREAK = re.compile(r"[.!?,:;\u2014\u2013-]\s|\n")
 _FACT = re.compile(r"\d|[\"“”`]")  # a figure or a quoted name: a sentence that informs
 _LAST_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S[^.!?]*[.!?]*\s*\Z)")
 

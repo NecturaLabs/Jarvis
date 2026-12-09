@@ -945,6 +945,23 @@ def test_song_words_with_a_hook_and_a_chorus_are_left_whole() -> None:
     assert " ".join(ear.heard).split() == _SONG.split()
 
 
+def test_song_words_go_on_being_spoken_after_a_hook_sung_many_times() -> None:
+    # A hook past `MAX_SAME_RUN` copies held all later speech back until the model had written
+    # the whole reply: the line after the hook waits only for itself.
+    answer = _call("no_action", {"reply": _SONG})
+    model = ScriptedModel([answer])
+    ear = Ear(model)
+    agent, _ = _agent(model, [])
+
+    agent.handle("give me the words of the song", ear.hooks())
+
+    whole = len(stream_pieces(answer, model.piece))
+    assert ear.when[0] < ear.when[-1]  # lines without a full stop are spoken as they come
+    after_hook = ear.heard.index("Radio up on the bridge")
+    assert ear.when[after_hook] < whole
+    assert " ".join(ear.heard).split() == _SONG.split()
+
+
 def test_song_words_as_plain_text_are_left_whole() -> None:
     model = ScriptedModel([_say(_SONG)])
     agent, audit = _agent(model, [])

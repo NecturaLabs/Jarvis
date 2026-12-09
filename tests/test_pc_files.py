@@ -20,6 +20,7 @@ from jarvis.operations import ArgumentError, Operation, OperationError, Registry
 from jarvis.pc import files as files_module
 from jarvis.pc import regexwork
 from jarvis.pc.files import Boundary, FileOps, FileRefusalError
+from jarvis.pictures import MAX_SIDE
 from jarvis.policy import Origin
 
 # The roots Jarvis shipped before the whole PC became the default: most tests below are about a
@@ -332,7 +333,7 @@ def test_a_large_picture_file_is_shrunk_for_the_model(home: Path) -> None:
     result = op.run(validate_args(op, {"path": "~/Documents/big.png"}))
 
     assert result.look is not None
-    assert max(result.look.width, result.look.height) <= 1568
+    assert max(result.look.width, result.look.height) <= MAX_SIDE
 
 
 def test_a_broken_picture_file_says_it_cannot_be_seen(home: Path) -> None:

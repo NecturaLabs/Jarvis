@@ -72,12 +72,13 @@ MAX_BYTES = 3_000_000_000  # every byte of one download, both ways, through its 
 MEMORY_MAX = "2G"
 TASKS_MAX = 64
 DEADLINE_S = 3600.0  # a download still running after this is stopped
+BOT_CHECK = "not a bot"  # YouTube's check, which it asks of some requests and not the next
 KEEP_OUTPUT = 16_384  # bytes of yt-dlp's messages kept, to say why it failed
 MAX_BRIDGED = 64  # connections carried at once
 PARTIAL_PREFIX = ".jarvis-download-"
 STALE_S = DEADLINE_S + 600  # a private folder older than this was left by a job that died
 JOB_FILE, SOCKET_FILE, DONE_FILE, URL_FILE = "job.json", "proxy.sock", "done.txt", "url.txt"
-Kind = Literal["video", "audio"]
+Kind = Literal["video", "audio", "watch"]
 NOT_GIVEN = (
     "I only download from an address you said or typed yourself in this request. Say or paste "
     "the address, and ask again."
@@ -92,6 +93,11 @@ FORMATS: dict[str, tuple[str, ...]] = {
         *("-S", "res:1080,vcodec:h264,acodec:aac"),  # what every player and site takes
     ),
     "audio": ("-f", "ba[ext=m4a]/ba/b"),
+    # To watch (`watch_video`): 720p, the size of the frames the model sees.
+    "watch": (
+        *("-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"),
+        *("-S", "res:720"),
+    ),
 }
 # Run inside the sandbox by the system's python3 (no site, no Jarvis): read the job (and remove
 # the file, so its credential leaves the disk), listen on the sandbox's loopback and carry each
@@ -136,8 +142,14 @@ sys.exit(code if code >= 0 else 128 - code)
 """
 
 
-def command(kind: Kind, folder: Path) -> list[str]:
-    """Return the `yt-dlp` command that downloads the address in `folder/url.txt` as `kind`."""
+def command(
+    kind: Kind, folder: Path, *, longest_s: int = MAX_MEDIA_S, extra: Sequence[str] = ()
+) -> list[str]:
+    """Return the `yt-dlp` command that downloads the address in `folder/url.txt` as `kind`.
+
+    Anything longer than `longest_s` is refused by yt-dlp's own filter; `extra` are further
+    options of the caller's own (never from a page or the model).
+    """
     return [
         YT_DLP,
         "--ignore-config",  # nothing the owner's own yt-dlp config sets
@@ -152,7 +164,7 @@ def command(kind: Kind, folder: Path) -> list[str]:
         "--js-runtimes",
         NODE,
         "--match-filter",
-        f"!is_live & !playlist_id & duration <= {MAX_MEDIA_S}",
+        f"!is_live & !playlist_id & duration <= {longest_s}",
         "--windows-filenames",
         "--no-mtime",
         "--paths",
@@ -163,6 +175,7 @@ def command(kind: Kind, folder: Path) -> list[str]:
         "after_move:filepath",
         str(folder / DONE_FILE),
         *FORMATS[kind],
+        *extra,
         "--batch-file",
         str(folder / URL_FILE),
     ]
@@ -389,6 +402,43 @@ def _pump(source: socket.socket, sink: socket.socket) -> None:
                 end.shutdown(socket.SHUT_RDWR)
 
 
+def run_job(  # ruff: ignore[too-many-arguments] - the job, and where and how it runs
+    url: str,
+    argv: list[str],
+    partial: Path,
+    *,
+    run: Runner,
+    proxy: EgressProxy,
+    deadline_s: float,
+    sockets: Path,
+) -> Ran:
+    """Run the yt-dlp `argv` on `url` in its sandbox, writing only into `partial`, and wait.
+
+    The job's proxy and bridge run for as long as the job does and are stopped after it, and the
+    folder of its Unix socket (made in `sockets`) is removed. `partial` stays the caller's.
+    """
+    with contextlib.ExitStack() as undo:  # each part is undone, last made first
+        sockets.mkdir(mode=0o700, parents=True, exist_ok=True)
+        bridged = Path(tempfile.mkdtemp(prefix="download-", dir=sockets))
+        undo.callback(shutil.rmtree, bridged, ignore_errors=True)
+        port = proxy.start()
+        undo.callback(proxy.stop)
+        bridge = Bridge(bridged / SOCKET_FILE, port)
+        bridge.start()
+        undo.callback(bridge.stop)
+        (partial / URL_FILE).write_text(url + "\n", encoding="utf-8")
+        plan = {"argv": argv, "env": job_environment(proxy.url(BRIDGE_PORT))}
+        # The bridge removes the job as it reads it; one it never read (an earlier try that did
+        # not start) holds a credential that is no longer valid, and goes either way.
+        (partial / JOB_FILE).unlink(missing_ok=True)
+        undo.callback((partial / JOB_FILE).unlink, missing_ok=True)
+        fd = os.open(partial / JOB_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(plan, file)
+        unit = f"jarvis-download-{os.getpid()}-{int(time.monotonic() * 1000)}"
+        return run(sandboxed(partial, bridged, unit, deadline_s), unit, deadline_s, KEEP_OUTPUT)
+
+
 @dataclass(frozen=True, slots=True)
 class Job:
     """One download: where from and what."""
@@ -474,30 +524,14 @@ class Downloads:
         with contextlib.ExitStack() as undo:  # each part is undone, last made first
             partial = Path(tempfile.mkdtemp(prefix=PARTIAL_PREFIX, dir=job.folder))
             undo.callback(shutil.rmtree, partial, ignore_errors=True)
-            runtime = self._sockets()
-            runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
-            sockets = Path(tempfile.mkdtemp(prefix="download-", dir=runtime))
-            undo.callback(shutil.rmtree, sockets, ignore_errors=True)
-            proxy = self._proxy()
-            port = proxy.start()
-            undo.callback(proxy.stop)
-            bridge = Bridge(sockets / SOCKET_FILE, port)
-            bridge.start()
-            undo.callback(bridge.stop)
-            (partial / URL_FILE).write_text(job.url + "\n", encoding="utf-8")
-            plan = {
-                "argv": command(job.kind, partial),
-                "env": job_environment(proxy.url(BRIDGE_PORT)),
-            }
-            fd = os.open(partial / JOB_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
-                json.dump(plan, file)
-            unit = f"jarvis-download-{os.getpid()}-{int(time.monotonic() * 1000)}"
-            ran = self._run(
-                sandboxed(partial, sockets, unit, self._deadline_s),
-                unit,
-                self._deadline_s,
-                KEEP_OUTPUT,
+            ran = run_job(
+                job.url,
+                command(job.kind, partial),
+                partial,
+                run=self._run,
+                proxy=self._proxy(),
+                deadline_s=self._deadline_s,
+                sockets=self._sockets(),
             )
             return self._finished(job, ran, partial)
 
@@ -507,9 +541,9 @@ class Downloads:
         if not ran.ended:
             log.warning("a download's scope could not be seen ended")
         if ran.status != 0:
-            reason = _reason(ran.status, ran.output)
-            log.warning("yt-dlp ended %s: %s", ran.status, reason)
-            return f"I couldn't download that {what}: {reason}."
+            why = reason(ran.status, ran.output)
+            log.warning("yt-dlp ended %s: %s", ran.status, why)
+            return f"I couldn't download that {what}: {why}."
         try:
             listed = (partial / DONE_FILE).read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -554,7 +588,7 @@ def _shown(folder: Path) -> str:
     return str(folder)
 
 
-def _reason(status: int | None, output: str) -> str:
+def reason(status: int | None, output: str) -> str:
     """Return why yt-dlp failed, in a few plain words, from its exit and its messages."""
     if status is None:
         return "it took over an hour"
@@ -563,6 +597,8 @@ def _reason(status: int | None, output: str) -> str:
         return "it is live, a playlist, or longer than three hours"
     if "unsupported url" in text:
         return "that site is not one it can download from"
+    if BOT_CHECK in text:
+        return "the site asked to confirm it is not a bot; try again in a minute"
     if "private" in text or "sign in" in text or "members" in text:
         return "it needs an account to watch"
     return "the site refused or the connection failed"

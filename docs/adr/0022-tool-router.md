@@ -47,7 +47,7 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   then `tools_loaded`) and open to `boundaries.classes` like any other. The agent offers the named groups
   from the next call to the end of the request, always as the core tools, then the loaded groups in the
   registry's order, whatever order they were asked for in, so calls with the same groups share their whole
-  start. The call that may only answer (after a repeated call, or on the last step) is offered the tools an
+  start. The call that may only answer (after repeated calls, amended 2026-12-09 below, or on the last step) is offered the tools an
   ordinary call would have then, the core and the groups loaded so far, so the server keeps the prompt it pinned. A request that
   continues the remembered conversation starts with the groups the last one had loaded (amended 2026-11-28, below); a new or
   forgotten conversation, and a request heard from PC audio, start with the core.
@@ -128,3 +128,10 @@ the tools list, in the same order, and the choice is restricted at decode time (
 name the model may write, or a grammar), not by taking schemas out. No code follows from this now. Before any,
 check that Strata can restrict the choice that way for the model in use, and run the benchmark in
 [models.md](../models.md#router-benchmark) with the first-reply time as a gate.
+
+## Amendment (2026-12-09): one repeated call does not end the work
+
+The step that may only answer came after any message with a repeated call in it, so one stray duplicate
+(a file read again in a long task) ended the request. A repeated call is still not run, and the model is told
+to use the result it has; the step that may only answer now comes after two model messages in a row in which
+every call was a repeat (`MAX_REPEATED_MESSAGES`). It is offered the same tools as before.

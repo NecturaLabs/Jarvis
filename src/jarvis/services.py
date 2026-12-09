@@ -22,6 +22,7 @@ from jarvis import paths
 from jarvis.config import ConfigError
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis.jsonutil import obj
+from jarvis.pictures import PICTURE_TOKENS
 from jarvis.secretfile import (
     ensure_private_file,
     private_folder,
@@ -236,6 +237,7 @@ def strata_ready_file() -> Path:
 log = logging.getLogger(__name__)
 
 READER = "strata-vision"  # Strata's picture reader on the processor, in each engine folder
+GPU_READER = "strata-vision-hip"  # the same reader on an AMD card, beside it
 READER_THREADS_CAP = 16
 
 
@@ -725,23 +727,35 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
 
 
 def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
-    """Return the profile's picture reader beside the engine, on the processor and on demand.
+    """Return the profile's picture reader beside the engine, on demand, at Jarvis's budget.
 
-    It runs in RAM, not in the VRAM that games and the model's experts use, and only from the first
-    picture until `vision_idle_s` without one ("elastic"). None: no reader beside the engine.
+    By default it runs on the processor, in RAM, not in the VRAM that games and the model's
+    experts use; `picture_reader = "gpu"` runs it on the card when the engine folder has the GPU
+    reader, with the processor's as Strata's fallback. Either way it runs only from the first
+    picture until `vision_idle_s` without one ("elastic"), and makes at most `PICTURE_TOKENS` of a
+    picture, the number Jarvis counts each one as. None: no reader beside the engine.
     """
     vision = run.data.get("vision")
     if not config.strata.pictures or not isinstance(vision, dict):
         return None
     threads = max(1, min((os.cpu_count() or 8) // 2, READER_THREADS_CAP))
-    return {
+    cpu = _reader(config, vision.get("exe"))
+    gpu = cpu.with_name(GPU_READER)
+    on_card = config.strata.picture_reader == "gpu" and gpu.is_file()
+    profile: dict[str, object] = {
         **cast("dict[str, object]", vision),
-        "exe": str(_reader(config, vision.get("exe"))),
-        "gpu": False,
+        "exe": str(gpu if on_card else cpu),
+        "gpu": on_card,
         "threads": threads,
+        "max_tokens": PICTURE_TOKENS,
         "elastic": True,
         "elastic_idle_s": config.strata.vision_idle_s,
     }
+    if on_card:
+        profile["cpu_exe"] = str(cpu)  # Strata reads on the processor when the card has no room
+    else:
+        profile.pop("cpu_exe", None)
+    return profile
 
 
 # Keys of Strata's run config that describe one launch, not the model; Jarvis sets its own.

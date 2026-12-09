@@ -62,6 +62,7 @@ from jarvis.web.page import (
 from jarvis.web.passages import best
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
+from jarvis.web.seeing import MAX_LISTED_PICTURES, MAX_SEEN_PICTURES, Seeing, page_pictures
 from jarvis.web.zones import Zone, clocks, find_country
 
 if TYPE_CHECKING:
@@ -906,11 +907,14 @@ class WebOps:
         with self._found.lock:
             browsed = url in self._found.browsed
         head = f"Page {title}({host}){', read in the browser' if browsed else ''}:"
-        if page.image and self._shown is not None and not self._refused(page.image):
-            # Before the text, so cutting a long page never takes it. A picture on a site that
-            # answered 403 is not offered, as a page of it is not read.
-            found = ImageHit(page.title or host, page.image, page.url, 0, 0)
-            head += f"\nPicture: [image_id {self._remember_image(found)}]"
+        # Before the text, so cutting a long page never takes them. A picture on a site that
+        # answered 403 is not offered, as a page of it is not read.
+        listed = [
+            f"[image_id {self._remember_image(hit)}]{f' {hit.title}' if hit.title else ''}"
+            for hit in page_pictures(page, self._refused)[:MAX_LISTED_PICTURES]
+        ]
+        if listed:
+            head += "\nPictures: " + "; ".join(listed)
         with self._found.lock:
             own = self._listing_of(url, args.get("result"))
         room = self._research.page_chars
@@ -1082,6 +1086,16 @@ class WebOps:
                 "more about it than its title does."
             ),
         )
+
+    def see_pictures(self, args: dict[str, Any]) -> Result:
+        """Fetch pictures from the web for the model to see itself (`seeing.Seeing`)."""
+        return Seeing(
+            self._found,
+            self._pages,
+            refused=self._refused,
+            page=self._page,
+            address=self.address,
+        ).see(args)
 
     # --- reddit -----------------------------------------------------------------------------
 
@@ -1404,6 +1418,31 @@ class WebOps:
                 slow=True,
                 narrated=self._spoken,
                 spoken_summary=lambda _a: "read that Reddit thread",
+                contained=True,
+            ),
+            Operation(
+                "see_pictures",
+                "See web pictures yourself: image_ids image_search or web_read listed, or a "
+                "picture's or page's address (then its pictures).",
+                {
+                    "type": "object",
+                    "properties": {
+                        "image_ids": {
+                            "type": "array",
+                            "items": {"type": "string", "minLength": 1, "maxLength": 12},
+                            "minItems": 1,
+                            "maxItems": MAX_SEEN_PICTURES,
+                        },
+                        "result": _RESULT,
+                        "url": {"type": "string", "minLength": 1, "maxLength": MAX_URL},
+                    },
+                    "additionalProperties": False,
+                },
+                self.see_pictures,
+                side_effect=False,
+                concurrent=True,
+                slow=True,
+                spoken_summary=lambda _a: "look at the pictures",
                 contained=True,
             ),
             *(self._picture_operations() if self._shown is not None else []),

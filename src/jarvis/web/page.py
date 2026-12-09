@@ -16,7 +16,7 @@ from collections import deque
 from dataclasses import dataclass
 from http import HTTPStatus
 from itertools import islice
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -35,6 +35,9 @@ MAX_REDIRECTS = 5
 # inside the agent's 90 s.
 READ_LIMIT_S = 15.0
 MAX_TITLE = 160
+MAX_PAGE_IMAGES = 24  # pictures of one page kept, in its order
+MIN_IMAGE_SIDE = 64  # a picture said to be smaller than this is an icon or a pixel
+MAX_ALT = 100  # characters of a picture's alternative text kept
 MAX_BYTES = 2_000_000
 # Most HTML elements trafilatura is given. Its time grows faster than the size of the page
 # (about 0.7 s at 20,000 elements, 3 s at 60,000), and it runs outside the read deadline, so a
@@ -90,12 +93,15 @@ class Page:
     """A page's final address, its title and its main text (all someone else's words).
 
     `image` is the page's own picture (`og:image`) at a full address Jarvis may open, or "".
+    `images` are the pictures the page shows (`<img>`, hidden ones left out), each as its full
+    address and its alternative text, at most `MAX_PAGE_IMAGES`, in the page's order.
     """
 
     url: str
     title: str
     text: str
     image: str = ""
+    images: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +122,32 @@ def _picture_address(image: str, page: str) -> str:
         return check_url(urljoin(page, image.strip()))
     except PageError:
         return ""
+
+
+def _pictures(tree: _Element, page: str) -> tuple[tuple[str, str], ...]:
+    """Return the pictures a page shows, as (full address, alternative text), at most a few.
+
+    An icon or a tracking pixel (said to be under `MIN_IMAGE_SIDE` pixels), a picture written
+    into the page (`data:`) and a drawing (SVG, which no picture reader takes) are left out; a
+    lazily loaded picture is found by the address its loader reads (`data-src`).
+    """
+    found: dict[str, str] = {}
+    for element in tree.xpath("//img"):
+        get = cast("Any", element).get
+        source = next(
+            (str(get(key)) for key in ("src", "data-src", "data-original") if get(key)), ""
+        )
+        if not source or source.startswith("data:") or ".svg" in source.lower().split("?")[0]:
+            continue
+        sides = [str(get(key) or "") for key in ("width", "height")]
+        if any(side.isdecimal() and int(side) < MIN_IMAGE_SIDE for side in sides):
+            continue
+        address = _picture_address(source, page)
+        if address and address not in found:
+            found[address] = " ".join(str(get("alt") or "").split())[:MAX_ALT]
+        if len(found) >= MAX_PAGE_IMAGES:
+            break
+    return tuple(found.items())
 
 
 def _inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
@@ -526,12 +558,17 @@ def _markdown(text: str) -> tuple[str, str]:
     return "", text
 
 
-def _extract(html: str, url: str) -> tuple[str, str, str]:
-    """Return the page's title, main text and picture (trafilatura, imported on first use)."""
+def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
+    """Return the page's title, main text, own picture and the pictures it shows.
+
+    Trafilatura is imported on first use.
+    """
     trafilatura = _trafilatura()
     tree = trafilatura.load_html(html)
+    images: tuple[tuple[str, str], ...] = ()
     if tree is not None:
         _without_hidden_and_excess(cast("_Element", tree))
+        images = _pictures(cast("_Element", tree), url)
     # The title too comes from what is shown (trafilatura takes it from an `<h1>`); a copy,
     # since either reader may trim the tree it is given.
     meta = trafilatura.extract_metadata(
@@ -551,7 +588,7 @@ def _extract(html: str, url: str) -> tuple[str, str, str]:
         data_title, text = structured.read(html)
         title = title or data_title
     image = _picture_address(str(meta.image or ""), url)
-    return " ".join(title.split())[:MAX_TITLE], text or "", image
+    return " ".join(title.split())[:MAX_TITLE], text or "", image, images
 
 
 class PageReader:
@@ -596,11 +633,11 @@ class PageReader:
                 msg = "the page has no readable text"
                 raise NoTextError(msg)
             return Page(body.url, title, main)
-        title, main, image = _extract(text, body.url)
+        title, main, image, images = _extract(text, body.url)
         if not main.strip():
             msg = "the page has no readable text"
             raise NoTextError(msg)
-        return Page(body.url, title, main, image)
+        return Page(body.url, title, main, image, images)
 
     def picture(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> bytes:
         """Return the bytes of the picture at `url`, following redirects as `read` does.

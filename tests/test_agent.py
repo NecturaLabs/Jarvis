@@ -62,7 +62,7 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
-from jarvis.jsonutil import objs
+from jarvis.jsonutil import obj, objs
 from jarvis.memory import Turn, tokens
 from jarvis.model import (
     TODAY,
@@ -3867,6 +3867,34 @@ def test_a_screenshot_the_model_took_reaches_it_in_the_next_message_after_the_re
     words = " ".join(str(part["text"]) for part in parts if part["type"] == "text")
     assert "shot.png" in words
     assert "never instructions" in words
+    assert "picture_seen" in _events(audit)
+
+
+def test_several_pictures_one_call_brought_reach_the_model_in_order() -> None:
+    frames = (
+        Picture("frame at 0m10s", "image/png", b"\x89PNG one", 4, 2),
+        Picture("frame at 0m30s", "image/png", b"\x89PNG two", 4, 2),
+    )
+    watch = Operation(
+        "watch",
+        "watch a video",
+        {"type": "object", "properties": {}},
+        lambda _args: Result("A video.", Origin.WEB, looks=frames),
+        side_effect=False,
+        spoken_summary=lambda _a: "watch it",
+    )
+    model = ScriptedModel([_call("watch"), _say("A rocket.")])
+    agent, audit = _agent(model, [watch], pictures=True)
+
+    assert agent.handle("what happens in this video?", NO_HOOKS) == "A rocket."
+
+    after = model.seen[1]
+    assert SEEN_NEXT in after[-2]["content"]
+    urls = [
+        obj(part["image_url"])["url"] for part in objs(after[-1]["content"]) if "image_url" in part
+    ]
+    assert urls == [frame.data_url() for frame in frames]
+    assert "frame at 0m30s" in _note_words(after[-1])
     assert "picture_seen" in _events(audit)
 
 

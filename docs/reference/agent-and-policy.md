@@ -78,7 +78,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/words.py`
 
-**Owns.** `AgentWords`: cutting a reply or a tool call that is too long, keeping the part that arrived whole, and the words a request ends on. A reply the reply cap ended says so, or, when it repeats one sentence or group of sentences more than `MAX_SAME_RUN` times in a row right up to the cap, is cut where it starts to and says it was repeating itself (`reply_repeated`, `sentences.looped_at`). A reply the model ended itself is never cut as a loop, however often its lines come back (a song's hook and chorus, a list); speech holds back such a run until the reply is whole.
+**Owns.** `AgentWords`: cutting a reply or a tool call that is too long, keeping the part that arrived whole, and the words a request ends on. A reply the reply cap ended says so, or, when it repeats one sentence or group of sentences more than `MAX_SAME_RUN` times in a row right up to the cap, is cut where it starts to and says it was repeating itself (`reply_repeated`, `sentences.looped_at`). A reply the model ended itself is never cut as a loop, however often its lines come back (a song's hook and chorus, a list); speech holds back such a run only while the words written so far still end in it.
 
 **Must not.** Run a tool call.
 

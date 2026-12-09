@@ -239,6 +239,12 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   download's own. The site sees your public IP address and what `yt-dlp` sends, with none of your browsers'
   cookies or logins and none of your `yt-dlp` settings. The file goes into `~/Downloads`; the audit log
   holds the address like any tool call.
+- **Watching a video** (`watch_video`): a link is fetched the same way as a download, at 720p, from an
+  address you gave or a search listed, into a private folder that is removed when the call ends; a video
+  file on the PC is read where it is, only within the folders Jarvis may read. FFmpeg reads it with no
+  network at all. Its sound is transcribed on this PC by Voxtype; nothing of it leaves the PC.
+- **Pictures from the web** (`see_pictures`): the picture's site sees a request for it from your public IP
+  address, as when a page is read; the picture is read on this PC and not kept.
 
 Files Jarvis reads stay on the PC. Their text can go to the configured model. Nothing asks before an action
 ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)), so while a file's text, or a shell command's output,

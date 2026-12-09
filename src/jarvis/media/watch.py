@@ -1,0 +1,778 @@
+"""Watch a video for the model: its transcript, frames it sees as pictures, and its facts.
+
+`watch_video` takes a web address of a video, or a video file on the PC, and gives the model what
+the video says (a transcript, marked every few minutes), several frames spread across it (or
+across the part asked about), each a picture of its own the model sees next (`Result.looks`),
+and its facts: length, and for a link the title, channel, upload date and counts. Nothing plays,
+no window opens, and every file it makes is in a private folder removed when the call ends.
+
+A link is admitted as `web_read` admits one (the owner's own words, or a search in this
+conversation listed it) and downloaded by yt-dlp at 720p at most, in the same sandbox as
+`media_download` (`download.run_job`: no network but the job's own egress proxy, which reaches
+public addresses only, a byte cap, a user scope). A file must be readable under `[files]`
+(`Boundary.readable`). FFmpeg and FFprobe, which parse whatever the file holds, run in a sandbox
+of their own: no network at all, the video read-only, only the private folder writable, memory,
+tasks and time capped. The speech is transcribed by Voxtype (`voxtype transcribe` with Jarvis's
+own config file) a few minutes at a time, cut at the quietest moment near each mark.
+
+Everything that comes back was made by anyone: the transcript and facts are outside text (web or
+file), the frames outside pictures.
+"""
+
+import contextlib
+import contextvars
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import stat
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from jarvis import paths
+from jarvis.files import write_atomic
+from jarvis.media import download
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+)
+from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, run_in_scope
+from jarvis.pictures import Picture, PictureError, prepare
+from jarvis.policy import Origin
+from jarvis.web.proxy import EgressProxy
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    import numpy as np
+    from numpy.typing import NDArray
+
+    from jarvis.config import AudioConfig
+    from jarvis.pc.shell import Ran, Runner
+
+log = logging.getLogger(__name__)
+
+NAME = "watch_video"
+FFMPEG = "/usr/bin/ffmpeg"
+FFPROBE = "/usr/bin/ffprobe"
+BWRAP = download.BWRAP
+MAX_WATCH_S = 3600  # the longest stretch of video watched in one call
+MAX_FILE_BYTES = 8 * 1024**3  # a video file on the PC larger than this is not read
+MAX_DOWNLOAD_BYTES = 1_500_000_000  # every byte of one download, both ways, through its proxy
+DOWNLOAD_DEADLINE_S = 600.0
+DOWNLOAD_TRIES = 2  # a site's bot check that refused the first is asked once more
+BOT_CHECK_WAIT_S = 3.0
+PROBE_DEADLINE_S = 30.0
+PASS_DEADLINE_S = 600.0  # one FFmpeg pass over the part watched
+MEMORY_MAX = "2G"
+TASKS_MAX = 256  # FFmpeg starts threads for each input, decoder and filter
+FRAMES = 8  # frames shown when the call does not say
+MAX_FRAMES = 16
+FRAME_SIDE = 1280  # pixels on a frame's longest side, as the model sees it: 720p's own
+MAX_FRAME_BYTES = 8 * 1024 * 1024
+SAMPLE_RATE = 16_000
+# The transcript is made, and marked, this many seconds at a time: in pieces of five minutes,
+# Whisper dropped most of the speech after a loud stretch (measured 2026-12-09 on a launch video).
+PIECE_S = 60
+SEARCH_S = 5  # a piece ends at the quietest moment within this many seconds of its mark
+QUIET_RMS = 30.0  # a piece this quiet throughout holds no speech: not transcribed
+TRANSCRIBE_FLOOR_S = 60.0  # Voxtype's time for one piece: at least this, and
+TRANSCRIBE_PER_S = 0.5  # this much per second of sound in it
+MAX_TRANSCRIPT_CHARS = 60_000
+CUT_SCENE = 0.30  # FFmpeg's scene score above which a frame starts a new shot
+KEEP_PROBE = 262_144  # bytes of FFprobe's answer kept
+KEEP_PASS = 16_384
+SOURCE_IN = "/in/video"  # where the sandbox sees a file on the PC
+VOXTYPE_SETTINGS = "voxtype-video.toml"
+FACTS_FILE, CUTS_FILE, SOUND_FILE = "facts.json", "cuts.txt", "sound.raw"
+MILLION = 1_000_000
+WATCHING = threading.Lock()  # one video at a time in this process, whichever channel asks
+TOO_LONG = (
+    "That video is {length} long; I watch at most an hour of one at a time. Say which part "
+    "(start and end) to watch."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Probe:
+    """What FFprobe found in a video: its length, and whether it has pictures and sound."""
+
+    duration: float
+    video: bool
+    audio: bool
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Facts:
+    """What the video's site says about it (a link only); every value is the site's words."""
+
+    title: str = ""
+    channel: str = ""
+    uploaded: str = ""
+    views: int | None = None
+    likes: int | None = None
+    comments: int | None = None
+
+
+def clock(seconds: float) -> str:
+    """Return `seconds` as a clock reading: `4:07`, or `1:02:30` from an hour."""
+    whole = max(0, int(seconds))
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _frame_name(seconds: float) -> str:
+    """Return a frame's name, in characters a picture note keeps (`look_content` drops `:`)."""
+    whole = max(0, int(seconds))
+    minutes, secs = divmod(whole, 60)
+    return f"frame at {minutes}m{secs:02d}s"
+
+
+def window(duration: float, start: int | None, end: int | None) -> tuple[float, float]:
+    """Return the part of a `duration`-second video to watch, as (start, end) in seconds.
+
+    Raises:
+        OperationError: the part is empty or past the end, or longer than `MAX_WATCH_S`.
+    """
+    begin = float(start or 0)
+    stop = duration if end is None else min(float(end), duration)
+    if begin >= duration:
+        msg = f"the video is only {clock(duration)} long; give a start before its end."
+        raise OperationError(msg)
+    if stop <= begin:
+        msg = "the end must come after the start."
+        raise OperationError(msg)
+    if stop - begin > MAX_WATCH_S:
+        raise OperationError(TOO_LONG.format(length=clock(stop - begin)))
+    return begin, stop
+
+
+def frame_times(begin: float, stop: float, count: int) -> list[float]:
+    """Return `count` moments spread evenly over [begin, stop), each in the middle of its share."""
+    share = (stop - begin) / count
+    return [begin + share * (index + 0.5) for index in range(count)]
+
+
+def pieces(samples: NDArray[np.int16], rate: int = SAMPLE_RATE) -> list[tuple[int, int]]:
+    """Return where to cut the sound into pieces of about `PIECE_S`, as (first, end) samples.
+
+    Each piece ends at the quietest tenth of a second within `SEARCH_S` of its mark, so a word
+    is rarely cut in two.
+    """
+    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
+
+    total = len(samples)
+    step, search, tenth = PIECE_S * rate, SEARCH_S * rate, rate // 10
+    cuts, first = [], 0
+    while total - first > step + search:
+        mark = first + step
+        low, high = mark - search, min(total, mark + search)
+        block = samples[low:high].astype(np.float32)
+        frames = len(block) // tenth
+        energy = np.sqrt((block[: frames * tenth].reshape(frames, tenth) ** 2).mean(axis=1))
+        end = low + int(np.argmin(energy)) * tenth + tenth // 2
+        cuts.append((first, end))
+        first = end
+    cuts.append((first, total))
+    return cuts
+
+
+def quiet(samples: NDArray[np.int16]) -> bool:
+    """Return whether a piece of sound is too quiet throughout to hold speech."""
+    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
+
+    if len(samples) == 0:
+        return True
+    return float(np.sqrt(np.mean(samples.astype(np.float32) ** 2))) < QUIET_RMS
+
+
+def parse_probe(text: str) -> Probe:
+    """Return what FFprobe's JSON answer says of a video.
+
+    Raises:
+        OperationError: it is not a video FFprobe could read, or has no length.
+    """
+    start = text.find("{")
+    try:
+        found = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        found = {}
+    streams = [s for s in found.get("streams", []) if isinstance(s, dict)]
+    video = [
+        s
+        for s in streams
+        if s.get("codec_type") == "video"
+        and not (s.get("disposition") or {}).get("attached_pic")  # a cover picture, not video
+    ]
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    try:
+        duration = float((found.get("format") or {}).get("duration") or 0.0)
+    except TypeError, ValueError:
+        duration = 0.0
+    if not math.isfinite(duration) or duration <= 0 or not (video or audio):
+        msg = "that is not a video or recording I can read."
+        raise OperationError(msg)
+    width = int(video[0].get("width") or 0) if video else 0
+    height = int(video[0].get("height") or 0) if video else 0
+    return Probe(duration, bool(video), bool(audio), width, height)
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def parse_facts(text: str) -> Facts:
+    """Return the facts yt-dlp printed (one JSON object); anything missing is left out."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return Facts()
+    if not isinstance(found, dict):
+        return Facts()
+    uploaded = str(found.get("upload_date") or "")
+    if re.fullmatch(r"\d{8}", uploaded):
+        uploaded = f"{uploaded[:4]}-{uploaded[4:6]}-{uploaded[6:]}"
+    else:
+        uploaded = ""
+    return Facts(
+        title=str(found.get("title") or "")[:300],
+        channel=str(found.get("channel") or found.get("uploader") or "")[:120],
+        uploaded=uploaded,
+        views=_count(found.get("view_count")),
+        likes=_count(found.get("like_count")),
+        comments=_count(found.get("comment_count")),
+    )
+
+
+def _amount(number: int) -> str:
+    if number >= MILLION:
+        return f"{number / MILLION:.1f} million".replace(".0 ", " ")
+    return f"{number:,}"
+
+
+def facts_line(facts: Facts, probe: Probe, cuts: int | None, host: str) -> str:
+    """Return the facts as one line: what the site says, then what Jarvis measured."""
+    parts = []
+    if facts.title:
+        parts.append(f'"{facts.title}"')
+    if facts.channel:
+        parts.append(f"by {facts.channel}")
+    if host:
+        parts.append(f"on {host}")
+    said = [f"{clock(probe.duration)} long"]
+    if facts.uploaded:
+        said.append(f"uploaded {facts.uploaded}")
+    for amount, word in (
+        (facts.views, "views"),
+        (facts.likes, "likes"),
+        (facts.comments, "comments"),
+    ):
+        if amount is not None:
+            said.append(f"{_amount(amount)} {word}")
+    if cuts is not None:
+        said.append(f"{cuts} cuts between shots in the part watched")
+    head = " ".join(parts)
+    return f"Video {head}: {', '.join(said)}." if head else f"Video: {', '.join(said)}."
+
+
+def sandboxed(
+    argv: Sequence[str], folder: Path, source: Path | None, unit: str, deadline_s: float
+) -> list[str]:
+    """Return the command that runs FFmpeg or FFprobe `argv` with no network, in scope `unit`.
+
+    Only `folder` (the call's private folder) can be written; `source`, a video file on the PC,
+    is seen read-only at `SOURCE_IN` and nothing else of the owner's is there.
+    """
+    limits = {
+        "MemoryMax": MEMORY_MAX,
+        "MemorySwapMax": "0",
+        "TasksMax": str(TASKS_MAX),
+        "CPUWeight": "20",  # a game or a request beside it comes first
+        "RuntimeMaxSec": str(math.ceil(deadline_s) + 60),  # even if Jarvis is gone
+    }
+    mounts = [
+        *("--ro-bind", "/usr", "/usr"),
+        *("--symlink", "usr/bin", "/bin"),
+        *("--symlink", "usr/lib", "/lib"),
+        *("--symlink", "usr/lib", "/lib64"),
+        *("--proc", "/proc"),
+        *("--dev", "/dev"),
+        *("--tmpfs", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - bwrap mounts a new empty one
+        *("--bind", str(folder), str(folder)),
+        *(("--ro-bind", str(source), SOURCE_IN) if source is not None else ()),
+    ]
+    return [
+        SYSTEMD_RUN,
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--expand-environment=no",
+        f"--unit={unit}",
+        "--description=Jarvis video",
+        *[part for key, value in limits.items() for part in ("-p", f"{key}={value}")],
+        "--",
+        SETPRIV,
+        "--no-new-privs",
+        BWRAP,
+        "--unshare-all",  # no network at all
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        *("--setenv", "PATH", "/usr/bin"),
+        *("--setenv", "HOME", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - bwrap's own tmpfs
+        *mounts,
+        "--chdir",
+        str(folder),
+        "--",
+        *argv,
+    ]
+
+
+def probe_command(source: str) -> list[str]:
+    """Return the FFprobe command that describes `source` as JSON."""
+    return [
+        FFPROBE,
+        *("-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"),
+        source,
+    ]
+
+
+def sound_command(source: str, probe: Probe, begin: float, stop: float, folder: Path) -> list[str]:
+    """Return the FFmpeg pass that writes the sound as 16 kHz mono and counts cuts between shots.
+
+    The sound goes to `sound.raw` (16-bit samples, no header to parse), and each frame that
+    starts a new shot to `cuts.txt`; one pass reads the video once.
+    """
+    argv = [FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "2"]
+    argv += ["-threads", "4", "-ss", f"{begin:.3f}", "-t", f"{stop - begin:.3f}", "-i", source]
+    if probe.audio:
+        argv += ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE)]
+        argv += ["-f", "s16le", str(folder / SOUND_FILE)]
+    if probe.video:
+        shots = f"scale=320:-2,select='gt(scene,{CUT_SCENE})',metadata=print:file={CUTS_FILE}"
+        argv += ["-map", "0:v:0", "-an", "-vf", shots, "-f", "null", "-"]
+    return argv
+
+
+def frames_command(source: str, moments: Sequence[float], folder: Path) -> list[str]:
+    """Return the FFmpeg pass that writes one frame at each of `moments`, as `frame-N.png`."""
+    argv = [FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "1"]
+    for moment in moments:
+        argv += ["-threads", "1", "-ss", f"{moment:.3f}", "-i", source]
+    side = (
+        f"scale='min({FRAME_SIDE},iw)':'min({FRAME_SIDE},ih)':force_original_aspect_ratio=decrease"
+    )
+    for index in range(len(moments)):
+        argv += ["-map", f"{index}:v:0", "-frames:v", "1", "-vf", side, "-threads", "1"]
+        argv += [str(folder / f"frame-{index}.png")]
+    return argv
+
+
+def _regular(path: Path, limit: int) -> bytes | None:
+    """Return a file the sandbox wrote, read without following a link, or None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return handle.read(limit)
+
+
+def _sound(path: Path) -> NDArray[np.int16]:
+    """Return the samples FFmpeg wrote, or none when it wrote nothing."""
+    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
+
+    data = _regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2)
+    if not data:
+        return np.zeros(0, dtype=np.int16)
+    return np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.int16)
+
+
+def _reason(status: int | None, output: str) -> str:
+    """Return why yt-dlp failed, in `media_download`'s words, with this tool's own length."""
+    reason = download.reason(status, output)
+    return "it is live, a playlist, or longer than an hour" if "longer than" in reason else reason
+
+
+def _cuts(path: Path) -> int:
+    """Return how many frames started a new shot, from FFmpeg's `metadata=print` file."""
+    data = _regular(path, 16 * 1024 * 1024) or b""
+    return data.count(b"pts_time:")
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """One call's private folder, and the video in it or the file on the PC it reads."""
+
+    folder: Path
+    mounted: Path | None  # a file on the PC, seen read-only in the sandbox at `SOURCE_IN`
+    path: Path
+
+    @property
+    def seen(self) -> str:
+        """The video's path as the sandbox sees it."""
+        return SOURCE_IN if self.mounted is not None else str(self.path)
+
+
+@dataclass(frozen=True, slots=True)
+class Watched:
+    """What one call found: the facts, the part watched, the transcript and the frames."""
+
+    facts: Facts
+    probe: Probe
+    part: tuple[float, float]
+    cuts: int | None
+    transcript: str
+    shown: tuple[Picture, ...]
+
+    def result(self, host: str, name: str) -> Result:
+        """Return it for the model: from the web when `host` is set, else from the file `name`."""
+        begin, stop = self.part
+        head = facts_line(self.facts, self.probe, self.cuts, host)
+        if not host:
+            head = f"Video file {name}: {head.removeprefix('Video: ')}"
+        whole = begin <= 0 and stop >= self.probe.duration
+        watched = "" if whole else f" Watched {clock(begin)} to {clock(stop)}."
+        if not self.probe.audio:
+            spoken = "It has no sound."
+        elif self.transcript:
+            spoken = f"What it says:\n{self.transcript}"
+        else:
+            spoken = "No speech was heard in it."
+        if not self.probe.video:
+            seen = "It has no pictures (sound only)."
+        elif self.shown:
+            names = ", ".join(p.name for p in self.shown)
+            seen = f"{len(self.shown)} frames follow, in order: {names}."
+        else:
+            seen = "No frame could be taken from it."
+        return Result(
+            f"{head}{watched}\n{spoken}\n{seen}",
+            Origin.WEB if host else Origin.FILE,
+            looks=self.shown,
+            note="Answer from the transcript and the frames; do not watch it again for the same "
+            "question.",
+        )
+
+
+class Watcher:
+    """The `watch_video` operation: one video watched at a time in this process."""
+
+    def __init__(  # ruff: ignore[too-many-arguments] - its two checks, the speech settings and test seams
+        self,
+        admit: Callable[[str], str],
+        readable: Callable[[str], Path],
+        transcribe: Callable[[NDArray[np.int16], float], str],
+        *,
+        run: Runner = run_in_scope,
+        proxy: Callable[[], EgressProxy] = lambda: EgressProxy(max_bytes=MAX_DOWNLOAD_BYTES),
+        work: Callable[[], Path] = lambda: paths.state_dir() / "video",
+        sockets: Callable[[], Path] = paths.runtime_dir,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Watch what `admit` (an address) or `readable` (a path) allows; `transcribe` hears it.
+
+        `transcribe(samples, timeout_s)` returns what a piece of 16 kHz sound says.
+        """
+        super().__init__()
+        self._admit = admit
+        self._readable = readable
+        self._transcribe = transcribe
+        self._run = run
+        self._proxy = proxy
+        self._work = work
+        self._sockets = sockets
+        self._sleep = sleep
+
+    def watch(self, args: dict[str, Any]) -> Result:
+        """Watch the video `args["source"]` names and return what it says and shows.
+
+        Raises:
+            OperationRefusedError: not a web address or a path, or one its rules do not allow.
+            OperationError: another video is being watched, or this one could not be.
+        """
+        source = str(args["source"]).strip()
+        link = urlsplit(source).scheme in {"http", "https"}
+        if not link and "://" in source:
+            msg = "only a web address (http or https) or a video file on this PC can be watched."
+            raise OperationRefusedError(msg)
+        url = self._admit(source) if link else ""
+        path = None if link else self._file(source)
+        if not WATCHING.acquire(blocking=False):
+            msg = "another video is being watched; one is watched at a time. Ask again after it."
+            raise OperationError(msg)
+        began = time.monotonic()
+        try:
+            return self._watched(url, path, args)
+        finally:
+            WATCHING.release()
+            request = current_request()
+            if request is not None:
+                # Watching takes as long as the video needs, not the request's own time.
+                request.waited(time.monotonic() - began)
+
+    def _file(self, source: str) -> Path:
+        """Return the video file to watch, once `[files]` allows reading it.
+
+        `readable` refuses a path outside the folders that may be read, or a private one.
+
+        Raises:
+            OperationError: not a file, or too large.
+        """
+        path = self._readable(source)
+        try:
+            info = path.stat()
+        except OSError as exc:
+            msg = f"there's no file at {source}."
+            raise OperationError(msg) from exc
+        if not stat.S_ISREG(info.st_mode):
+            msg = f"{source} is not a file."
+            raise OperationError(msg)
+        if info.st_size > MAX_FILE_BYTES:
+            msg = f"{path.name} is too large to watch (over {MAX_FILE_BYTES // 1024**3} GB)."
+            raise OperationError(msg)
+        return path
+
+    def _watched(self, url: str, path: Path | None, args: dict[str, Any]) -> Result:
+        work = self._work()
+        work.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _sweep(work)
+        folder = Path(tempfile.mkdtemp(prefix="watch-", dir=work))
+        try:
+            facts = Facts()
+            if path is None:
+                path, facts = self._download(url, folder)
+            job = Job(folder, None if path.parent == folder else path, path)
+            probe = self._probe(job)
+            part = window(probe.duration, args.get("start"), args.get("end"))
+            count = min(MAX_FRAMES, max(1, int(args.get("frames") or FRAMES)))
+            moments = frame_times(*part, count) if probe.video else []
+            shown: list[Picture] = []
+            take = contextvars.copy_context()  # the request, so stopping it stops the pass too
+            framing = threading.Thread(
+                target=lambda: shown.extend(take.run(self._frames, job, moments)),
+                name="jarvis-video-frames",
+                daemon=True,
+            )
+            if moments:
+                framing.start()
+            try:
+                cuts = self._pass(job, probe, part)
+                transcript = self._transcript(folder / SOUND_FILE, part[0]) if probe.audio else ""
+            finally:
+                if framing.is_alive():  # its FFmpeg ends by its own deadline, or the request's
+                    framing.join()
+            watched = Watched(facts, probe, part, cuts, transcript, tuple(shown))
+            return watched.result(urlsplit(url).hostname or "" if url else "", path.name)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _download(self, url: str, folder: Path) -> tuple[Path, Facts]:
+        """Download the video at `url` into `folder` and return it with its facts.
+
+        Raises:
+            OperationError: yt-dlp failed, or did not end with one video.
+        """
+        fields = "%(.{title,channel,uploader,upload_date,view_count,like_count,comment_count})j"
+        argv = download.command(
+            "watch",
+            folder,
+            longest_s=MAX_WATCH_S,
+            extra=("--print-to-file", f"after_move:{fields}", str(folder / FACTS_FILE)),
+        )
+        for attempt in range(DOWNLOAD_TRIES):
+            ran = download.run_job(
+                url,
+                argv,
+                folder,
+                run=self._run,
+                proxy=self._proxy(),
+                deadline_s=DOWNLOAD_DEADLINE_S,
+                sockets=self._sockets(),
+            )
+            if ran.status == 0 or download.BOT_CHECK not in ran.output.lower():
+                break
+            if attempt + 1 < DOWNLOAD_TRIES:
+                self._sleep(BOT_CHECK_WAIT_S)  # it asks some requests and not the next
+        if ran.status != 0:
+            log.warning("yt-dlp ended %s while fetching a video to watch", ran.status)
+            msg = f"I couldn't get that video: {_reason(ran.status, ran.output)}."
+            raise OperationError(msg)
+        listed = (_regular(folder / download.DONE_FILE, 65_536) or b"").decode(errors="replace")
+        made = [Path(line) for line in listed.splitlines() if line.strip()]
+        if len(made) != 1 or made[0].parent != folder or not download.regular_file(made[0]):
+            msg = "I couldn't get that video: it was not one video."
+            raise OperationError(msg)
+        said = (_regular(folder / FACTS_FILE, 65_536) or b"").decode(errors="replace")
+        return made[0], parse_facts(said)
+
+    def _sandboxed(self, what: str, argv: list[str], job: Job, deadline_s: float, keep: int) -> Ran:
+        unit = f"jarvis-video-{what}-{os.getpid()}-{int(time.monotonic() * 1000)}"
+        return self._run(
+            sandboxed(argv, job.folder, job.mounted, unit, deadline_s), unit, deadline_s, keep
+        )
+
+    def _probe(self, job: Job) -> Probe:
+        """Return what FFprobe finds in the video.
+
+        Raises:
+            OperationError: FFprobe could not read it as a video or recording.
+        """
+        ran = self._sandboxed("probe", probe_command(job.seen), job, PROBE_DEADLINE_S, KEEP_PROBE)
+        if ran.status != 0:
+            msg = "that is not a video or recording I can read."
+            raise OperationError(msg)
+        return parse_probe(ran.output)
+
+    def _pass(self, job: Job, probe: Probe, part: tuple[float, float]) -> int | None:
+        """Run the sound pass; return the cuts between shots it counted (None: no video).
+
+        Raises:
+            OperationError: FFmpeg failed, or ran out of time.
+        """
+        argv = sound_command(job.seen, probe, *part, job.folder)
+        ran = self._sandboxed("sound", argv, job, PASS_DEADLINE_S, KEEP_PASS)
+        if ran.status != 0:
+            log.warning("FFmpeg's sound pass ended %s: %s", ran.status, ran.output[-300:])
+            msg = (
+                "the video could not be read through"
+                if ran.status is not None
+                else "reading the video took too long"
+            )
+            raise OperationError(msg)
+        return _cuts(job.folder / CUTS_FILE) if probe.video else None
+
+    def _frames(self, job: Job, moments: Sequence[float]) -> list[Picture]:
+        """Return the frames at `moments` as pictures; one FFmpeg could not take is left out."""
+        argv = frames_command(job.seen, moments, job.folder)
+        ran = self._sandboxed("frames", argv, job, PASS_DEADLINE_S, KEEP_PASS)
+        if ran.status != 0:
+            log.warning("FFmpeg's frame pass ended %s: %s", ran.status, ran.output[-300:])
+        shown = []
+        for index, moment in enumerate(moments):
+            data = _regular(job.folder / f"frame-{index}.png", MAX_FRAME_BYTES)
+            if not data:
+                continue
+            try:
+                shown.append(
+                    prepare(data, _frame_name(moment), max_side=FRAME_SIDE, drop_metadata=True)
+                )
+            except PictureError:
+                log.warning("a frame FFmpeg wrote could not be read as a picture")
+        return shown
+
+    def _transcript(self, raw: Path, begin: float) -> str:
+        """Return what the sound says, each piece marked with when it starts in the video."""
+        from jarvis.audio.base import AudioError  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
+
+        samples = _sound(raw)
+        lines = []
+        for first, end in pieces(samples):
+            piece = samples[first:end]
+            if quiet(piece):
+                continue
+            seconds = len(piece) / SAMPLE_RATE
+            try:
+                text = self._transcribe(
+                    piece, max(TRANSCRIBE_FLOOR_S, seconds * TRANSCRIBE_PER_S)
+                ).strip()
+            except AudioError as exc:  # Voxtype missing, failed or too slow: say so, go on
+                log.warning("a piece of a video's sound was not transcribed: %s", exc)
+                text = "(this part could not be transcribed)"
+            if text:
+                lines.append(f"[{clock(begin + first / SAMPLE_RATE)}] {text}")
+        return "\n".join(lines)[:MAX_TRANSCRIPT_CHARS]
+
+    def operations(self) -> list[Operation]:
+        """Return `watch_video`."""
+        return [
+            Operation(
+                "watch_video",
+                "Watch a video (a web address or a video file): its transcript, frames you see, "
+                "and facts. Slow. Up to an hour; start and end (seconds) pick a part.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "source": {"type": "string", "minLength": 1, "maxLength": 4000},
+                        "start": {"type": "integer", "minimum": 0, "maximum": 86_400},
+                        "end": {"type": "integer", "minimum": 1, "maximum": 86_400},
+                        "frames": {"type": "integer", "minimum": 1, "maximum": MAX_FRAMES},
+                    },
+                    "required": ["source"],
+                    "additionalProperties": False,
+                },
+                self.watch,
+                side_effect=False,
+                clamped=frozenset({"frames"}),
+                slow=True,
+                targets=("source",),
+                spoken_summary=lambda args: (
+                    "watch " + (urlsplit(str(args.get("source", ""))).hostname or "that video")
+                ),
+            )
+        ]
+
+
+def _sweep(work: Path) -> None:
+    """Remove private folders left by a call that ended with the program that made it."""
+    now = time.time()
+    for left in work.glob("watch-*"):
+        with contextlib.suppress(OSError):
+            stale = now - left.stat().st_mtime > DOWNLOAD_DEADLINE_S + 2 * PASS_DEADLINE_S
+            if left.is_dir() and not left.is_symlink() and stale:
+                shutil.rmtree(left, ignore_errors=True)
+
+
+def voxtype_transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
+    """Return what transcribes a video's sound: Voxtype, on Jarvis's own config for videos.
+
+    The config is the voice's, without the short window (a piece is minutes long) and with no
+    language list: a video may be in any language, so Whisper detects it.
+    """
+    from jarvis.audio import transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
+
+    settings = paths.config_dir() / VOXTYPE_SETTINGS
+
+    def heard(samples: NDArray[np.int16], timeout_s: float) -> str:
+        text = voxtype_settings(
+            audio.transcribe_threads,
+            short_window=False,
+            engine=audio.transcribe_engine,
+            model=audio.transcribe_model,
+            backend=audio.transcribe_backend,
+        )
+        settings.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_atomic(settings, text, 0o600)
+        return transcribe(
+            samples,
+            audio.transcribe_engine,
+            audio.transcribe_model,
+            timeout_s=timeout_s,
+            settings=settings,
+        )
+
+    return heard
+
+
+def operations(
+    audio: AudioConfig, admit: Callable[[str], str], readable: Callable[[str], Path]
+) -> list[Operation]:
+    """Return `watch_video`, over what `admit` and `readable` allow, heard by Voxtype."""
+    return Watcher(admit, readable, voxtype_transcriber(audio)).operations()
