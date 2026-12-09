@@ -995,7 +995,7 @@ def test_a_page_read_ahead_without_text_is_read_in_the_browser() -> None:
     assert net.hosts().count("kettles.example") == 1
 
 
-@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("status", [404, 500])
 def test_a_page_that_failed_otherwise_is_not_read_in_the_browser(status: int) -> None:
     net = Net()
     net.statuses["kettles.example"] = status
@@ -1007,6 +1007,39 @@ def test_a_page_that_failed_otherwise_is_not_read_in_the_browser(status: int) ->
         _run(ops, "web_read", result=1)
 
     assert browsing.asked == []
+
+
+def test_a_site_that_refuses_plain_reads_is_read_in_the_browser() -> None:
+    # The owner's choice (2026-12-09): a site that blocks clients that are not browsers is read
+    # in the headless browser, as a page with no text is.
+    net = Net()
+    net.statuses["kettles.example"] = 403
+    ops, browsing = _ops(net), Browsing()
+    ops.browse = browsing
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", result=1)
+    other = _run(ops, "web_read", url="https://kettles.example/other")
+
+    assert "read in the browser" in result.text
+    assert "Rendered: descale" in other.text
+    assert browsing.asked == [KETTLES, "https://kettles.example/other"]
+    assert net.hosts().count("kettles.example") == 1  # its 403 is not asked for again
+
+
+def test_a_site_that_refuses_the_browser_too_is_not_browsed_again() -> None:
+    net = Net()
+    net.statuses["kettles.example"] = 403
+    ops = _ops(net)
+    ops.browse = browsing = Browsing(PageError("the page answered 403", status=403))
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="403"):
+        _run(ops, "web_read", result=1)
+    with pytest.raises(OperationError):
+        _run(ops, "web_read", url="https://kettles.example/other")
+
+    assert browsing.asked == [KETTLES]
 
 
 # --- a search that reads (#163) -------------------------------------------------------------------

@@ -144,12 +144,13 @@ _RESULT = {"type": "integer", "minimum": 1}
 
 
 def _browsable(exc: PageError) -> bool:
-    """Whether a page that failed so is read in the browser: one with no text, built by scripts.
+    """Whether a page that failed so is read in the browser: one with no text, or a 403.
 
-    Not a 403: measured on 2026-12-08, the browser was refused too by eight of nine sites that
-    refused the plain read, and each try cost about 2.5 s and 0.7 GiB (#164).
+    A 403 is tried there too, by the owner's choice (2026-12-09), though on 2026-12-08 eight of
+    nine sites that refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB
+    a try (#164): a site that refuses the browser is not tried there again in the conversation.
     """
-    return isinstance(exc, NoTextError)
+    return isinstance(exc, NoTextError) or exc.status == HTTPStatus.FORBIDDEN
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -318,6 +319,7 @@ class WebOps:
             self._found.blocked.clear()
             self._found.unreadable.clear()
             self._found.browsed.clear()
+            self._found.browser_blocked.clear()
             self._found.post_heads.clear()
             self._found.images.clear()
             self._found.read.clear()
@@ -325,10 +327,11 @@ class WebOps:
             self._found.conversation += 1
 
     def _page(self, url: str) -> Page:
-        """Return the page at `url`, through the headless browser when a plain read found no text.
+        """Return the page at `url`, through the headless browser when a plain read could not.
 
-        Such a page is read once more in the browser (`browse`, `_browsable`), where the channel
-        offers it; that failing too, the plain read's failure stands.
+        A page with no text or on a site that refused (403) is read once more in the browser
+        (`browse`, `_browsable`), where the channel offers it; that failing too, the plain read's
+        failure stands.
 
         Raises:
             PageError: the page could not be read, or its site refused to be read earlier.
@@ -343,10 +346,12 @@ class WebOps:
     def _browsed(self, url: str, browse: Callable[[str], Page], failed: PageError) -> Page:
         """Return the page at `url` as the browser reads it, once per address in a conversation.
 
-        When the browser could not read it either, or tried it before, `failed` is raised again.
+        When the browser could not read it either, tried it before, or its site refused the
+        browser earlier in the conversation, `failed` is raised again.
         """
+        host = _hostname(url)
         with self._found.lock:
-            if url in self._found.browsed:
+            if url in self._found.browsed or host in self._found.browser_blocked:
                 raise failed
             self._found.browsed.append(url)
             conversation = self._found.conversation
@@ -354,6 +359,10 @@ class WebOps:
             page = browse(url)
         except PageError as exc:
             log.info("the browser could not read a page either (%s)", exc.status or "no text")
+            if exc.status == HTTPStatus.FORBIDDEN and host:
+                with self._found.lock:
+                    if conversation == self._found.conversation:
+                        self._found.browser_blocked.append(host)
             raise failed from exc
         self._keep(url, page, conversation)
         return page

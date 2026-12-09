@@ -219,7 +219,7 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   read page in the same conversation offered it. The chat keeps the newest 50 shown pictures, 0600, in
   `~/.local/state/jarvis/chat-pictures/`; delete the folder to remove them.
 - **Markdown pages**: `web_read` asks a site for Markdown first (`Accept: text/markdown, text/html;q=0.9,
-  text/plain;q=0.8`). That header names no one and sends nothing about you; the site sees the same address,
+  text/plain;q=0.8, application/json;q=0.5`). That header names no one and sends nothing about you; the site sees the same address,
   IP address and generic user agent as for any read, and a site that has Markdown gives it instead of HTML.
   Jarvis reads such a page's text as it is, and a page's structured data (JSON-LD, Next.js data) only
   as data, never running it.

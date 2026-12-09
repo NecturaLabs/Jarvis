@@ -249,6 +249,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `web_read` reads pages it gave up on. A site that challenged Jarvis's HTTP/2 with a 403 is asked
+  again over HTTP/1.1, which many answer. A page sent without a content type is read by what it holds,
+  and an API's JSON answer is read as text instead of being refused as "not a web page". Where the
+  channel offers the browser, a site that still refuses is read in the headless browser, once per
+  address; a site that refuses the browser too is not tried there again in that conversation.
+
 - The web chat's "Jump to bottom" button sits centred under the conversation on a wide
   screen too, rather than at the page's right edge, away from it.
 

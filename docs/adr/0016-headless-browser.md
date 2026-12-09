@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403)
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -218,3 +218,13 @@ A page that answered 403 is not tried there. Measured on 2026-12-08 beside the r
 was refused too by eight of nine sites that refused the plain read; each read took about 2 to 6 seconds
 (one site that never finished loading took 30), with a peak of 0.5 to 1.0 GiB (PSS) that was all
 released once the browser closed.
+
+## Amendment (2026-12-09): a page on a site that refuses plain reads is read in the browser too
+
+The owner asked that a site that blocks clients other than browsers be read in the headless browser.
+A `web_read` that a site answers with 403 (after the plain read asked over HTTP/1.1 as well, which
+some sites answer when they challenge this client's HTTP/2) is read once more in `PageBrowser`, as a page
+with no text is: once per address in a conversation, the same proxy, profile and checks. A site that
+refuses the browser too is not browsed again in the conversation. On 2026-12-08 eight of nine sites that
+refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB a try (#164); that cost
+is now paid for the pages the browser can read. Nothing hides what the browser is, as before.

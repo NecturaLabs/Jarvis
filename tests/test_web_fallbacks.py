@@ -57,7 +57,9 @@ def test_a_page_is_asked_for_as_markdown_first() -> None:
 
     _reader("# Title\n\nWords.", "text/markdown", seen).read(URL)
 
-    assert seen[0].headers["accept"] == "text/markdown, text/html;q=0.9, text/plain;q=0.8"
+    assert seen[0].headers["accept"] == (
+        "text/markdown, text/html;q=0.9, text/plain;q=0.8, application/json;q=0.5"
+    )
 
 
 @pytest.mark.parametrize(

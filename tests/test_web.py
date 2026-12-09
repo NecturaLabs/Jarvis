@@ -7,6 +7,7 @@ the service clients talk to `httpx.MockTransport` with answers shaped like recor
 import gzip
 import logging
 import socket
+import ssl
 import threading
 import time
 import tracemalloc
@@ -15,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -909,6 +911,100 @@ def test_a_file_that_is_not_a_page_is_refused() -> None:
 
     with pytest.raises(PageError, match="not a web page"):
         PageReader(client).read("http://public.example/cat.png")
+
+
+def _recording_alpn(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record the protocols each new TLS connection offers."""
+    offered: list[list[str]] = []
+
+    class Recording(ssl.SSLContext):
+        @override
+        def set_alpn_protocols(self, alpn_protocols: Iterable[str]) -> None:
+            offered.append(list(alpn_protocols))
+            super().set_alpn_protocols(alpn_protocols)
+
+    monkeypatch.setattr(
+        guard.httpx, "create_ssl_context", lambda **_: Recording(ssl.PROTOCOL_TLS_CLIENT)
+    )
+    return offered
+
+
+def test_a_read_offers_http_2_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    offered = _recording_alpn(monkeypatch)
+    client, _ = _guarded(_http("200 OK", b"release notes", Content_Type="text/plain"))
+
+    assert PageReader(client).read("https://public.example/").text == "release notes"
+    assert offered == [["http/1.1", "h2"]]
+
+
+def test_a_site_that_refuses_http_2_is_asked_again_over_http_1_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Offering HTTP/2 from this client draws a bot challenge (403) from sites behind some
+    # firewalls that answer the same request over HTTP/1.1 (measured 2026-12-09).
+    offered = _recording_alpn(monkeypatch)
+    page = _http("200 OK", b"release notes", Content_Type="text/plain", Connection="close")
+    refusal = _http("403 Forbidden", b"challenge", Content_Type="text/html", Connection="close")
+    client, _ = _guarded(refusal, page, page)
+    reader = PageReader(client)
+
+    assert reader.read("https://public.example/notes").text == "release notes"
+    assert reader.read("https://public.example/more").text == "release notes"
+    assert offered == [["http/1.1", "h2"], ["http/1.1"], ["http/1.1"]]  # then straight to 1.1
+
+
+def test_a_site_that_refuses_both_is_reported_as_refusing(monkeypatch: pytest.MonkeyPatch) -> None:
+    offered = _recording_alpn(monkeypatch)
+    refusal = _http("403 Forbidden", b"no", Content_Type="text/html", Connection="close")
+    client, _ = _guarded(refusal, refusal, refusal, refusal)
+    reader = PageReader(client)
+
+    for _ in range(2):  # not remembered as answering HTTP/1.1: each read tries HTTP/2 first
+        with pytest.raises(PageError, match="403") as failed:
+            reader.read("https://public.example/notes")
+        assert failed.value.status == HTTPStatus.FORBIDDEN
+    assert offered == [["http/1.1", "h2"], ["http/1.1"]] * 2
+
+
+def test_a_page_sent_without_a_type_is_read_by_what_it_holds() -> None:
+    words = "Hyprland 0.57 adds blur variants and workspace sharing for every monitor. " * 4
+    html = (
+        b"\n<!DOCTYPE html><html><head><title>Update 57</title></head><body><main><p>"
+        + words.encode()
+        + b"</p></main></body></html>"
+    )
+    client, _ = _guarded(_http("200 OK", html))
+
+    page = PageReader(client).read("http://public.example/news/update57/")
+
+    assert page.title == "Update 57"
+    assert "blur variants" in page.text
+
+
+def test_text_sent_without_a_type_is_read_as_text_and_bytes_are_not() -> None:
+    text, _ = _guarded(_http("200 OK", b"plain notes"))
+    picture, _ = _guarded(_http("200 OK", b"\x89PNG\r\n\x1a\n\x00"))
+
+    assert PageReader(text).read("http://public.example/notes").text == "plain notes"
+    with pytest.raises(PageError, match="not a web page"):
+        PageReader(picture).read("http://public.example/cat")
+
+
+def test_json_is_asked_for_and_read_as_text() -> None:
+    accepts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        accepts.append(request.headers["accept"])
+        if "application/json" not in request.headers["accept"]:
+            return httpx.Response(415)
+        body = iter([b'[{"tag_name": "v0.57.2",\n  "name": "v0.57.2"}]'])
+        return httpx.Response(200, headers={"content-type": "application/json"}, content=body)
+
+    reader = PageReader(httpx.Client(transport=httpx.MockTransport(handler)))
+    page = reader.read("https://public.example/repos/releases?per_page=30")
+
+    assert page.text == '[{"tag_name": "v0.57.2", "name": "v0.57.2"}]'
+    assert accepts[0].startswith("text/markdown")  # a page is still preferred
 
 
 def test_an_error_status_is_reported() -> None:

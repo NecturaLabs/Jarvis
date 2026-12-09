@@ -17,7 +17,9 @@ import sys
 import threading
 import time
 import zlib
+from collections import OrderedDict
 from contextlib import contextmanager
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -48,6 +50,7 @@ _LOW_32_BITS = 0xFFFFFFFF
 # Generic on purpose: no request names the owner, this machine or the project.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) voice-assistant"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+PLAIN_HOSTS = 256  # sites remembered as answering only over HTTP/1.1
 # A request extension: the seconds the whole answer, headers included, may take. `TIMEOUT` is per
 # read, so a server that sends a byte every few seconds would otherwise hold a request for hours.
 WITHIN = "within"
@@ -456,14 +459,21 @@ class PublicOnlyTransport(httpx.BaseTransport):
     def __init__(self, backend: httpcore.NetworkBackend | None = None) -> None:
         """Use `backend` for connections (a `PublicOnlyBackend` over real sockets by default)."""
         super().__init__()
-        self._pool = httpcore.ConnectionPool(
-            ssl_context=httpx.create_ssl_context(trust_env=False),
-            http2=True,
-            max_connections=8,
-            max_keepalive_connections=4,
-            keepalive_expiry=30.0,
-            network_backend=_TimedBackend(backend or PublicOnlyBackend()),
+        timed = _TimedBackend(backend or PublicOnlyBackend())
+        self._pool, self._plain = (
+            httpcore.ConnectionPool(
+                ssl_context=httpx.create_ssl_context(trust_env=False),
+                http2=http2,
+                max_connections=8,
+                max_keepalive_connections=4,
+                keepalive_expiry=30.0,
+                network_backend=timed,
+            )
+            for http2 in (True, False)
         )
+        # Sites that refused HTTP/2 but answered HTTP/1.1, asked over HTTP/1.1 from then on.
+        self._plain_hosts: OrderedDict[bytes, None] = OrderedDict()
+        self._hosts_lock = threading.Lock()
 
     @override
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -489,18 +499,42 @@ class PublicOnlyTransport(httpx.BaseTransport):
         )
         within = request.extensions.get(WITHIN)
         end = None if within is None else time.monotonic() + float(within)
+        host = request.url.raw_host
+        with self._hosts_lock:
+            plain = host in self._plain_hosts
         with _as_httpx_errors(request), _ending_at(end):
-            response = self._pool.handle_request(core)
+            response = (self._plain if plain else self._pool).handle_request(core)
+            if (
+                response.status == HTTPStatus.FORBIDDEN
+                and not plain
+                and request.method == "GET"
+                and request.url.scheme == "https"  # HTTP/2 is offered only over TLS
+            ):
+                # Offering HTTP/2 from this client draws a bot challenge (403) from sites behind
+                # some firewalls that answer the same request over HTTP/1.1 (measured 2026-12-09).
+                response.close()
+                response = self._plain.handle_request(core)
+                if response.status != HTTPStatus.FORBIDDEN:
+                    self._remember_plain(host)
         return httpx.Response(
             status_code=response.status,
             headers=response.headers,
             stream=_Body(cast("Iterable[bytes]", response.stream), request, end),
         )
 
+    def _remember_plain(self, host: bytes) -> None:
+        """Ask `host` over HTTP/1.1 from now on, remembering the newest `PLAIN_HOSTS` such."""
+        with self._hosts_lock:
+            self._plain_hosts[host] = None
+            self._plain_hosts.move_to_end(host)
+            while len(self._plain_hosts) > PLAIN_HOSTS:
+                self._plain_hosts.popitem(last=False)
+
     @override
     def close(self) -> None:
         """Close every pooled connection."""
         self._pool.close()
+        self._plain.close()
 
 
 class UnknownCompressionError(ValueError):

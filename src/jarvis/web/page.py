@@ -56,11 +56,14 @@ MAX_HIDDEN_KEY_CHARS = 160_000
 _IMPORTING = threading.Lock()
 MAX_PICTURE_BYTES = 8_000_000
 _MARKDOWN_TYPES = frozenset({"text/markdown", "text/x-markdown"})
-_TEXT_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain", *_MARKDOWN_TYPES})
+_JSON_TYPES = frozenset({"application/json"})  # read as plain text, as an API answers
+_TEXT_TYPES = frozenset(
+    {"text/html", "application/xhtml+xml", "text/plain", *_MARKDOWN_TYPES, *_JSON_TYPES}
+)
 _PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"})
 # Markdown first: a site that offers a page as Markdown (Cloudflare's "Markdown for Agents") then
 # answers with its clean text, and every other site answers with the HTML it always did.
-_ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8"
+_ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8, application/json;q=0.5"
 _ACCEPT_PICTURE = "image/png,image/jpeg,image/webp,image/gif,image/bmp"
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
@@ -174,6 +177,23 @@ _PRESCAN = 1024
 _BOMS = ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"))
 
 
+_HTML_STARTS = (b"<!doctype html", b"<html", b"<head", b"<body", b"<title", b"<!--", b"<div", b"<p")
+# Bytes that never begin plain text (the WHATWG sniffing standard's binary data bytes).
+_BINARY = re.compile(rb"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f]")
+_SNIFF_BYTES = 512
+
+
+def _sniffed(data: bytes) -> str:
+    """Return the type of a body sent with none: HTML, plain text, or "" for anything else."""
+    head = data[:_SNIFF_BYTES]
+    for mark, _name in _BOMS:
+        head = head.removeprefix(mark)
+    start = head.lstrip(b" \t\r\n\f").lower()
+    if start.startswith(_HTML_STARTS):
+        return "text/html"
+    return "" if _BINARY.search(head) else "text/plain"
+
+
 def _charset(data: bytes, kind: str, header: str | None) -> str:
     """Return the text encoding of a body.
 
@@ -183,7 +203,7 @@ def _charset(data: bytes, kind: str, header: str | None) -> str:
     found = header
     if not found:
         found = next((name for mark, name in _BOMS if data.startswith(mark)), None)
-    if not found and kind != "text/plain" and kind not in _MARKDOWN_TYPES:
+    if not found and kind != "text/plain" and kind not in _MARKDOWN_TYPES | _JSON_TYPES:
         declared = _DECLARED.search(data[:_PRESCAN])
         found = declared.group(1).decode("ascii") if declared else None
     try:
@@ -625,7 +645,7 @@ class PageReader:
         """
         body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False, refuse=refuse)
         text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
-        if body.kind == "text/plain":
+        if body.kind == "text/plain" or body.kind in _JSON_TYPES:
             return Page(body.url, "", " ".join(text.split()))
         if body.kind in _MARKDOWN_TYPES:
             title, main = _markdown(text)
@@ -771,7 +791,9 @@ class PageReader:
             # An error's body is never used, and one that cannot be read must not hide its status.
             return _Body(str(resp.url), b"", "", ""), "", resp.status_code
         kind = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if kind not in kinds:
+        # A page sent with no type at all is known by what it holds (`_sniffed`), as a browser does.
+        sniff = not kind and kinds is _TEXT_TYPES
+        if kind not in kinds and not sniff:
             msg = (
                 "that address is not a picture"
                 if kinds is _PICTURE_TYPES
@@ -795,4 +817,7 @@ class PageReader:
                 break
             self._in_time(deadline)
         raw = b"".join(chunks)[:limit]
+        if sniff and not (kind := _sniffed(raw)):
+            msg = "that address is not a web page"
+            raise PageError(msg)
         return _Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code

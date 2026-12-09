@@ -96,8 +96,10 @@ class Found:
     # tried again in the conversation, and a page that failed is not offered in place of another.
     blocked: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     unreadable: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
-    # Addresses the headless browser was asked to read after a plain read found no text.
+    # Addresses the headless browser was asked to read after a plain read failed (no text, 403),
+    # and the sites that refused the browser too: not browsed again in the conversation.
     browsed: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    browser_blocked: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     images: dict[str, ImageHit] = field(default_factory=dict[str, ImageHit])
     image_number: int = 0
     # Pages being read ahead of a read (`WebOps._read_ahead`), by address, the newest `REMEMBERED`.
