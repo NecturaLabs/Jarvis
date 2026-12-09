@@ -191,7 +191,7 @@ class _HardwareMonitor:
             return report
 
 
-_HARDWARE = _HardwareMonitor()
+HARDWARE = _HardwareMonitor()
 
 
 @dataclass(frozen=True, slots=True)
@@ -519,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
                 "speech": chat.speech is not None,
                 "images": chat.vision_enabled(),
             },
-            "hardware": _HARDWARE.snapshot(),
+            "hardware": HARDWARE.snapshot(),
             "terms": TERMS_VERSION,
         }
 
