@@ -139,7 +139,8 @@ class TurnState:
     carrying_on: bool = False  # sent back, and no tool call since: another answer in words stands
     call_cut: bool = False  # the length cap cut off a call once, and the model was told
     part: dict[str, Any] | None = None  # the whole part of a cut call, run in its place
-    stuck: bool = False
+    repeated: int = 0  # model messages in a row in which every call was refused as a repeat
+    stuck: bool = False  # the model kept repeating calls: it may only answer
     cold: bool = False  # the model must load first: the next model call may wait for that too
     answered: bool = False  # a model call returned: the model is in and working
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped

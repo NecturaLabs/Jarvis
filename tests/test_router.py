@@ -792,7 +792,8 @@ def test_a_stuck_request_is_forced_to_answer_with_the_same_routed_tools() -> Non
         [
             _call(("use_tools", {"groups": ["web"]})),
             _call(("web_search", {})),
-            _call(("web_search", {})),  # the same call again: stuck
+            _call(("web_search", {})),  # the same call again: told so
+            _call(("web_search", {})),  # and again after that: stuck
             _call(("no_action", {"reply": "That is all I found."})),
         ]
     )
@@ -800,8 +801,8 @@ def test_a_stuck_request_is_forced_to_answer_with_the_same_routed_tools() -> Non
 
     assert agent.handle("look it up", HOOKS) == "That is all I found."
 
-    assert model.required[3] == "no_action"
-    assert model.offered[3] == model.offered[2]
+    assert model.required[4] == "no_action"
+    assert model.offered[4] == model.offered[3]
 
 
 def test_words_the_owner_steers_in_keep_the_loaded_groups() -> None:

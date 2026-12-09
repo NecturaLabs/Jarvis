@@ -52,6 +52,7 @@ _NOT_LOOK_UPS = frozenset(
     {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
+MAX_REPEATED_MESSAGES = 2  # messages in a row of repeated calls alone before the model must answer
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +122,10 @@ class AgentCalls(AgentGate):
                 )
                 continue
             results += (self._record(call, waits, turn, tried=False) for call in group)
-        turn.stuck = any(result is REPEATED for result in results)
+        # A repeat is told to use the result it already has, and the request goes on; a model that
+        # only repeats calls again after reading that is stuck, and may only answer.
+        turn.repeated = turn.repeated + 1 if results and all(r is REPEATED for r in results) else 0
+        turn.stuck = turn.repeated >= MAX_REPEATED_MESSAGES
         return results
 
     def _play(self, result: Result, hooks: Hooks, turn: TurnState) -> Result:
