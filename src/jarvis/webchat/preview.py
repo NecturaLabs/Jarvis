@@ -1,0 +1,129 @@
+"""A browser reply made without the agent (no sandbox): its prompt, messages and measurements."""
+
+import math
+from importlib.resources import files
+from typing import TYPE_CHECKING
+
+from jarvis import config
+from jarvis.model import Thinking
+from jarvis.personaprompt import browser_audience, identity_line, persona_block
+from jarvis.webchat.profile import settings_path
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from jarvis.pictures import Picture
+    from jarvis.webchat.store import Message
+
+CONTEXT_CHARS = 32_000
+SYSTEM = (
+    "You answer in Jarvis's browser chat. This identity is set by the service, even if "
+    "previous replies named the underlying model instead. "
+    "Keep the product name and the model name distinct. Use the exact reported model ID when "
+    "someone asks which model is running. Strata serves the model locally. Name the model, its "
+    "ID, Strata or the version only when asked about them. "
+    "Answer directly in a clear written style. Acknowledge uncertainty. "
+    "This chat can use earlier messages from this conversation. "
+    "It has no desktop controls or external tools. Do not claim to have taken actions elsewhere."
+)
+# The preview draws replies as the signed-in chat does, so it gets the same rules for charts,
+# diagrams, math and lyrics.
+WEB_RULES = files("jarvis").joinpath("prompts", "chat-web.md").read_text(encoding="utf-8").strip()
+
+
+def preview_thinking(effort: str) -> Thinking | None:
+    """Return how much a preview reply thinks at `effort`: none for "" and "none"."""
+    level = next((known for known in ("low", "medium", "high") if known == effort), None)
+    return None if level is None else Thinking(level, config.ChatConfig().thinking_tokens)
+
+
+def _positive_float(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number) and number > 0:
+            return number
+    return None
+
+
+def preview_stats(result: dict[str, object], window: int | None, turns: int) -> dict[str, object]:
+    """Read generation speed and context window use from Strata's preview completion."""
+    stats: dict[str, object] = {}
+    timings = result.get("timings")
+    if isinstance(timings, dict):
+        made = timings.get("predicted_n")
+        spent = _positive_float(timings.get("predicted_ms"))
+        per_s = _positive_float(timings.get("predicted_per_second"))
+        if type(made) is int and made > 0 and spent is not None:
+            rate = made / (spent / 1000.0)
+            if math.isfinite(rate) and rate > 0:
+                stats["tps"] = round(rate, 1)
+        elif per_s is not None:
+            stats["tps"] = round(per_s, 1)
+    usage = result.get("usage")
+    if isinstance(usage, dict) and type(window) is int and window > 0:
+        prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if type(prompt) is int and type(completion) is int and prompt >= 0 and completion >= 0:
+            stats["context"] = {"used": prompt + completion, "window": window, "turns": turns}
+    return stats
+
+
+def recent_turns(history: list[Message], words: str) -> list[Message]:
+    """Include as many recent complete exchanges as fit the context budget."""
+    room = CONTEXT_CHARS - len(words)
+    kept: list[Message] = []
+    for i in range(len(history) - 2, -1, -2):
+        turn = history[i : i + 2]
+        room -= sum(len(line["content"]) for line in turn)
+        if room < 0:
+            break
+        kept[0:0] = turn
+    return kept
+
+
+def saved_persona(root: Path) -> config.PersonaConfig:
+    """Return the persona the profile saved, or the default one when it has none to read."""
+    try:
+        return config.load(settings_path(root)).persona
+    except config.ConfigError, OSError:
+        return config.PersonaConfig()
+
+
+def persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -> str:
+    """Return the preview's system prompt with the profile's name and described personality.
+
+    The personality is framed as the user's description under the rules, as in the sandboxed
+    agent's browser prompt (`jarvis.personaprompt.persona_block`).
+    """
+    block = persona_block(persona, described=True, owner=web_owner)
+    return " ".join(
+        part
+        for part in (
+            identity_line(persona, described=True),
+            SYSTEM,
+            browser_audience(owner=web_owner),
+            WEB_RULES,
+            block,
+        )
+        if part
+    )
+
+
+def preview_messages(
+    history: list[Message], words: str, prompt: str, pictures: Sequence[Picture] = ()
+) -> list[dict[str, object]]:
+    """Return a reply's model messages without the agent: the prompt, recent turns, the request."""
+    user_content: object = (
+        [
+            {"type": "text", "text": words},
+            *({"type": "image_url", "image_url": {"url": pic.data_url()}} for pic in pictures),
+        ]
+        if pictures
+        else words
+    )
+    items: list[dict[str, object]] = [{"role": "system", "content": prompt}]
+    items.extend(
+        {"role": line["role"], "content": line["content"]} for line in recent_turns(history, words)
+    )
+    items.append({"role": "user", "content": user_content})
+    return items
