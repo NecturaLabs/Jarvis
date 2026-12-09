@@ -120,13 +120,13 @@ def test_proxy_credential_never_appears_in_bwrap_argv(monkeypatch: pytest.Monkey
     assert not any("jarvis:" in part for part in argv)
 
 
-def test_shell_uses_30s_limit_512_fds_and_non_interactive_env(
+def test_shell_uses_180s_limit_512_fds_and_non_interactive_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     argv = _argv(monkeypatch)
 
-    assert shell.LIMIT == 30
-    assert "--cpu=30" in argv
+    assert shell.LIMIT == 180
+    assert "--cpu=180" in argv
     assert "--nofile=512" in argv
     pairs = list(zip(argv, argv[1:], argv[2:], strict=False))
     assert ("--setenv", "CI", "1") in pairs
@@ -328,3 +328,13 @@ def test_a_tmp_a_command_locked_is_opened_again(tmp_path: Path) -> None:
 
     assert _tmp(tmp_path) == tmp
     assert (tmp / "kept.txt").read_text() == "kept"
+
+
+def test_the_shell_limit_is_the_servers_setting_and_the_commands_description_says_so() -> None:
+    try:
+        shell.set_limit(240)
+        assert shell.limit() == 240
+        assert "240 seconds" in shell.operation().description
+    finally:
+        shell.set_limit(shell.LIMIT)
+    assert shell.limit() == 180

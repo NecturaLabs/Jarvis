@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from typing import Any
 
 WORKSPACE = "/workspace"
-LIMIT = 30
+LIMIT = 180  # seconds one command may run: the default of the server's setting
+_limit = LIMIT
 MAX_OUTPUT = 8192
 MAX_EGRESS_BYTES = 25_000_000
 MAX_EGRESS_CONNECTIONS = 16
@@ -171,11 +172,22 @@ def _write_private(path: Path, text: str, mode: int = 0o600) -> None:
         handle.write(text)
 
 
+def set_limit(seconds: int) -> None:
+    """Set how long one command may run: the server's setting, which the worker is told."""
+    global _limit  # ruff: ignore[global-statement] - one setting for the worker process
+    _limit = seconds
+
+
+def limit() -> int:
+    """Return how many seconds one command may run."""
+    return _limit
+
+
 def operation() -> Operation:
     """Offer Bash only through the workspace sandbox."""
     return Operation(
         "run_command",
-        f"Run Bash in the profile's /workspace for up to {LIMIT} seconds. "
+        f"Run Bash in the profile's /workspace for up to {_limit} seconds. "
         "The command can read and write this workspace and use installed programs. "
         "/tmp is this workspace's scratch folder: it lasts from one command to the next, and "  # ruff: ignore[hardcoded-temp-file] - tells the model where the sandbox's /tmp is
         "what goes unused for a day is cleared. Put temporary files there, not in the workspace. "
@@ -207,7 +219,7 @@ def _command_line(  # ruff: ignore[too-many-arguments] - each is a separate moun
 ) -> list[str]:
     return [
         "/usr/bin/prlimit",
-        f"--cpu={LIMIT}",
+        f"--cpu={_limit}",
         "--nofile=512",
         "--",
         BWRAP,
@@ -368,7 +380,7 @@ def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
                 raise OperationError(msg)
             output = bytearray()
             stop = "Command timed out."
-            end = time.monotonic() + LIMIT
+            end = time.monotonic() + _limit
             try:
                 while time.monotonic() < end:
                     if request is not None and request.cancelled():
