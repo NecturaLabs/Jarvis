@@ -38,7 +38,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
-from jarvis.pc.ownerrequest import not_owner_because
+from jarvis.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
 from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis.policy import Origin
 
@@ -605,9 +605,10 @@ class WindowOps:
                 fullscreen window.
         """
         request = self._owner_request("close a window")
-        outside = request.outside - {Origin.PROCESS.value}
-        if outside:
-            raise OperationRefusedError(wording.owner_only("close a window", wording.READ_OUTSIDE))
+        if outside := request.outside - LISTING_OR_REMEMBERED:
+            raise OperationRefusedError(
+                wording.owner_only("close a window", wording.read_outside(outside))
+            )
         window, windows = self.now(self.listed(int(args["window"])))
         self._callers_own(request, window, "close")
         if window.fullscreen:

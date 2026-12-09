@@ -5,7 +5,13 @@ Each such tool refuses with `wording.owner_only(action, because)`; this says wha
 """
 
 from jarvis import wording
-from jarvis.operations import OperationRefusedError, Request
+from jarvis.operations import REMEMBERED_ORIGINS, OperationRefusedError, Request
+from jarvis.policy import Origin
+
+# The outside text that does not refuse a tool acting on what its own listing showed: the listing,
+# and text the request only remembers from earlier turns, since the request is the owner's new words
+# (ADR 0042).
+LISTING_OR_REMEMBERED = frozenset({Origin.PROCESS.value, *REMEMBERED_ORIGINS})
 
 
 def not_owner_because(
@@ -26,8 +32,8 @@ def not_owner_because(
         return wording.HEARD
     if not allow_overlap and request.pc_overlap:
         return wording.NEAR_PC_AUDIO
-    if allowed_outside is not None and request.outside - allowed_outside:
-        return wording.READ_OUTSIDE
+    if allowed_outside is not None and (read := request.outside - allowed_outside):
+        return wording.read_outside(read)
     return wording.SCHEDULED if request.scheduled else ""
 
 

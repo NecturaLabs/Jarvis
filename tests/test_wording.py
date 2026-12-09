@@ -1,6 +1,7 @@
 """The one shape of a failed tool result: a prefix, the reason, one next step."""
 
 from jarvis import wording
+from jarvis.operations import REMEMBERED_ORIGINS
 
 
 def test_a_line_has_its_prefix_one_full_stop_and_its_step() -> None:
@@ -34,3 +35,21 @@ def test_owner_only_after_pc_audio_says_to_ask_again_once_it_is_quiet() -> None:
         "Say the PC was playing audio just then, so it may not have been the owner, and that they "
         "can ask again once it is quiet, or in the chat window."
     )
+
+
+def test_owner_only_after_outside_text_names_it_and_says_what_will_do_it() -> None:
+    # 2026-12-09: told "the owner can ask for it themselves" after their own request, the model
+    # guessed the request came from a chat program.
+    said = wording.owner_only("close a window", wording.read_outside({"web", "process"}))
+    assert "this request read outside text (a program list, a web page)" in said
+    assert said.endswith("asking for it again on its own will do it.")
+
+    remembered = wording.owner_only("download that", wording.read_outside({"memory"}))
+    assert "(earlier turns of the conversation)" in remembered
+    assert remembered.endswith("it can be done once the conversation is forgotten.")
+    assert "ask for it themselves" not in said + remembered
+
+
+def test_every_remembered_origin_is_named_as_earlier_turns() -> None:
+    for origin in REMEMBERED_ORIGINS:
+        assert wording.EARLIER_TURNS in wording.read_outside({origin})

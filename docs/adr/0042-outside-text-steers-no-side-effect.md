@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close and the process stop no longer count text only remembered from earlier turns
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -212,3 +212,22 @@ asking, if it can.
 - **Gap, unchanged:** text a request only remembers starts no refusal, so a later request that reads nothing
   ("do what it says") still sets the job a page asked for; it is marked serious, which refuses it only in PC
   audio, over other audio or in a scheduled request.
+
+## Amendment (2026-12-09): the window close and the process stop follow the same rule
+
+`pc_window_close`, `stop_process` and a process watch kept refusals of their own, older than this
+record, that counted text a request only remembers from earlier turns. Voice and chat share one
+session, so nearly every request remembers some: on 2026-12-09 the owner asked aloud to close a
+window seconds after a web search, and the close was refused twice as "this request read outside
+text". The model, told the owner "can ask for it themselves", guessed where the request came from
+("from Discord").
+
+- **Change.** Those three tools now allow what their own listing showed and text the request only
+  remembers (`pc/ownerrequest.py`, `LISTING_OR_REMEMBERED`), as the **When** rule above says. Outside
+  text read in the request itself still refuses them, and the refusal names what was read ("a web
+  page", `wording.read_outside`) and says asking again on its own will do it, never that the owner
+  can ask for it themselves.
+- **Bad, accepted:** the gap above now covers them too. A page an earlier turn read that asked to
+  close a window or stop a program, followed by "do what it says", is acted on. The owner's rule is
+  that their own words act; a request heard in PC audio keeps its own refusals.
+

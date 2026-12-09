@@ -22,7 +22,7 @@ from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import (
-    REMEMBERED_LISTING,
+    REMEMBERED_ORIGINS,
     ArgumentError,
     Operation,
     OperationError,
@@ -946,9 +946,7 @@ def test_stop_refuses_a_request_heard_in_pc_audio(proc: FakeProc) -> None:
             _bind(ops, 4242)
 
 
-@pytest.mark.parametrize(
-    "origin", ["web", "file", "picture", "spotify", "memory", Origin.SHELL.value]
-)
+@pytest.mark.parametrize("origin", ["web", "file", "picture", "spotify", Origin.SHELL.value])
 def test_stop_refuses_a_request_that_holds_outside_text(proc: FakeProc, origin: str) -> None:
     proc.add(4242, "orbit")
     ops = _ops(proc)
@@ -960,8 +958,8 @@ def test_stop_refuses_a_request_that_holds_outside_text(proc: FakeProc, origin: 
             _bind(ops, 4242)
 
 
-@pytest.mark.parametrize("origin", ["process", REMEMBERED_LISTING])
-def test_the_process_listing_itself_does_not_count_as_outside_text(
+@pytest.mark.parametrize("origin", ["process", *sorted(REMEMBERED_ORIGINS)])
+def test_the_listing_and_earlier_turns_do_not_count_as_outside_text(
     proc: FakeProc, origin: str
 ) -> None:
     proc.add(4242, "orbit")
@@ -1362,8 +1360,9 @@ def test_the_agent_refuses_a_stop_asked_for_with_a_picture(proc: FakeProc) -> No
     assert stopper.sent == []
 
 
-def test_a_remembered_web_page_still_blocks_a_stop(proc: FakeProc) -> None:
-    # The page came first, then the listing: the turn is remembered as holding web text.
+def test_a_remembered_web_page_does_not_block_the_owners_next_stop(proc: FakeProc) -> None:
+    # The page came first, then the listing: the turn is remembered as holding web text. The next
+    # request is the owner's own words, so what it only remembers starts no refusal (ADR 0042).
     proc.add(4242, "orbit")
     stopper = FakeStopper()
     replies = [
@@ -1372,12 +1371,28 @@ def test_a_remembered_web_page_still_blocks_a_stop(proc: FakeProc) -> None:
         _say("Read it."),
         _model_call("find_processes", {"name": "orbit"}, "c2"),
         _model_call("stop_process", {"pid": 4242}, "c3"),
-        _say("I can't."),
+        _say("Stopped."),
     ]
     agent, _ = _agent_with_web(_ops(proc, stopper), replies)
 
     agent.handle("is orbit running, and read that page", Hooks())
     agent.handle("kill the orbit process", Hooks())
+
+    assert stopper.sent == [(4242, signal.SIGTERM)]
+
+
+def test_a_web_page_read_in_the_same_request_still_blocks_a_stop(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    stopper = FakeStopper()
+    replies = [
+        _model_call("web_read", {}, "c0"),
+        _model_call("find_processes", {"name": "orbit"}, "c1"),
+        _model_call("stop_process", {"pid": 4242}, "c2"),
+        _say("I can't."),
+    ]
+    agent, _ = _agent_with_web(_ops(proc, stopper), replies)
+
+    agent.handle("read that page and kill the orbit process", Hooks())
 
     assert stopper.sent == []
 
