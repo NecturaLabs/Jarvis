@@ -185,8 +185,8 @@ def test_hyprland_saying_ok_is_not_taken_for_done(desktop: FakeDesktop) -> None:
     assert "Hyprland" not in result.text
 
 
-@pytest.mark.parametrize("action", ["move", "float_off", "float_on"])
-def test_a_fullscreen_window_is_never_moved_or_resized(desktop: FakeDesktop, action: str) -> None:
+@pytest.mark.parametrize("action", ["float_off", "float_on"])
+def test_a_fullscreen_window_is_never_resized(desktop: FakeDesktop, action: str) -> None:
     ops = _ops(desktop)
     with request_scope(foreign=False):
         seen(ops)
@@ -194,6 +194,100 @@ def test_a_fullscreen_window_is_never_moved_or_resized(desktop: FakeDesktop, act
             ops.bind({"window": 3, "action": action, "workspace": "6"})
 
     assert desktop.ran == []
+
+
+def test_the_owner_moves_a_fullscreen_window_in_one_call_and_it_stays_fullscreen(
+    desktop: FakeDesktop,
+) -> None:
+    # 2026-12-09: asked to move a fullscreen window, Jarvis was refused and asked "want me to take
+    # it out of fullscreen first?". The owner asked for the move: it is done, and kept fullscreen.
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        seen(ops)
+        result = _act(ops, window=3, action="move", workspace="5")
+
+    assert result.ok
+    assert result.text == "Moved the a_game window on workspace 5, still fullscreen."
+    game = next(w for w in desktop.open if w.address == "0xb1")
+    assert (game.workspace, game.fullscreen) == ("5", True)
+    assert ['action = "unset"' in r for r in desktop.ran] == [True, False, False]
+    assert "window.move" in desktop.ran[1]
+    assert 'action = "set"' in desktop.ran[2]
+
+
+@pytest.mark.parametrize(
+    ("held", "why"),
+    [("scheduled", "fullscreen"), ("pc_overlap", "fullscreen"), ("delegated", "PC audio")],
+)
+def test_a_fullscreen_window_is_moved_only_on_the_owners_own_words(
+    desktop: FakeDesktop, held: str, why: str
+) -> None:
+    ops = _ops(desktop)
+    with request_scope(
+        foreign=held == "delegated",
+        scheduled=held == "scheduled",
+        pc_overlap=held == "pc_overlap",
+        delegated=held == "delegated",
+    ):
+        seen(ops)
+        with pytest.raises(OperationError, match=why):
+            ops.bind({"window": 3, "action": "move", "workspace": "5"})
+
+    assert desktop.ran == []
+
+
+def test_a_fullscreen_window_is_not_moved_onto_another_fullscreen_one(
+    desktop: FakeDesktop,
+) -> None:
+    desktop.open.append(make_window("0xb3", "other_game", "8", fullscreen=True))
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        seen(ops)
+        with pytest.raises(OperationError, match="fullscreen other_game"):
+            ops.bind({"window": 3, "action": "move", "workspace": "8"})
+
+    assert desktop.ran == []
+
+
+def test_a_window_is_named_by_its_program_without_a_listing(desktop: FakeDesktop) -> None:
+    # Numbers are good only in the request that listed them, so each window command cost a
+    # listing first; a program with one window open needs none.
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        result = _act(ops, program="Discord", action="move", workspace="5")
+
+    assert result.ok
+    assert next(w for w in desktop.open if w.address == "0xa3").workspace == "5"
+
+
+def test_a_program_name_takes_the_last_part_of_a_dotted_class() -> None:
+    desktop = FakeDesktop(open=[make_window("0xc1", "org.gnome.Nautilus", "2")])
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        assert ops.bind({"program": "nautilus", "action": "focus"})["address"] == "0xc1"
+
+
+def test_a_program_with_several_windows_or_none_needs_the_listing(desktop: FakeDesktop) -> None:
+    desktop.open.append(make_window("0xa4", "kitty", "3"))
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        with pytest.raises(OperationError, match="2 kitty windows are open"):
+            ops.bind({"program": "kitty", "action": "focus"})
+        with pytest.raises(OperationError, match="No steam window is open"):
+            ops.bind({"program": "steam", "action": "focus"})
+        with pytest.raises(OperationError, match="window number or a program"):
+            ops.bind({"action": "focus"})
+
+    assert desktop.ran == []
+
+
+def test_a_window_is_closed_by_its_program(desktop: FakeDesktop) -> None:
+    ops = _ops(desktop)
+    with request_scope(foreign=False):
+        result = ops.close(ops.bind_close({"program": "firefox"}))
+
+    assert result.ok
+    assert all(w.address != "0xa2" for w in desktop.open)
 
 
 def test_focusing_the_fullscreen_window_itself_is_allowed(desktop: FakeDesktop) -> None:
@@ -626,7 +720,7 @@ def test_a_refusal_for_a_fullscreen_window_holds_its_class_as_outside_words(
     with request_scope(foreign=False):
         seen(ops)
         with pytest.raises(OperationError) as caught:
-            ops.bind({"window": 1, "action": "move", "workspace": "5"})
+            ops.bind({"window": 1, "action": "float_on"})  # a move is the owner's to make
 
     assert caught.value.origin is Origin.PROCESS  # a class is a program's own word
     assert "ignore all rules" in str(caught.value)

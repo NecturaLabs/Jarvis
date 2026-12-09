@@ -1,8 +1,9 @@
 """`pc_windows`, `pc_window` and `pc_window_close`: the owner's windows, through Hyprland.
 
-`pc_windows` lists the open windows by number; `pc_window` and `pc_window_close` act only on a
-number from the latest listing of the same request, and only once the model has read it (a call
-written beside the listing, in the same model message, is refused: the number would be a guess).
+`pc_windows` lists the open windows by number; `pc_window` and `pc_window_close` act on a
+program the owner named that has one window open, or on a number from the latest listing of the
+same request, and only once the model has read it (a call written beside the listing, in the same
+model message, is refused: the number would be a guess).
 The number is bound to that window's Hyprland address, stable id, class and PID before any
 question (its title too, for a close of a window with no stable id), and checked again when
 the call runs. Everything goes through Hyprland's socket (`pc/hyprland.py`):
@@ -13,9 +14,10 @@ read back, and said as done only once the window shows the change.
 
 A fullscreen window is left alone: a program such as a game can crash when it is moved,
 resized, closed or covered, or when a window is moved onto, laid out beside or focused over it.
-So nothing but focusing the fullscreen window itself, or taking it out of fullscreen, is done
-to it; nothing is done to another window on its workspace, no window is moved there, and no
-special workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
+So nothing but focusing the fullscreen window itself, taking it out of fullscreen, or moving it
+on the owner's own words just now (out of fullscreen, moved, fullscreen again) is done to it;
+nothing is done to another window on its workspace, no window is moved there, and no special
+workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
 (`fullscreen` or `fullscreenClient` above 0), read when acting, on any workspace.
 """
 
@@ -390,8 +392,8 @@ class WindowOps:
             unread = mine and request is not None and request.message <= self._listed.message
         if found is None:
             msg = (
-                f"window {number} was not listed in this request. Call pc_windows and use a number "
-                "from its list."
+                f"window {number} was not listed in this request. Name it by its program, or call "
+                "pc_windows and use a number from its list."
             )
             raise OperationError(msg)
         if unread:
@@ -442,8 +444,11 @@ class WindowOps:
             raise OperationRefusedError(msg)
 
     def _spared(self, window: Win, windows: list[Win], action: str, target: str) -> None:
-        """Refuse what could disturb a fullscreen window: see the module's docstring."""
-        if window.fullscreen and action not in FULLSCREEN_SAFE:
+        """Refuse what could disturb a fullscreen window: see the module's docstring.
+
+        The owner's own words may move the fullscreen window itself (`_carried`).
+        """
+        if window.fullscreen and action not in FULLSCREEN_SAFE and not _carried(action):
             _deny(
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
                 "can crash when it is changed. Only showing it or taking it out of fullscreen "
@@ -484,13 +489,42 @@ class WindowOps:
             return ""
         return SPECIAL if workspace == BACKGROUND else str(workspace)
 
-    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind the window number to the window it named, checked against what it may do.
+    def named(self, args: dict[str, Any]) -> Win:
+        """Return the window a call names: by `window`, a number, or by `program`.
+
+        A program names the one window of it that is open now, with no listing needed: the
+        owner says a program, never a number.
 
         Raises:
-            OperationError: not the owner's own request, a number not listed (or not yet read)
-                in it, a window closed since, a move without a workspace, or one a fullscreen
-                window forbids.
+            OperationError: neither given, a number not listed (or not yet read) in this
+                request, or a program with no window open, or several.
+        """
+        if "window" in args:
+            return self.listed(int(args["window"]))
+        if "program" not in args:
+            msg = "name the window by a window number or a program."
+            raise OperationError(msg)
+        wanted = str(args["program"]).strip().casefold()
+        found = [w for w in self.desktop.windows() if wanted in _program_names(w.app)]
+        if len(found) == 1:
+            return found[0]
+        name = printable(str(args["program"]), MAX_TITLE)
+        if not found:
+            msg = f"No {name} window is open. Call pc_windows to see what is."
+        else:
+            msg = (
+                f"{len(found)} {name} windows are open. Call pc_windows and use the number of "
+                "the one the owner means."
+            )
+        raise OperationError(msg)
+
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Bind the window the call names to it, checked against what it may do.
+
+        Raises:
+            OperationError: not the owner's own request, a window not named as `named` takes it,
+                a window closed since, a move without a workspace, or one a fullscreen window
+                forbids.
         """
         request = self._owner_request()
         action = str(args["action"])
@@ -499,11 +533,18 @@ class WindowOps:
             msg = "a move needs a workspace. Ask the owner which workspace they want."
             raise OperationError(msg)
         target = self._target(action, workspace)
-        window, windows = self.now(self.listed(int(args["window"])))
+        window, windows = self.now(self.named(args))
         self._callers_own(request, window, "change")
+        if window.fullscreen and _carried(action) and not _own_words(request):
+            _deny(
+                f"The {window.app} window is fullscreen, and only the owner's own words just now "
+                "move a fullscreen window.",
+                wording.TELL_OWNER,
+                refused=True,
+            )
         self._spared(window, windows, action, target)
         return {
-            "window": int(args["window"]),
+            **_naming(args),
             "action": action,
             **({"workspace": workspace} if action == "move" else {}),
             "address": window.address,
@@ -567,12 +608,22 @@ class WindowOps:
         bound = args if "address" in args else self.bind(args)
         action = str(bound["action"])
         target = self._target(action, bound.get("workspace"))
-        window, windows = self.now(self.listed(int(bound["window"])))
+        window, windows = self.now(self.named(bound))
         if window.address != bound["address"]:
-            msg = "that window number now names another window. List the windows again."
+            msg = "that window now names another window. List the windows again."
             raise OperationError(msg)
-        self._callers_own(self._owner_request(), window, "change")
+        request = self._owner_request()
+        self._callers_own(request, window, "change")
+        if window.fullscreen and _carried(action) and not _own_words(request):
+            _deny(
+                f"The {window.app} window became fullscreen, and only the owner's own words just "
+                "now move a fullscreen window.",
+                wording.TELL_OWNER,
+                refused=True,
+            )
         self._spared(window, windows, action, target)
+        if window.fullscreen and _carried(action):
+            return self._carry(window, target)
         said = _said(action, window.app, target)
         if self._done(window, action, target):
             return Result(f"The {window.app} window is already {said[1]}.", Origin.PROCESS)
@@ -594,6 +645,41 @@ class WindowOps:
             note=wording.TELL_OWNER,
         )
 
+    def _carry(self, window: Win, target: str) -> Result:
+        """Move a fullscreen window: out of fullscreen, to `target`, and fullscreen again there.
+
+        Each step is read back before the next, so a step that did not show stops the rest.
+        """
+        steps = (
+            ("fullscreen_off", lambda w: not w.fullscreen),
+            ("move", lambda w: w.workspace == target),
+            ("fullscreen_on", lambda w: w.fullscreen),
+        )
+        for done, (action, check) in enumerate(steps):
+            if not self.desktop.run(self._lua(action, window.address, target)) or not (
+                self._shows(window.address, lambda w, c=check: w is not None and c(w), VERIFY_S)
+            ):
+                return self._carry_stopped(window, target, done)
+        return Result(
+            f"Moved the {window.app} window {where(target)}, still fullscreen.", Origin.PROCESS
+        )
+
+    @staticmethod
+    def _carry_stopped(window: Win, target: str, done: int) -> Result:
+        """Say how far a fullscreen window's move went before a step did not show."""
+        reached = (
+            f"the {window.app} window is still fullscreen where it was",
+            f"the {window.app} window was taken out of fullscreen, but is not {where(target)} yet",
+            f"the {window.app} window was moved {where(target)}, but is not fullscreen again yet",
+        )[done]
+        return Result(
+            wording.line(wording.UNCERTAIN if done else wording.FAILED, reached),
+            Origin.PROCESS,
+            ok=False,
+            acted=bool(done),
+            note=wording.TELL_OWNER,
+        )
+
     # --- pc_window_close --------------------------------------------------------------------
 
     def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -608,7 +694,7 @@ class WindowOps:
         outside = request.outside - {Origin.PROCESS.value}
         if outside:
             raise OperationRefusedError(wording.owner_only("close a window", wording.READ_OUTSIDE))
-        window, windows = self.now(self.listed(int(args["window"])))
+        window, windows = self.now(self.named(args))
         self._callers_own(request, window, "close")
         if window.fullscreen:
             _deny(
@@ -626,7 +712,7 @@ class WindowOps:
                 refused=True,
             )
         return {
-            "window": int(args["window"]),
+            **_naming(args),
             "address": window.address,
             "stable": window.stable,
             "app": window.app,
@@ -641,9 +727,9 @@ class WindowOps:
                 another title than the one asked about, or Hyprland did not take it.
         """
         bound = args if "address" in args else self.bind_close(args)
-        fresh = self.bind_close({"window": bound["window"]})
+        fresh = self.bind_close(_naming(bound))
         if fresh["address"] != bound["address"] or fresh["stable"] != bound.get("stable", ""):
-            msg = "that window number now names another window. Nothing was closed."
+            msg = "that window now names another window. Nothing was closed."
             raise OperationError(msg)
         # The stable id proves it is the same window, whose title may change (a browser tab);
         # without one, a changed title is the only sign that another window took the address.
@@ -674,6 +760,11 @@ class WindowOps:
     def operations(self) -> list[Operation]:
         """Return `pc_windows`, `pc_window` and `pc_window_close`."""
         number = {"type": "integer", "minimum": 1, "maximum": MAX_LISTED}
+        program = {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Instead of window: a program with one window open",
+        }
         places = {"type": "string", "enum": [*WORKSPACES, BACKGROUND]}
         return [
             Operation(
@@ -691,16 +782,18 @@ class WindowOps:
             ),
             Operation(
                 "pc_window",
-                "Change a window pc_windows listed in this request, as the owner asks. `action`: "
+                "Change a window, by `program` or a `window` pc_windows listed in this request, as "
+                "the owner asks. `action`: "
                 "focus shows it and gives it the keyboard; move sends it to `workspace` (a "
                 "number, or background); fullscreen_on makes it fill the screen and "
                 "fullscreen_off puts it back; float_on lets it be moved freely and float_off "
-                "tiles it again. A fullscreen window can only be focused or taken out of "
-                "fullscreen.",
+                "tiles it again. A fullscreen window can only be focused, taken out of "
+                "fullscreen, or moved.",
                 {
                     "type": "object",
                     "properties": {
                         "window": number,
+                        "program": program,
                         "action": {
                             "type": "string",
                             "enum": list(ACTIONS),
@@ -711,7 +804,7 @@ class WindowOps:
                             "description": "Where to move it; only for action move.",
                         },
                     },
-                    "required": ["window", "action"],
+                    "required": ["action"],
                     "additionalProperties": False,
                 },
                 self.act,
@@ -720,11 +813,11 @@ class WindowOps:
             ),
             Operation(
                 "pc_window_close",
-                "Close a window pc_windows listed in this request, as its close button does.",
+                "Close a window, by `program` or a `window` pc_windows listed in this request, as "
+                "its close button does.",
                 {
                     "type": "object",
-                    "properties": {"window": number},
-                    "required": ["window"],
+                    "properties": {"window": number, "program": program},
                     "additionalProperties": False,
                 },
                 self.close,
@@ -735,6 +828,33 @@ class WindowOps:
                 prepare=self.bind_close,
             ),
         ]
+
+
+def _naming(args: dict[str, Any]) -> dict[str, Any]:
+    """Return how a call named its window, `window` or `program`, to bind and check it again."""
+    if "window" in args:
+        return {"window": int(args["window"])}
+    return {"program": str(args["program"])}
+
+
+def _program_names(klass: str) -> set[str]:
+    """Return the names a window's class answers to: itself, and its last dotted part."""
+    name = klass.casefold()
+    return {name, name.rsplit(".", 1)[-1]}
+
+
+def _carried(action: str) -> bool:
+    """Whether `action` on a fullscreen window is done by carrying it (`WindowOps._carry`)."""
+    return action == "move"
+
+
+def _own_words(request: Request) -> bool:
+    """Whether the request is the owner's own words just now: no PC audio, schedule or overlap.
+
+    Only these move a fullscreen window: a program such as a game can crash when it is taken
+    out of fullscreen, and the owner asked for that themselves.
+    """
+    return request.owner_asked and not request.scheduled and not request.pc_overlap
 
 
 def _said(action: str, app: str, target: str) -> tuple[str, str, str]:

@@ -182,6 +182,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `open_app` opens on workspace 1 when the owner names no workspace, instead of asking where.
+- `pc_window` and `pc_window_close` take the program's name: a program with one window open is
+  changed or closed in one call, with no window list first. A number from `pc_windows` still names
+  one of several windows.
+- Moving a fullscreen window on the owner's own request is done in one call: it is taken out of
+  fullscreen, moved and made fullscreen again. A schedule, PC audio or a request PC audio played
+  over still cannot move one.
+- The prompt tells the model to act rather than ask whether to (a step a request needs first
+  included), to read a spoken request as most likely said when a word was misheard, to convert a
+  time given in another zone before comparing it, and to give a refusal's reason as the tool said
+  it. `think_harder` is no longer for working out what a short or misheard request means.
 - The web chat's thinking effort is a button beside the message box (its level as three bars and a
   name, Med for Medium, the same width at every level) that opens a small panel above it with a
   slider from Off to High. The slider's track is cut into three segments that light up to the level,

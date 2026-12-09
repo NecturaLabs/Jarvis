@@ -172,10 +172,10 @@ def think_operation(limits: Limits) -> Operation | None:
     return Operation(
         "think_harder",  # the agent's THINK_HARDER
         "Call this alone, without other tools in the same reply, when the request needs careful "
-        "thought to get right: several steps to plan, something to work out or compare, a name "
-        "or meaning you are unsure you understood (the owner correcting you included), or a try "
-        "in this request that failed. You then work the request out again, thinking first. "
-        "Never for a simple request: thinking makes the answer slower.",
+        "thought to get right: several steps to plan, something to work out or compare, or a "
+        "try in this request that failed. You then work the request out again, thinking first. "
+        "Never for a simple, short or misheard request: read it as most likely meant. Thinking "
+        "makes the answer slower.",
         {
             "type": "object",
             "properties": {

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 WORKSPACES = tuple(str(number) for number in range(1, 11))
 BACKGROUND = "background"
 SPECIAL = "special:jarvis"  # the background: a special workspace, shown only when toggled
+DEFAULT_WORKSPACE = "1"  # where a program opens when the owner named no place
 OPEN_WAIT_S = 15.0
 SETTLE_S = 1.0
 POLL_S = 0.25
@@ -171,18 +172,19 @@ def _spare_fullscreen(windows: list[Placed], workspace: str, outcome: str) -> No
         )
 
 
-def _already_open(
-    name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool
+def _already_open(  # ruff: ignore[too-many-arguments] - the program, where, and two flags
+    name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool, named: bool
 ) -> Result:
     """Say where the open program is; offer to move it when it is not where the owner asked.
 
     A second window could not be told from the first by class, so none is opened. A request
-    heard in PC audio cannot move the owner's window, so it is not offered the move.
+    heard in PC audio cannot move the owner's window, so it is not offered the move, nor is one
+    that named no place (`named`): the program is open, which is all the owner asked.
     """
     workspace = SPECIAL if place == BACKGROUND else place
     text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
     note = ""
-    if not foreign and all(w.workspace != workspace for w in already):
+    if named and not foreign and all(w.workspace != workspace for w in already):
         note = f"If the owner wants it {_where(place)}, move it there with pc_window."
     return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note)
 
@@ -285,13 +287,15 @@ class AppOps:
         )
         name, app, outside = self._resolve(str(args["app"]))
         origin = Origin.PROCESS if outside else Origin.TOOL_STATUS
-        place = str(args["where"])
+        place = str(args.get("where", DEFAULT_WORKSPACE))
         mine = self._mine(app)
         windows = self._compositor.windows()
         already = [w for w in windows if mine(w)]
         workspace = SPECIAL if place == BACKGROUND else place
         if already:  # by class: a browser tab named after the program is not the program
-            return _already_open(name, place, already, origin, foreign=request.foreign)
+            return _already_open(
+                name, place, already, origin, foreign=request.foreign, named="where" in args
+            )
         _spare_fullscreen(windows, workspace, f"{name} was not opened")
         # A program can ignore where it was sent and open where the owner is looking.
         for shown in sorted(self._compositor.showing()):
@@ -387,8 +391,8 @@ class AppOps:
                 "open_app",
                 "Open a program, only when the owner asked to open it in this request; never to "
                 "do something else (if Spotify is closed, say so and ask first). `where` is the "
-                "workspace the owner named, or background (running, out of sight): if the owner "
-                "did not say where, ask; never choose yourself.",
+                "workspace the owner named, or background (running, out of sight); leave it out "
+                "when they named none, and it opens on workspace 1.",
                 {
                     "type": "object",
                     "properties": {
@@ -406,12 +410,13 @@ class AppOps:
                         },
                         "where": {"type": "string", "enum": [*WORKSPACES, BACKGROUND]},
                     },
-                    "required": ["app", "where"],
+                    "required": ["app"],
                     "additionalProperties": False,
                 },
                 self.open_app,
                 spoken_summary=lambda a: (
-                    f"open {a.get('app', 'a program')} {_where(str(a.get('where', '')))}"
+                    f"open {a.get('app', 'a program')} "
+                    f"{_where(str(a.get('where', DEFAULT_WORKSPACE)))}"
                 ),
             ),
         ]
