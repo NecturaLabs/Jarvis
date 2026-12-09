@@ -45,4 +45,12 @@ describe("what the composer's box holds", () => {
     expect(box).toContain('aria-autocomplete="list"');
     expect(box).toContain("aria-activedescendant=");
   });
+
+  test("the scrolling conversation is a named region: a focusable element needs a role for its name", () => {
+    const source = readFileSync(new URL("../src/components/ChatView.tsx", import.meta.url), "utf8");
+    const at = source.indexOf('aria-label="Conversation"');
+    const open = source.slice(source.lastIndexOf("<div", at), at);
+    expect(open).toContain("tabIndex={0}");
+    expect(open).toContain('role="region"');
+  });
 });

@@ -38,7 +38,11 @@ function count(n: number): string {
   return n ? `${n} waiting.` : "Nothing is waiting.";
 }
 
-/** What the queue says to a screen reader when its messages change; "" when nothing did. */
+/**
+ * What the queue says to a screen reader when its messages change; "" when nothing did. A message
+ * that left by itself (no Remove or Send now of ours) is said so by `leftLine`, unless a reply that
+ * runs shows it was started (`startedLine`).
+ */
 export function queueAnnouncement(prev: readonly QueueItem[], next: readonly QueueItem[], intent: QueueIntent): string {
   const had = new Set(prev.map((item) => item.id));
   const has = new Set(next.map((item) => item.id));
@@ -47,9 +51,31 @@ export function queueAnnouncement(prev: readonly QueueItem[], next: readonly Que
   if (prev.some((item) => !has.has(item.id))) {
     if (intent === "send") return `Sent now. ${count(next.length)}`;
     if (intent === "remove") return `Removed. ${count(next.length)}`;
-    return `A waiting message was sent or removed. ${count(next.length)}`;
+    return leftLine(next.length);
+  }
+  // A steer the reply could not take: the server puts the same message first in the queue again.
+  if (intent === "send" && next.length === prev.length && next.some((item, i) => item.id !== prev[i]!.id)) {
+    return `Moved to next. ${count(next.length)}`;
   }
   const edited = next.findIndex((item) => prev.find((old) => old.id === item.id)?.text !== item.text);
   if (edited >= 0 && next.length === prev.length) return `Message ${edited + 1} edited.`;
   return "";
+}
+
+/** The queue's front message when it left by itself: not removed or sent by us, and nothing took its place. */
+export function leftAlone(prev: readonly QueueItem[], next: readonly QueueItem[], intent: QueueIntent): QueueItem | undefined {
+  const front = prev[0];
+  if (!front || intent !== "" || next.some((item) => item.id === front.id)) return undefined;
+  const had = new Set(prev.map((item) => item.id));
+  return next.some((item) => !had.has(item.id)) ? undefined : front;
+}
+
+/** What is said of a message that left the queue without our doing, `left` still waiting. */
+export function leftLine(left: number): string {
+  return `A waiting message was sent or removed. ${count(left)}`;
+}
+
+/** What is said once the reply that runs is that message: the server started it. */
+export function startedLine(text: string, left: number): string {
+  return `Sending: ${clipWords(text, 60)}. ${count(left)}`;
 }

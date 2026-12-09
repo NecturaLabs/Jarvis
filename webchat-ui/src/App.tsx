@@ -40,8 +40,18 @@ import {
   writeWav,
 } from "@/lib/api";
 import { downloadedWords, readWithProgress } from "@/lib/download";
-import { canRenameChat, chatRows, mergeChatList, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
-import { NOTICE_MS, STEER_QUEUED, removedNotice, stoppedNotice } from "@/lib/noticeWords";
+import { canRenameChat, chatRows, mergeChatList, provisionalTitle, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
+import {
+  CONNECTION_LOST,
+  NOTICE_MS,
+  NO_CONNECTION_QUEUE,
+  NO_CONNECTION_WORDS,
+  STEER_QUEUED,
+  STOP_FAILED,
+  handoffNext,
+  removedNotice,
+  stoppedNotice,
+} from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { normalizeTodos } from "@/lib/todos";
@@ -1982,7 +1992,7 @@ export function App() {
       if (!stopped) void refreshRunRef.current();
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(failureText(err, "Could not stop reply."));
+        setErrorText(failureText(err, "Could not stop reply.", STOP_FAILED));
       }
     }
   }, [api, showNotice]);
@@ -2037,17 +2047,17 @@ export function App() {
   }, [api, applyQueue]);
 
   /** A chat the server made for a message that waits for a run elsewhere is the open chat from now on. */
-  const adoptChat = React.useCallback((chat: string) => {
+  const adoptChat = React.useCallback((chat: string, words: string) => {
     if (activeChatIdRef.current) return;
     activeChatIdRef.current = chat;
     setActiveChatId(chat);
     setLoadedChatTitle("");
-    setChats((prev) => (prev.some((item) => item.id === chat) ? prev : [{ id: chat, title: "New chat", unsaved: true }, ...prev]));
+    setChats((prev) => (prev.some((item) => item.id === chat) ? prev : [{ id: chat, title: provisionalTitle(words), unsaved: true }, ...prev]));
   }, []);
 
   /** Take what the server answered to a queued message: its chat, its queue, and the run it started. */
   const takeAdded = React.useCallback((added: AddAnswer, words: string) => {
-    adoptChat(added.chat);
+    adoptChat(added.chat, words);
     applyQueue(added.chat, added.queue);
     if (added.run) followQueuedRun(added.run.chat, added.run.request, words);
   }, [adoptChat, applyQueue, followQueuedRun]);
@@ -2063,9 +2073,10 @@ export function App() {
       if (epoch !== sessionEpochRef.current || driverRef.current) return;
       await refreshRunRef.current();
       const run = runInfoRef.current;
-      if (run && run.chat !== chat) {
-        const title = run.title || chatsRef.current.find((item) => item.id === run.chat)?.title || "";
-        showNotice(stoppedNotice({ restored, next: { title } }));
+      const title = run ? run.title || chatsRef.current.find((item) => item.id === run.chat)?.title || "" : "";
+      const next = handoffNext({ run: run?.chat, ended: chat, open: activeChatIdRef.current, title });
+      if (next) {
+        showNotice(stoppedNotice({ restored, next }));
         return;
       }
     }
@@ -2096,7 +2107,7 @@ export function App() {
         void submitOverrideRef.current?.(text);
         return;
       }
-      setErrorText(failureText(err, "Could not queue that message."));
+      setErrorText(failureText(err, "Could not queue that message.", NO_CONNECTION_WORDS));
       restoreWords(text);
     }
   }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords]);
@@ -2126,7 +2137,7 @@ export function App() {
       if (err instanceof SessionEndedError) return;
       liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
       showSteers(liveSteersRef.current);
-      setErrorText(failureText(err, "Could not add that message."));
+      setErrorText(failureText(err, "Could not add that message.", NO_CONNECTION_WORDS));
       restoreWords(text);
       return;
     }
@@ -2591,7 +2602,7 @@ export function App() {
         // the chat as saved says what is left, so there is nothing to report.
         end = "";
       } else if (sameSession() && !(err instanceof SessionEndedError)) {
-        const errMsg = failureText(err, "Could not send message.");
+        const errMsg = failureText(err, "Could not send message.", CONNECTION_LOST);
         setErrorText(errMsg);
         notifyBackground(`${assistantName} couldn’t finish`, errMsg, "failed");
       }
@@ -2697,8 +2708,8 @@ export function App() {
         if (followsOn) {
           showNotice(stoppedNotice({ restored: restoredByStop, next: "same" }));
         } else {
-          const plain = stoppedNotice({ restored: restoredByStop, next: "none" });
-          if (plain) showNotice(plain);
+          // Words of an earlier stop ("Sending your next message") are not true of this one: it replaces them.
+          showNotice(stoppedNotice({ restored: restoredByStop, next: "none" }));
           void announceHandoff(endedChat ?? "", restoredByStop);
         }
       }
@@ -2863,7 +2874,7 @@ export function App() {
     } catch (err) {
       if (err instanceof SessionEndedError) return;
       // Another page sent or removed it first: the queue as it is now says what is left.
-      if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue."));
+      if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
       void syncQueue(chat);
     }
   }, [api, applyQueue, dropEmptyChat, openQueue, queueWords, showNotice, syncQueue]);
@@ -2880,7 +2891,7 @@ export function App() {
       if (err instanceof SessionEndedError) return false;
       // Sent or removed meanwhile: the queue as it is now says what is left.
       if (err instanceof NotFoundError) void syncQueue(chat);
-      else setErrorText(failureText(err, "Could not change the queue."));
+      else setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
       return false;
     }
   }, [api, applyQueue, syncQueue]);
@@ -2898,14 +2909,17 @@ export function App() {
         showSteers(liveSteersRef.current);
       } else if (answer.kind === "run") {
         followQueuedRun(answer.run.chat, answer.run.request, item.text);
+      } else if (answer.kind === "waits") {
+        // The reply had begun its answer, which can take no more: the words went back first in the queue.
+        showNotice(STEER_QUEUED);
       }
     } catch (err) {
       if (err instanceof SessionEndedError) return;
       if (err instanceof BusyChatError) void refreshRunRef.current();
-      else if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not send that message."));
+      else if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not send that message.", NO_CONNECTION_QUEUE));
       void syncQueue(chat);
     }
-  }, [api, applyQueue, followQueuedRun, openQueue, showSteers, syncQueue]);
+  }, [api, applyQueue, followQueuedRun, openQueue, showNotice, showSteers, syncQueue]);
 
   /* --- Render ------------------------------------------------------------------------ */
 

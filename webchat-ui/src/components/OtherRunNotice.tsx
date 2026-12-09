@@ -31,7 +31,8 @@ export function OtherRunNotice({ chat, title, startedAt, onOpen, onStop }: {
             event.preventDefault();
             onOpen();
           }}
-          className="font-semibold text-accent-text underline underline-offset-2"
+          title={label}
+          className="inline-block max-w-full truncate align-bottom font-semibold text-accent-text underline underline-offset-2 sm:max-w-[22rem]"
         >
           {label}
         </a>

@@ -396,7 +396,19 @@ the line above the box for six seconds (longer while the pointer or focus is on 
 message back at its place; changing chat or doing something else clears it. A hidden status line
 says what changed (`Queued: …. 2 waiting.`, `Removed.`, `Sent now.`, `Message 2 edited.`). A chat
 that only holds a queue shows in the sidebar with the number waiting and opens to its queue; it
-cannot be renamed.
+cannot be renamed, and carries its first words as its title (the same one before and after a
+reload). When the server starts a waiting message the status line says `Sending: …. 1 waiting.`, and
+a **Steer now** that had to put the words back first says `Moved to next.` The other chat's title
+in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
+
+When the browser cannot reach the server, a failed action says what is left: a stop says `Could not
+stop the reply. It is still running: press Stop again.`; a message that could not be queued or
+steered says `No connection. Your message is still in the box.` and stays there; a change to the
+waiting messages says `No connection. Your waiting messages are unchanged.`; a reply the connection
+cut off says `The connection to Jarvis was lost. Try again.` `Jarvis is temporarily under
+maintenance` is kept for a server that answered as down. Focus stays in the message box when
+the first message of a new chat, or the last waiting message of a queue-only chat, turns the page
+from the empty chat into the conversation.
 
 After a reply failed, the queue is paused: it says `Paused: the last reply failed` in the warning
 colour and each message has **Send now**, which sends it and lets the rest go on behind it. A
@@ -416,7 +428,10 @@ while following. A reply you stop stays on the page with its steps, in its chat,
 kept and its words return to the message box, and the line above the box says `Stopped before Jarvis
 wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
 else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
-`Stopped. Jarvis is now working in <chat title>.` A steer the reply could not take (its answer had begun, or it was ending) says `This reply can't
+`Stopped. Jarvis is now working in <chat title>.`; when the message that starts is in the chat you
+have open it says `Sending your next message.` instead. A stop with nothing to start clears an
+earlier `Sending your next message.` instead of leaving it. A steer the reply could not take (its
+answer had begun, or it was ending), or **Steer now** on a waiting message, says `This reply can't
 take it now. Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server

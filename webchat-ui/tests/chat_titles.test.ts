@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canRenameChat, chatRows, mergeChatList, settleChatRow, validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
+import { canRenameChat, chatRows, mergeChatList, provisionalTitle, settleChatRow, validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
 
 describe("chat titles", () => {
   test("only saved rows are renameable, regardless of automatic title activity", () => {
@@ -100,5 +100,28 @@ describe("a new chat whose first reply still runs", () => {
 
   test("once the server no longer lists it, a refresh drops it", () => {
     expect(mergeChatList(chatRows([running, saved]), chatRows([saved]))).toEqual([saved]);
+  });
+});
+
+describe("the title a chat has before the server names it", () => {
+  test("is the first words on one line, as the server lists a queue-only chat", () => {
+    expect(provisionalTitle("  Queued  from\nthe new\tchat  ")).toBe("Queued from the new chat");
+  });
+
+  test("is cut at the server's 72 characters, without a trailing space", () => {
+    const title = provisionalTitle(`${"word ".repeat(30)}end`);
+    expect(Array.from(title).length).toBeLessThanOrEqual(72);
+    expect(title.endsWith(" ")).toBe(false);
+    expect(title.startsWith("word word")).toBe(true);
+  });
+
+  test("drops control characters and counts characters, not UTF-16 units", () => {
+    expect(provisionalTitle("a\u0000b\u200bc")).toBe("abc");
+    expect(Array.from(provisionalTitle("😀".repeat(80))).length).toBe(72);
+  });
+
+  test("is 'New chat' when no words are left", () => {
+    expect(provisionalTitle("   ")).toBe("New chat");
+    expect(provisionalTitle("")).toBe("New chat");
   });
 });

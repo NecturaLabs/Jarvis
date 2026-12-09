@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { editOutcome, focusAfter, queueAnnouncement } from "../src/lib/queueEdit";
+import { editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine } from "../src/lib/queueEdit";
 
 const item = (id: string, text: string) => ({ id, text });
 const a = item("a", "First");
@@ -65,6 +65,35 @@ describe("what the queue says to a screen reader", () => {
 
   test("a message that left by itself or in another tab is said so", () => {
     expect(queueAnnouncement([a, b], [b], "")).toBe("A waiting message was sent or removed. 1 waiting.");
+  });
+
+  test("a message the server started as a run says so, with the words and the count", () => {
+    expect(startedLine("First", 1)).toBe("Sending: First. 1 waiting.");
+    expect(startedLine("First", 0)).toBe("Sending: First. Nothing is waiting.");
+    const long = startedLine("word ".repeat(30), 2);
+    expect(long).toContain("…");
+    expect(long.length).toBeLessThan(100);
+  });
+
+  test("the front message that left by itself is found, so the words can wait for the run that shows why", () => {
+    expect(leftAlone([a, b], [b], "")).toBe(a);
+    expect(leftAlone([a], [], "")).toBe(a);
+    expect(leftLine(1)).toBe("A waiting message was sent or removed. 1 waiting.");
+  });
+
+  test("a message we removed or sent, a later one that left, or a swap for a new one is not 'started'", () => {
+    expect(leftAlone([a, b], [b], "remove")).toBeUndefined();
+    expect(leftAlone([a, b], [b], "send")).toBeUndefined();
+    expect(leftAlone([a, b], [a], "")).toBeUndefined();
+    expect(leftAlone([a, b], [b, c], "")).toBeUndefined();
+    expect(leftAlone([a, b], [a, b], "")).toBeUndefined();
+    expect(leftAlone([], [a], "")).toBeUndefined();
+  });
+
+  test("a steer the reply could not take moves the row to the front: said as moved, not as queued", () => {
+    expect(queueAnnouncement([a, b, c], [c, a, b], "send")).toBe("Moved to next. 3 waiting.");
+    // Without the send, a reorder is not said (another tab's doing).
+    expect(queueAnnouncement([a, b, c], [c, a, b], "")).toBe("");
   });
 
   test("an edit names its place", () => {

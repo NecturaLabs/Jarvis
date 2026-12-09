@@ -33,6 +33,7 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { composerLayout, keepsComposerFocus } from "@/lib/composerFocus";
 import { contextFigure } from "@/lib/runWords";
 import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
@@ -744,10 +745,32 @@ export function ChatView({
   const workedSeconds = useWorkedSeconds(liveRun?.startedAt);
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
+  // The composer is a new element in each tree (`composerLayout`): focus in it goes to the new box.
+  const layout = composerLayout({ isEmpty, isMobileLayout });
+  const layoutRef = React.useRef(layout);
+  const focusInComposerRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const before = layoutRef.current;
+    layoutRef.current = layout;
+    const active = document.activeElement;
+    const lost = !active || active === document.body;
+    if (keepsComposerFocus({ before, after: layout, hadFocus: focusInComposerRef.current, lost })) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [layout, inputRef]);
   // The running reply's todo list sits above the message box until its run ends.
   const docked = runTodos(messages);
   const composerSection = (
     <div
+      onFocus={() => {
+        focusInComposerRef.current = true;
+      }}
+      onBlur={(event) => {
+        // A removed element can blur as it goes: that is the move this tracks, not focus leaving.
+        if (event.currentTarget.isConnected && !event.currentTarget.contains(event.relatedTarget)) {
+          focusInComposerRef.current = false;
+        }
+      }}
       className={cn(
         "mx-auto w-full max-w-[48rem]",
         isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2 md:px-6 md:pb-3.5",
@@ -821,6 +844,7 @@ export function ChatView({
         <FollowUpQueue
           queue={queue}
           chatId={chatId}
+          runningWords={liveRequest?.content}
           editing={editingId}
           onEdit={setEditingId}
           onEditEnd={() => setEditingId(null)}
@@ -1355,6 +1379,7 @@ export function ChatView({
         <div
           ref={scrollRef}
           tabIndex={0}
+          role="region"
           aria-label="Conversation"
           onScroll={handleScroll}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2"

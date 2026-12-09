@@ -18,6 +18,16 @@ describe("the composer's queue", () => {
     expect(html).toContain("Steer now");
   });
 
+  test("the other chat's title in the queue's line is cut with an ellipsis, whole in a tooltip", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={queue} pendingSteers={[]} busy={false} elsewhere="Site rebuild" onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    const text = html.indexOf(">Sends when Jarvis finishes in");
+    const line = html.slice(html.lastIndexOf("<p ", text), text);
+    expect(line).toContain('title="Sends when Jarvis finishes in Site rebuild"');
+    expect(line).toContain("line-clamp-2");
+  });
+
   test("a long run adds how long it has worked", () => {
     const html = renderToStaticMarkup(
       <FollowUpQueue queue={queue} pendingSteers={[]} busy workedSeconds={42 * 60} onSend={noop} onEdit={noop} onRemove={noop} />,
@@ -147,6 +157,16 @@ describe("a run in another chat", () => {
     expect(html).toContain(">Site rebuild</a>");
     expect(html).toContain("42 min");
     expect(html).toContain("Stop");
+  });
+
+  test("a long title is cut with an ellipsis on one line and kept whole in its tooltip", () => {
+    const long = "Queued from phone chat while the other works, long enough to wrap onto lines";
+    const html = renderToStaticMarkup(
+      <OtherRunNotice chat="c" title={long} startedAt={Date.now()} onOpen={noop} onStop={noop} />,
+    );
+    const link = html.slice(html.indexOf("<a "), html.indexOf("</a>"));
+    expect(link).toContain(`title="${long}"`);
+    expect(link).toMatch(/class="[^"]*\btruncate\b/);
   });
 
   test("an untitled chat is called another chat", () => {

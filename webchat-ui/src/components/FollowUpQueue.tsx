@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Check, CornerDownRight, Pause, PencilLine, X } from "lucide-react";
-import { editOutcome, focusAfter, queueAnnouncement, type EditTrigger, type QueueIntent } from "@/lib/queueEdit";
+import {
+  editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine, type EditTrigger, type QueueIntent,
+} from "@/lib/queueEdit";
 import { pausedLine, queueHeading, queueLine } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
 import type { QueueItem, QueueView } from "@/types";
@@ -19,6 +21,8 @@ interface FollowUpQueueProps {
   workedSeconds?: number;
   /** The title of the chat Jarvis works in when it is not this one: the queue waits for it there. */
   elsewhere?: string;
+  /** The words of the reply that runs in this chat: a message that leaves the queue and starts it is "sending". */
+  runningWords?: string;
   /** The message being edited in its row, if any. */
   editing?: string | null;
   onSend: (id: string) => void;
@@ -33,6 +37,9 @@ interface FollowUpQueueProps {
   onFocusComposer?: () => void;
 }
 
+/** How long a message that left the queue is given to show up as the reply that runs. */
+const STARTS_WITHIN_MS = 1500;
+
 const ROW = "group/row grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-x-1.5 gap-y-0.5 border-t border-border py-1.5 pe-1.5 ps-3 first:border-t-0 @[30rem]:grid-cols-[1.25rem_minmax(0,1fr)_auto] @[30rem]:items-center @[30rem]:py-1";
 const ACTIONS = "col-start-2 flex min-w-0 flex-wrap items-center justify-end gap-1 @[30rem]:col-start-auto";
 const ICON_BUTTON = "queue-action hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground";
@@ -45,7 +52,7 @@ const ICON_BUTTON = "queue-action hit-expand inline-grid size-7 shrink-0 place-i
  * waits for. A hidden status line says what changed, for a screen reader.
  */
 export function FollowUpQueue({
-  queue, chatId, pendingSteers, busy, workedSeconds, elsewhere, editing = null,
+  queue, chatId, pendingSteers, busy, workedSeconds, elsewhere, runningWords, editing = null,
   onSend, onEdit, onSave, onEditEnd, onRemove, onFocusComposer,
 }: FollowUpQueueProps) {
   const items = queue.items;
@@ -54,6 +61,7 @@ export function FollowUpQueue({
   const pending = React.useRef<{ kind: "remove" | "send"; id: string; ids: string[]; at: number } | null>(null);
   const seen = React.useRef<{ chat?: string; items: QueueItem[] }>({ chat: chatId, items });
   const [said, setSaid] = React.useState("");
+  const [left, setLeft] = React.useState<{ text: string; waiting: number } | null>(null);
 
   // Say what changed, unless the page only opened another chat.
   React.useEffect(() => {
@@ -61,12 +69,34 @@ export function FollowUpQueue({
     seen.current = { chat: chatId, items };
     if (before.chat !== chatId) {
       setSaid("");
+      setLeft(null);
       return;
     }
-    const line = queueAnnouncement(before.items, items, intent.current);
-    if (line) setSaid(line);
+    const gone = leftAlone(before.items, items, intent.current);
+    // A message that left by itself was most likely started by the server; the run that shows it
+    // follows a moment later, so the words wait for it.
+    if (gone) setLeft({ text: gone.text, waiting: items.length });
+    else {
+      const line = queueAnnouncement(before.items, items, intent.current);
+      if (line) setSaid(line);
+    }
     intent.current = "";
   }, [items, chatId]);
+
+  // The message that left is the reply that runs now: it is being sent. Otherwise say it left.
+  React.useEffect(() => {
+    if (!left) return;
+    if (runningWords === left.text) {
+      setSaid(startedLine(left.text, left.waiting));
+      setLeft(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSaid(leftLine(left.waiting));
+      setLeft(null);
+    }, STARTS_WITHIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [left, runningWords]);
 
   // A row that left the queue (removed, sent now) hands its focus to a neighbour, never to the page.
   React.useEffect(() => {
@@ -121,6 +151,7 @@ export function FollowUpQueue({
   const paused = queue.held && !busy;
   // Another chat's run cannot take it as a steer: it waits for that run to end.
   const canSend = elsewhere === undefined;
+  const line = queueLine({ workedSeconds, elsewhere });
   return (
     <>
       {status}
@@ -166,7 +197,12 @@ export function FollowUpQueue({
                 <span>{pausedLine()}</span>
               </p>
             ) : busy || elsewhere !== undefined ? (
-              <p className="m-0 px-3 pb-1 text-xs text-muted-foreground">{queueLine({ workedSeconds, elsewhere })}</p>
+              <p
+                title={elsewhere !== undefined ? line : undefined}
+                className="m-0 line-clamp-2 break-words px-3 pb-1 text-xs text-muted-foreground"
+              >
+                {line}
+              </p>
             ) : (
               <div className="pb-1" />
             )}

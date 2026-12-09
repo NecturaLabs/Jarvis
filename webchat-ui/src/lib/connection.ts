@@ -12,11 +12,21 @@ export function isUnavailable(status: number): boolean {
   return UNAVAILABLE_STATUSES.has(status);
 }
 
-/** A request's failure as the person should read it: an unreachable backend is maintenance. */
-export function failureText(error: unknown, fallback: string): string {
+/** Whether the browser could not reach the API at all (`call` keeps the TypeError as the cause). */
+function couldNotReach(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof ServiceUnavailableError && error.cause instanceof TypeError);
+}
+
+/**
+ * A request's failure as the person should read it. A gateway that answered 5xx is the server being
+ * down: maintenance. A request the browser could not send says `whenUnreachable` (what the action
+ * left undone and what to do), or maintenance when the caller has no such words.
+ */
+export function failureText(error: unknown, fallback: string, whenUnreachable: string = MAINTENANCE): string {
   // Fetch, and reading a streamed body, reject with a TypeError ("Load failed", "Failed to
   // fetch") when the browser cannot reach the API or the connection drops.
-  if (error instanceof ServiceUnavailableError || error instanceof TypeError) return MAINTENANCE;
+  if (couldNotReach(error)) return whenUnreachable;
+  if (error instanceof ServiceUnavailableError) return MAINTENANCE;
   return error instanceof Error ? error.message : fallback;
 }
 

@@ -161,7 +161,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   reply and send your words as a new request; a steer that arrives too late now waits first in the queue. A
   **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
   thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
-  level in a measurement on the running model, with none more accurate.
+  level in a measurement on the running model, with none more accurate. A failed stop or queue
+  action says what is left and what to press (`Could not stop the reply. It is still running`, `No
+  connection. Your message is still in the box.`) instead of "under maintenance", and focus stays in
+  the box when a new chat's first message opens the conversation.
 
 - Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
   instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one

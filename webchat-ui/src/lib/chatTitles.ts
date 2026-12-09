@@ -66,3 +66,15 @@ export function mergeChatList(prev: readonly ChatListItem[], fresh: readonly Cha
   );
   return [...own, ...fresh];
 }
+
+/** The longest title the server keeps (`MAX_TITLE`). */
+const MAX_TITLE = 72;
+
+/**
+ * A new chat's title before the server names it: the first words on one line, as the server lists a
+ * chat that only holds a queue (its `provisional_title`, without the redaction only it can do).
+ */
+export function provisionalTitle(words: string): string {
+  const line = words.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (char) => (/\s/u.test(char) ? " " : "")).split(/\s+/u).filter(Boolean).join(" ");
+  return Array.from(line).slice(0, MAX_TITLE).join("").trimEnd() || "New chat";
+}
