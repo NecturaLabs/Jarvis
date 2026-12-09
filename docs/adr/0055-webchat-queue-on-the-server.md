@@ -14,8 +14,8 @@ or a closed tab loses the queue, and a message queued in a new chat before its f
 view once the chat got its ID. The page sent the next message only when the run ended while its chat was
 on screen.
 
-The owner asked on 2026-12-09 for steer, queue and stop to be fixed and named Claude Code as the
-reference. Claude Code v2.1.340 (its docs and changelog, read 2026-12-09) sends messages typed during a
+Claude Code is the reference the owner named on 2026-12-09 for steer, queue and stop.
+Claude Code v2.1.340 (its docs and changelog, read 2026-12-09) sends messages typed during a
 turn at the next tool-call boundary, never cutting text the model is writing. It sends the ones left when
 the turn ends in order without another key press. After an interrupt (Esc) it keeps the queue and sends it
 right away. Codex CLI (`main`, 2026-12-09) puts queued messages back in the composer after an interrupt
@@ -55,16 +55,14 @@ message twice.
   (`POST /api/run/follow`), so it follows the next reply as it did the last.
 - **What stays in the page.** Slash commands are not words for the model: they run at once, even while a
   reply runs. Hearing a queued message's reply after the reply before it stays the page's.
-- **What Jarvis will not do.** There is no reorder route: neither the page nor Claude Code has one.
 
 ## Consequences
 
 - **Good:** a queued message is sent whoever is watching, after a reload, on another device, or with the
   page closed. Every page shows the same queue.
 - **Bad:** a Stop no longer pauses the queue, so a message queued for a reply that was going wrong is sent
-  after it. The person removes it before stopping, or after: it shows at once as the next run. A queued
+  after it. Remove it before or right after pressing Stop; it starts as the next run at once. A queued
   message's reply after a restart runs with no browser session bound to it.
-- **Unmeasured:** how often owners queue more than one message.
 
 ## Related
 
