@@ -1,5 +1,4 @@
-import { isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
-import type { StreamEvent } from "@/types";
+import { BusyChatError, isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 
 export const API =
   document.querySelector<HTMLMetaElement>('meta[name="jarvis-api"]')?.content || "";
@@ -62,35 +61,15 @@ export async function apiFetch(
   }
   if (isUnavailable(response.status)) throw new ServiceUnavailableError(MAINTENANCE);
   if (!response.ok) {
-    const err = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || "Jarvis couldn’t complete the request. Try again.");
+    const err = (await response.json().catch(() => ({}))) as { error?: string; busy_chat?: unknown };
+    const message = err.error || "Jarvis couldn’t complete the request. Try again.";
+    if (typeof err.busy_chat === "string" && err.busy_chat) throw new BusyChatError(message, err.busy_chat);
+    throw new Error(message);
   }
   return response;
 }
 
-export async function readReplyStream(
-  response: Response,
-  onEvent: (event: StreamEvent) => void,
-): Promise<void> {
-  if (!response.body) throw new Error("This browser couldn’t open the reply.");
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let pending = "";
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      pending += value;
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line) onEvent(JSON.parse(line) as StreamEvent);
-      }
-    }
-  } finally {
-    await reader.cancel();
-    reader.releaseLock();
-  }
-}
+export { readReplyStream } from "@/lib/replyStream";
 
 /* --- Formatting helpers -------------------------------------------------------------- */
 

@@ -1,6 +1,14 @@
+import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
-const MAX_ROWS = 96;
+/**
+ * The most rows a log keeps. A run of hours takes hundreds of steps, which the page folds
+ * (`stepFolding`); past this the oldest go, never the newest.
+ */
+export const MAX_ROWS = 2000;
+
+/** The action of the log's own lines (a compaction, a resume), which are not steps. */
+export const NOTE_ACTION = "note";
 const DONE_STATES = new Set<StepStatus>(["done", "failed", "blocked", "stopped", "unconfirmed"]);
 
 export const STEP_RESULT: Record<StepStatus, string> = {
@@ -34,18 +42,40 @@ function update(steps: StepItem[], id: number | undefined, change: (row: StepIte
   return next ? steps.map((row, i) => i === index ? next : row) : steps;
 }
 
+/** Add a row, letting the oldest go when the log is full. */
+function append(steps: StepItem[], row: StepItem): StepItem[] {
+  return steps.length >= MAX_ROWS ? [...steps.slice(steps.length - MAX_ROWS + 1), row] : [...steps, row];
+}
+
+/** The log's line for a compaction: from what to what. */
+export function compactionNote(before: number, after: number): StepItem {
+  return {
+    action: NOTE_ACTION, status: "done",
+    label: `Compacted ${shortTokens(before)} to ${shortTokens(after)} tokens`,
+  };
+}
+
+/** The log's line for a run that was cut by a restart and went on by itself. */
+export function resumedNote(): StepItem {
+  return { action: NOTE_ACTION, status: "done", label: "Resumed after a restart" };
+}
+
+/** Add one of the log's own lines. */
+export function addNote(steps: StepItem[], note: StepItem): StepItem[] {
+  return append(steps, note);
+}
+
 export function applyOperationEvent(steps: StepItem[], event: StreamEvent): StepItem[] {
   if (event.kind === "thought") {
-    if (!event.text || steps.length >= MAX_ROWS || steps.some((row) => row.step_id === event.step_id)) return steps;
-    return [...steps, {
+    if (!event.text || steps.some((row) => row.step_id === event.step_id)) return steps;
+    return append(steps, {
       step_id: event.step_id, action: "thought", label: "Thinking", status: "done",
       text: event.text, seconds: seconds(event.seconds),
-    }];
+    });
   }
   if (event.kind === "tool" && event.label) {
-    if (steps.length >= MAX_ROWS || (event.step_id !== undefined &&
-      steps.some((step) => step.step_id === event.step_id))) return steps;
-    return [...steps, {
+    if (event.step_id !== undefined && steps.some((step) => step.step_id === event.step_id)) return steps;
+    return append(steps, {
       step_id: event.step_id,
       action: event.action,
       label: event.label,
@@ -55,7 +85,7 @@ export function applyOperationEvent(steps: StepItem[], event: StreamEvent): Step
       call: event.call,
       input: event.input,
       status: event.outcome === "blocked" ? "blocked" : "running",
-    }];
+    });
   }
   if (event.kind === "tool_detail") {
     return update(steps, event.step_id, (row) => row.output !== undefined || row.summary !== undefined ? null :

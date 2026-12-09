@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_EFFORT, EFFORT_LEVELS, chatEffort, isEffortLevel } from "../src/lib/effort";
-import { markSteersTaken, queuedMessage, requeueFirst, settleSteers } from "../src/lib/followUps";
+import { markSteersTaken, nextBlocked, queueOf, queuedMessage, requeueFirst, settleSteers } from "../src/lib/followUps";
 
 describe("steers typed into a running reply", () => {
   const steers = [
@@ -53,5 +53,33 @@ describe("thinking effort", () => {
   test("only the server's effort names are levels", () => {
     expect(isEffortLevel("medium")).toBe(true);
     expect(isEffortLevel("auto")).toBe(false);
+  });
+});
+
+describe("the queue belongs to the chat it was typed in", () => {
+  test("a message keeps its chat, and a new chat's has none", () => {
+    expect(queuedMessage("hello", "c1").chat).toBe("c1");
+    expect(queuedMessage("hello").chat).toBeUndefined();
+  });
+
+  test("a chat sees only its own messages, in order", () => {
+    const queue = [queuedMessage("a", "c1"), queuedMessage("b", "c2"), queuedMessage("c", "c1"), queuedMessage("d")];
+    expect(queueOf(queue, "c1").map((m) => m.text)).toEqual(["a", "c"]);
+    expect(queueOf(queue, "c2").map((m) => m.text)).toEqual(["b"]);
+    expect(queueOf(queue, undefined).map((m) => m.text)).toEqual(["d"]);
+  });
+
+  test("unread steers are queued first, in the chat they were typed for", () => {
+    const queue = requeueFirst([queuedMessage("later", "c1")], ["one", "two"], "c1");
+    expect(queue.map((m) => m.text)).toEqual(["one", "two", "later"]);
+    expect(queue.every((m) => m.chat === "c1")).toBe(true);
+  });
+
+  test("a message held by another chat's run sends itself when it ends, only from its own chat", () => {
+    const held = queuedMessage("wait for it", "c2", true);
+    const queue = [queuedMessage("plain", "c2"), held, queuedMessage("elsewhere", "c3", true)];
+    expect(nextBlocked(queue, "c2")).toBe(held);
+    expect(nextBlocked(queue, "c1")).toBeUndefined();
+    expect(nextBlocked([queuedMessage("plain", "c2")], "c2")).toBeUndefined();
   });
 });
