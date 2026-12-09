@@ -33,7 +33,7 @@ PRIVATE_USAGE_CEILING = 245
 # removed once it is under the shared ceiling.
 MODULE_LINES = 1500
 MODULE_LINES_ABOVE: dict[str, int] = {
-    "pc/files.py": 1932,
+    "pc/files.py": 1599,
     "spotify/ops.py": 1880,
     "app.py": 1626,
     "config.py": 1623,
