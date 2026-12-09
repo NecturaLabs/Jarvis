@@ -425,7 +425,7 @@ def test_a_reply_streams_its_place_in_line_while_another_profile_runs(
             threading.Event().wait(0.01)
     thread.join(10)
     events = [json.loads(line) for line in result[0].splitlines()]
-    assert events[0] == {"type": "queued", "place": 1}
+    assert events[0] == {"type": "queued", "seq": 1, "place": 1}
     assert events[-1]["type"] == "done"
 
 

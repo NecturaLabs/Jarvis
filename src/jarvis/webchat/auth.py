@@ -463,6 +463,16 @@ class AuthStore:
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )
 
+    def approved(self, profile: str) -> bool:
+        """Say whether this profile may still use the service (a revoked one may not)."""
+        with self._open() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM approved_profile WHERE profile = ?", (profile,)
+                ).fetchone()
+                is not None
+            )
+
     def touch_activity(self, profile: str, kind: str) -> None:
         """Record the timestamp and short label of a profile's latest user action."""
         if not profile:

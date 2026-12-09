@@ -2,11 +2,15 @@
 
 import base64
 import binascii
+import contextlib
+import dataclasses
+import inspect
 import json
+import math
 import queue
 import sys
 import threading
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, cast
 
 from jarvis import config, paths
 from jarvis.activity import progress_parts
@@ -22,10 +26,11 @@ from jarvis.app import build
 from jarvis.efforts import KNOWN, Routing
 from jarvis.media import watch
 from jarvis.memory import Turn
-from jarvis.model import StrataModel
+from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.spotify.auth import TokenStore
 from jarvis.transcript import SESSION_ID
+from jarvis.webchat import shell
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.steps import OperationSteps
@@ -33,7 +38,7 @@ from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from jarvis.agent import Agent
     from jarvis.config import Effort
@@ -65,10 +70,159 @@ UNAVAILABLE = frozenset(
         "schedule_cancel",
         "schedule_list",
         "sing",
-        "todo_write",
         "switch_profile",
     }
 )
+
+
+HEARTBEAT_S = 10.0  # the server ends a worker it has not heard from for 60 s
+_OUT = threading.Lock()  # one line at a time on stdout: threads write to it
+
+
+def emit(payload: dict[str, object]) -> None:
+    """Write one event line for the server; lines from different threads never mix."""
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
+    with _OUT:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+def start_heartbeat(interval: float = HEARTBEAT_S) -> threading.Event:
+    """Say `{"alive": 1}` every `interval` seconds until the returned event is set."""
+    ended = threading.Event()
+
+    def beat() -> None:
+        while not ended.wait(interval):
+            emit({"alive": 1})
+
+    threading.Thread(target=beat, name="jarvis-web-heartbeat", daemon=True).start()
+    return ended
+
+
+class ModelTurns:
+    """The model's turn, one per model call: ask the server, wait for its word, give it back.
+
+    The agent runs each model call inside `with turns():` (`Hooks.model_turn`). The server grants
+    turns first come, first served across every profile, so a long run lets others be answered
+    between its own calls. `grant` is the server's `{"turn": "go"}`; `close` is its input
+    ending, after which no turn is ever granted.
+    """
+
+    def __init__(self, send: Callable[[dict[str, object]], None] = emit) -> None:
+        """Start with no turn granted."""
+        self._send = send
+        self._cond = threading.Condition()
+        self._granted = False
+        self._closed = False
+
+    def grant(self) -> None:
+        """The server gave the turn asked for."""
+        with self._cond:
+            self._granted = True
+            self._cond.notify_all()
+
+    def close(self) -> None:
+        """The server will say no more: a call waiting for its turn is cancelled."""
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+
+    def _take(self) -> bool:
+        """Take the turn if it was granted (the lock is held)."""
+        granted, self._granted = self._granted, False
+        return granted
+
+    @contextlib.contextmanager
+    def __call__(self) -> Generator[None]:
+        """Hold the model's turn for the block (one model call).
+
+        Raises:
+            ModelCancelledError: the server's input ended before the turn was granted.
+        """
+        with self._cond:
+            if self._closed:
+                raise ModelCancelledError
+            self._granted = False
+        self._send({"turn": "want"})
+        with self._cond:
+            self._cond.wait_for(lambda: self._granted or self._closed)
+            if not self._take():
+                raise ModelCancelledError
+        try:
+            yield
+        finally:
+            self._send({"turn": "done"})
+
+
+MAX_SHELL_S = 3600
+_LIMIT_FIELDS = (
+    "max_seconds",
+    "max_steps",
+    "max_tool_calls",
+    "max_lookups",
+    "thorough_seconds",
+    "thorough_lookups",
+    "no_progress_calls",
+)
+
+
+def _limit(value: object) -> bool:
+    """Whether `value` is a budget: a positive finite number, or None (no ceiling)."""
+    if value is None:
+        return True
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0 <= value <= 10**7
+    )
+
+
+def apply_limits[T: config.ChatConfig | config.CodingChatConfig](section: T, raw: object) -> T:
+    """Return `section` with the budgets the server sent, each a number this version has.
+
+    The server's `[chat]` and `[coding.chat]` hold, not the profile's own config, which the
+    sandbox can write. A name this version's section does not have, or a value that is not a
+    budget, is left out.
+    """
+    if not isinstance(raw, dict):
+        return section
+    update: dict[str, object] = {}
+    for name in _LIMIT_FIELDS:
+        if name in type(section).model_fields and name in raw and _limit(raw[name]):
+            update[name] = raw[name]
+    return section.model_copy(update=update) if update else section
+
+
+def server_limits(
+    saved: config.Config, raw: object
+) -> tuple[config.ChatConfig, config.CodingChatConfig]:
+    """Return the `[chat]` and `[coding.chat]` the request runs under, and set the shell's time.
+
+    `raw` is what the server sent (`Limits.request`): its budgets replace the profile's own, and
+    one command may run `shell_s` seconds.
+    """
+    sent = raw if isinstance(raw, dict) else {}
+    shell_s = sent.get("shell_s")
+    if type(shell_s) is int and 1 <= shell_s <= MAX_SHELL_S:
+        shell.set_limit(shell_s)
+    return (
+        apply_limits(saved.chat, sent.get("chat")),
+        apply_limits(saved.coding.chat, sent.get("coding")),
+    )
+
+
+def _todo_row(item: object) -> dict[str, object]:
+    """Return one todo as the server takes it: its words, where it stands, what it is doing."""
+    status = getattr(item, "status", "pending")
+    row: dict[str, object] = {
+        "content": str(getattr(item, "content", "")),
+        "status": str(getattr(status, "value", status)),
+    }
+    active = getattr(item, "active_form", None) or getattr(item, "activeForm", None)
+    if isinstance(active, str) and active:
+        row["activeForm"] = active
+    return row
 
 
 def _stats(agent: Agent) -> dict[str, object]:
@@ -161,8 +315,9 @@ class SteerInbox:
     A reader thread takes them from `source` as they come; the agent takes them before its next
     model call (`take`), and `taken` hears how many it has taken in all, so the server knows which
     joined the request. The server's answer to a watched video (`{"watched": {...}}`) goes to
-    `videos`. A line that is neither ends the reading, as does the input's end, which also tells
-    `videos` no answer is coming.
+    `videos`; the server's grant of the model's turn (`{"turn": "go"}`) to `turns`. A line that is
+    none of these ends the reading, as does the input's end, which also tells `videos` and `turns`
+    no answer is coming.
     """
 
     def __init__(
@@ -170,11 +325,13 @@ class SteerInbox:
         source: IO[str] | None = None,
         taken: Callable[[int], None] | None = None,
         videos: VideoRelay | None = None,
+        turns: ModelTurns | None = None,
     ) -> None:
         """Start reading `source` (None: words come only through `put`)."""
         self._words: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._taken = taken
         self._videos = videos
+        self._turns = turns
         self._count = 0
         if source is not None:
             threading.Thread(
@@ -192,11 +349,17 @@ class SteerInbox:
                 if self._videos is not None and isinstance(event, dict) and "watched" in event:
                     self._videos.answer(event["watched"])
                     continue
+                if self._turns is not None and isinstance(event, dict) and "turn" in event:
+                    if event["turn"] == "go":
+                        self._turns.grant()
+                    continue
                 text = event.get("steer") if isinstance(event, dict) else None
                 if not isinstance(text, str):
                     return
                 self.put(text)
         finally:
+            if self._turns is not None:
+                self._turns.close()  # no turn will be granted any more
             if self._videos is not None:
                 self._videos.answer(None)  # a video still waiting gets no answer now
 
@@ -238,13 +401,22 @@ def effort_limits(chat: config.ChatConfig, effort: str) -> dict[str, Effort]:
     return {"thinking": level, "thinking_max": ceiling}
 
 
-def build_hooks(
+def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to the server
     preview: Callable[[str], None],
     shown: ShownImages | None,
     on_step: Callable[[dict[str, object]], None] | None,
     steers: SteerInbox | None = None,
+    *,
+    turns: ModelTurns | None = None,
+    report: Callable[[dict[str, object]], None] | None = None,
 ) -> Hooks:
-    """Build agent hooks that relay drafts, shown images, live step/progress events and steers."""
+    """Build agent hooks that relay drafts, shown images, live step/progress events and steers.
+
+    With `turns`, each model call runs inside the model's turn (`Hooks.model_turn`); with
+    `report`, the context meter, compactions and checkpoints go on to the server as lines
+    (`{"context": ...}`, `{"compacted": ...}`, `{"checkpoint": ...}`). A hook this version of
+    the agent does not have is left out.
+    """
     operations = OperationSteps()
 
     def _recorded(entry: dict[str, object]) -> None:
@@ -265,7 +437,7 @@ def build_hooks(
         if on_step is not None:
             _emit_progress_step(info, on_step)
 
-    return Hooks(
+    hooks = Hooks(
         preview=preview,
         recorded=_recorded if (shown is not None or on_step is not None) else None,
         progress=_progress if on_step is not None else None,
@@ -274,6 +446,22 @@ def build_hooks(
         steer=steers.take if steers is not None else tuple,
         steering=steers.waiting if steers is not None else lambda: False,
     )
+    return dataclasses.replace(hooks, **_long_run_hooks(turns, report))
+
+
+def _long_run_hooks(
+    turns: ModelTurns | None, report: Callable[[dict[str, object]], None] | None
+) -> dict[str, object]:
+    """Return the long-run hooks the agent's `Hooks` has, which a request gives it."""
+    given: dict[str, object] = {}
+    if turns is not None:
+        given["model_turn"] = turns
+    if report is not None:
+        given["context"] = lambda info: report({"context": info})
+        given["compacted"] = lambda info: report({"compacted": info})
+        given["checkpoint"] = lambda snapshot: report({"checkpoint": snapshot})
+    known = {field.name for field in dataclasses.fields(Hooks)}
+    return {name: value for name, value in given.items() if name in known}
 
 
 def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
@@ -299,6 +487,10 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     effort: str = "",
     steers: SteerInbox | None = None,
     videos: bool = False,
+    limits: object = None,
+    resume: dict[str, object] | None = None,
+    turns: ModelTurns | None = None,
+    report: Callable[[dict[str, object]], None] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -310,7 +502,12 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     `videos` says the server watches videos for the worker (`watch_video`, `media.watch.RELAY`).
     `mode` is the chat's mode, which the request starts in; the model moves it with
     `switch_model` (where `[coding.chat] auto` allows), and `on_mode` hears each switch. Only coding
-    mode has the workspace shell (`workspace_shell`).
+    mode has the workspace shell (`workspace_shell`). `limits` are the budgets the server sent
+    for `[chat]` and `[coding.chat]` (`apply_limits`); the request runs under them, not under
+    limits of its own. `resume` is the checkpoint of a run a restart cut, which this request goes
+    on from. `turns` is the model's turn each model call runs inside, and `report` takes the
+    meter, compaction and checkpoint lines (`build_hooks`); the todo list is reported as it
+    changes.
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
@@ -321,20 +518,16 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     spotify = (
         spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
     )
-    thinking = effort_limits(saved.chat, effort)
+    chat_limits, coding_limits = server_limits(saved, limits)
+    thinking = effort_limits(chat_limits, effort)
     cfg = saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
                 update={
                     "shell": saved.coding.shell.model_copy(update={"enabled": False}),
                     "write_roots": [],
-                    "chat": saved.coding.chat.model_copy(
-                        update={
-                            "max_steps": 18,
-                            "max_tool_calls": 36,
-                            "max_seconds": 170.0,
-                            **({"thinking": thinking["thinking"]} if thinking else {}),
-                        }
+                    "chat": coding_limits.model_copy(
+                        update={**({"thinking": thinking["thinking"]} if thinking else {})}
                     ),
                 }
             ),
@@ -342,9 +535,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
                 update={"searxng_url": search_url or saved.research.searxng_url}
             ),
             "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
-            "chat": saved.chat.model_copy(
-                update={"tools": "all", "browser": True, "max_seconds": 90.0, **thinking}
-            ),
+            "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "plugins": config.PluginsConfig(),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
@@ -361,7 +552,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
             "files": web_files(saved.files),
         }
     )
-    agent = build(
+    jarvis = build(
         cfg,
         via="web",
         session="web",
@@ -371,15 +562,25 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
         coding_only=(operation(),) if workspace_shell else (),
         conversation_mode="coding" if mode == "coding" else "normal",
         mode_changed=on_mode or (lambda _mode: None),
-    ).agent
+    )
+    agent = jarvis.agent
+    if report is not None and jarvis.todos is not None:
+        jarvis.todos.subscribe(lambda items: report({"todos": [_todo_row(item) for item in items]}))
     agent.memory.clear()
     if SESSION_ID.fullmatch(session):
         agent.memory.session = session
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(Turn(user["content"], assistant["content"]))
-    hooks = build_hooks(preview, shown, on_step, steers)
+    hooks = build_hooks(preview, shown, on_step, steers, turns=turns, report=report)
+    # An agent without `resume` (one before long runs) starts the request over instead.
+    carry = (
+        {"resume": resume}
+        if resume and "resume" in inspect.signature(agent.handle).parameters
+        else {}
+    )
     try:
-        reply = agent.handle(words, hooks, pictures=pictures)
+        handle = cast("Callable[..., str]", agent.handle)  # takes `resume` once the agent has it
+        reply = handle(words, hooks, pictures=pictures, **carry)
     finally:
         agent.release_operations()
     if stats is not None:
@@ -389,13 +590,21 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
 
 def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply."""
+    beating = start_heartbeat()
+    try:
+        _serve_request()
+    finally:
+        beating.set()
+
+
+def _serve_request() -> None:
+    """Run one request: the first input line, answered on the output, until its reply is done."""
     # The request is the first line; words typed while it runs follow, one line each.
     request = json.loads(sys.stdin.readline())
     videos = VideoRelay()
     watch.RELAY = videos.watch  # this process's watch_video: the server watches (`videos`)
-    steers = SteerInbox(
-        sys.stdin, lambda count: print(json.dumps({"steered": count}), flush=True), videos
-    )
+    turns = ModelTurns()
+    steers = SteerInbox(sys.stdin, lambda count: emit({"steered": count}), videos, turns)
     # A web chat has many conversations: no pinned prefix, so Strata can evict the idle ones
     words = request.get("efforts")
     known = tuple(w for w in KNOWN if isinstance(words, list) and w in words)
@@ -409,17 +618,18 @@ def main() -> None:
     stats: dict[str, object] = {}
     found = restore_web_state(request.get("web_state", ""))
     mode = "coding" if request.get("mode") == "coding" else "normal"
+    resume = request.get("resume")
 
     def switched(to: str) -> None:
         nonlocal mode
         mode = to
-        print(json.dumps({"mode": to}), flush=True)
+        emit({"mode": to})
 
     reply = answer(
         model,
         request["history"],
         request["words"],
-        lambda text: print(json.dumps({"draft": text}), flush=True),
+        lambda text: emit({"draft": text}),
         workspace_shell=bool(request["shell"]),
         spotify=request.get("spotify", ""),
         search_url=request.get("search_url", ""),
@@ -433,17 +643,21 @@ def main() -> None:
         found=found,
         web_owner=request.get("web_owner") is True,
         shown=ShownImages(),
-        on_step=lambda info: print(json.dumps({"step": info}, ensure_ascii=False), flush=True),
+        on_step=lambda info: emit({"step": info}),
         effort=str(request.get("effort", "")),
         steers=steers,
         videos=request.get("videos") is True,
+        limits=request.get("limits"),
+        resume=resume if isinstance(resume, dict) else None,
+        turns=turns,
+        report=emit,
     )
-    print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
-    print(json.dumps({"mode": mode}), flush=True)  # the mode the chat ends in, switched or not
+    emit({"web_state": snapshot_web_state(found)})
+    emit({"mode": mode})  # the mode the chat ends in, switched or not
     payload: dict[str, object] = {"done": reply}
     if stats:
         payload["stats"] = stats
-    print(json.dumps(payload), flush=True)
+    emit(payload)
 
 
 if __name__ == "__main__":

@@ -133,7 +133,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/say.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, a module per command group. | Hold logic tests need elsewhere. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/say.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
@@ -228,12 +228,12 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `server.py`, `transport.py`, `auth.py`, `chat.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py` | Isolated workers | |
+| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
-| `redact.py` | `redact`: token-shaped secrets masked in the audit log. | Mask what the model reads. |
+| `redact.py` | `redact`: secrets masked in the audit log. | Mask what the model reads. |
 | `secretfile.py` | `write_private` and `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |

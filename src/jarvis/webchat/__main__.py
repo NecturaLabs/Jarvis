@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import signal
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,15 +14,18 @@ from jarvis.webchat.chat import ChatService
 from jarvis.webchat.coldstore import start_sweeper
 from jarvis.webchat.images import sweep
 from jarvis.webchat.profile import SpotifyLink
-from jarvis.webchat.sandbox import Sandbox
+from jarvis.webchat.sandbox import Limits, Sandbox
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.speech import Speech
+from jarvis.webchat.store import Chats
 from jarvis.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
 from jarvis.webchat.videos import VideoHost
 from jarvis.webchat.workspaces import Workspaces
 
 MAX_PORT = 65535
 MAX_SLOTS = 8
+MAX_COMMAND_S = 3600  # the longest one command may be allowed to run (the worker checks it too)
+DRAIN_S = 20.0  # how long a restart waits for running requests to be set aside
 
 
 def _origin(value: str) -> str:
@@ -65,6 +69,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--slots", type=int, default=1)
     parser.add_argument(
+        "--command-seconds",
+        type=int,
+        default=180,
+        help="seconds one workspace shell command may run (1 to 3600; default 180)",
+    )
+    parser.add_argument(
         "--https",
         action="store_true",
         help="serve HTTPS with HTTP/3, HTTP/2 and HTTP/1.1 using a self-signed certificate",
@@ -80,6 +90,8 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.port <= MAX_PORT or not 1 <= args.slots <= MAX_SLOTS:
         parser.error(f"Use port 1 to {MAX_PORT} and 1 to {MAX_SLOTS} inference slots.")
+    if not 1 <= args.command_seconds <= MAX_COMMAND_S:
+        parser.error(f"Use 1 to {MAX_COMMAND_S} seconds for a command.")
     changes = (
         (args.allow, False, True),
         (args.revoke, False, False),
@@ -134,6 +146,31 @@ def _tls_paths(
     return None
 
 
+def drain_on_term(site: Site, server: Server | TlsHttp3Server) -> None:
+    """On SIGTERM take no new request, set the running ones aside to resume, then stop."""
+
+    def stop() -> None:
+        site.chat.drain(DRAIN_S)
+        server.shutdown()
+
+    def on_term(_signal: int, _frame: object) -> None:
+        # The listener's loop runs on this thread: stopping it must be done from another.
+        threading.Thread(target=stop, name="jarvis-web-drain", daemon=True).start()
+
+    signal.signal(signal.SIGTERM, on_term)
+
+
+def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
+    """Take up the requests the last stop set aside, each in its own profile."""
+    resumed = site.chat.resume_runs(
+        state_dir,
+        lambda profile: Chats(state_dir / "profiles" / profile / "chat.sqlite3"),
+        lambda profile: (lambda: store.approved(profile)) if site.auth_store is not None else None,
+    )
+    if resumed:
+        print(f"Resumed {resumed} run(s) a restart cut.", flush=True)
+
+
 def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
     tls_enabled = bool(args.https or args.tls_cert or args.tls_key)
     scheme = "https" if tls_enabled else "http"
@@ -163,6 +200,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
             cfg.research.searxng_url,
             agent_browser=args.agent_browser,
             videos=VideoHost(),
+            limits=Limits.from_config(cfg, args.command_seconds),
         )
         if disks
         else None
@@ -197,6 +235,8 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         with listener as server:
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
             print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
+            drain_on_term(site, server)
+            resume_cut_runs(site, store, args.state_dir)
             server.serve_forever()
     finally:
         if disks is not None:

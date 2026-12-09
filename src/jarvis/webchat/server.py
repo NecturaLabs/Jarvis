@@ -31,7 +31,13 @@ from jarvis.webchat.auth import (
     cookie,
     read_cookie,
 )
-from jarvis.webchat.chat import MAX_INPUT, ChatBusyError, ChatStoppedError, transcript_folder
+from jarvis.webchat.chat import (
+    MAX_INPUT,
+    ChatBusyError,
+    ChatDrainingError,
+    ChatElsewhereError,
+    transcript_folder,
+)
 from jarvis.webchat.hardware import HARDWARE
 from jarvis.webchat.images import (
     ALLOWED_MIMES,
@@ -44,6 +50,7 @@ from jarvis.webchat.images import (
 )
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis.webchat.profile import SpotifyLink, change, preferences
+from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import MAX_AUDIO_BYTES, SpeechBusyError, SpeechError, clip_id
 from jarvis.webchat.steering import chat_effort_reply, steer_reply
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
@@ -65,10 +72,11 @@ from jarvis.webchat.workspaces import (
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
+    from jarvis.webchat.runs import Run
     from jarvis.webchat.speech import Speech
 
 LOG = logging.getLogger(__name__)
@@ -543,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
             payload["spotify"] = self._site.spotify is not None
             if store := self._site.auth_store:
                 payload["linked_signins"] = store.providers(user)
+            if run := self._site.chat.run_of(self._profile(user)):
+                payload["run"] = run.info()
         try:
             params = parse_qs(query, max_num_fields=4) if query else {}
         except ValueError:
@@ -557,15 +567,17 @@ class Handler(BaseHTTPRequestHandler):
                     payload["active"] = self._load_chat(history, key_list[0])
         self._json(payload)
 
-    @staticmethod
-    def _load_chat(history: Chats, raw_key: str) -> dict[str, object] | None:
+    def _load_chat(self, history: Chats, raw_key: str) -> dict[str, object] | None:
         try:
             key = chat_id(raw_key)
             found = history.get(key, with_images=True)
         except ValueError, TypeError:
             return None
+        run = self._site.chat.run_of(history.file.parent.name, key)
         if found is None:
-            return None
+            if run is None:  # a new chat's first request is not saved until its reply is
+                return None
+            return {"id": key, "title": run.title, "messages": [], "running": run.info()}
         title, messages = found
         # Opening a quiet chat restores its transcript first, ready for the next request.
         thaw_transcript(transcript_folder(history.file.parent) / f"{history.session(key)}{SUFFIX}")
@@ -573,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
         if effort := history.effort(key):
             detail["effort"] = effort
         detail["mode"] = history.mode(key)
+        if run is not None:
+            detail["running"] = run.info(chat=False)
         return detail
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
@@ -1051,6 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/allow": lambda: self._allow_access(user, body),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
+            "/api/run/follow": lambda: self._follow_run(profile, body),
             "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),
             "/api/chats/effort": lambda: self._json(
                 *chat_effort_reply(self._history(profile), body)
@@ -1097,8 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
         if self.path == "/api/stop":
-            site.chat.stop(profile, request)
-            self._json({})
+            self._stop(profile, request, body)
         elif self.path == "/api/send":
             self._note_activity(user, "Sent a message")
             self._reply(body, request, profile, web_owner=user.owner)
@@ -1110,6 +1124,16 @@ class Handler(BaseHTTPRequestHandler):
             )
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _stop(self, profile: str, request: str, body: dict[str, object]) -> None:
+        """Stop the profile's request; a page that came back names the chat it runs in instead."""
+        try:
+            chat = "" if body.get("chat") is None else chat_id(body.get("chat"))
+        except ValueError, TypeError:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+            return
+        self._site.chat.stop(profile, request, chat)
+        self._json({})
 
     def _parse_images(self, body: dict[str, object]) -> tuple[str, ...] | str:
         raw_images = body.get("images")
@@ -1162,93 +1186,111 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
         chat, words, clip, images, speak, effort = parsed
-        service = self._site.chat
-        stop = threading.Event()
-        check = self._check_session(stop, profile)
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         try:
-            with service.claim(
-                profile,
-                request,
-                stop,
-                self._in_line(check),
-                session=self._session_key(),
-            ) as waited:
-                speaking = self._stream(
-                    profile,
-                    chat,
-                    words,
-                    check,
-                    waited,
-                    clip=clip,
-                    web_owner=web_owner,
-                    images=images,
-                    speak=speak,
-                    effort=effort,
-                )
-            if speaking is not None:  # the model is free; the reply's last sentences go on
-                speaking.join()
-        except ChatBusyError:
-            self._event(
-                "error",
-                error="You already have a request in line, or the line is full. Try again shortly.",
-            )
-        except ChatStoppedError:
-            self._event("stopped")
-        except OSError:
-            return
-        finally:
-            if self._chunked:
-                self._chunked = False
-                with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
-
-    def _in_line(self, check: Callable[[], bool]) -> Callable[[int], bool]:
-        """Tell the browser its place in line when it changes; give the place up when it ends."""
-        told = 0
-
-        def waiting(place: int) -> bool:
-            nonlocal told
-            if place != told:
-                told = place
-                self._event("queued", place=place)
-            return check()
-
-        return waiting
-
-    def _stream(  # ruff: ignore[too-many-arguments] - one request and what came with it
-        self,
-        profile: str,
-        chat: str | None,
-        words: str,
-        check: Callable[[], bool],
-        waited: float,
-        *,
-        clip: str,
-        web_owner: bool,
-        images: tuple[str, ...] = (),
-        speak: bool = False,
-        effort: str = "",
-    ) -> threading.Thread | None:
-        try:
-            return self._site.chat.reply(
+            run = self._site.chat.start_run(
                 self._history(profile),
                 chat,
                 words,
-                check,
-                self._event,
-                waited=waited,
+                request=request,
+                session=self._session_key(),
+                alive=self._profile_alive(profile),
                 clip=clip,
                 web_owner=web_owner,
                 images=images,
                 speak=speak,
                 effort=effort,
             )
+        except ChatElsewhereError as exc:
+            self._finished("error", error=BUSY_ELSEWHERE, busy_chat=exc.chat)
+        except ChatBusyError:
+            self._finished(
+                "error",
+                error="You already have a request in line, or the line is full. Try again shortly.",
+            )
+        except ChatDrainingError:
+            self._finished("error", error=RESTARTING)
         except sqlite3.Error:
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
-            self._event("error", error="Could not save this reply. Try again.")
-            return None
+            self._finished("error", error="Could not save this reply. Try again.")
+        else:
+            self._pump(run, 0, profile)
+
+    def _follow_run(self, profile: str, body: dict[str, object]) -> None:
+        """Stream the profile's running request in a chat again, from the event after `after`."""
+        after = body.get("after", 0)
+        try:
+            chat = chat_id(body.get("chat"))
+        except ValueError, TypeError:
+            chat = ""
+        if not chat or type(after) is not int or after < 0:
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+            return
+        self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        run = self._site.chat.run_of(profile, chat)
+        if run is None:
+            self._finished("error", error=NO_RUN)
+            return
+        self._pump(run, after, profile, announce=True)
+
+    def _profile_alive(self, profile: str) -> Callable[[], bool] | None:
+        """Return the check a run makes that its profile may still use the service."""
+        store = self._site.auth_store
+        return None if store is None else lambda: store.approved(profile)
+
+    def _pump(self, run: Run, after: int, profile: str, *, announce: bool = False) -> None:
+        """Send a page the run's events, from the one after `after` until the run is over.
+
+        A page that goes away ends only its own stream: the run goes on, and the page follows it
+        again (`/api/run/follow`). The stream also ends when the page's session does.
+        """
+        lines = run.subscribe(after).stream()
+        try:
+            self._relay(run, lines, profile, announce=announce)
+        except OSError:
+            return  # the page went away; the run goes on without it
+        finally:
+            lines.close()
+            self._end_stream()
+
+    def _relay(
+        self, run: Run, lines: Iterable[bytes | None], profile: str, *, announce: bool
+    ) -> None:
+        authenticated = self._site.auth_store is not None
+        checked = time.monotonic()
+        if announce:
+            self._event(
+                "run",
+                chat=run.chat,
+                title=run.title,
+                started_at=run.started_at,
+                request=run.request,
+                message=run.words,
+            )
+        for line in lines:
+            if line is None:
+                self._event("ping")
+            else:
+                self._line(line)
+            now = time.monotonic()
+            if authenticated and now >= checked + 1.0:
+                checked = now
+                user = self._identity()
+                if user is None or user.profile != profile:
+                    return
+
+    def _finished(self, kind: str, /, **values: object) -> None:
+        """Send one last event and end the stream."""
+        with contextlib.suppress(OSError):
+            self._event(kind, **values)
+        self._end_stream()
+
+    def _end_stream(self) -> None:
+        if self._chunked:
+            self._chunked = False
+            with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
 
     def _transcribe(self) -> None:
         """Turn a page recording into words for the message box, keeping the recording."""
@@ -1447,31 +1489,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
 
-    def _check_session(self, stop: threading.Event, profile: str) -> Callable[[], bool]:
-        authenticated = self._site.auth_store is not None
-        checked = 0.0
-        ping_at = time.monotonic() + 5
-
-        def ended() -> bool:
-            nonlocal checked, ping_at
-            if stop.is_set():
-                return True
-            now = time.monotonic()
-            if authenticated and now >= checked + 0.25:
-                checked = now
-                user = self._identity()
-                if user is None or user.profile != profile:
-                    stop.set()
-                    return True
-            if now >= ping_at:
-                ping_at = now + 5
-                self._event("ping")
-            return False
-
-        return ended
-
     def _event(self, kind: str, /, **values: object) -> None:
-        payload = json.dumps({"type": kind, **values}).encode() + b"\n"
+        self._line(json.dumps({"type": kind, **values}).encode() + b"\n")
+
+    def _line(self, payload: bytes) -> None:
+        """Write one event line, framed as the response is."""
         frame = f"{len(payload):x}\r\n".encode() + payload + b"\r\n" if self._chunked else payload
         with self._write_lock or contextlib.nullcontext():
             self.wfile.write(frame)

@@ -251,7 +251,7 @@ def test_words_steered_into_a_running_reply_join_its_request(tmp_path: Path) -> 
         sandbox.steered.set()
         sending.join(10)
         events = [json.loads(line) for line in replies[0].content.splitlines()]
-        assert {"type": "steered", "count": 2} in events
+        assert {"type": "steered", "seq": 2, "count": 2} in events
         done = events[-1]
         assert (done["type"], done["steered"]) == ("done", 2)
         assert sandbox.efforts == ["high"]

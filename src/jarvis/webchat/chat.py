@@ -1,6 +1,8 @@
 """Bounded streaming chat with Strata and profile-local conversation context."""
 
 import base64
+import json
+import logging
 import math
 import sqlite3
 import threading
@@ -15,15 +17,18 @@ from uuid import uuid4
 from jarvis import config
 from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus, Thinking
+from jarvis.modes import MODES
 from jarvis.personaprompt import browser_audience, identity_line, persona_block
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript, new_session_id
+from jarvis.transcript import SESSION_ID, Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.profile import settings_path
+from jarvis.webchat.runs import Run, runs_folder, write_private
 from jarvis.webchat.steering import Steering
-from jarvis.webchat.store import MAX_TURNS
+from jarvis.webchat.store import MAX_TURNS, chat_id
 from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
 from jarvis.webchat.web_state import WebTurn
+from jarvis.webchat.wire import clean_checkpoint
 from jarvis.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -36,6 +41,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.speech import Speech, StreamSpeaker
     from jarvis.webchat.store import Chats, Message
 
+LOG = logging.getLogger(__name__)
 MAX_INPUT = 10_000
 CONTEXT_CHARS = 32_000
 MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connections at most
@@ -72,11 +78,24 @@ class ChatBusyError(Exception):
     """This profile already has a request in line or running, or the line is full."""
 
 
+class ChatDrainingError(Exception):
+    """The service is restarting and takes no new request."""
+
+
+class ChatElsewhereError(ChatBusyError):
+    """This profile's request is running in another chat; `chat` is that chat."""
+
+    def __init__(self, chat: str) -> None:
+        """Name the chat the profile is working in."""
+        super().__init__(chat)
+        self.chat = chat
+
+
 class ChatStoppedError(Exception):
     """The current generation was cancelled or its session ended."""
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)
 class _Ticket:
     profile: str
     request: str
@@ -84,6 +103,57 @@ class _Ticket:
     session: str = ""
     steering: Steering = field(default_factory=Steering)
     ended: bool = False  # its reply is done and sent; the turn is let go a moment later
+    started: bool = False  # it has had its first model turn: its worker runs
+    holding: bool = False  # it holds a model turn now
+    wanting: bool = False  # it waits in the line for a model turn between its calls
+    ready: bool = False  # a turn it holds was asked for by its worker: grant it
+    cut: bool = False  # the service is restarting: its run is kept to resume
+
+
+class _TicketTurns:
+    """A running request's model turns: its worker asks for one before each model call."""
+
+    def __init__(self, service: ChatService, ticket: _Ticket) -> None:
+        self._service = service
+        self._ticket = ticket
+
+    def want(self) -> None:
+        service, ticket = self._service, self._ticket
+        with service._turn:  # ruff: ignore[private-member-access]
+            if ticket.holding:  # its first turn was held for it while the worker started
+                ticket.ready = True
+            elif not ticket.wanting:
+                ticket.wanting = True
+                service._line.append(ticket)  # ruff: ignore[private-member-access]
+
+    def poll(self) -> bool:
+        service, ticket = self._service, self._ticket
+        with service._turn:  # ruff: ignore[private-member-access]
+            if ticket.ready:
+                ticket.ready = False
+                return True
+            if ticket.wanting and service._first(ticket):  # ruff: ignore[private-member-access]
+                service._line.pop(0)  # ruff: ignore[private-member-access]
+                ticket.wanting = False
+                ticket.holding = True
+                service._turn.notify_all()  # ruff: ignore[private-member-access]
+                return True
+            return False
+
+    def ahead(self) -> int:
+        with self._service._turn:  # ruff: ignore[private-member-access]
+            line = self._service._line  # ruff: ignore[private-member-access]
+            return line.index(self._ticket) if self._ticket in line else 0
+
+    def done(self) -> None:
+        service, ticket = self._service, self._ticket
+        with service._turn:  # ruff: ignore[private-member-access]
+            ticket.holding = False
+            ticket.ready = False
+            service._turn.notify_all()  # ruff: ignore[private-member-access]
+
+    def close(self) -> None:
+        self._service._leave(self._ticket)  # ruff: ignore[private-member-access]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +168,47 @@ class _TitleJob:
     retried: bool = False
 
 
+def _read_meta(file: Path) -> dict[str, object] | None:
+    """Read a cut run's kept request, or None when it is not one this service wrote."""
+    try:
+        raw = json.loads(file.read_text(encoding="utf-8"))
+    except ValueError, OSError:
+        return None
+    try:
+        return _checked_meta(raw, file)
+    except KeyError, TypeError, ValueError:
+        return None
+
+
+def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | None:
+    chat, request = chat_id(raw["chat"]), chat_id(raw["request"])
+    session, effort = raw["session"], raw["effort"]
+    texts = (raw["display"], raw["prompt"], raw["title"], effort)
+    numbers = (raw["resumes"], raw["sent_ms"], raw["started_at"])
+    valid = (
+        raw["version"] == META_VERSION
+        and all(isinstance(text, str) and len(text) <= MAX_INPUT * 2 for text in texts)
+        and isinstance(session, str)
+        and (not session or SESSION_ID.fullmatch(session) is not None)
+        and effort in {"", *config.EFFORTS}
+        and all(isinstance(n, int | float) and not isinstance(n, bool) for n in numbers)
+        and int(str(raw["resumes"])) >= 0
+        and isinstance(raw["web_owner"], bool)
+        and isinstance(raw["existing"], bool)
+        and file.stem == chat
+    )
+    if not valid:
+        return None
+    checkpoint = raw.get("checkpoint")
+    return {
+        **{key: raw[key] for key in ("version", "display", "prompt", "title", "session", "effort")},
+        **{key: raw[key] for key in ("resumes", "sent_ms", "started_at", "web_owner", "existing")},
+        "chat": chat,
+        "request": request,
+        "checkpoint": clean_checkpoint(checkpoint) if checkpoint is not None else None,
+    }
+
+
 def _request_words(words: str, images: int) -> tuple[str, str]:
     """Return how a request reads in the chat and to the model, standing in for a picture alone."""
     if words:
@@ -105,6 +216,46 @@ def _request_words(words: str, images: int) -> tuple[str, str]:
     if images == 1:
         return "[Image]", "What is in this picture?"
     return f"[{images} images]", "What is in these pictures?"
+
+
+MAX_RESUMES = 3  # a run that a restart cut this often is given up: it may be what brings it down
+META_VERSION = 1
+
+
+@dataclass(slots=True, eq=False)
+class _Job:
+    """A run, the request it serves and what is kept of it to resume it after a restart."""
+
+    run: Run
+    ticket: _Ticket
+    meta: dict[str, object]
+    file: Path | None = None  # where `meta` is kept
+
+
+@dataclass(frozen=True, slots=True)
+class Resume:
+    """What a run cut by a restart carries into the worker that takes it up again."""
+
+    checkpoint: dict[str, object] | None
+    display: str  # the request's words as the chat shows them
+    prompt: str  # and as the model reads them
+    session: str  # the chat's transcript session
+    sent_ms: int  # when the request was first sent
+    steers: tuple[str, ...] = ()  # the words steered in before the cut, taken by the agent
+
+
+@dataclass(frozen=True, slots=True)
+class _Request:
+    """What a run's thread answers: the chat's storage, the words and what came with them."""
+
+    chats: Chats
+    key: str | None
+    words: str
+    alive: Callable[[], bool] | None = None
+    resume: Resume | None = None
+    clip: str = ""
+    images: Sequence[str] = ()
+    speak: bool = False
 
 
 @dataclass(slots=True)
@@ -134,6 +285,9 @@ class ChatService:
     _titles: deque[_TitleJob] = field(default_factory=deque[_TitleJob])
     _title_worker: bool = False
     _current_title: _TitleJob | None = None
+    _runs: dict[str, _Job] = field(default_factory=dict[str, _Job])
+    _drivers: list[threading.Thread] = field(default_factory=list[threading.Thread])
+    draining: bool = False
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
         """Return a recent model probe to avoid hammering Strata across concurrent status polls."""
@@ -161,38 +315,91 @@ class ChatService:
         *,
         session: str = "",
     ) -> Generator[float]:
-        """Wait in line for a model turn, then hold it for this profile until the stream ends.
+        """Wait in line for a model turn, then hold it for this profile until the block ends.
 
         While it waits, `waiting` is told the request's place in line (1 is next) about once a
-        second and returns True to give the place up. Yields the seconds spent in line.
+        second and returns True to give the place up. Yields the seconds spent in line. A
+        request's worker gives the turn back after each model call and asks for the next one
+        (`_TicketTurns`); a request without one holds its first turn to the end. A profile that
+        already has a request in line or running, or a full line, is refused (`admit`).
+        """
+        ticket = self.admit(profile, request, stop, session=session)
+        with self.seated(ticket, waiting) as waited:
+            yield waited
+
+    def admit(
+        self,
+        profile: str,
+        request: str,
+        stop: threading.Event,
+        *,
+        session: str = "",
+        chat: str = "",
+    ) -> _Ticket:
+        """Put a profile's request in the line for its first model turn.
 
         Raises:
             ChatBusyError: the profile already has a request in line or running, or the line is
                 full.
+            ChatElsewhereError: its request runs in another chat than `chat`.
+            ChatDrainingError: the service is restarting.
         """
         ticket = _Ticket(profile, request, stop, session)
-        began = self.clock()
         with self._turn:
             # The browser sends the next message as soon as a reply is done, which can be just
             # before that reply's request lets its turn go.
             self._turn.wait_for(lambda: not self._ending(profile), timeout=RELEASE_WAIT_S)
-            if self._holds(profile) or len(self._line) >= MAX_LINE:
+            if self.draining:
+                raise ChatDrainingError
+            job = self._runs.get(profile)
+            if (
+                self._holds(profile)
+                and job is not None
+                and job.run.going()
+                and job.run.chat != chat
+            ):
+                raise ChatElsewhereError(job.run.chat)
+            queued = sum(1 for waiting in self._line if not waiting.started)
+            if self._holds(profile) or queued >= MAX_LINE:
                 raise ChatBusyError
+            ticket.wanting = True
             self._line.append(ticket)
+        return ticket
+
+    @contextmanager
+    def seated(
+        self, ticket: _Ticket, waiting: Callable[[int], bool] = lambda _place: False
+    ) -> Generator[float]:
+        """Wait for the admitted request's first model turn and hold it, until the block ends."""
+        began = self.clock()
         try:
             self._wait(ticket, waiting)
         except BaseException:
-            with self._turn:
-                if ticket in self._line:
-                    self._line.remove(ticket)
-                self._turn.notify_all()
+            self._leave(ticket)
             raise
         try:
             yield self.clock() - began
         finally:
             with self._turn:
-                del self._active[profile]
+                self._leave_locked(ticket)
+                if self._active.get(ticket.profile) is ticket:
+                    del self._active[ticket.profile]
                 self._turn.notify_all()
+
+    def _leave(self, ticket: _Ticket) -> None:
+        """Take the request out of the line and give back the turn it holds."""
+        with self._turn:
+            self._leave_locked(ticket)
+            self._turn.notify_all()
+
+    def _leave_locked(self, ticket: _Ticket) -> None:
+        if ticket in self._line:
+            self._line.remove(ticket)
+        ticket.wanting = ticket.holding = ticket.ready = False
+
+    def turns(self, ticket: _Ticket) -> _TicketTurns:
+        """Return how this request's worker asks for its model turns, one per model call."""
+        return _TicketTurns(self, ticket)
 
     def holds(self, profile: str) -> bool:
         """Return whether this profile has a request in line or running."""
@@ -237,6 +444,8 @@ class ChatService:
             with self._turn:
                 if self._first(ticket):
                     self._line.pop(0)
+                    ticket.wanting = False
+                    ticket.holding = ticket.started = True
                     self._active[ticket.profile] = ticket
                     self._turn.notify_all()
                     return
@@ -248,8 +457,10 @@ class ChatService:
                     self._turn.wait(timeout=1.0)
 
     def _first(self, ticket: _Ticket) -> bool:
-        occupied = len(self._active) + int(self._current_title is not None)
-        return self._line[0] is ticket and occupied < self.slots
+        holders = sum(1 for held in self._active.values() if held.holding)
+        return (
+            self._line[0] is ticket and holders + int(self._current_title is not None) < self.slots
+        )
 
     def _running(self, chats: Chats) -> _Ticket | None:
         """Return the request running for the profile `chats` belongs to."""
@@ -304,7 +515,7 @@ class ChatService:
                     return
                 job = self._titles[0]
                 left = (job.until - time.time_ns()) / 1e9
-                idle = not (self._active or self._line)
+                idle = not self._line and not any(t.holding for t in self._active.values())
                 if not idle and left > 0 and not job.stop.is_set():
                     self._turn.wait(timeout=left)
                     continue
@@ -356,11 +567,17 @@ class ChatService:
             ):
                 job.stop.set()
 
-    def stop(self, profile: str, request: str) -> None:
-        """Stop only the request that this profile names, running or still in line."""
+    def stop(self, profile: str, request: str, chat: str = "") -> None:
+        """Stop only the request that this profile names, running or still in line.
+
+        A page that was closed and opened again does not know the request's ID; it may name the
+        chat the profile's run is going on in instead.
+        """
         with self._turn:
+            job = self._runs.get(profile)
+            by_chat = bool(chat) and job is not None and job.run.going() and job.run.chat == chat
             for ticket in (*self._active.values(), *self._line):
-                if ticket.profile == profile and ticket.request == request:
+                if ticket.profile == profile and (ticket.request == request or by_chat):
                     ticket.stop.set()
             self._turn.notify_all()
 
@@ -417,7 +634,301 @@ class ChatService:
                 "last": dict(self._last.get(profile, {})),
             }
 
-    def reply(  # ruff: ignore[too-many-arguments, too-many-locals] - the request, its storage, and its stream
+    # --- runs: a request the server owns, which a page follows and may leave -----------------
+
+    def start_run(  # ruff: ignore[too-many-arguments] - one request and its options
+        self,
+        chats: Chats,
+        key: str | None,
+        words: str,
+        *,
+        request: str,
+        session: str = "",
+        alive: Callable[[], bool] | None = None,
+        clip: str = "",
+        web_owner: bool = False,
+        images: Sequence[str] = (),
+        speak: bool = False,
+        effort: str = "",
+    ) -> Run:
+        """Admit a request and start it as a run: its events are kept for any page to follow.
+
+        `alive` says whether the profile may still use the service; the run ends when it does not.
+        A profile that already has a request in line or running, or a full line, is refused
+        (`ChatBusyError`), as is one whose request runs in another chat (`ChatElsewhereError`)
+        and any request while the service is restarting (`ChatDrainingError`).
+        """
+        chat = key or uuid4().hex
+        ticket = self.admit(
+            chats.file.parent.name, request, threading.Event(), session=session, chat=chat
+        )
+        try:
+            job = self._new_job(
+                chats,
+                key,
+                chat,
+                words,
+                ticket,
+                web_owner=web_owner,
+                effort=effort,
+                images=len(images),
+            )
+            self._launch(job, _Request(chats, key, words, alive, None, clip, tuple(images), speak))
+        except BaseException:
+            self._leave(ticket)
+            raise
+        return job.run
+
+    def _new_job(  # ruff: ignore[too-many-arguments] - what names a run and how it may be resumed
+        self,
+        chats: Chats,
+        key: str | None,
+        chat: str,
+        words: str,
+        ticket: _Ticket,
+        *,
+        web_owner: bool,
+        effort: str,
+        images: int,
+    ) -> _Job:
+        display, prompt = _request_words(words, images)
+        found = chats.get(key) if key else None
+        folder = runs_folder(chats.file.parent)
+        run = Run(
+            chats.file.parent.name,
+            chat,
+            ticket.request,
+            title=found[0] if found else provisional_title(display),
+            words=display,
+            file=folder / f"{chat}.ndjson",
+        )
+        meta: dict[str, object] = {
+            "version": META_VERSION,
+            "chat": chat,
+            "request": ticket.request,
+            "display": display,
+            "prompt": prompt,
+            "effort": effort,
+            "web_owner": web_owner,
+            "session": chats.session(key) if key else new_session_id(),
+            "sent_ms": time.time_ns() // 1_000_000,
+            "started_at": run.started_at,
+            "title": run.title,
+            "resumes": 0,
+            "existing": found is not None,
+            "checkpoint": None,
+        }
+        job = _Job(run, ticket, meta, folder / f"{chat}.json")
+        self._save(job)
+        return job
+
+    def _launch(self, job: _Job, request: _Request) -> None:
+        thread = threading.Thread(
+            target=self._drive, args=(job, request), name="jarvis-web-run", daemon=True
+        )
+        with self._turn:
+            self._runs[job.run.profile] = job
+            self._drivers = [t for t in self._drivers if t.is_alive()]
+            self._drivers.append(thread)
+        thread.start()
+
+    def _cancelled(self, ticket: _Ticket, alive: Callable[[], bool] | None) -> Callable[[], bool]:
+        """Return the check a run makes between steps: stopped, or the profile revoked."""
+        checked = 0.0
+
+        def ended() -> bool:
+            nonlocal checked
+            if ticket.stop.is_set():
+                return True
+            now = self.clock()
+            if alive is not None and now >= checked + 0.25:
+                checked = now
+                if not alive():
+                    ticket.stop.set()
+                    return True
+            return False
+
+        return ended
+
+    def _drive(self, job: _Job, request: _Request) -> None:
+        """Run the request to its end on its own thread, whoever follows it."""
+        try:
+            self._answer_run(job, request)
+        except ChatStoppedError:
+            job.run.emit("stopped")
+        except sqlite3.Error:
+            LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            job.run.emit("error", error="Could not save this reply. Try again.")
+        except Exception:
+            LOG.exception("A web chat run failed.")
+            job.run.emit("error", error=MAINTENANCE)
+        finally:
+            self._finish(job)
+
+    def _answer_run(self, job: _Job, request: _Request) -> None:
+        run, ticket, meta = job.run, job.ticket, job.meta
+        cancelled = self._cancelled(ticket, request.alive)
+        told = 0
+
+        def waiting(place: int) -> bool:
+            nonlocal told
+            if place != told:
+                told = place
+                run.emit("queued", place=place)
+            return cancelled()
+
+        def checkpoint(snapshot: dict[str, object]) -> None:
+            run.checkpoint = snapshot
+            meta["checkpoint"] = snapshot
+            self._save(job)
+
+        if request.resume is not None:
+            kept = request.resume.checkpoint
+            elapsed = kept.get("elapsed_s") if kept else None
+            after = elapsed if isinstance(elapsed, int | float) else time.time() - run.started_at
+            run.emit("resumed", after_s=round(float(after)))
+        with self.seated(ticket, waiting) as waited:
+            speaking = self.reply(
+                request.chats,
+                request.key,
+                request.words,
+                cancelled,
+                run.emit,
+                waited=waited,
+                clip=request.clip,
+                web_owner=meta.get("web_owner") is True,
+                images=request.images,
+                speak=request.speak,
+                effort=str(meta.get("effort", "")),
+                new_key=run.chat,
+                session_id=str(meta.get("session", "")),
+                resume=request.resume,
+                checkpoint=checkpoint,
+            )
+        if speaking is not None:  # the model is free; the reply's last sentences go on
+            speaking.join()
+
+    def _finish(self, job: _Job) -> None:
+        """The run's request is over: forget its files, or keep them when a restart cut it."""
+        run = job.run
+        with self._turn:
+            if self._runs.get(run.profile) is job:
+                del self._runs[run.profile]
+        if job.ticket.cut:
+            run.suspend()  # its files stay: the next start resumes it
+            return
+        run.remove()
+        if job.file is not None:
+            with suppress(OSError):
+                job.file.unlink()
+
+    @staticmethod
+    def _save(job: _Job) -> None:
+        if job.file is None:
+            return
+        with suppress(OSError):
+            write_private(job.file, json.dumps(job.meta, ensure_ascii=False).encode())
+
+    def run_of(self, profile: str, chat: str | None = None) -> Run | None:
+        """Return the profile's run that is going on (in `chat`, when one is named), else None."""
+        with self._turn:
+            job = self._runs.get(profile)
+        if job is None or not job.run.going() or (chat is not None and job.run.chat != chat):
+            return None
+        return job.run
+
+    def drain(self, wait_s: float = 20.0) -> int:
+        """Stop taking requests and set each running one aside to resume at the next start.
+
+        Each run keeps the checkpoint its worker last made (`checkpoint`) and its event file; its
+        worker is ended without the page being told the run stopped. Returns how many runs were
+        cut.
+        """
+        with self._turn:
+            self.draining = True
+            jobs = [job for job in self._runs.values() if job.run.going()]
+            for job in jobs:
+                job.ticket.cut = True
+                job.run.suspend()
+                job.ticket.stop.set()
+            self._turn.notify_all()
+            drivers = list(self._drivers)
+        for job in jobs:
+            self._save(job)
+        end = time.monotonic() + wait_s
+        for thread in drivers:
+            thread.join(max(0.0, end - time.monotonic()))
+        return len(jobs)
+
+    def resume_runs(
+        self,
+        root: Path,
+        history: Callable[[str], Chats],
+        alive: Callable[[str], Callable[[], bool] | None] = lambda _profile: None,
+    ) -> int:
+        """Take up the runs a restart cut: each goes on from its checkpoint in a new worker.
+
+        `root` is the service's state folder. A run cut `MAX_RESUMES` times is given up, as is
+        one whose profile is gone. Returns how many were resumed.
+        """
+        resumed = 0
+        folder = root / "runs"
+        if not folder.is_dir():
+            return 0
+        for profile_dir in sorted(folder.iterdir()):
+            if not profile_dir.is_dir() or not (root / "profiles" / profile_dir.name).is_dir():
+                continue
+            for meta_file in sorted(profile_dir.glob("*.json")):
+                if self._resume_one(meta_file, history(profile_dir.name), alive(profile_dir.name)):
+                    resumed += 1
+        return resumed
+
+    def _resume_one(self, meta_file: Path, chats: Chats, alive: Callable[[], bool] | None) -> bool:
+        profile = chats.file.parent.name
+        meta = _read_meta(meta_file)
+        events = meta_file.with_suffix(".ndjson")
+        if meta is None or int(str(meta["resumes"])) >= MAX_RESUMES:
+            meta_file.unlink(missing_ok=True)
+            events.unlink(missing_ok=True)
+            return False
+        chat = str(meta["chat"])
+        meta["resumes"] = int(str(meta["resumes"])) + 1
+        stop = threading.Event()
+        try:
+            ticket = self.admit(profile, str(meta["request"]), stop, chat=chat)
+        except ChatBusyError, ChatDrainingError:
+            return False
+        run = Run.restore(
+            events,
+            profile,
+            chat,
+            str(meta["request"]),
+            title=str(meta["title"]),
+            words=str(meta["display"]),
+            started_at=float(str(meta["started_at"])),
+        )
+        checkpoint = meta.get("checkpoint")
+        run.checkpoint = checkpoint if isinstance(checkpoint, dict) else None
+        job = _Job(run, ticket, meta, meta_file)
+        self._save(job)
+        steers = checkpoint.get("steers") if isinstance(checkpoint, dict) else None
+        resume = Resume(
+            run.checkpoint,
+            str(meta["display"]),
+            str(meta["prompt"]),
+            str(meta["session"]),
+            int(str(meta["sent_ms"])),
+            tuple(steers) if isinstance(steers, list) else (),
+        )
+        key = chat if meta.get("existing") is True and chats.get(chat) is not None else None
+        try:
+            self._launch(job, _Request(chats, key, str(meta["display"]), alive, resume))
+        except RuntimeError:
+            self._leave(ticket)
+            return False
+        return True
+
+    def reply(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-statements, complex-structure] - the request, its storage, and its stream
         self,
         chats: Chats,
         key: str | None,
@@ -431,6 +942,10 @@ class ChatService:
         images: Sequence[str] = (),
         speak: bool = False,
         effort: str = "",
+        new_key: str = "",
+        session_id: str = "",
+        resume: Resume | None = None,
+        checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> threading.Thread | None:
         """Stream reply text, then commit the turn before reporting completion.
 
@@ -441,21 +956,23 @@ class ChatService:
         keeps the mode it ended in. Words added while it runs (`steer`) that the agent took are
         kept with the request, each as a paragraph of its own. Returns the thread still speaking
         the reply (to `send` too, with `speak`), so the model's turn can end before it does.
+        A new chat takes `new_key` as its ID when it has one. A run a restart cut (`resume`)
+        goes on from its checkpoint, in the transcript session and with the words it began with.
         """
         sent = time.time_ns() // 1_000_000 - round(waited * 1000)
         previous = chats.get(key) if key else None
         if key and previous is None:
             send("error", error="This chat could not be found.")
             return None
-        display_words, prompt_words = _request_words(words, len(images))
-        title, history = previous or (provisional_title(display_words), [])
-        session = chats.session(key) if key else new_session_id()
-        web_turn = WebTurn(
-            chats.web_state(key) if key and self.sandbox is not None else "",
-            web_owner=web_owner,
-            mode=chats.mode(key) if key else "normal",
+        display_words, prompt_words = (
+            (resume.display, resume.prompt) if resume else _request_words(words, len(images))
         )
-        key = key or uuid4().hex
+        if resume and resume.sent_ms > 0:
+            sent = resume.sent_ms
+        title, history = previous or (provisional_title(display_words), [])
+        session = chats.session(key) if key else (session_id or new_session_id())
+        web_turn = self._web_turn(chats, key, web_owner=web_owner, resume=resume)
+        key = key or new_key or uuid4().hex
         try:
             pictures = self.images.take(chats.file.parent, images)
         except ImageUploadError as exc:
@@ -490,8 +1007,11 @@ class ChatService:
                 speaker=stream_speaker,
                 effort=effort,
                 steering=steering,
+                ticket=ticket,
+                resume=resume,
+                checkpoint=checkpoint,
             )
-            steered = steering.close()
+            steered = (*(resume.steers if resume else ()), *steering.close())
             reply = self._finish_reply(reply, cancelled, send, stream_speaker)
             if reply is None:
                 return None
@@ -512,6 +1032,7 @@ class ChatService:
                 images=web_turn.images,
                 title_until=until,
                 activity=web_turn.steps.saved(),
+                todos=web_turn.todos,
                 effort=effort,
                 sent=sent,
                 mode=web_turn.mode,
@@ -535,6 +1056,19 @@ class ChatService:
         finally:
             _let_play(stream_speaker, speaking)
         return speaking
+
+    def _web_turn(
+        self, chats: Chats, key: str | None, *, web_owner: bool, resume: Resume | None
+    ) -> WebTurn:
+        """Return the web state a request starts with: the chat's, in the mode it was in."""
+        web_turn = WebTurn(
+            chats.web_state(key) if key and self.sandbox is not None else "",
+            web_owner=web_owner,
+            mode=chats.mode(key) if key else "normal",
+        )
+        if resume and resume.checkpoint and resume.checkpoint.get("mode") in MODES:
+            web_turn.mode = str(resume.checkpoint["mode"])
+        return web_turn
 
     def _make_speaker(
         self,
@@ -595,6 +1129,9 @@ class ChatService:
         speaker: StreamSpeaker | None = None,
         effort: str = "",
         steering: Steering | None = None,
+        ticket: _Ticket | None = None,
+        resume: Resume | None = None,
+        checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
         try:
             self._ready(cancelled, send)
@@ -612,6 +1149,9 @@ class ChatService:
                 speaker=speaker,
                 effort=effort,
                 steering=steering,
+                ticket=ticket,
+                resume=resume,
+                checkpoint=checkpoint,
             )
         except ChatStoppedError, ModelCancelledError:
             send("stopped")
@@ -671,45 +1211,30 @@ class ChatService:
         speaker: StreamSpeaker | None = None,
         effort: str = "",
         steering: Steering | None = None,
+        ticket: _Ticket | None = None,
+        resume: Resume | None = None,
+        checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
         if cancelled():
             raise ChatStoppedError
         if self.sandbox is not None:
-            sent = ""
-
-            def relay(text: str) -> None:
-                nonlocal sent
-                if text == sent:
-                    return
-                if sent and text.startswith(sent):
-                    send("text", text=text[len(sent) :])
-                else:
-                    send("draft", text=text)
-                sent = text
-                if speaker is not None:
-                    speaker.feed(text)
-
-            def relay_step(info: dict[str, object]) -> None:
-                web_turn.steps.observe(info)
-                send("step", **info)
-
-            reply = self.sandbox.reply(
-                chats.file.parent,
-                self.model,
-                _recent(history, words),
+            reply = self._sandbox_reply(
+                chats,
+                history,
                 words,
-                cancelled=cancelled,
-                draft=relay,
+                cancelled,
+                send,
+                sandbox=self.sandbox,
                 session=session,
-                vision=self.vision_enabled(),
                 pictures=pictures,
                 stats=stats,
                 web_turn=web_turn,
-                step=relay_step,
+                speaker=speaker,
                 effort=effort,
                 steering=steering,
-                steered=lambda count: send("steered", count=count),
-                mode=lambda mode: send("mode", mode=mode),
+                ticket=ticket,
+                resume=resume,
+                checkpoint=checkpoint,
             )
         else:
             began = self.clock()
@@ -718,23 +1243,98 @@ class ChatService:
             record.user(
                 session, words, origin=Origin.OWNER_SPEECH.value, words=words, pictures=pictures
             )
-            reply = self._preview(
-                history,
-                words,
-                cancelled,
-                send,
-                stats,
-                persona=_persona(root),
-                pictures=pictures,
-                web_owner=web_turn.web_owner,
-                speaker=speaker,
-                effort=effort,
-            )
+            try:
+                reply = self._preview(
+                    history,
+                    words,
+                    cancelled,
+                    send,
+                    stats,
+                    persona=_persona(root),
+                    pictures=pictures,
+                    web_owner=web_turn.web_owner,
+                    speaker=speaker,
+                    effort=effort,
+                )
+            finally:  # the one model call is over: the next request may have the model
+                if ticket is not None:
+                    self.turns(ticket).done()
             if isinstance(reply, str):
                 record.reply(session, reply, seconds=self.clock() - began)
         if cancelled():
             raise ChatStoppedError
         return reply
+
+    def _sandbox_reply(  # ruff: ignore[too-many-arguments] - one turn and its stream callbacks
+        self,
+        chats: Chats,
+        history: list[Message],
+        words: str,
+        cancelled: Callable[[], bool],
+        send: Callable[..., None],
+        *,
+        sandbox: Sandbox,
+        session: str,
+        pictures: Sequence[Picture],
+        stats: dict[str, object],
+        web_turn: WebTurn,
+        speaker: StreamSpeaker | None,
+        effort: str,
+        steering: Steering | None,
+        ticket: _Ticket | None,
+        resume: Resume | None,
+        checkpoint: Callable[[dict[str, object]], None] | None,
+    ) -> str:
+        sent = ""
+
+        def relay(text: str) -> None:
+            nonlocal sent
+            if text == sent:
+                return
+            if sent and text.startswith(sent):
+                send("text", text=text[len(sent) :])
+            else:
+                send("draft", text=text)
+            sent = text
+            if speaker is not None:
+                speaker.feed(text)
+
+        def relay_step(info: dict[str, object]) -> None:
+            web_turn.steps.observe(info)
+            send("step", **info)
+
+        def relay_todos(rows: list[dict[str, str]]) -> None:
+            web_turn.todos = rows
+            send("todos", todos=rows)
+
+        def model_wait(ahead: int | None) -> None:
+            send("model_wait", waiting=ahead is not None, ahead=ahead or 0)
+
+        return sandbox.reply(
+            chats.file.parent,
+            self.model,
+            _recent(history, words),
+            words,
+            cancelled=cancelled,
+            draft=relay,
+            session=session,
+            vision=self.vision_enabled(),
+            pictures=pictures,
+            stats=stats,
+            web_turn=web_turn,
+            step=relay_step,
+            effort=effort,
+            steering=steering,
+            steered=lambda count: send("steered", count=count),
+            mode=lambda mode: send("mode", mode=mode),
+            turns=self.turns(ticket) if ticket is not None else None,
+            model_wait=model_wait,
+            context=lambda info: send("context", **info),
+            compacted=lambda info: send("compacted", **info),
+            todos=relay_todos,
+            checkpoint=checkpoint,
+            resume=resume.checkpoint if resume is not None else None,
+        )
 
     def _preview(  # ruff: ignore[too-many-arguments] - preview generation with optional images
         self,
