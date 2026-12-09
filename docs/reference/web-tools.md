@@ -116,7 +116,7 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 In the web chat the worker's `watch_video` hands the call to the server (`media.watch.RELAY`, `webchat/videos.py`): a `{"watch": …}` line out, a `{"watched": …}` line back on its input, numbered so a late answer is never taken for the next call. The server (`VideoHost`) validates the call against the schema again, takes only a web address or a path under `/workspace` mapped into that profile's workspace, watches it with `watch_admitted` under a request that the turn's stop cancels, and the worker checks the frames again (`prepare`). The turn's time limit leaves the watch out (`TurnVideos.spent`), up to two hours a turn, and a turn watches at most three videos. The call runs in a request that is not the owner's (`foreign`), so no owner-only check passes in it. A second call while one runs is no Jarvis worker's and ends the turn (`WorkspaceError`). Lines to the worker are written without blocking (`write_within`), and a worker that does not read one within 10 s is ended. The owner's `deny` for `watch_video` holds here too (`VideoHost.offered`). The server logs each watch. ADR 0046's amendment records the decision.
 
-**Must not.** Watch an address that `admit` refuses or a file the read roots do not hold; give FFmpeg or FFprobe a network, the owner's files or a shell; play sound or open a window; keep anything it made.
+**Must not.** Download from an address that is not public, or watch a file the read roots do not hold; give FFmpeg or FFprobe a network, the owner's files or a shell; play sound or open a window; keep anything it made.
 
 ### `media/download.py`
 

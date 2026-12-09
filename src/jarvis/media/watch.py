@@ -6,17 +6,16 @@ across the part asked about), each a picture of its own the model sees next (`Re
 and its facts: length, and for a link the title, channel, upload date and counts. Nothing plays,
 no window opens, and every file it makes is in a private folder removed when the call ends.
 
-A link is admitted as `web_read` admits one (the owner's own words, or a search in this
-conversation listed it) and downloaded by yt-dlp at 720p at most, in the same sandbox as
-`media_download` (`download.run_job`: no network but the job's own egress proxy, which reaches
-public addresses only, a byte cap, a user scope). A file must be readable under `[files]`
-(`Boundary.readable`) and is opened once, following no link, and handed to the sandbox open,
-so a file swapped in after the check is never the one read. Only the owner's own request starts
-one (not PC audio without their grant). FFmpeg and FFprobe, which parse whatever the file holds,
-run in a sandbox of their own: no network at all, the video read-only, only the private folder
-writable, memory, tasks and time capped. The speech is transcribed by Voxtype (`voxtype
-transcribe` with Jarvis's own config file) a minute at a time, cut at the quietest moment near
-each mark. A link YouTube's bot check refused is asked once more as players that need no
+A link is admitted as `web_read` admits one (any public address, ADR 0053) and downloaded by yt-dlp
+at 720p at most, in the same sandbox as `media_download` (`download.run_job`: no network but the
+job's own egress proxy, which reaches public addresses only, a byte cap, a user scope). A file must
+be readable under `[files]` (`Boundary.readable`) and is opened once, following no link, and handed
+to the sandbox open, so a file swapped in after the check is never the one read. Only the owner's
+own request starts one (not PC audio without their grant). FFmpeg and FFprobe, which parse whatever
+the file holds, run in a sandbox of their own: no network at all, the video read-only, only the
+private folder writable, memory, tasks and time capped. The speech is transcribed by Voxtype
+(`voxtype transcribe` with Jarvis's own config file) a minute at a time, cut at the quietest moment
+near each mark. A link YouTube's bot check refused is asked once more as players that need no
 proof-of-origin token (`OTHER_PLAYERS`).
 
 Everything that comes back was made by anyone: the transcript and facts are outside text (web or

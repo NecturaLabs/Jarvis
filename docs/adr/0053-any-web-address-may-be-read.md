@@ -1,6 +1,6 @@
 # ADR: Any public web address may be read or opened, not only one a search returned or the owner wrote
 
-**Status:** accepted (2026-12-09, the owner's decision)
+**Status:** accepted (2026-12-09, the owner's decision); amended 2026-12-09 (below): `watch_video` too
 **Date:** 2026-12-09
 **Amends:** [ADR 0007](0007-outside-services-for-answers.md), [ADR 0016](0016-headless-browser.md)
 
@@ -46,6 +46,12 @@ takes only an address the owner wrote, since it saves a file to the owner's disk
 - **Bad:** outside text can now steer a read to an address of its choosing, so up to an address's length of
   the conversation can reach whoever runs that site. The public-address check stops it reaching this PC or
   its network. The owner accepts this for research that works.
+
+## Amendment (2026-12-09): `watch_video` too
+
+`watch_video` admits a link through the same `WebOps.admit`, so it too takes any public address,
+for the owner's own request only as before; its download still reaches public addresses only,
+through `media_download`'s sandbox and proxy.
 
 ## Related
 

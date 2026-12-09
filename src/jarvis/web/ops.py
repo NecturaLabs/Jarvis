@@ -6,9 +6,9 @@ Reddit) keeps the `web` origin, so it reaches the model as data. Weather and tim
 no `web` origin: they are built here from numbers, codes, checked identifiers and the place the
 model asked about.
 
-A page or a Reddit thread can be opened only when a search in this conversation returned it: the
-model cannot be talked into sending conversation text to an address a page made up. The same holds
-for a picture the chat shows (`show_image`): it must come from an image search or a read page.
+Any public web address may be read, and any Reddit post by its id (ADR 0053); which hosts and
+ports a fetch reaches is checked where it is fetched. A picture the chat shows (`show_image`) must
+come from an image search or a read page, since its id names nothing outside the conversation.
 When the conversation is forgotten (`reset`), so is what its searches returned.
 """
 
