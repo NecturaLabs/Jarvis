@@ -1,6 +1,7 @@
 """One request's state: `TurnState`, the lines said while the model loads, and kept work."""
 
 import copy
+import json
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS, answered_calls
 from jarvis.operations import REMEMBERED_PRIVATE, Result
 from jarvis.pictures import Picture
-from jarvis.policy import Origin
+from jarvis.policy import Origin, action_hash
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -167,6 +168,10 @@ class TurnState:
     earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
     step_began: float = 0.0  # when the step in flight asked the model
     seen: set[str] = field(default_factory=set[str])
+    # The calls the remembered conversation holds with their results (`kept_calls`), and those of
+    # them the model was already pointed to in this request.
+    kept: set[str] = field(default_factory=set[str])
+    reminded: set[str] = field(default_factory=set[str])
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
     reads: set[str] = field(default_factory=set[str])
@@ -245,3 +250,29 @@ class ApprovedCall:
 REPEATED = Result(
     "Not run: this exact call was already made in this request. Use its result above.", ok=False
 )
+REMEMBERED = Result(
+    "Not run: this exact call was made in an earlier request of this conversation, and its result "
+    "is above. Answer from it. Only if a fresh result is needed (the owner asked to check again), "
+    "make the call again.",
+    ok=False,
+)
+
+
+def kept_calls(messages: list[dict[str, Any]]) -> set[str]:
+    """Return the identities (`action_hash`) of the calls in remembered `messages` with a result."""
+    answered = {str(m.get("tool_call_id", "")) for m in messages if m.get("role") == "tool"}
+    found: set[str] = set()
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or ():
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict) or str(call.get("id", "")) not in answered:
+                continue
+            try:
+                args = json.loads(str(function.get("arguments") or "{}"))
+            except ValueError:
+                continue
+            if isinstance(args, dict):
+                found.add(action_hash(str(function.get("name", "")), args))
+    return found

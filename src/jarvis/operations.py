@@ -630,6 +630,10 @@ class Operation:
     deepens: bool = False
     contained: bool = False
     sends_out: bool = False
+    # Whether a call's result, made in an earlier request and remembered, still answers it (a page,
+    # a search): the first time a request makes that exact call again, the model is pointed to the
+    # result it has instead (`REMEMBERED`); a second time, the call runs.
+    kept: Callable[[dict[str, Any]], bool] | None = None
     targets: tuple[str, ...] | None = None
 
     @property

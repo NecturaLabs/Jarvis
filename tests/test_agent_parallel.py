@@ -468,3 +468,65 @@ def test_a_call_with_a_wrong_argument_is_shown_as_written_and_names_what_it_take
     assert (shown[0].op, dict(shown[0].args), shown[0].digest) == ("a", {"path": "x"}, "")
     rejected = [e for e in audit.events if e["event"] == "tool_rejected"]
     assert rejected[0]["reason"] == "unknown argument 'path' (its arguments: 'q')"
+
+
+def _kept_lookup(board: Board, name: str) -> Operation:
+    """A look-up whose result stays true over a conversation, as a page read does."""
+    op = _lookup(board, name)
+    return Operation(
+        op.name, op.description, op.parameters, op.run, side_effect=False, kept=lambda _a: True
+    )
+
+
+def test_a_look_up_an_earlier_request_made_is_pointed_to_not_run_again() -> None:
+    # The web chat read the same page again in a follow-up whose memory held it (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("a", {"q": "1"})),
+            _say("Found it."),
+            _message(("a", {"q": "1"})),
+            _say("From what I read before."),
+        ]
+    )
+    agent, audit = _agent(model, [_kept_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("look it up", NO_HOOKS)
+    agent.handle("and what did it say?", NO_HOOKS)
+
+    assert board.log.count("start a") == 1
+    last = [m for m in model.seen[-1] if m.get("role") == "tool"]
+    assert "earlier request of this conversation" in last[-1]["content"]
+    assert "tool_remembered" in _events(audit)
+
+
+def test_a_look_up_made_again_after_the_reminder_runs() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("a", {"q": "1"})),
+            _say("Found it."),
+            _message(("a", {"q": "1"})),
+            _message(("a", {"q": "1"})),
+            _say("Checked again."),
+        ]
+    )
+    agent, _ = _agent(model, [_kept_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("look it up", NO_HOOKS)
+    agent.handle("check it again now", NO_HOOKS)
+
+    assert board.log.count("start a") == 2
+
+
+def test_a_look_up_whose_result_goes_stale_runs_again_in_a_later_request() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [_message(("a", {"q": "1"})), _say("Found."), _message(("a", {"q": "1"})), _say("Again.")]
+    )
+    agent, _ = _agent(model, [_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("what time is it", NO_HOOKS)
+    agent.handle("and now?", NO_HOOKS)
+
+    assert board.log.count("start a") == 2

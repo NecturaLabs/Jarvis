@@ -507,3 +507,22 @@ def test_a_call_run_beside_a_slower_one_shows_its_own_time() -> None:
     assert slow is not None
     assert quick is not None
     assert (slow["seconds"], quick["seconds"]) == (9.0, 0.4)
+
+
+def test_a_saved_step_of_a_tool_the_log_hides_is_hidden_when_the_chat_loads() -> None:
+    # Chats saved before todo_write was hidden still held its row (2026-12-09).
+    saved = [
+        {
+            "step_id": "3",
+            "action": "other",
+            "label": "Using a tool",
+            "status": "done",
+            "name": "Todo write",
+            "call": 'todos=[{"content": "Find sources", "status": "in_progress"}]',
+            "input": 'todos: [{"content": "Find sources", "status": "in_progress"}]',
+            "summary": "The todo list is updated: 1 task, 0 done.",
+            "output": "The todo list is updated: 1 task, 0 done.",
+            "seconds": "0.0",
+        },
+    ]
+    assert read_trace(json.dumps(saved)) == []

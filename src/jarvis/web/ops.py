@@ -148,6 +148,11 @@ MIN_READ_ROOM = 400  # the fewest characters of each page a search that reads gi
 _RESULT = {"type": "integer", "minimum": 1}
 
 
+def _stays(_args: dict[str, Any]) -> bool:
+    """A page, a search or a thread stays as read for a conversation (`Operation.kept`)."""
+    return True
+
+
 def _browsable(exc: PageError) -> bool:
     """Whether a page that failed so is read in the browser: one with no text, a 403 or a 202.
 
@@ -1294,6 +1299,7 @@ class WebOps:
                     "additionalProperties": False,
                 },
                 self.web_search,
+                kept=_stays,
                 side_effect=False,
                 first_note=SEARCH_NOTE,
                 concurrent=True,
@@ -1324,6 +1330,7 @@ class WebOps:
                     "additionalProperties": False,
                 },
                 self.web_read,
+                kept=_stays,
                 side_effect=False,
                 concurrent=True,
                 slow=True,
@@ -1351,6 +1358,7 @@ class WebOps:
                     "additionalProperties": False,
                 },
                 self.reddit_search,
+                kept=_stays,
                 side_effect=False,
                 first_note=REDDIT_NOTE,
                 concurrent=True,
@@ -1375,6 +1383,7 @@ class WebOps:
                     "additionalProperties": False,
                 },
                 self.reddit_read,
+                kept=_stays,
                 side_effect=False,
                 concurrent=True,
                 slow=True,

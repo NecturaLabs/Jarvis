@@ -451,6 +451,8 @@ class BrowserOps:
                     "additionalProperties": False,
                 },
                 self.open,
+                # An address stays as read; reading on (`part` alone) follows the open page
+                kept=lambda args: bool(args.get("url")),
                 side_effect=False,
                 spoken_summary=lambda _a: "open that page",
                 slow=True,

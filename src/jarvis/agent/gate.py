@@ -23,7 +23,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import CallShown, Hooks, audit_args
-from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
+from jarvis.agent.turn import REMEMBERED, REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
 from jarvis.grounding import listed, owned, owns_effect, repeats, taken_from, word_from
 from jarvis.jsonutil import obj
@@ -236,6 +236,37 @@ class AgentGate(AgentWords):
             return False
         group = group_name(op.name)
         return group != CORE_NAME and group not in turn.offered
+
+    def _made_before(
+        self, op: Operation, args: dict[str, Any], asked_for: str, turn: TurnState
+    ) -> Result | None:
+        """Return what to say of a call made before, in this request or a remembered one."""
+        if (pointed := self._remembered_read(op, args, asked_for, turn)) is not None:
+            return pointed
+        # A reply call changes nothing, so saying it again is an answer, not a loop; an action
+        # may be made again once another action ran since, as what it acts on may have changed.
+        again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
+        if asked_for in turn.seen and op.name != NO_ACTION and not again:
+            self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
+            return REPEATED
+        return None
+
+    def _remembered_read(
+        self, op: Operation, args: dict[str, Any], asked_for: str, turn: TurnState
+    ) -> Result | None:
+        """Point the model to a result it remembers instead of making that exact call again.
+
+        Only a call whose operation says its result stays true (`Operation.kept`), made by an
+        earlier request whose work the conversation remembers (`TurnState.kept`), and only the
+        first time in a request: made again, it runs (the owner may want a fresh look).
+        """
+        if op.kept is None or asked_for not in turn.kept or asked_for in turn.reminded:
+            return None
+        if not op.kept(args):
+            return None
+        turn.reminded.add(asked_for)
+        self._audit.record("tool_remembered", op=op.name, args=audit_args(op, args))
+        return REMEMBERED
 
     def _not_offered(self, op: Operation, turn: TurnState) -> Result | None:
         """Return what to tell the model for a call to a tool it was not offered, else None.
@@ -542,12 +573,8 @@ class AgentGate(AgentWords):
             turn.hidden.add(id(call))
             return hint
         asked_for = action_hash(op.name, args)
-        # A reply call changes nothing, so saying it again is an answer, not a loop; an action
-        # may be made again once another action ran since, as what it acts on may have changed.
-        again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
-        if asked_for in turn.seen and op.name != NO_ACTION and not again:
-            self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
-            return REPEATED
+        if (again := self._made_before(op, args, asked_for, turn)) is not None:
+            return again
         turn.seen.add(asked_for)
         if not op.side_effect:
             turn.reads.add(asked_for)
