@@ -849,12 +849,10 @@ Panel {
           else if (modelData.danger) root.stopArmed = false // an armed Stop the pointer leaves disarms
         }
 
-        // The kit fades a button's fill both ways, so a quick swipe left a trail of lit
-        // buttons. Here the fill comes in quickly and goes at once.
-        Behavior on color {
-          enabled: rowButton.hot
-          ColorAnimation { duration: Style.duration(80) }
-        }
+        // The kit snaps a button's border to the hover colour but fades its fill, so a
+        // hover read as two changes, and a quick swipe left a trail of lit buttons. Here
+        // border and fill change together, at once.
+        Behavior on color { enabled: false; ColorAnimation {} }
 
         CursorRing { shown: rowButton.hasCursor }
 
@@ -1110,6 +1108,8 @@ Panel {
             fontFamily: root.fontFamily
             onClicked: root.start()
             onHovered: function(isHovered) { if (isHovered) root.setCursor("start") }
+
+            Behavior on color { enabled: false; ColorAnimation {} } // as the row buttons
 
             CursorRing { shown: startButton.hasCursor }
           }
@@ -1429,10 +1429,7 @@ Panel {
                     onClicked: root.setMode(modelData.value)
                     onHovered: function(isHovered) { if (isHovered) root.setCursor("mode") }
 
-                    Behavior on color { // in quickly, out at once, as the row buttons
-                      enabled: modeChip.hot
-                      ColorAnimation { duration: Style.duration(80) }
-                    }
+                    Behavior on color { enabled: false; ColorAnimation {} } // as the row buttons
 
                     CursorRing { shown: modeChip.hasCursor }
                   }
