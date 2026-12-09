@@ -38,7 +38,7 @@ export function OtherRunNotice({ chat, title, startedAt, onOpen, onStop }: {
         {/* The time ticks: kept out of the status, so a screen reader hears the line once. */}
         <span aria-hidden="true">, {elapsedWords(worked)}</span>
       </p>
-      <Button variant="secondary" size="xs" onClick={onStop} className="shrink-0">
+      <Button variant="secondary" size="xs" onClick={onStop} className="queue-action shrink-0">
         <Square className="size-3" aria-hidden="true" />
         <span>Stop</span>
       </Button>

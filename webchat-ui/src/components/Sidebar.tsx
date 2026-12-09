@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  ListPlus,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -336,6 +337,13 @@ export function Sidebar({
                       ) : null}
                       <span dir="auto" className="truncate text-start">{chat.title}</span>
                       {isLive ? <span className="sr-only"> (replying)</span> : null}
+                      {chat.waiting ? (
+                        <span className="ms-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                          <ListPlus className="size-3" aria-hidden="true" />
+                          <span aria-hidden="true">{chat.waiting}</span>
+                          <span className="sr-only"> ({chat.waiting} waiting)</span>
+                        </span>
+                      ) : null}
                     </a>
 
                     {!selecting ? (

@@ -155,8 +155,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Web chat can steer a reply and queue messages while Jarvis works. Enter adds your words to
   the reply: Jarvis reads them before its next step, and they are saved with your message.
   Ctrl+Enter queues a message to send once the reply finishes. Queued messages go one at a time,
-  in order, and each can be sent at once, edited or removed. Steering used to stop the reply and
-  send your words as a new request; a steer that arrives too late now waits first in the queue. A
+  in order, and each can be sent at once, edited in its row (Enter saves it where it is, Esc
+  cancels) or removed, with **Undo** for a few seconds. A long message shows two lines and all of
+  its words on hover, and the queue says what changed to a screen reader. Steering used to stop the
+  reply and send your words as a new request; a steer that arrives too late now waits first in the queue. A
   **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
   thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
   level in a measurement on the running model, with none more accurate.
@@ -324,12 +326,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the next one the server starts. After a failed reply the queue says `Paused: the last reply
   failed` with **Send now** on each message, and a message whose reply failed before it made
   anything comes back to the box. A command typed while a reply runs (`/new`, `/theme`) runs at
-  once instead of waiting in the queue.
+  once instead of waiting in the queue. A new chat that only holds queued messages, because Jarvis
+  works in another chat, stays in the sidebar after a reload with the number waiting, and opens to
+  its queue. While Jarvis works in another chat, the send button and the hint say **Queue**.
 
 - A web chat reply that was stopped stays on the page with its steps, in its chat, marked
   **Stopped** under the reply, and still has the mark when the chat is opened again. A stop before
-  the reply made anything still gives your words back to the box. Stop from another tab or after a
-  reload says `Nothing was running.` when the run had already ended.
+  the reply made anything still gives your words back to the box, and the line above the box says
+  so. A Stop that starts the next queued message, in this chat or another, says that too. Stop from
+  another tab or after a reload says `Nothing was running.` when the run had already ended.
 
 - Esc stops a running reply in the web chat from anywhere on the page, not only from the message box.
   A dialog, a menu or another text field keeps its own Esc.

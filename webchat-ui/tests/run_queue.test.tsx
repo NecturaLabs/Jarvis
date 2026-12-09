@@ -70,10 +70,60 @@ describe("the composer's queue", () => {
     expect(html).not.toContain("Send now");
   });
 
-  test("nothing waiting shows nothing", () => {
+  test("nothing waiting shows no list, only the status line a screen reader listens to", () => {
     expect(renderToStaticMarkup(
       <FollowUpQueue queue={{ items: [], held: false }} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
-    )).toBe("");
+    )).toBe('<p role="status" class="sr-only"></p>');
+  });
+
+  test("the status line is on the page whatever is waiting", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={queue} chatId="c" pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain('<p role="status" class="sr-only"></p>');
+  });
+
+  test("a long message shows two lines and all of its words in a title, never one clipped line", () => {
+    const long = { items: [{ id: "q1", text: "A very long message that the owner wants to read in full" }], held: false };
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={long} pendingSteers={["A long steer"]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain('title="A very long message that the owner wants to read in full"');
+    expect(html).toContain("line-clamp-2");
+    expect(html).not.toContain("truncate");
+  });
+
+  test("below 480 px the actions take a second line of their own", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={queue} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain("@container");
+    expect(html).toContain("@[30rem]:grid-cols-[1.25rem_minmax(0,1fr)_auto]");
+    expect(html).toContain("col-start-2");
+  });
+
+  test("every row's buttons are findable, and carry the touch size class", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={queue} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html.match(/data-queue-action="remove"/g)).toHaveLength(2);
+    expect(html.match(/data-queue-action="edit"/g)).toHaveLength(2);
+    expect(html.match(/data-queue-action="send"/g)).toHaveLength(2);
+    expect(html.match(/queue-action/g)!.length).toBeGreaterThanOrEqual(6);
+  });
+
+  test("an edited message is a text field in its row, in the same place, with Save and Cancel", () => {
+    const html = renderToStaticMarkup(
+      <FollowUpQueue queue={queue} pendingSteers={[]} busy editing="q2" onSend={noop} onEdit={noop} onRemove={noop} />,
+    );
+    expect(html).toContain('aria-label="Edit queued message 2"');
+    expect(html).toContain(">Then update the docs</textarea>");
+    expect(html).toContain('aria-label="Save queued message 2"');
+    expect(html).toContain('aria-label="Cancel editing queued message 2"');
+    // The other row is untouched, and is still first.
+    expect(html.indexOf("Also add tests")).toBeLessThan(html.indexOf("Then update the docs"));
+    expect(html).toContain('aria-label="Edit queued message: Also add tests"');
+    expect(html).not.toContain('aria-label="Edit queued message: Then update the docs"');
   });
 
   test("never shares a phrase with the working line", () => {

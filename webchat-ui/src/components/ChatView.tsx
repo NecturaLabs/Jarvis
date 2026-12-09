@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { EffortPicker } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { NoticeLine } from "@/components/NoticeLine";
+import { composerSend } from "@/lib/noticeWords";
 import { TodoList } from "@/components/TodoList";
 import { replyTodos, runTodos } from "@/lib/todos";
 import { OtherRunNotice } from "@/components/OtherRunNotice";
@@ -47,6 +49,7 @@ import type {
   LightboxState,
   PendingImage,
   Profile,
+  Notice,
   QueueView,
   ResponseMode,
   SlashCommand,
@@ -69,8 +72,12 @@ interface ChatViewProps {
   busy: boolean;
   inputValue: string;
   errorText: string;
-  /** A short word that is not an error ("Nothing was running."). */
-  noticeText: string;
+  /** A short line that is not an error ("Nothing was running."), with a way back when there is one. */
+  notice: Notice | null;
+  /** The pointer or focus is on the notice (true) or left it: it stays while held. */
+  onNoticeHold: (held: boolean) => void;
+  /** The open chat, for the queue's own announcements. */
+  chatId?: string;
   statusText: string;
   contextState: ContextState | null;
   /** What the reply on screen waits for and how long its run has gone on; none when nothing runs. */
@@ -97,7 +104,8 @@ interface ChatViewProps {
   onSubmit: (action?: BusySendMode) => void;
   onStop: () => void;
   onSendQueued: (id: string) => void;
-  onEditQueued: (id: string) => void;
+  /** Save a queued message's new words in place; false when they could not be saved. */
+  onSaveQueued: (id: string, text: string) => Promise<boolean>;
   onRemoveQueued: (id: string) => void;
   onNewChat: () => void;
   onAttachFiles: (files: File[]) => void;
@@ -399,7 +407,9 @@ export function ChatView({
   busy,
   inputValue,
   errorText,
-  noticeText,
+  notice,
+  onNoticeHold,
+  chatId,
   statusText,
   contextState,
   liveRun,
@@ -422,7 +432,7 @@ export function ChatView({
   onSubmit,
   onStop,
   onSendQueued,
-  onEditQueued,
+  onSaveQueued,
   onRemoveQueued,
   onNewChat,
   onAttachFiles,
@@ -450,6 +460,9 @@ export function ChatView({
   const [slashDismissed, setSlashDismissed] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
   const [effortOpen, setEffortOpen] = React.useState(false);
+  // The queued message being edited in its row.
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const send = composerSend(otherRun ? otherRun.title : undefined);
   const otherSend: BusySendMode = busySendMode === "queue" ? "steer" : "queue";
   const modKey = React.useMemo(
     () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
@@ -707,7 +720,7 @@ export function ChatView({
     }
     if (e.key === "ArrowUp" && !inputValue && queue.items.length) {
       e.preventDefault();
-      onEditQueued(queue.items[queue.items.length - 1]!.id);
+      setEditingId(queue.items[queue.items.length - 1]!.id);
     }
   };
 
@@ -747,9 +760,7 @@ export function ChatView({
       ) : null}
 
       {/* Always on the page, so a screen reader hears the line when it appears. */}
-      <p role="status" className={cn("px-1 text-sm text-muted-foreground break-words", noticeText && !errorText ? "mb-2" : "sr-only")}>
-        {errorText ? "" : noticeText}
-      </p>
+      <NoticeLine notice={notice} hidden={Boolean(errorText)} onHold={onNoticeHold} />
 
       <div className="relative">
         {slashItems.length > 0 ? (
@@ -809,12 +820,17 @@ export function ChatView({
 
         <FollowUpQueue
           queue={queue}
+          chatId={chatId}
+          editing={editingId}
+          onEdit={setEditingId}
+          onEditEnd={() => setEditingId(null)}
+          onSave={onSaveQueued}
+          onFocusComposer={() => inputRef.current?.focus()}
           pendingSteers={pendingSteers}
           busy={busy}
           workedSeconds={workedSeconds}
           elsewhere={otherRun ? otherRun.title : undefined}
           onSend={onSendQueued}
-          onEdit={onEditQueued}
           onRemove={onRemoveQueued}
         />
 
@@ -1026,16 +1042,21 @@ export function ChatView({
                       type="submit"
                       dir="ltr"
                       disabled={sendLooksEmpty}
-                      aria-label="Send message"
+                      aria-label={send.aria}
                       className={cn(
-                        "hit-expand inline-flex size-9 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
+                        "hit-expand inline-flex items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
+                        send.queues ? "h-9 px-3" : "size-9",
                         sendLooksEmpty
                           ? "composer-control border"
                           : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.97]",
                       )}
                     >
-                      <span className="hidden sm:inline">Send</span>
-                      <ArrowUp className="size-4" aria-hidden="true" />
+                      <span className={send.queues ? undefined : "hidden sm:inline"}>{send.label}</span>
+                      {send.queues ? (
+                        <ListPlus className="size-4" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="size-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -1058,7 +1079,7 @@ export function ChatView({
           </span>
         ) : (
           <span className="hidden lg:inline">
-            <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> line · <Kbd>/</Kbd> commands
+            <Kbd>Enter</Kbd> {send.hint} · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> line · <Kbd>/</Kbd> commands
           </span>
         )}
 
@@ -1226,7 +1247,8 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-5 px-3.5 pt-6 pb-2.5">
-            <div className="my-auto flex flex-col items-center gap-1.5 text-center">
+            {/* Anchored from the top like the desktop one: a notice or queue under it never moves it. */}
+            <div className="mt-[clamp(0rem,6dvh,3rem)] flex flex-col items-center gap-1.5 text-center">
               <img
                 src="/mark.svg"
                 alt=""
@@ -1243,6 +1265,7 @@ export function ChatView({
             </div>
 
             <div
+              role="group"
               aria-label="Starter prompts"
               className="empty-chat-starters grid grid-cols-1 gap-2 min-[360px]:grid-cols-2"
             >
@@ -1280,7 +1303,9 @@ export function ChatView({
   if (isEmpty) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-center gap-4 px-3 py-6 md:px-6 md:pb-[10dvh]">
+        {/* The heading is anchored from the top, not centred with what is under it: the notice and the
+            queue that appear above the box grow downwards and never move it. */}
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,22dvh,16rem)] md:px-6 md:pb-[10dvh]">
           <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
             <img
               src="/mark.svg"
@@ -1300,6 +1325,7 @@ export function ChatView({
           {composerSection}
 
           <div
+            role="group"
             aria-label="Starter prompts"
             className="empty-chat-starters mt-2 flex flex-wrap justify-center gap-2.5 sm:gap-3 md:mt-4"
           >

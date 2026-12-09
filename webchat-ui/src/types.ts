@@ -95,6 +95,14 @@ export interface ChatSummary {
   title: string;
   updated?: number;
   title_pending?: boolean;
+  /** A chat with no saved turn that only holds queued messages: how many wait. */
+  waiting?: number;
+}
+
+/** The line above the composer: what the last action did, and a way back from it when there is one. */
+export interface Notice {
+  text: string;
+  undo?: () => void;
 }
 
 export interface ChatListItem extends ChatSummary {

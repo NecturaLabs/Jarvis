@@ -888,6 +888,15 @@
   }
 }
 
+/* A queue row's buttons and the notice line's Undo and Stop are finger-sized on a touch screen. */
+@media (pointer: coarse) {
+  .queue-action { min-block-size: 2.75rem; min-inline-size: 2.75rem; }
+}
+
+/* The page's main region takes focus so Esc and the skip link work; it is not a control, so it
+   draws no ring around the whole chat panel after a click. */
+main[tabindex="-1"]:focus-visible { outline: none; }
+
 .composer-textarea {
   --composer-control-height: 2.25rem;
   field-sizing: content;

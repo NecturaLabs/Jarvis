@@ -40,7 +40,8 @@ import {
   writeWav,
 } from "@/lib/api";
 import { downloadedWords, readWithProgress } from "@/lib/download";
-import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
+import { canRenameChat, chatRows, mergeChatList, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
+import { NOTICE_MS, STEER_QUEUED, removedNotice, stoppedNotice } from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
 import { normalizeTodos } from "@/lib/todos";
@@ -95,6 +96,7 @@ import type {
   LightboxState,
   MemoryItem,
   NoteItem,
+  Notice,
   PendingImage,
   Profile,
   ProfileSettingsData,
@@ -250,6 +252,8 @@ export function App() {
   const [chats, setChats] = React.useState<ChatListItem[]>([]);
   const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
   const [loadedChatTitle, setLoadedChatTitle] = React.useState("");
+  const chatsRef = React.useRef(chats);
+  chatsRef.current = chats;
   const activeChatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? loadedChatTitle;
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [chatLoading, setChatLoading] = React.useState(false);
@@ -263,7 +267,9 @@ export function App() {
     view: EMPTY_QUEUE,
   });
   const queueRef = React.useRef(queueState);
-  const [noticeText, setNoticeText] = React.useState("");
+  const [notice, setNotice] = React.useState<Notice | null>(null);
+  const noticeRef = React.useRef<Notice | null>(null);
+  const noticeHeldRef = React.useRef(false);
   const noticeTimerRef = React.useRef(0);
   const followScheduledRef = React.useRef(false);
   const liveUserMsgRef = React.useRef<string | null>(null);
@@ -495,11 +501,24 @@ export function App() {
   }, []);
 
   /** Say something short that is neither an error nor part of the chat; it fades after a few seconds. */
-  const showNotice = React.useCallback((text: string) => {
+  const showNotice = React.useCallback((text: string, undo?: () => void) => {
     window.clearTimeout(noticeTimerRef.current);
-    setNoticeText(text);
-    if (text) noticeTimerRef.current = window.setTimeout(() => setNoticeText(""), 6000);
+    const next = text ? { text, ...(undo ? { undo } : {}) } : null;
+    noticeRef.current = next;
+    setNotice(next);
+    if (!next) noticeHeldRef.current = false;
+    else if (!noticeHeldRef.current) {
+      noticeTimerRef.current = window.setTimeout(() => showNotice(""), NOTICE_MS);
+    }
   }, []);
+  /** The pointer or focus is on the notice's button: it stays until they leave. */
+  const holdNotice = React.useCallback((held: boolean) => {
+    noticeHeldRef.current = held;
+    window.clearTimeout(noticeTimerRef.current);
+    if (!held && noticeRef.current) {
+      noticeTimerRef.current = window.setTimeout(() => showNotice(""), NOTICE_MS);
+    }
+  }, [showNotice]);
   React.useEffect(() => () => window.clearTimeout(noticeTimerRef.current), []);
 
   /** Give words back to the box, ahead of anything typed meanwhile. */
@@ -970,6 +989,8 @@ export function App() {
     async (id: string | null, navigate = true, keepError = false) => {
       const epoch = sessionEpochRef.current;
       const viewToken = ++chatViewTokenRef.current;
+      // An Undo belongs to the chat it was offered in.
+      if (noticeRef.current?.undo) showNotice("");
       setDrawerOpen(false);
       setActiveView("chat");
       if (navigate) {
@@ -1019,7 +1040,7 @@ export function App() {
         }
       }
     },
-    [api, cacheChat, renderLoadedChat, stopAudio],
+    [api, cacheChat, renderLoadedChat, showNotice, stopAudio],
   );
 
   const connect = React.useCallback(async () => {
@@ -1084,7 +1105,7 @@ export function App() {
       const recent = Array.isArray(next.chats)
         ? next.chats
         : (await (await api("/api/chats")).json()) as ChatSummary[];
-      setChats(recent);
+      setChats(chatRows(recent));
       for (const chat of recent) {
         if (chat.title_pending === true) void pollChatTitle(chat.id);
       }
@@ -1955,6 +1976,8 @@ export function App() {
       const stopped = ((await res.json().catch(() => ({}))) as { stopped?: unknown }).stopped === true;
       const note = stopNote(stopped, ownSend);
       if (note) showNotice(note);
+      // Nothing was running: the page's idea of a run is stale, so ask the server for the real one.
+      if (!stopped) void refreshRunRef.current();
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
         setErrorText(failureText(err, "Could not stop reply."));
@@ -2027,14 +2050,37 @@ export function App() {
     if (added.run) followQueuedRun(added.run.chat, added.run.request, words);
   }, [adoptChat, applyQueue, followQueuedRun]);
 
-  /** Queue words to send after the reply that runs, in `target`'s chat (a new chat when none is known). */
-  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }) => {
+  /**
+   * After a stop that started no message in this chat, look for the one the server started in another
+   * chat (the oldest waiting one: ADR 0055) and say so, once the server has begun it.
+   */
+  const announceHandoff = React.useCallback(async (chat: string, restored: boolean) => {
+    const epoch = sessionEpochRef.current;
+    for (const wait of [0, 1500]) {
+      if (wait) await new Promise<void>((resolve) => window.setTimeout(resolve, wait));
+      if (epoch !== sessionEpochRef.current || driverRef.current) return;
+      await refreshRunRef.current();
+      const run = runInfoRef.current;
+      if (run && run.chat !== chat) {
+        const title = run.title || chatsRef.current.find((item) => item.id === run.chat)?.title || "";
+        showNotice(stoppedNotice({ restored, next: { title } }));
+        return;
+      }
+    }
+  }, [showNotice]);
+
+  /**
+   * Queue words to send after the reply that runs, in `target`'s chat (a new chat when none is known),
+   * last or at index `at` (an Undo puts a removed message back where it was).
+   */
+  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number) => {
     const speak = Boolean(profile?.speech && speakReplies);
     const opus = speak && (await playsOpus());
     try {
       const res = await api("/api/queue/add", {
         ...queueTarget(target),
         message: text,
+        ...(at !== undefined ? { at } : {}),
         effort,
         ...(speak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
       });
@@ -2096,8 +2142,11 @@ export function App() {
     // Its run ended before the words arrived: the server sends them as the next request.
     if (!driverRef.current && !runInfoRef.current && waitsForRun(answer.queue)) {
       followQueuedRun(answer.chat, "", answer.queue.items[0]?.text ?? text);
+    } else {
+      // The reply had begun its answer, which can take no more: the words wait first in the queue.
+      showNotice(STEER_QUEUED);
     }
-  }, [api, applyQueue, followQueuedRun, restoreWords, showSteers]);
+  }, [api, applyQueue, followQueuedRun, restoreWords, showNotice, showSteers]);
 
   /**
    * Send the composer's words, or `overrideText`. While a reply runs, `action` says whether they
@@ -2114,6 +2163,8 @@ export function App() {
     if (!attach && pendingImages.some((i) => i.uploading)) return;
     const attached = attach || overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
     if (!attach && !trimmed && !attached.length) return;
+    // The next action replaces what the notice line said about the last one.
+    if (!attach) showNotice("");
     const isSlashCommand =
       Boolean(trimmed) && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
 
@@ -2561,6 +2612,7 @@ export function App() {
       }
       if (outcome === "Reply stopped." && sameSession()) notifyBackground(`${assistantName} stopped`, "", "stopped");
 
+      let restoredByStop = false;
       // Words the request never read are not part of it: the server puts them first in the chat's queue.
       const { taken: takenSteers, left: unreadSteers } = settleSteers(liveSteersRef.current);
       if (isSameView()) showSteers(takenSteers);
@@ -2607,6 +2659,7 @@ export function App() {
           } else {
             // The request is gone, and with it the steers it took: all of the words go back to the box.
             restoreWords([trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
+            restoredByStop = end === "stopped";
           }
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
@@ -2624,6 +2677,17 @@ export function App() {
           setActiveChatId(undefined);
           activeChatIdRef.current = undefined;
           setLoadedChatTitle("");
+        }
+      }
+
+      // A stop says what it did: that its words are back in the box, and what starts next.
+      if (end === "stopped" && sameSession()) {
+        if (followsOn) {
+          showNotice(stoppedNotice({ restored: restoredByStop, next: "same" }));
+        } else {
+          const plain = stoppedNotice({ restored: restoredByStop, next: "none" });
+          if (plain) showNotice(plain);
+          void announceHandoff(endedChat ?? "", restoredByStop);
         }
       }
 
@@ -2666,6 +2730,8 @@ export function App() {
     keepEffort,
     openChat,
     setRunInfo,
+    showNotice,
+    announceHandoff,
   ]);
 
   submitOverrideRef.current = handleSubmit;
@@ -2683,8 +2749,8 @@ export function App() {
       if (next.status) applyServiceStatus(next.status);
       if (before && !next.run) chatCacheRef.current.delete(before.chat);
       if (Array.isArray(next.chats) && (before?.chat !== next.run?.chat || !next.run)) {
-        const fresh = next.chats;
-        setChats((prev) => [...prev.filter((chat) => chat.unsaved), ...fresh]);
+        const fresh = chatRows(next.chats);
+        setChats((prev) => mergeChatList(prev, fresh));
       }
       // A run begun elsewhere in the chat that is open: load it and follow it.
       if (next.run && next.run.chat === activeChatIdRef.current) void openChat(next.run.chat, false);
@@ -2766,31 +2832,46 @@ export function App() {
     showQueue(undefined, EMPTY_QUEUE);
   }, [chats, showQueue]);
 
-  /** Take a waiting message out of the server's queue, for the box or for good. */
-  const takeQueued = React.useCallback(async (id: string): Promise<string | undefined> => {
+  /** Take a waiting message out of the server's queue; the notice line offers to put it back. */
+  const removeQueued = React.useCallback(async (id: string) => {
     const chat = activeChatIdRef.current;
-    if (!chat) return undefined;
+    if (!chat) return;
+    const at = openQueue().items.findIndex((item) => item.id === id);
     try {
       const res = (await (await api("/api/queue/remove", { chat, id })).json()) as { item?: { text?: unknown }; queue?: unknown };
       const view = readQueue(res.queue);
       applyQueue(chat, view);
       if (!view.items.length) dropEmptyChat(chat);
-      return typeof res.item?.text === "string" ? res.item.text : undefined;
+      const text = typeof res.item?.text === "string" ? res.item.text : "";
+      if (!text) return;
+      showNotice(removedNotice(text), () => {
+        showNotice("");
+        void queueWords(text, { chat }, Math.max(at, 0)).then(() => inputRef.current?.focus());
+      });
     } catch (err) {
-      if (err instanceof SessionEndedError) return undefined;
+      if (err instanceof SessionEndedError) return;
       // Another page sent or removed it first: the queue as it is now says what is left.
       if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue."));
       void syncQueue(chat);
-      return undefined;
     }
-  }, [api, applyQueue, dropEmptyChat, syncQueue]);
+  }, [api, applyQueue, dropEmptyChat, openQueue, queueWords, showNotice, syncQueue]);
 
-  const editQueued = React.useCallback(async (id: string) => {
-    const text = await takeQueued(id);
-    if (text === undefined) return;
-    setInputValue(inputRef.current?.value.trim() ? `${inputRef.current.value}\n${text}` : text);
-    inputRef.current?.focus();
-  }, [takeQueued]);
+  /** Save a waiting message's new words where it is: its place in the queue does not change. */
+  const saveQueued = React.useCallback(async (id: string, text: string): Promise<boolean> => {
+    const chat = activeChatIdRef.current;
+    if (!chat) return false;
+    try {
+      const res = (await (await api("/api/queue/edit", { chat, id, message: text })).json()) as { queue?: unknown };
+      applyQueue(chat, readQueue(res.queue));
+      return true;
+    } catch (err) {
+      if (err instanceof SessionEndedError) return false;
+      // Sent or removed meanwhile: the queue as it is now says what is left.
+      if (err instanceof NotFoundError) void syncQueue(chat);
+      else setErrorText(failureText(err, "Could not change the queue."));
+      return false;
+    }
+  }, [api, applyQueue, syncQueue]);
 
   /** Send a waiting message now: it joins the reply that runs, or starts the run when none does. */
   const sendQueued = React.useCallback(async (id: string) => {
@@ -2817,6 +2898,12 @@ export function App() {
   /* --- Render ------------------------------------------------------------------------ */
 
   const derivedStatus = deriveStatus(statusData);
+  // A chat that only holds a queue says how many messages wait, as the open chat's queue has it now.
+  const shownChats = chats.map((chat) =>
+    chat.unsaved && queueState.chat === chat.id && queueState.view.items.length
+      ? { ...chat, waiting: queueState.view.items.length }
+      : chat,
+  );
   // Jarvis works in another chat of the profile: this one says so before anything is sent.
   const otherRun = runInfo && runInfo.chat !== activeChatId
     ? {
@@ -2877,7 +2964,7 @@ export function App() {
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
         profile={profile}
-        chats={chats}
+        chats={shownChats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
         liveChatId={liveChatId ?? runInfo?.chat}
         busy={busy || Boolean(runInfo)}
@@ -2946,7 +3033,9 @@ export function App() {
               busy={busy && !otherRun}
               inputValue={inputValue}
               errorText={errorText}
-              noticeText={noticeText}
+              notice={notice}
+              onNoticeHold={holdNotice}
+              chatId={activeChatId}
               statusText={statusText}
               contextState={contextState}
               liveRun={otherRun ? null : liveRun}
@@ -2968,8 +3057,8 @@ export function App() {
               onInputChange={setInputValue}
               onSubmit={(action) => void handleSubmit(undefined, action)}
               onStop={() => void handleStop()}
-              onRemoveQueued={(id) => void takeQueued(id)}
-              onEditQueued={(id) => void editQueued(id)}
+              onRemoveQueued={(id) => void removeQueued(id)}
+              onSaveQueued={saveQueued}
               onSendQueued={(id) => void sendQueued(id)}
               onNewChat={startNewChat}
               onAttachFiles={attachFiles}

@@ -19,25 +19,31 @@ export function NoticeLine({ notice, hidden, onHold }: {
   const shown = Boolean(notice?.text) && !hidden;
   // A line that goes (an error took its place) is no longer held by a pointer that cannot leave it.
   React.useEffect(() => (shown ? () => onHold?.(false) : undefined), [shown, onHold]);
-  if (!shown || !notice) {
-    return <p role="status" className="sr-only" />;
-  }
+  // One element for good, so a screen reader that watches it hears words put into it.
   return (
     <div
       role="status"
-      onPointerEnter={() => onHold?.(true)}
-      onPointerLeave={() => onHold?.(false)}
-      onFocus={() => onHold?.(true)}
-      onBlur={() => onHold?.(false)}
-      className="notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground"
+      onPointerEnter={shown ? () => onHold?.(true) : undefined}
+      onPointerLeave={shown ? () => onHold?.(false) : undefined}
+      onFocus={shown ? () => onHold?.(true) : undefined}
+      onBlur={shown ? () => onHold?.(false) : undefined}
+      className={
+        shown
+          ? "notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground"
+          : "sr-only"
+      }
     >
-      <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <p className="m-0 min-w-0 flex-1 basis-40 break-words">{notice.text}</p>
-      {notice.undo ? (
-        <Button variant="secondary" size="xs" onClick={notice.undo} className="queue-action shrink-0">
-          <Undo2 className="size-3" aria-hidden="true" />
-          <span>Undo</span>
-        </Button>
+      {shown && notice ? (
+        <>
+          <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <p className="m-0 min-w-0 flex-1 basis-40 break-words">{notice.text}</p>
+          {notice.undo ? (
+            <Button variant="secondary" size="xs" onClick={notice.undo} className="queue-action shrink-0">
+              <Undo2 className="size-3" aria-hidden="true" />
+              <span>Undo</span>
+            </Button>
+          ) : null}
+        </>
       ) : null}
     </div>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canRenameChat, settleChatRow, validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
+import { canRenameChat, chatRows, mergeChatList, settleChatRow, validateChatTitle, waitForChatTitle } from "../src/lib/chatTitles";
 
 describe("chat titles", () => {
   test("only saved rows are renameable, regardless of automatic title activity", () => {
@@ -58,5 +58,32 @@ describe("chat titles", () => {
       pauses.push(ms);
     })).toBeUndefined();
     expect(pauses).toEqual([700, 1500, 3000, 6000, 12000, 20000]);
+  });
+});
+
+describe("chats that only hold a queue", () => {
+  const saved = { id: "s", title: "Saved" };
+  const waiting = { id: "w", title: "First queued words", waiting: 2 };
+
+  test("the server's waiting rows are not saved: they cannot be renamed and go when the queue is empty", () => {
+    const rows = chatRows([waiting, saved]);
+    expect(rows[0]).toEqual({ ...waiting, unsaved: true });
+    expect(canRenameChat(rows[0])).toBe(false);
+    expect(rows[1]).toBe(saved);
+    expect(settleChatRow(rows, "w", false)).toEqual([saved]);
+  });
+
+  test("a refresh keeps the page's own unsaved rows and takes the server's list, without a row twice", () => {
+    const own = { id: "n", title: "New chat", unsaved: true } as const;
+    const same = { id: "w", title: "New chat", unsaved: true } as const;
+    expect(mergeChatList([own, same, saved], chatRows([waiting, saved]))).toEqual([
+      own,
+      { ...waiting, unsaved: true },
+      saved,
+    ]);
+  });
+
+  test("a waiting row the server no longer lists is dropped, not kept as the page's own", () => {
+    expect(mergeChatList([{ ...waiting, unsaved: true }, saved], chatRows([saved]))).toEqual([saved]);
   });
 });
