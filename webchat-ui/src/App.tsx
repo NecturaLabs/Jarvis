@@ -967,7 +967,7 @@ export function App() {
   );
 
   const openChat = React.useCallback(
-    async (id: string | null, navigate = true) => {
+    async (id: string | null, navigate = true, keepError = false) => {
       const epoch = sessionEpochRef.current;
       const viewToken = ++chatViewTokenRef.current;
       setDrawerOpen(false);
@@ -975,7 +975,8 @@ export function App() {
       if (navigate) {
         window.history.pushState(null, "", id ? `/?chat=${encodeURIComponent(id)}` : "/");
       }
-      setErrorText("");
+      // Showing the saved chat after a followed reply failed keeps the failure on screen.
+      if (!keepError) setErrorText("");
       stopAudio();
       if (!id) {
         setChatLoading(false);
@@ -2597,7 +2598,7 @@ export function App() {
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
           if (attach) {
             // A run that is gone by the time it is followed: the chat as saved is what there is to show.
-            void openChat(attach.chat, false);
+            void openChat(attach.chat, false, end === "error");
             // The reply failed before it made anything to keep: its words are not lost.
             if (attach.words && end === "error") restoreWords(attach.words);
           } else if (busyChat) {

@@ -85,7 +85,9 @@ TabsList.displayName = "TabsList";
 export const TabsTrigger = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
->(({ className, ...props }, ref) => (
+>(({ className, "aria-controls": controls, ...props }, ref) => (
+  // The page shows its views without Radix's TabsContent, so the panel Radix would name is never
+  // on the page: a tab names the panel it controls only when the caller passes one.
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
@@ -93,6 +95,7 @@ export const TabsTrigger = React.forwardRef<
       className,
     )}
     {...props}
+    aria-controls={controls}
   />
 ));
 TabsTrigger.displayName = "TabsTrigger";

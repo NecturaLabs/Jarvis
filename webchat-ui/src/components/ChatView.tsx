@@ -746,11 +746,10 @@ export function ChatView({
         </p>
       ) : null}
 
-      {noticeText && !errorText ? (
-        <p role="status" className="mb-2 px-1 text-sm text-muted-foreground break-words">
-          {noticeText}
-        </p>
-      ) : null}
+      {/* Always on the page, so a screen reader hears the line when it appears. */}
+      <p role="status" className={cn("px-1 text-sm text-muted-foreground break-words", noticeText && !errorText ? "mb-2" : "sr-only")}>
+        {errorText ? "" : noticeText}
+      </p>
 
       <div className="relative">
         {slashItems.length > 0 ? (
@@ -898,10 +897,9 @@ export function ChatView({
                 rows={1}
                 maxLength={MAX_MESSAGE_LEN}
                 autoComplete="off"
-                role="combobox"
+                // A text box with its command list: a textarea may not take the combobox role.
                 aria-autocomplete="list"
                 aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
-                aria-expanded={slashItems.length > 0}
                 aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
                 placeholder={
                   isNarrow

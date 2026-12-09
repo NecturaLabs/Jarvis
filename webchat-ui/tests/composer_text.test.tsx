@@ -36,4 +36,13 @@ describe("what the composer's box holds", () => {
     expect(box).not.toMatch(/\bvalue=\{/);
     expect(renderToStaticMarkup(<textarea defaultValue="draft" readOnly />)).toContain(">draft</textarea>");
   });
+
+  test("the box is a text box with a command list, not a combobox a textarea may not be", () => {
+    const source = readFileSync(new URL("../src/components/ChatView.tsx", import.meta.url), "utf8");
+    const box = source.slice(source.indexOf("<textarea"), source.indexOf("/>", source.indexOf("<textarea")));
+    expect(box).not.toMatch(/role="combobox"/);
+    expect(box).not.toContain("aria-expanded");
+    expect(box).toContain('aria-autocomplete="list"');
+    expect(box).toContain("aria-activedescendant=");
+  });
 });
