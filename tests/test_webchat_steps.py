@@ -437,3 +437,22 @@ def test_a_failed_search_keeps_its_own_words_under_it() -> None:
 
     assert detail is not None
     assert detail["summary"] == "Failed: the search is down."
+
+
+def test_a_call_run_beside_a_slower_one_shows_its_own_time() -> None:
+    times = iter([10.0, 10.0, 19.0, 19.0])
+    activity = OperationSteps(clock=lambda: next(times))
+    for digest in ("slow", "quick"):
+        activity.call(CallShown("web_read", {"url": f"https://{digest}.example/"}, digest))
+        activity.event({"event": "tool_call", "op": "web_read", "action": digest})
+    # Both are told once the slower one ends, 9 s on; the quick one ran for 0.4 s of it.
+    activity.call(CallShown("web_read", {}, "slow", "Page Slow (slow.example):", seconds=9.0))
+    activity.call(CallShown("web_read", {}, "quick", "Page Quick (quick.example):", seconds=0.4))
+    slow = activity.event({"event": "tool_result", "op": "web_read", "action": "slow", "ok": True})
+    quick = activity.event(
+        {"event": "tool_result", "op": "web_read", "action": "quick", "ok": True}
+    )
+
+    assert slow is not None
+    assert quick is not None
+    assert (slow["seconds"], quick["seconds"]) == (9.0, 0.4)

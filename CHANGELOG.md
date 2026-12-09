@@ -246,6 +246,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Look-ups of one step that run side by side each show their own time in the web chat's step
+  log, not the slowest one's for all of them, which made them look as if they ran one after
+  another. `list_dir`, `read_file` and `search_files` now run side by side too, like the web
+  look-ups.
+
 - The web chat's step log reads properly: a search shows its words as written, `Search("patch
   notes "Cold Beam"")` rather than with backslashes before the inner quotes; the line under a
   search says how many results it listed ("8 results") instead of repeating the query, a page

@@ -7,6 +7,7 @@ import stat
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import TypedDict, Unpack
@@ -2032,3 +2033,26 @@ def test_append_refuses_utf16_beyond_validation_limit(
     with pytest.raises(FileRefusalError, match="too large"):
         _write(_ops(home), "~/Documents/long.md", "more", mode="append")
     assert path.read_bytes() == original
+
+
+def test_the_reads_run_beside_each_other_and_the_write_alone(home: Path) -> None:
+    ops = _ops(home)
+
+    assert [_op(ops, n).concurrent for n in ("list_dir", "read_file", "search_files")] == [
+        True,
+        True,
+        True,
+    ]
+    assert not _op(ops, "write_file").concurrent
+
+
+def test_reads_run_at_once_each_give_their_own_file(home: Path) -> None:
+    ops = _ops(home)
+    names = [f"note{n}.txt" for n in range(8)]
+    for n, name in enumerate(names):
+        (home / "Documents" / name).write_text(f"note number {n}\n", encoding="utf-8")
+
+    with ThreadPoolExecutor(8) as pool:
+        texts = list(pool.map(lambda name: _read(ops, f"~/Documents/{name}"), names))
+
+    assert all(f"note number {n}" in text for n, text in enumerate(texts))

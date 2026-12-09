@@ -1,6 +1,7 @@
 """The `Agent` layer that runs the calls of one model message and records what each did."""
 
 import contextvars
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -60,6 +61,7 @@ class _Caught:
     """What an operation run in a worker thread returned or raised, to report in order."""
 
     outcome: Result | Exception
+    seconds: float = 0.0  # how long the run took
 
     def get(self, _args: dict[str, Any]) -> Result:
         """Return the result; what the run raised is raised again here, in the agent's thread."""
@@ -79,10 +81,12 @@ def _caught(
     """
     if cancelled():
         return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False))
+    began = time.monotonic()
     try:
-        return _Caught(run(args))
+        outcome: Result | Exception = run(args)
     except Exception as exc:  # ruff: ignore[blind-except] - raised again in the agent's thread
-        return _Caught(exc)
+        outcome = exc
+    return _Caught(outcome, time.monotonic() - began)
 
 
 class AgentCalls(AgentGate):
@@ -357,7 +361,10 @@ class AgentCalls(AgentGate):
             item
             if isinstance(item, Result)
             else self._finished(
-                item, self._attempt(caught[n].get, item.op, item.args, item.digest), hooks
+                item,
+                self._attempt(caught[n].get, item.op, item.args, item.digest),
+                hooks,
+                seconds=caught[n].seconds if n in caught else None,
             )
             for n, item in enumerate(admitted)
         ]

@@ -66,7 +66,9 @@ class CallShown:
 
     Told once as the call is decided, before its `tool_call` audit event (`text` None), and
     again once it ran, with the text its result gave back. `digest` is the `action` of the
-    call's audit events, so the two can be matched to them.
+    call's audit events, so the two can be matched to them. `seconds` is how long the call
+    itself ran, told with its result: calls of one message run side by side and are told
+    together once the slowest ends.
     """
 
     op: str
@@ -74,6 +76,7 @@ class CallShown:
     digest: str
     text: str | None = None
     ok: bool = True
+    seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -389,6 +389,7 @@ class OperationSteps:
     waiting: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     given: dict[tuple[str, str], list[Mapping[str, object]]] = field(default_factory=dict)
     began: dict[int, float] = field(default_factory=dict)
+    took: dict[int, float] = field(default_factory=dict)  # each call's own run time, when told
     thinking_s: float = 0.0
     clock: Callable[[], float] = time.monotonic
 
@@ -417,7 +418,10 @@ class OperationSteps:
                 "outcome": outcome,
                 "ok": outcome == "done",
             }
-            if (began := self.began.pop(step_id, None)) is not None:
+            began = self.began.pop(step_id, None)
+            if (took := self.took.pop(step_id, None)) is not None:
+                payload["seconds"] = round(took, 1)  # beside others, it ended before the slowest
+            elif began is not None:
                 payload["seconds"] = round(self.clock() - began, 1)
             return payload
         return None
@@ -469,6 +473,8 @@ class OperationSteps:
         step_id = ids.pop(0)
         if not ids:
             del self.waiting[key]
+        if info.seconds is not None:
+            self.took[step_id] = info.seconds
         return {
             "kind": "tool_detail",
             "step_id": step_id,

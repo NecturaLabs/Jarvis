@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import time
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -296,10 +297,12 @@ class AgentGate(AgentWords):
             )
         if item.op.slow:
             self._tell_slow(hooks, turn, item.op.name)
+        began = time.monotonic()
         outcome = self._run_counted(item.op, item.args, item.digest)
+        seconds = time.monotonic() - began
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
-        return self._finished(item, outcome, hooks)
+        return self._finished(item, outcome, hooks, seconds=seconds)
 
     @staticmethod
     def _tell_slow(hooks: Hooks, turn: TurnState, name: str) -> None:
@@ -641,11 +644,23 @@ class AgentGate(AgentWords):
             return _SERIOUS_SCHEDULED
         return None
 
-    def _finished(self, item: ApprovedCall, outcome: Result | _Failed, hooks: Hooks) -> Result:
-        """Audit what a call that ran returned, and give the result to report for it."""
+    def _finished(
+        self,
+        item: ApprovedCall,
+        outcome: Result | _Failed,
+        hooks: Hooks,
+        *,
+        seconds: float | None = None,
+    ) -> Result:
+        """Audit what a call that ran returned, and give the result to report for it.
+
+        `seconds` is how long it ran, for a front end that shows the work.
+        """
         if hooks.call_shown is not None:
             ran = outcome.result if isinstance(outcome, _Failed) else outcome
-            hooks.call_shown(CallShown(item.op.name, item.args, item.digest, ran.text, ran.ok))
+            hooks.call_shown(
+                CallShown(item.op.name, item.args, item.digest, ran.text, ran.ok, seconds)
+            )
         if isinstance(outcome, _Failed):
             return outcome.result
         result, op, digest = outcome, item.op, item.digest
