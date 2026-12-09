@@ -161,6 +161,28 @@ export function ComposerStatus({ text }: { text: string }) {
   );
 }
 
+/** The button that brings a scrolled-up conversation back to its end, over a fade. */
+export function JumpToBottom({ streaming, onJump }: { streaming: boolean; onJump: () => void }) {
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
+      />
+      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center px-4">
+        <button
+          type="button"
+          onClick={onJump}
+          className="hit-expand-sm animate-popover-enter pointer-events-auto inline-flex min-h-8.5 items-center gap-1.5 rounded-full border border-border-strong bg-elevated/95 px-3.5 text-xs font-semibold text-foreground shadow-float backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98]"
+        >
+          <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <span>{streaming ? "Resume scrolling" : "Jump to bottom"}</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** When a message was sent: the time today, "Yesterday" and the time, else the date too. */
 function SentTime({ at }: { at: number }) {
   const clock = React.useContext(TimeFormatContext);
@@ -1309,24 +1331,7 @@ export function ChatView({
           )}
         </div>
 
-        {showJump ? (
-          <>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center lg:justify-end lg:pr-7">
-              <button
-                type="button"
-                onClick={scrollToBottom}
-                className="hit-expand-sm animate-popover-enter pointer-events-auto inline-flex min-h-8.5 items-center gap-1.5 rounded-full border border-border-strong bg-elevated/95 px-3.5 text-xs font-semibold text-foreground shadow-float backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98]"
-              >
-                <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span>{isStreaming ? "Resume scrolling" : "Jump to bottom"}</span>
-              </button>
-            </div>
-          </>
-        ) : null}
+        {showJump ? <JumpToBottom streaming={isStreaming} onJump={scrollToBottom} /> : null}
       </div>
 
       <footer>{composerSection}</footer>
