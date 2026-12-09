@@ -17,6 +17,9 @@ export interface QueuedMessage {
 }
 export type ActiveView = "chat" | "files" | "memory" | "voices";
 
+/** How chat times are written: "4:54 PM" or "16:54". */
+export type TimeFormat = "12h" | "24h";
+
 export interface AccessibilityPrefs {
   theme: ThemeMode;
   textSize: TextSizeMode;
@@ -27,6 +30,7 @@ export interface AccessibilityPrefs {
   relaxedSpacing: boolean;
   underlineLinks: boolean;
   notifications: boolean;
+  timeFormat: TimeFormat;
 }
 
 export interface ServiceStatus {

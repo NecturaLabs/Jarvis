@@ -350,8 +350,9 @@ breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
 delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
-does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), higher
-contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
+does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), the
+**Time format** of the times beside your messages (**12-hour**, `4:54 PM`, by default, or **24-hour**,
+`16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. When typing an RTL
 language such as Hebrew, the composer flips so its action buttons sit on the left.

@@ -28,7 +28,7 @@ import {
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { formatReplyTiming } from "@/lib/replyTiming";
-import { sentTime } from "@/lib/sentTime";
+import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
@@ -141,7 +141,8 @@ export function ComposerStatus({ text }: { text: string }) {
 
 /** When a message was sent: the time today, "Yesterday" and the time, else the date too. */
 function SentTime({ at }: { at: number }) {
-  const { short, full, iso } = sentTime(at);
+  const clock = React.useContext(TimeFormatContext);
+  const { short, full, iso } = sentTime(at, new Date(), undefined, clock);
   return (
     <time dateTime={iso} title={full} className="px-1 text-xs tabular-nums text-muted-foreground">
       {short}

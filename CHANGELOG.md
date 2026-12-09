@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The web chat's Accessibility settings have a **Time format**: 12-hour (`4:54 PM`, the default) or
+  24-hour (`16:54`). The times beside your messages, and their full date on hover, always name the
+  clock: in many locales they read `4:54` before, with nothing to tell morning from evening.
+
 - Song lyrics and poems in the web chat show as a lyric sheet with the song's title. Each section's
   name is a small label, the chorus is marked by a rule at its start, and asides in parentheses are
   muted. The sheet has its own Copy button. The model writes them in a `lyrics` block; lyrics it

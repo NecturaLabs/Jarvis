@@ -48,6 +48,7 @@ import {
   nextTheme,
   readPrefs,
 } from "@/lib/preferences";
+import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort } from "@/lib/effort";
 import { markSteersTaken, queuedMessage, requeueFirst, settleSteers } from "@/lib/followUps";
 import type {
@@ -2428,58 +2429,60 @@ export function App() {
         />
 
         {activeView === "chat" ? (
-          <ChatView
-            profile={profile}
-            assistantName={assistantName}
-            messages={messages}
-            chatLoading={chatLoading}
-            chatViewKey={chatViewTokenRef.current}
-            busy={busy}
-            inputValue={inputValue}
-            errorText={errorText}
-            statusText={statusText}
-            contextState={contextState}
-            pendingImages={pendingImages}
-            recording={recording}
-            micDisabled={micDisabled}
-            playingTurn={playingTurn}
-            loadingTurn={loadingTurn}
-            slashCommands={slashCommands}
-            responseMode={prefs.responseMode}
-            busySendMode={prefs.busySendMode}
-            queue={queue}
-            effort={effort}
-            onEffortChange={changeEffort}
-            reduceMotion={effectiveReduceMotion}
-            onInputChange={setInputValue}
-            onSubmit={(action) => void handleSubmit(undefined, action)}
-            onStop={() => void handleStop()}
-            onRemoveQueued={(id) => updateQueue((q) => q.filter((item) => item.id !== id))}
-            onEditQueued={(id) => {
-              const item = queueRef.current.find((q) => q.id === id);
-              if (!item) return;
-              updateQueue((q) => q.filter((other) => other.id !== id));
-              setInputValue(inputValue.trim() ? `${inputValue}\n${item.text}` : item.text);
-              inputRef.current?.focus();
-            }}
-            onSendQueued={(id) => {
-              const item = queueRef.current.find((q) => q.id === id);
-              if (!item) return;
-              updateQueue((q) => q.filter((other) => other.id !== id));
-              // While a reply runs, the words join it; otherwise they go as the next request.
-              void steerReply(item.text);
-            }}
-            onNewChat={startNewChat}
-            onAttachFiles={attachFiles}
-            onRemoveImage={removeImage}
-            onToggleMic={() => void toggleMic()}
-            onTogglePlayTurn={handleTogglePlayTurn}
-            onDismissSystemNote={handleDismissSystemNote}
-            onRunSlashCommand={(raw) => void runSlashCommand(raw)}
-            onOpenLightbox={openLightbox}
-            onExpandVisual={expandVisual}
-            inputRef={inputRef}
-          />
+          <TimeFormatContext.Provider value={prefs.timeFormat}>
+            <ChatView
+              profile={profile}
+              assistantName={assistantName}
+              messages={messages}
+              chatLoading={chatLoading}
+              chatViewKey={chatViewTokenRef.current}
+              busy={busy}
+              inputValue={inputValue}
+              errorText={errorText}
+              statusText={statusText}
+              contextState={contextState}
+              pendingImages={pendingImages}
+              recording={recording}
+              micDisabled={micDisabled}
+              playingTurn={playingTurn}
+              loadingTurn={loadingTurn}
+              slashCommands={slashCommands}
+              responseMode={prefs.responseMode}
+              busySendMode={prefs.busySendMode}
+              queue={queue}
+              effort={effort}
+              onEffortChange={changeEffort}
+              reduceMotion={effectiveReduceMotion}
+              onInputChange={setInputValue}
+              onSubmit={(action) => void handleSubmit(undefined, action)}
+              onStop={() => void handleStop()}
+              onRemoveQueued={(id) => updateQueue((q) => q.filter((item) => item.id !== id))}
+              onEditQueued={(id) => {
+                const item = queueRef.current.find((q) => q.id === id);
+                if (!item) return;
+                updateQueue((q) => q.filter((other) => other.id !== id));
+                setInputValue(inputValue.trim() ? `${inputValue}\n${item.text}` : item.text);
+                inputRef.current?.focus();
+              }}
+              onSendQueued={(id) => {
+                const item = queueRef.current.find((q) => q.id === id);
+                if (!item) return;
+                updateQueue((q) => q.filter((other) => other.id !== id));
+                // While a reply runs, the words join it; otherwise they go as the next request.
+                void steerReply(item.text);
+              }}
+              onNewChat={startNewChat}
+              onAttachFiles={attachFiles}
+              onRemoveImage={removeImage}
+              onToggleMic={() => void toggleMic()}
+              onTogglePlayTurn={handleTogglePlayTurn}
+              onDismissSystemNote={handleDismissSystemNote}
+              onRunSlashCommand={(raw) => void runSlashCommand(raw)}
+              onOpenLightbox={openLightbox}
+              onExpandVisual={expandVisual}
+              inputRef={inputRef}
+            />
+          </TimeFormatContext.Provider>
         ) : null}
 
         {activeView === "files" ? (

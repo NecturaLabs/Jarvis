@@ -1,10 +1,24 @@
+import * as React from "react";
+import type { TimeFormat } from "@/types";
+
+/** The clock the viewer chose in Accessibility; 12-hour unless they picked 24-hour. */
+export const TimeFormatContext = React.createContext<TimeFormat>("12h");
+
 /**
- * When a message was sent, in the viewer's own locale and clock: "6:45 AM" today,
- * "Yesterday 6:45 AM", then "Dec 7, 6:45 AM" (with the year once it is not this one).
+ * When a message was sent, in the viewer's own locale on the clock they chose: "6:45 AM" today,
+ * "Yesterday 6:45 AM", then "Dec 7, 6:45 AM" (with the year once it is not this one). The clock is
+ * always named, since a locale's own default ("4:54" in many) leaves morning and evening alike.
  */
-export function sentTime(at: number, now: Date = new Date(), locale?: string): { short: string; full: string; iso: string } {
+export function sentTime(
+  at: number,
+  now: Date = new Date(),
+  locale?: string,
+  clock: TimeFormat = "12h",
+): { short: string; full: string; iso: string } {
   const when = new Date(at);
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(when);
+  const hourCycle = clock === "24h" ? "h23" : "h12";
+  const hour = clock === "24h" ? "2-digit" : "numeric";
+  const time = new Intl.DateTimeFormat(locale, { hour, minute: "2-digit", hourCycle }).format(when);
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   let short: string;
@@ -18,10 +32,11 @@ export function sentTime(at: number, now: Date = new Date(), locale?: string): {
       month: "short",
       day: "numeric",
       ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-      hour: "numeric",
+      hour,
       minute: "2-digit",
+      hourCycle,
     }).format(when);
   }
-  const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(when);
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short", hourCycle }).format(when);
   return { short, full, iso: when.toISOString() };
 }

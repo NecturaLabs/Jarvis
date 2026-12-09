@@ -372,15 +372,16 @@ const shortDateFmt = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   year: "numeric",
 });
-const exactDateFmt = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+/** The exact date and time, on the clock chosen in Accessibility (applyPrefs keeps it on the root). */
+function exactDate(date: Date): string {
+  const hourCycle = document.documentElement.dataset.timeFormat === "24h" ? "h23" : "h12";
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle }).format(date);
+}
 
 function formatRelativeEpoch(epochSec: number | null, fallback: string): { text: string; title: string } {
   if (!epochSec) return { text: fallback, title: fallback };
   const date = new Date(epochSec * 1000);
-  const title = exactDateFmt.format(date);
+  const title = exactDate(date);
   const diffSec = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
   if (diffSec < 60) return { text: "Just now", title };
   if (diffSec < 3600) return { text: `${Math.floor(diffSec / 60)}m ago`, title };
@@ -392,7 +393,7 @@ function formatRelativeEpoch(epochSec: number | null, fallback: string): { text:
 function formatCalendarEpoch(epochSec: number | null, fallback: string): { text: string; title: string } {
   if (!epochSec) return { text: fallback, title: fallback };
   const date = new Date(epochSec * 1000);
-  return { text: shortDateFmt.format(date), title: exactDateFmt.format(date) };
+  return { text: shortDateFmt.format(date), title: exactDate(date) };
 }
 
 function SlidingSegmentGroup<T extends string>({
@@ -1155,6 +1156,10 @@ export function AccessibilityDialog({
     { value: "streamed", label: "Streamed (word by word)", shortLabel: "Streamed" },
     { value: "blocks", label: "Blocks (section by section)", shortLabel: "Blocks" },
   ];
+  const timeFormatChoices: { value: AccessibilityPrefs["timeFormat"]; label: string; shortLabel: string }[] = [
+    { value: "12h", label: "12-hour (4:54 PM)", shortLabel: "12-hour" },
+    { value: "24h", label: "24-hour (16:54)", shortLabel: "24-hour" },
+  ];
   const busySendChoices: { value: AccessibilityPrefs["busySendMode"]; label: string; shortLabel: string }[] = [
     { value: "steer", label: "Steer (join this reply)", shortLabel: "Steer" },
     { value: "queue", label: "Queue (send after it)", shortLabel: "Queue" },
@@ -1264,6 +1269,21 @@ export function AccessibilityDialog({
               {prefs.busySendMode === "queue"
                 ? "Enter queues your message to send once the reply finishes. Ctrl+Enter adds it to the reply instead."
                 : "Enter adds your message to the reply; Jarvis reads it before its next step. Ctrl+Enter queues it for after the reply."}
+            </p>
+          </div>
+
+          <div className="grid gap-1.5">
+            <span id="a11y-time-format-label" className="text-xs font-semibold text-muted-foreground">
+              Time format
+            </span>
+            <SlidingSegmentGroup
+              ariaLabelledBy="a11y-time-format-label"
+              value={prefs.timeFormat}
+              options={timeFormatChoices}
+              onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
+            />
+            <p className="text-xs text-muted-foreground">
+              How the times beside your messages read.
             </p>
           </div>
 
