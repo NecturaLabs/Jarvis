@@ -102,14 +102,20 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
     ? step.summary ?? STEP_RESULT[step.status]
     : step.summary && step.status === "failed" ? step.summary : STEP_RESULT[step.status];
   const hasBody = Boolean(step.input || output);
+  const args = step.call || step.detail;
+  const chevron = hasBody ? <ChevronRight className="step-chev" aria-hidden="true" /> : null;
   const head = (
     <>
       <span className="step-dot" aria-hidden="true" />
       <span className="step-head">
+        {/* The chevron is kept on the line of what ends the call, never wrapped onto one of its own. */}
         <span className="step-call" dir="auto">
-          <b>{stepName(step)}</b>
-          {step.call || step.detail ? <span className="step-args">({step.call ?? step.detail})</span> : null}
-          {hasBody ? <ChevronRight className="step-chev" aria-hidden="true" /> : null}
+          {args ? (
+            <>
+              <b>{stepName(step)}</b>
+              <span className="step-args">({args}<span className="step-tail">){chevron}</span></span>
+            </>
+          ) : <span className="step-tail"><b>{stepName(step)}</b>{chevron}</span>}
         </span>
         <span className="sr-only">{STEP_RESULT[step.status]}</span>
         {step.seconds !== undefined ? <span className="step-time">{secondsText(step.seconds)}</span> : null}

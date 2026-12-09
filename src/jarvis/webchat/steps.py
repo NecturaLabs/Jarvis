@@ -86,6 +86,22 @@ _NAMES = {
     "remember": "Remember",
     "switch_model": "Mode",
 }
+# What a search's result lists, one match for each result, and what a result is called.
+_COUNTED = {
+    "web_search": (
+        re.compile(r"^[0-9]{1,5}\. .*\n {3}https?://", re.MULTILINE),
+        ("result", "results"),
+    ),
+    "image_search": (
+        re.compile(r"^[0-9]{1,5}\. .*\[image_id i[0-9]+\]", re.MULTILINE),
+        ("picture", "pictures"),
+    ),
+    "reddit_search": (
+        re.compile(r"^[0-9]{1,5}\. .*\[post_id [a-z0-9]+\]", re.MULTILINE),
+        ("thread", "threads"),
+    ),
+}
+_PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
 _MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
 _QUOTED = frozenset({"query", "pattern", "find", "text"})
@@ -233,7 +249,9 @@ def _call(args: Mapping[str, object]) -> str:
             text = " ".join(value.split())
             if key in {"url", "source"}:  # masked first: the password pattern needs the scheme
                 text = re.sub(r"\Ahttps?://", "", mask(text))
-            return json.dumps(text, ensure_ascii=False) if key in _QUOTED else text
+            # Quoted as written, as a coding agent's log shows a search: quotes inside it stay
+            # plain, never escaped.
+            return f'"{text}"' if key in _QUOTED else text
     if type(number := args.get("result")) is int:
         return f"search result #{number}"
     return ", ".join(f"{key}={_value(value)}" for key, value in args.items())
@@ -243,9 +261,20 @@ def _input(args: Mapping[str, object]) -> str:
     return "\n".join(f"{key}: {_value(value)}" for key, value in args.items())
 
 
-def _summary(text: str, *, ok: bool) -> str:
+def _summary(op: str, text: str, *, ok: bool) -> str:
+    """Return the line under a call: what it found, not the words it was asked with.
+
+    A search says how many results it listed ("8 results"); a page read names the page ("Title
+    (host)"); anything else gives its first line, without a closing colon.
+    """
+    if ok and (counted := _COUNTED.get(op)) is not None:
+        listed, nouns = counted
+        if count := len(listed.findall(text)):
+            return f"{count} {nouns[count != 1]}"
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    return first or ("Done" if ok else "Failed")
+    if ok and op in {"web_read", "browser_open"} and first.startswith("Page "):
+        first = _PAGE_ADDRESS.sub("", first.removeprefix("Page "))
+    return first.removesuffix(":").strip() or ("Done" if ok else "Failed")
 
 
 def _target(action: str, raw: object) -> str:
@@ -443,7 +472,7 @@ class OperationSteps:
         return {
             "kind": "tool_detail",
             "step_id": step_id,
-            "summary": shown(_summary(info.text, ok=info.ok), MAX_SUMMARY),
+            "summary": shown(_summary(info.op, info.text, ok=info.ok), MAX_SUMMARY),
             "output": shown(info.text, MAX_OUTPUT),
         }
 

@@ -246,6 +246,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat's step log reads properly: a search shows its words as written, `Search("patch
+  notes "Cold Beam"")` rather than with backslashes before the inner quotes; the line under a
+  search says how many results it listed ("8 results") instead of repeating the query, a page
+  read names the page; and the chevron that opens a step no longer wraps onto a line of its own.
+
 - The web chat shows a compaction while it runs: "Compacting the run's notes…" (a long run
   condensing its own work) or "Compacting the conversation…" stays on the working line until it
   ends, where before the page showed nothing until the summary was written. The desktop chat's

@@ -350,3 +350,90 @@ def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
     assert row["call"] == "user:[redacted]@video.example/watch?v=1"
     assert row.get("detail") == "video.example"
     assert "password" not in json.dumps(row)
+
+
+def test_a_search_with_quotes_in_it_shows_them_plainly() -> None:
+    # The step log showed Search("Hearth and Hollow \"General Magician Changes\" 3.0").
+    activity = OperationSteps()
+    query = 'Hearth and Hollow patch notes "General Magician Changes" 3.0'
+    activity.call(CallShown("web_search", {"query": query}, "s"))
+
+    row = activity.event({"event": "tool_call", "op": "web_search", "action": "s"})
+
+    assert row is not None
+    assert row["call"] == f'"{query}"'
+    assert "\\" not in str(row["call"])
+
+
+@pytest.mark.parametrize(
+    ("op", "text", "summary"),
+    [
+        (
+            "web_search",
+            (
+                "Results for '\"Cold Beam\" damage':\n"
+                "91. Ice Wizard Guide (wiki.example)\n   https://wiki.example/ice\n   A guide.\n"
+                "92. Patch notes (news.example)\n   https://news.example/p\n   Notes."
+            ),
+            "2 results",
+        ),
+        (
+            "web_search",
+            (
+                "Results for 'x':\n7. One (a.example)\n   https://a.example/\n   Snippet.\n"
+                "Result 7, One (a.example):\n1. a numbered line of the page read"
+            ),
+            "1 result",
+        ),
+        ("web_search", "The search found nothing.", "The search found nothing."),
+        (
+            "image_search",
+            (
+                "Pictures for 'panda':\n1. Panda (zoo.example), 800x600 [image_id i1]\n"
+                "2. Cub (zoo.example), 640x480 [image_id i2]"
+            ),
+            "2 pictures",
+        ),
+        (
+            "reddit_search",
+            (
+                "Reddit threads for 'kettle':\n1. r/Coffee: Descaling (score 4, 2 comments) "
+                "[post_id abc123]\n   It works."
+            ),
+            "1 thread",
+        ),
+        (
+            "web_read",
+            "Page MapleStory | News (www.nexon.com), read in the browser:\nGAMES",
+            "MapleStory | News (www.nexon.com), read in the browser",
+        ),
+        (
+            "browser_open",
+            "Page MapleStory | News (www.nexon.com): https://www.nexon.com/news\nText, part 1:",
+            "MapleStory | News (www.nexon.com)",
+        ),
+        ("run_command", "line one\nline two", "line one"),
+    ],
+)
+def test_the_line_under_a_call_says_what_it_found(op: str, text: str, summary: str) -> None:
+    activity = OperationSteps()
+    activity.call(CallShown(op, {}, "d"))
+    activity.event({"event": "tool_call", "op": op, "action": "d"})
+
+    detail = activity.call(CallShown(op, {}, "d", text, ok=True))
+
+    assert detail is not None
+    assert detail["summary"] == summary
+
+
+def test_a_failed_search_keeps_its_own_words_under_it() -> None:
+    activity = OperationSteps()
+    activity.call(CallShown("web_search", {}, "d"))
+    activity.event({"event": "tool_call", "op": "web_search", "action": "d"})
+
+    detail = activity.call(
+        CallShown("web_search", {}, "d", "Failed: the search is down.", ok=False)
+    )
+
+    assert detail is not None
+    assert detail["summary"] == "Failed: the search is down."

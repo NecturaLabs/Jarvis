@@ -660,6 +660,7 @@
 .step-call { min-inline-size: 0; overflow-wrap: anywhere; }
 .step-call b { font-weight: 500; }
 .step-args { color: var(--muted); }
+.step-tail { white-space: nowrap; }
 .step-chev { display: inline-block; inline-size: 0.75rem; block-size: 0.75rem; margin-inline-start: 0.375rem; vertical-align: -0.0625rem; color: var(--muted); opacity: 0; }
 .step-chev:dir(rtl) { scale: -1 1; }
 .step > summary:hover .step-chev, .step > summary:focus-visible .step-chev, .step[open] .step-chev { opacity: 1; }

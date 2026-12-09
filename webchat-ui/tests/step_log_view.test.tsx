@@ -25,12 +25,25 @@ test("each step is one line with its name, argument, time and result, in order",
   expect(rows).toHaveLength(5);
   expect(rows[0]).toContain("Thought for 2.0s");
   expect(rows[1]).toContain("<b>Fetch</b>");
-  expect(rows[1]).toContain("(docs.example.org/page)");
+  const text = (row: string) => row.replace(/<[^>]+>/g, "");
+  expect(text(rows[1])).toContain("Fetch(docs.example.org/page)");
   expect(rows[1]).toContain("1.6s");
   expect(rows[1]).toContain("Read 120 words");
   expect(rows[3]).toContain("Timed out after 15 s");
   expect(rows[4]).toContain("Not run");
-  expect(rows[4]).toContain("(notes.md)");
+  expect(text(rows[4])).toContain("(notes.md)");
+});
+
+test("the chevron that opens a step stays on the line of what ends the call", () => {
+  const html = renderToStaticMarkup(<StepLog steps={steps} />);
+  const rows = html.match(/<li\b[\s\S]*?<\/li>/g) ?? [];
+  // After the argument: the closing parenthesis and the chevron never part.
+  expect(rows[1]).toMatch(/<span class="step-tail">\)<svg[^>]*step-chev/);
+  // A call with nothing in parentheses keeps it beside its name.
+  const bare = renderToStaticMarkup(<StepLog steps={[
+    { step_id: 9, action: "time", label: "Checking the time", status: "done", name: "Time", input: "zone: UTC" },
+  ]} />);
+  expect(bare).toMatch(/<span class="step-tail"><b>Time<\/b><svg[^>]*step-chev/);
 });
 
 test("a reply's thoughts are one row at the top, each later thought added to it", () => {
