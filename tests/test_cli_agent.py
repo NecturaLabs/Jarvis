@@ -57,7 +57,13 @@ def test_the_agent_flag_works_before_or_after_the_command(
     assert main(argv) == 0
 
     answer = _answer(capsys)
-    assert answer == {"command": "speed", "ok": True, "exit": 0, "speech_speed": 1.0}
+    assert answer == {
+        "command": "speed",
+        "ok": True,
+        "exit": 0,
+        "speech_speed": 1.0,
+        "default": 1.0,
+    }
 
 
 def test_the_environment_asks_for_the_agent_format_once_for_every_command(
@@ -68,7 +74,13 @@ def test_the_environment_asks_for_the_agent_format_once_for_every_command(
     assert main(["speed"]) == 0
 
     answer = _answer(capsys)
-    assert answer == {"command": "speed", "ok": True, "exit": 0, "speech_speed": 1.0}
+    assert answer == {
+        "command": "speed",
+        "ok": True,
+        "exit": 0,
+        "speech_speed": 1.0,
+        "default": 1.0,
+    }
 
 
 def test_people_get_text_without_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -157,3 +169,15 @@ def test_a_command_that_crashes_still_answers_with_its_traceback(
     answer = _answer(capsys)
     assert answer["ok"] is False
     assert any("RuntimeError: the config could not be read" in line for line in answer["errors"])
+
+
+def test_voice_marks_the_current_voice_and_the_default_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--agent", "voice"]) == 0
+
+    voices = _answer(capsys)["voices"]
+    assert isinstance(voices, list)
+    defaults = [v["id"] for v in voices if v["default"]]
+    assert defaults == ["af_heart"]  # config's own default, `kokoro:af_heart`
+    assert [v["id"] for v in voices if v["current"]] == ["af_heart"]

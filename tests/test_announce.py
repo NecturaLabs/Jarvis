@@ -170,3 +170,17 @@ def test_written_drops_the_label_of_a_reminder_on_time_only() -> None:
     assert announce.written(late) == late.text
     assert announce.written(watch) == watch.text
     assert announce.written(bare) == bare.text
+
+
+def test_a_wake_ends_a_waiting_get_early_with_nothing() -> None:
+    hub = Hub()
+    with hub.subscribe() as feed:
+        threading.Timer(0.05, feed.wake).start()
+        started = time.monotonic()
+
+        assert feed.get(5.0) is None
+        assert time.monotonic() - started < 2.0
+        hub.publish("after", announce.WATCH)
+        item = feed.get(5.0)  # the wake is spent: the next get waits for a line again
+        assert item is not None
+        assert item.text == "after"

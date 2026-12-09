@@ -7,6 +7,7 @@ import queue
 import threading
 from typing import TYPE_CHECKING, Protocol
 
+from jarvis import statusbell
 from jarvis.audio import (
     Cue,
     KeepsDetections,
@@ -344,6 +345,7 @@ class VoiceBase:
         if state is self._state:
             return
         self._state = state
+        statusbell.ring()
         if self._audit is not None:
             origin = self._reply_origin
             self._audit.record(

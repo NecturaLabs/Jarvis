@@ -19,7 +19,7 @@ says which parts are built.
   Setting SearXNG up from the installer remains (#157).
 - **Voice polish**: speaking the first sentence while the rest is generated (#12) and follow-up requests
   without the wake word (#11) are built. A bare "Jarvis" wake word (#15) is not planned.
-  The [Omarchy bar module](configuration.md#the-omarchy-bar-module-14) is available (#14). Still to build:
+  The [Omarchy bar plugin](configuration.md#the-omarchy-bar-plugin) is available (#14). Still to build:
   interrupting Jarvis by voice without its own voice waking it (#13).
 - **Browser chat**: invited testers use Jarvis from a browser, each in a profile isolated from the PC
   ([web-chat.md](web-chat.md), ADRs 0046 to 0049). Its security audit is #156.

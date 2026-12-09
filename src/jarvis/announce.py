@@ -94,6 +94,7 @@ class Subscription:
         self._queue = collections.deque[Announcement](maxlen=size)
         self._ready = threading.Condition()
         self._closed = False
+        self._woken = False
         self.dropped = 0  # announcements lost to a full queue, not yet reported
 
     def push(self, item: Announcement) -> None:
@@ -105,10 +106,17 @@ class Subscription:
             self._ready.notify()
 
     def get(self, timeout: float) -> Announcement | None:
-        """Return the next announcement, or None after `timeout` seconds or once closed."""
+        """Return the next announcement, or None after `timeout` seconds, a `wake` or a close."""
         with self._ready:
-            self._ready.wait_for(lambda: bool(self._queue) or self._closed, timeout)
+            self._ready.wait_for(lambda: bool(self._queue) or self._closed or self._woken, timeout)
+            self._woken = False
             return self._queue.popleft() if self._queue else None
+
+    def wake(self) -> None:
+        """End a waiting `get` now, with or without an announcement (else the next `get`)."""
+        with self._ready:
+            self._woken = True
+            self._ready.notify_all()
 
     def take_dropped(self) -> int:
         """Return how many announcements were dropped since the last call."""

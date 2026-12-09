@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import ramguard
+from jarvis import ramguard, statusbell
 from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN, private_endpoint
 from jarvis.efforts import Routing
 from jarvis.jsonutil import obj, objs, unbroken_json
@@ -361,11 +361,13 @@ class _Loads:
         """Count a load request while it waits for its answer."""
         with self._lock:
             self._asking += 1
+        statusbell.ring()
         try:
             yield
         finally:
             with self._lock:
                 self._asking -= 1
+            statusbell.ring()
 
     @contextmanager
     def asking_alone(self) -> Generator[bool]:
@@ -373,11 +375,15 @@ class _Loads:
         with self._lock:
             alone = self._asking == 0
             self._asking += alone
+        if alone:
+            statusbell.ring()
         try:
             yield alone
         finally:
             with self._lock:
                 self._asking -= alone
+            if alone:
+                statusbell.ring()
 
     def pending(self) -> bool:
         """Return whether a load request is waiting for its answer."""
@@ -694,6 +700,8 @@ class StrataModel:
                 response = client.post("/unload", json={})
         except httpx.HTTPError:
             return False
+        finally:
+            statusbell.ring()
         return response.is_success
 
     def chat(  # ruff: ignore[too-many-arguments] - one call's settings, all keyword-only
