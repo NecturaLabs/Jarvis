@@ -1982,7 +1982,8 @@ export function App() {
   }, [chats, keepEffort]);
 
   /** Ask the server to stop a run; say so when it was not running any more. */
-  const stopRun = React.useCallback(async (body: { request?: string; chat?: string }, ownSend: boolean) => {
+  /** Stop a run by its request or chat; say whether the server stopped one. */
+  const stopRun = React.useCallback(async (body: { request?: string; chat?: string }, ownSend: boolean): Promise<boolean> => {
     try {
       const res = await api("/api/stop", body);
       const stopped = ((await res.json().catch(() => ({}))) as { stopped?: unknown }).stopped === true;
@@ -1990,10 +1991,12 @@ export function App() {
       if (note) showNotice(note);
       // Nothing was running: the page's idea of a run is stale, so ask the server for the real one.
       if (!stopped) void refreshRunRef.current();
+      return stopped;
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
         setErrorText(failureText(err, "Could not stop reply.", STOP_FAILED));
       }
+      return false;
     }
   }, [api, showNotice]);
 
@@ -2842,8 +2845,9 @@ export function App() {
     }
     const run = runInfoRef.current;
     if (!run) return;
-    await stopRun({ chat: run.chat }, false);
-  }, [handleStop, stopRun]);
+    // The run's own page says what starts next; this one says it too, as for a stop of its own.
+    if (await stopRun({ chat: run.chat }, false)) void announceHandoff(run.chat, false);
+  }, [announceHandoff, handleStop, stopRun]);
 
   /** A chat made only to hold a queue is dropped once the queue is empty and nothing runs in it. */
   const dropEmptyChat = React.useCallback((chat: string) => {

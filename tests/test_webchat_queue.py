@@ -114,9 +114,10 @@ def _start(origin: str, words: str, request: str, chat: str | None = None, token
         client.stream("POST", "/api/send", json=body, headers=headers) as response,
     ):
         for line in response.iter_lines():
-            if line:
-                return json.loads(line)["id"]
-    raise AssertionError("no event")
+            # A request can wait for the model turn a request still ending holds (`queued`) first.
+            if line and "id" in (event := json.loads(line)):
+                return event["id"]
+    raise AssertionError("no started event")
 
 
 def _chat(origin: str, chat: str) -> dict[str, Any]:
