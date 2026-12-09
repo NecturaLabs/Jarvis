@@ -777,3 +777,23 @@ def test_a_queued_message_whose_run_fails_is_first_in_its_held_queue_again(
     view = _chat(origin, chat)["queue"]
     assert _texts(view) == ["Broken."]
     assert view["held"] is True
+
+
+def test_undoing_the_removal_of_a_paused_queues_only_message_keeps_it_paused(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    worker.fail.add("Broken.")
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Broken."})
+    worker.gate("Long.").set()
+    _until(lambda: service.run_of("local") is None and "Broken." in worker.words)
+    view = _chat(origin, chat)["queue"]
+    assert view["held"] is True
+    removed = _post(origin, "/api/queue/remove", {"chat": chat, "id": view["items"][0]["id"]})
+    assert removed.json()["queue"]["items"] == []
+    back = _post(origin, "/api/queue/add", {"chat": chat, "message": "Broken.", "at": 0}).json()
+    assert back["queue"]["held"] is True
+    assert "run" not in back
+    assert worker.words == ["Long.", "Broken."]

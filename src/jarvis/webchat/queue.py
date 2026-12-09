@@ -156,7 +156,7 @@ class Queues:
             if found is None or item is None:
                 return None
             found.items.remove(item)
-            if not found.items:
+            if not found.items and not found.held:  # a held queue stays held for what comes back
                 del chats[chat]
             self._save(root)
             return item
@@ -204,9 +204,12 @@ class Queues:
     def hold(self, root: Path, chat: str, *, held: bool) -> None:
         """Hold a chat's queue (its run failed) or let it send again."""
         with self._lock:
-            found = self._chats(root).get(chat)
+            chats = self._chats(root)
+            found = chats.get(chat)
             if found is not None and found.held != held:
                 found.held = held
+                if not held and not found.items:
+                    del chats[chat]
                 self._save(root)
 
     def drop(self, root: Path, chat: str) -> bool:
