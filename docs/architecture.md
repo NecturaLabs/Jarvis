@@ -211,7 +211,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
-| `pc/background.py` | Commands `run_command` keeps running (a dev server): each recorded by its scope and process id, ended by that scope, and ended at once if it listens beyond this PC. | Stop anything but its own scope; leave a server reachable from the network. |
+| `pc/background.py` | Commands `run_command` keeps running (dev servers): each recorded with its scope and PID, ended by that scope, or at once if it listens off this PC. | Stop anything but its own scope; leave a server reachable from the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
@@ -229,7 +229,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `paths.py` | XDG paths. |  |
 | `webchat/`: `__main__.py`, `server.py`, `transport.py`, `auth.py`, `chat.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `usrview.py`, `profile.py` | Isolated workers. | |
-| `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py` | Speech, images, terms. | |
+| `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py` | Speech, images, terms, hardware. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |
