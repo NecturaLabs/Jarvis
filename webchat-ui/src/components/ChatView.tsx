@@ -1061,24 +1061,18 @@ export function ChatView({
                 title="Inspect context window usage"
                 className={cn(
                   "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
-                  ctxLevel === "high"
-                    ? "border-error-border bg-error-tint text-error-text"
-                    : ctxLevel === "warn"
-                      ? "border-warn-border bg-warn-tint text-warn"
-                      : ctxOpen
-                        ? "border-accent-border bg-accent-tint text-accent-text"
-                        : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+                  ctxLevel === "near"
+                    ? "border-warn-border bg-warn-tint text-warn"
+                    : ctxOpen
+                      ? "border-accent-border bg-accent-tint text-accent-text"
+                      : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
                 )}
               >
                 <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
                   <span
                     className={cn(
                       "block h-full rounded-full transition-[width]",
-                      ctxLevel === "high"
-                        ? "bg-error-text"
-                        : ctxLevel === "warn"
-                          ? "bg-warn"
-                          : "bg-primary",
+                      ctxLevel === "near" ? "bg-warn" : "bg-primary",
                     )}
                     style={{ width: `${ctxPct}%` }}
                   />
@@ -1096,7 +1090,7 @@ export function ChatView({
                   role="dialog"
                   tabIndex={-1}
                   aria-label="Context window usage"
-                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-72 gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
+                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] end-0 z-30 grid w-72 max-w-[calc(100vw-2rem)] gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-xs font-semibold text-foreground">
@@ -1105,11 +1099,7 @@ export function ChatView({
                     <span
                       className={cn(
                         "text-xs font-semibold tabular-nums",
-                        ctxLevel === "high"
-                          ? "text-error-text"
-                          : ctxLevel === "warn"
-                            ? "text-warn"
-                            : "text-accent-text",
+                        ctxLevel === "near" ? "text-warn" : "text-accent-text",
                       )}
                     >
                       {ctxPct}% used
@@ -1120,11 +1110,7 @@ export function ChatView({
                     <div
                       className={cn(
                         "h-full rounded-full transition-[width]",
-                        ctxLevel === "high"
-                          ? "bg-error-text"
-                          : ctxLevel === "warn"
-                            ? "bg-warn"
-                            : "bg-primary",
+                        ctxLevel === "near" ? "bg-warn" : "bg-primary",
                       )}
                       style={{ width: `${ctxPct}%` }}
                     />
@@ -1162,7 +1148,10 @@ export function ChatView({
                   </dl>
 
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    Jarvis compacts a long run by itself. Start a new chat to reset the window.
+                    {ctxLevel === "near"
+                      ? "Nearly full: Jarvis will summarise the older work by itself and carry on. "
+                      : "Jarvis summarises older work by itself when this fills. "}
+                    Start a new chat to reset the window.
                   </p>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">

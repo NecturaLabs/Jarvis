@@ -48,6 +48,7 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { DEFAULT_PREFS } from "@/lib/preferences";
+import { contextFigure } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
 import type {
   AccessData,
@@ -1873,10 +1874,9 @@ export function MobileOptionsDialog({
   onOpenAccessibility: () => void;
   onOpenDiagnostics: () => void;
 }) {
-  const ctxPct =
-    contextState?.window
-      ? Math.min(100, Math.round((contextState.used / contextState.window) * 100))
-      : 0;
+  const { pct: ctxPct, level: ctxLevel } = contextState?.window
+    ? contextFigure(contextState)
+    : { pct: 0, level: "" };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1940,7 +1940,7 @@ export function MobileOptionsDialog({
                 <span
                   className={cn(
                     "block h-full rounded-full",
-                    ctxPct >= 90 ? "bg-error-text" : ctxPct >= 75 ? "bg-warn" : "bg-primary",
+                    ctxLevel === "near" ? "bg-warn" : "bg-primary",
                   )}
                   style={{ width: `${ctxPct}%` }}
                 />

@@ -87,9 +87,14 @@ describe("the context figure", () => {
     expect(contextFigure({ used: 12300, window: 32768 })).toEqual({ pct: 38, level: "" });
   });
 
-  test("warns from 75 per cent and flags 90", () => {
-    expect(contextFigure({ used: 80, window: 100 }).level).toBe("warn");
-    expect(contextFigure({ used: 95, window: 100 }).level).toBe("high");
+  test("raises no alarm for a filling window, which Jarvis compacts by itself", () => {
+    expect(contextFigure({ used: 80, window: 100 }).level).toBe("");
+    expect(contextFigure({ used: 89, window: 100 }).level).toBe("");
+  });
+
+  test("says from 90 per cent that a compaction is near", () => {
+    expect(contextFigure({ used: 90, window: 100 }).level).toBe("near");
+    expect(contextFigure({ used: 100, window: 100 }).level).toBe("near");
   });
 
   test("never passes 100", () => {
