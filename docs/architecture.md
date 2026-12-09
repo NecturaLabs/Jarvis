@@ -133,7 +133,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/say.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/say.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, a module per command group. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
@@ -183,7 +183,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual window for `jarvis chat`: layers from `base` up to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual window for `jarvis chat`: layers `base` to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
@@ -228,7 +228,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `server.py`, `transport.py`, `auth.py`, `chat.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py` | Isolated workers | |
+| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |

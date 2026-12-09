@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from jarvis.config import ModelConfig
+from jarvis.media import watch
 from jarvis.model import StrataModel
 from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis.webchat.chat import ChatBusyError, ChatService
@@ -483,6 +484,7 @@ def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
     monkeypatch.setattr(worker, "answer", fake_answer)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
 
+    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
     worker.main()
 
     assert [model.pin_prefix for model in used] == [False]

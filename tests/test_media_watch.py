@@ -1,7 +1,9 @@
 """Watching a video: a transcript, frames and facts, all made on the PC (`jarvis.media.watch`)."""
 
+import fcntl
 import io
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,6 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from jarvis import paths
 from jarvis.media import watch
 from jarvis.media.watch import (
     FRAMES,
@@ -30,6 +33,8 @@ from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
+    Result,
     request_scope,
     validate_args,
 )
@@ -37,6 +42,8 @@ from jarvis.pc.shell import Ran
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from numpy.typing import NDArray
 
 URL = "https://video.example/watch?v=abc123"
@@ -88,6 +95,16 @@ class _Proxy:
         self.events.append("stop")
 
 
+@pytest.fixture
+def _owner_asks() -> Iterator[None]:
+    """Run each test in a request the owner made, as a watch needs (`refuse_unless_owner`)."""
+    with request_scope(foreign=False, words="watch this video"):
+        yield
+
+
+pytestmark = pytest.mark.usefixtures("_owner_asks")
+
+
 class _Programs:
     """Stands in for the scope and the sandboxes: yt-dlp, FFprobe and FFmpeg, by their argv."""
 
@@ -100,10 +117,24 @@ class _Programs:
         self.bot_checks = bot_checks  # downloads refused by the site's bot check before one works
         self.calls: list[list[str]] = []
         self.folders: list[Path] = []
+        self.passed: list[tuple[int, ...]] = []
+        self.jobs: list[list[str]] = []
+        self.read: list[bytes] = []  # what each run could read of the file it was given
 
-    def __call__(self, argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
+    def __call__(
+        self,
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
         del unit, timeout_s, keep
         self.calls.append(argv)
+        self.passed.append(pass_fds)
+        for fd in pass_fds:
+            self.read.append(os.pread(fd, 64, 0))
         if "--description=Jarvis download" in argv:
             return self._yt_dlp(Path(argv[-3]))
         folder = Path(argv[argv.index("--chdir") + 1])
@@ -124,6 +155,7 @@ class _Programs:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
         self.url = (folder / "url.txt").read_text(encoding="utf-8").strip()
         self.job = job
+        self.jobs.append(job["argv"])
         if self.bot_checks:
             self.bot_checks -= 1
             return Ran(1, "ERROR: [youtube] x: Sign in to confirm you're not a bot.")
@@ -137,7 +169,11 @@ class _Programs:
 
 
 def _watcher(
-    tmp_path: Path, programs: _Programs, heard: list[float] | None = None
+    tmp_path: Path,
+    programs: _Programs,
+    heard: list[float] | None = None,
+    swap: Callable[[Path], None] | None = None,
+    single: Callable[[Path], bool] = lambda _path: True,
 ) -> tuple[Watcher, list[str]]:
     admitted: list[str] = []
     sockets = Path(tempfile.mkdtemp(prefix="s", dir=tmp_path.parent))  # a short path
@@ -154,6 +190,8 @@ def _watcher(
         if not path.is_relative_to(tmp_path / "Videos"):
             msg = f"{raw} is outside the folders that may be read."
             raise OperationRefusedError(msg)
+        if swap is not None:
+            swap(path)  # after the check, before the read
         return path
 
     def transcribe(samples: NDArray[np.int16], timeout_s: float) -> str:
@@ -168,6 +206,8 @@ def _watcher(
         run=programs,
         proxy=_Proxy,  # ty: ignore[invalid-argument-type] - a stand-in
         work=lambda: tmp_path / "state" / "video",
+        lock=lambda: tmp_path / "state" / "video" / watch.LOCK_FILE,
+        single=single,
         sockets=lambda: sockets,
         sleep=lambda _s: None,
     )
@@ -210,7 +250,7 @@ def test_a_link_is_downloaded_then_heard_and_seen(tmp_path: Path) -> None:
     assert result.looks[0].name == "frame at 0m08s"
     assert max(result.looks[0].width, result.looks[0].height) <= watch.FRAME_SIDE
     assert f"{FRAMES} frames follow" in result.text
-    assert not list((tmp_path / "state" / "video").iterdir())  # its private folder is gone
+    assert not list((tmp_path / "state" / "video").glob("watch-*"))  # its private folder is gone
 
 
 def test_the_tools_that_read_the_video_run_without_a_network(tmp_path: Path) -> None:
@@ -226,11 +266,13 @@ def test_the_tools_that_read_the_video_run_without_a_network(tmp_path: Path) -> 
         assert "--unshare-all" in argv
         assert "-p" in argv
         assert "MemoryMax=2G" in argv
-        mount = argv.index("--ro-bind", argv.index("/usr") + 1)
-        assert argv[mount : mount + 3] == ["--ro-bind", str(path), SOURCE_IN]
+        mount = argv.index("--ro-bind-fd")
+        assert argv[mount + 2] == SOURCE_IN
+        assert str(path) not in argv  # handed over open, never by its path
         tail = argv[argv.index("--", argv.index("--chdir")) + 1 :]
         assert tail[0] in {watch.FFMPEG, watch.FFPROBE}
-        assert str(path) not in tail  # the file is read only where the sandbox sees it
+    assert set(programs.passed) == {(int(ffmpeg[0][ffmpeg[0].index("--ro-bind-fd") + 1]),)}
+    assert programs.read == [b"v" * 10] * 3
 
 
 def test_a_video_file_on_the_pc_is_watched_from_its_folder(tmp_path: Path) -> None:
@@ -319,7 +361,7 @@ def test_a_folder_or_a_file_too_large_is_not_watched(
     folder.mkdir(parents=True)
     monkeypatch.setattr(watch, "MAX_FILE_BYTES", 5)
 
-    with pytest.raises(OperationError, match="is not a file"):
+    with pytest.raises(OperationError, match="is a folder"):
         _op(watcher).run({"source": str(folder)})
     with pytest.raises(OperationError, match="too large to watch"):
         _op(watcher).run({"source": str(_file(tmp_path, size=6))})
@@ -342,7 +384,7 @@ def test_a_download_that_fails_says_why(tmp_path: Path, output: str, said: str) 
     with pytest.raises(OperationError, match=said):
         _op(watcher).run({"source": URL})
 
-    assert not list((tmp_path / "state" / "video").iterdir())
+    assert not list((tmp_path / "state" / "video").glob("watch-*"))
 
 
 def test_a_recording_without_pictures_is_only_heard(tmp_path: Path) -> None:
@@ -493,6 +535,9 @@ def test_a_bot_check_the_site_asked_once_is_passed_by_asking_again(tmp_path: Pat
 
     downloads = [argv for argv in programs.calls if "--description=Jarvis download" in argv]
     assert len(downloads) == 2
+    assert programs.jobs[0].count("--extractor-args") == 0
+    # Asked again as the kinds of player YouTube served while it checked the default ones.
+    assert " ".join(watch.OTHER_PLAYERS) in " ".join(programs.jobs[1])
     assert '"Launch day"' in result.text
 
 
@@ -502,3 +547,152 @@ def test_a_bot_check_asked_twice_says_so(tmp_path: Path) -> None:
 
     with pytest.raises(OperationError, match="confirm it is not a bot; try again in a minute"):
         _op(watcher).run({"source": URL})
+
+
+def test_a_request_heard_in_pc_audio_cannot_start_a_watch(tmp_path: Path) -> None:
+    programs = _Programs()
+    watcher, admitted = _watcher(tmp_path, programs)
+
+    with (
+        request_scope(foreign=True, said="watch this video"),
+        pytest.raises(OperationRefusedError, match="only the owner"),
+    ):
+        _op(watcher).run({"source": URL})
+
+    assert admitted == []
+    assert programs.calls == []
+
+
+def test_pc_audio_under_the_owners_grant_may_start_a_watch(tmp_path: Path) -> None:
+    programs = _Programs(probe=_probe(30.0))
+    watcher, _ = _watcher(tmp_path, programs)
+
+    with request_scope(foreign=True, delegated=True, said="watch this video"):
+        result = _op(watcher).run({"source": URL})
+
+    assert '"Launch day"' in result.text
+
+
+def test_a_file_swapped_for_a_link_after_the_check_is_not_read(tmp_path: Path) -> None:
+    programs = _Programs()
+    secret = tmp_path / "secret.mp4"
+    secret.write_bytes(b"secret")
+    path = _file(tmp_path)
+
+    def swapped(checked: Path) -> None:
+        checked.unlink()
+        checked.symlink_to(secret)
+
+    watcher, _ = _watcher(tmp_path, programs, swap=swapped)
+
+    with pytest.raises(OperationError, match="could not be opened"):
+        _op(watcher).run({"source": str(path)})
+
+    assert programs.calls == []
+
+
+def test_a_file_with_a_second_name_on_disk_is_not_read(tmp_path: Path) -> None:
+    programs = _Programs()
+    secret = tmp_path / "secret.mp4"
+    secret.write_bytes(b"secret")
+    folder = tmp_path / "Videos"
+    folder.mkdir()
+    (folder / "talk.mp4").hardlink_to(secret)
+    watcher, _ = _watcher(tmp_path, programs)
+
+    with pytest.raises(OperationError, match="hard link"):
+        _op(watcher).run({"source": str(folder / "talk.mp4")})
+
+    assert programs.calls == []
+
+
+def test_a_watch_another_process_holds_is_told_to_ask_again_after_it(tmp_path: Path) -> None:
+    programs = _Programs()
+    watcher, _ = _watcher(tmp_path, programs)
+    work = tmp_path / "state" / "video"
+    work.mkdir(parents=True)
+    held = os.open(work / watch.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    other = os.open(f"/proc/self/fd/{held}", os.O_RDWR)  # a second open: its own lock
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(OperationError, match="one is watched at a time"):
+            _op(watcher).run({"source": URL})
+    finally:
+        os.close(other)
+        os.close(held)
+
+    assert programs.calls == []
+    result = _op(watcher).run({"source": str(_file(tmp_path))})  # free again
+    assert "Video file talk.mp4" in result.text
+
+
+def test_a_stopped_request_stops_transcribing(tmp_path: Path) -> None:
+    programs = _Programs(probe=_probe(130.0))
+    watcher, _ = _watcher(tmp_path, programs)
+
+    with (
+        request_scope(foreign=False, words="watch it", cancelled=lambda: True),
+        pytest.raises(OperationStoppedError),
+    ):
+        _op(watcher).run({"source": str(_file(tmp_path))})
+
+    assert not list((tmp_path / "state" / "video").glob("watch-*"))
+
+
+def test_a_relayed_watch_goes_to_the_relay_once_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = _Programs()
+    watcher, admitted = _watcher(tmp_path, programs)
+    sent: list[dict[str, object]] = []
+
+    def relay(args: dict[str, object]) -> Result:
+        sent.append(args)
+        return Result("watched elsewhere", Origin.WEB)
+
+    monkeypatch.setattr(watch, "RELAY", relay)
+
+    result = _op(watcher).run({"source": URL, "frames": 4})
+
+    assert result.text == "watched elsewhere"
+    assert admitted == [URL]
+    assert sent == [{"source": URL, "frames": 4}]
+    assert programs.calls == []  # nothing runs here
+
+
+def test_jarvis_in_the_sandbox_profile_shares_the_live_watch_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(paths, "_selected", [paths.LIVE])
+    held_at = paths.live_state_dir() / "video" / watch.LOCK_FILE
+    held_at.parent.mkdir(parents=True)
+    held = os.open(held_at, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)  # the web chat's server, which runs in live, watches
+    paths.select_profile(paths.SANDBOX)
+    programs = _Programs()
+    watcher = Watcher(str, Path, lambda *_a: "", run=programs)
+    try:
+        with pytest.raises(OperationError, match="one is watched at a time"):
+            _op(watcher).run({"source": URL})
+    finally:
+        os.close(held)
+
+    assert programs.calls == []
+
+
+def test_a_hard_link_is_refused_only_where_read_file_refuses_one(tmp_path: Path) -> None:
+    programs = _Programs(probe=_probe(30.0))
+    elsewhere = tmp_path / "library" / "talk.mp4"
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(b"v" * 10)
+    folder = tmp_path / "Videos"
+    folder.mkdir()
+    (folder / "talk.mp4").hardlink_to(elsewhere)
+    outside_home, _ = _watcher(
+        tmp_path, programs, single=lambda path: path.is_relative_to(tmp_path / "home")
+    )
+
+    result = _op(outside_home).run({"source": str(folder / "talk.mp4")})
+
+    assert "Video file talk.mp4" in result.text

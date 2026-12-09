@@ -85,8 +85,12 @@ def launcher_environment() -> dict[str, str]:
     return {"PATH": PATH} | {key: os.environ[key] for key in keep if key in os.environ}
 
 
-def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
+def run_in_scope(
+    argv: list[str], unit: str, timeout_s: float, keep: int, *, pass_fds: tuple[int, ...] = ()
+) -> Ran:
     """Run `argv` with its output and errors together, then end its whole scope.
+
+    `pass_fds` are open files it is given by number; no other descriptor of Jarvis's is.
 
     Only the first `keep` bytes are kept: the rest is read and dropped, so a command that writes
     without end neither blocks nor fills Jarvis's memory. The pipe is read unbuffered, so it can
@@ -106,6 +110,7 @@ def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran
         stderr=subprocess.STDOUT,
         env=launcher_environment(),
         bufsize=0,
+        pass_fds=pass_fds,
     )
     kept = bytearray()
     reader = threading.Thread(

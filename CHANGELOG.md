@@ -24,7 +24,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `start` and `end` pick a part of a longer one. A link is admitted as `web_read` admits one and
   downloaded at 720p in `media_download`'s sandbox; FFmpeg reads the video in a sandbox with no
   network; Voxtype transcribes it on the speech engine's own settings, detecting its language. A
-  ten-minute video took 21.5 s from a file on this PC. Not in the web chat.
+  ten-minute video took 21.5 s from a file on this PC. The web chat has it too: a link, or a video
+  in the profile's workspace, watched by the server for the worker, whose sandbox has no speech
+  engine or graphics card. One video at a time across the PC; a reply watches at most three, and
+  the owner's `deny` for `watch_video` holds there too.
+  - Only the owner's own request starts a watch: a request heard only in PC audio needs their grant.
+  - A video file is opened once without following a link (a hard link is refused) and handed to
+    FFmpeg's sandbox open, so a file swapped in after the check is never the one read.
+  - When YouTube's bot check refuses a link, Jarvis asks once more as players that need no
+    proof-of-origin token. In a test that forced the check on the first try, the second try fetched
+    a ten-minute video in 41 s.
 
 - The model can look at pictures from the web itself (`see_pictures`): a picture's address, all the
   pictures of a page (by its address or a search result), or the `image_id`s `image_search` and

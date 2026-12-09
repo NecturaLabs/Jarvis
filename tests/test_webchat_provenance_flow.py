@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from jarvis.config import ModelConfig
+from jarvis.media import watch
 from jarvis.model import ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.web.ops import Found
@@ -88,6 +89,7 @@ def _run_worker(
     }
     monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
+    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
     worker.main()
     events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)
     assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]

@@ -20,6 +20,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.app import build
 from jarvis.efforts import KNOWN, Routing
+from jarvis.media import watch
 from jarvis.memory import Turn
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
@@ -28,6 +29,7 @@ from jarvis.transcript import SESSION_ID
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.steps import OperationSteps
+from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
@@ -45,7 +47,6 @@ UNAVAILABLE = frozenset(
         "ask_owner",
         "forget_conversation",
         "media_download",
-        "watch_video",
         "open_app",
         "open_url",
         "os_skill",
@@ -160,15 +161,21 @@ class SteerInbox:
 
     A reader thread takes them from `source` as they come; the agent takes them before its next
     model call (`take`), and `taken` hears how many it has taken in all, so the server knows which
-    joined the request. A line that is not such an object ends the reading.
+    joined the request. The server's answer to a watched video (`{"watched": {...}}`) goes to
+    `videos`. A line that is neither ends the reading, as does the input's end, which also tells
+    `videos` no answer is coming.
     """
 
     def __init__(
-        self, source: IO[str] | None = None, taken: Callable[[int], None] | None = None
+        self,
+        source: IO[str] | None = None,
+        taken: Callable[[int], None] | None = None,
+        videos: VideoRelay | None = None,
     ) -> None:
         """Start reading `source` (None: words come only through `put`)."""
         self._words: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._taken = taken
+        self._videos = videos
         self._count = 0
         if source is not None:
             threading.Thread(
@@ -176,16 +183,23 @@ class SteerInbox:
             ).start()
 
     def read(self, source: IO[str]) -> None:
-        """Take steer lines from `source` until it ends or sends something else."""
-        for line in source:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                return
-            text = event.get("steer") if isinstance(event, dict) else None
-            if not isinstance(text, str):
-                return
-            self.put(text)
+        """Take steer and video lines from `source` until it ends or sends something else."""
+        try:
+            for line in source:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    return
+                if self._videos is not None and isinstance(event, dict) and "watched" in event:
+                    self._videos.answer(event["watched"])
+                    continue
+                text = event.get("steer") if isinstance(event, dict) else None
+                if not isinstance(text, str):
+                    return
+                self.put(text)
+        finally:
+            if self._videos is not None:
+                self._videos.answer(None)  # a video still waiting gets no answer now
 
     def put(self, text: str) -> None:
         """Add words for the agent to take."""
@@ -284,6 +298,7 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     on_step: Callable[[dict[str, object]], None] | None = None,
     effort: str = "",
     steers: SteerInbox | None = None,
+    videos: bool = False,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -292,12 +307,14 @@ def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabi
     the request carried; when any of them could not be read, the reply says so instead of
     answering as if the model had seen them. `effort` is the thinking effort the request starts
     at ("" for the config's, `effort_limits`), and `steers` the words typed while it runs.
+    `videos` says the server watches videos for the worker (`watch_video`, `media.watch.RELAY`).
     """
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
         return UNREAD_PICTURES
     saved = config.load()
-    disabled = {**saved.boundaries.classes, **dict.fromkeys(UNAVAILABLE, "deny")}
+    unavailable = UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}
+    disabled = {**saved.boundaries.classes, **dict.fromkeys(unavailable, "deny")}
     spotify = (
         spotify
         if not coding and spotify and TokenStore(spotify, paths.spotify_token_file()).has_login()
@@ -372,7 +389,11 @@ def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply."""
     # The request is the first line; words typed while it runs follow, one line each.
     request = json.loads(sys.stdin.readline())
-    steers = SteerInbox(sys.stdin, lambda count: print(json.dumps({"steered": count}), flush=True))
+    videos = VideoRelay()
+    watch.RELAY = videos.watch  # this process's watch_video: the server watches (`videos`)
+    steers = SteerInbox(
+        sys.stdin, lambda count: print(json.dumps({"steered": count}), flush=True), videos
+    )
     # A web chat has many conversations: no pinned prefix, so Strata can evict the idle ones
     words = request.get("efforts")
     known = tuple(w for w in KNOWN if isinstance(words, list) and w in words)
@@ -405,6 +426,7 @@ def main() -> None:
         on_step=lambda info: print(json.dumps({"step": info}, ensure_ascii=False), flush=True),
         effort=str(request.get("effort", "")),
         steers=steers,
+        videos=request.get("videos") is True,
     )
     print(json.dumps({"web_state": snapshot_web_state(found)}, ensure_ascii=False), flush=True)
     payload: dict[str, object] = {"done": reply}

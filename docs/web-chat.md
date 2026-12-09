@@ -128,6 +128,17 @@ PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only und
 destination checks and closes when the turn ends; in Coding mode, `browser_preview` and
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
+Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The worker has
+no speech engine or graphics card, so it hands the call to the server, which watches it as the
+desktop Jarvis does and sends back the transcript and frames. The server checks the call again: a
+web address, or a file under `/workspace` opened from that profile's workspace without following a
+link. One video is watched at a time across the PC, the desktop Jarvis included; a second request
+is told one is being watched and to ask again after it. A reply watches at most three videos. The
+time they take is not counted against the turn's own limit, up to two hours, and stopping the reply
+stops the watch. The owner's `deny` for `watch_video` in `[boundaries.classes]` turns it off here
+too. The server's log notes each watch with the profile's workspace, how it ended and how long it
+took.
+
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
 **Connections** in the sidebar and play through their own Spotify devices. Development Mode apps also

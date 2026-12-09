@@ -1,6 +1,6 @@
 # ADR: Isolated profiles for browser chat
 
-**Status:** accepted 2026-12-08 as built; amended by 0048
+**Status:** accepted 2026-12-08 as built; amended by 0048; amended 2026-12-09 (videos)
 **Date:** 2026-12-04
 **Amends:** [ADR 0043](0043-sandbox-environment.md)
 
@@ -38,6 +38,21 @@ current terms of use, which say this, before any chat, speech or diagnostics rou
 The browser worker requires Bubblewrap and a user systemd scope. It can reach the configured
 model and search services. The browser's workspace requires a FUSE driver. Access to the
 maintainer's desktop and credentials is excluded from the worker.
+
+## Amendment (2026-12-09): the server watches videos for a worker
+
+`watch_video` needs Voxtype, the graphics card and the sandboxes FFmpeg and yt-dlp run in,
+none of which the worker has. Leaving the tool out of the web chat was the other option. Instead
+the worker relays the call to the server (`webchat/videos.py`), which watches it on the host
+with the owner's speech settings, state folder and user scopes. This is the first work the
+host does at a worker's request, so the server treats each call as untrusted. It checks the call
+against the tool's schema again, and takes only a web address or a file in that profile's own
+workspace, opened from `/` without following a link. The call runs in no owner's request. A
+profile's reply watches at most three videos and adds at most two hours to its time. A second call
+while one runs breaks the relay, and a worker that stops reading its input ends the turn. One
+video is watched at a time across the PC. A profile's watch tells the owner's own request to ask
+again after it, as any second watch is told, and the owner's `deny` for `watch_video` switches it
+off in the web chat too. The worker still has no access to the desktop or its credentials.
 
 ## Related
 

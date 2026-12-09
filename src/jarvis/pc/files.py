@@ -515,7 +515,7 @@ class Boundary:
         return path
 
 
-def _open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
+def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
     """Open a file for reading without following any link or blocking on a pipe.
 
     With `single`, a file with more than one name on disk (a hard link) is refused.
@@ -893,7 +893,7 @@ class FileOps:
         """
         path = self._boundary.readable(str(args["path"]))
         shown = self._boundary.show(path)
-        fd, info = _open_regular(path, shown, single=self._single(path))
+        fd, info = open_regular(path, shown, single=self._single(path))
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_READ_BYTES)
             if _picture_like(path, data):
