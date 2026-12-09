@@ -114,7 +114,9 @@ programs Coding offers (when installed under `/usr`): the shell and common comma
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
 and linters, jq and curl, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot
-read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
+read the PC's hardware details under /proc. A seccomp filter refuses kernel interfaces no command
+needs and kernel exploits keep using: io_uring, the key rings, BPF, userfaultfd, perf events, `AF_VSOCK`
+sockets and new user namespaces; threads, child processes and ordinary sockets work as usual. Each workspace is an independent 10 GB ext4 image on
 the chosen drive. Its hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`): files there
 last from one command to the next, and before a command runs, at most every 10 minutes, Jarvis
 clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The

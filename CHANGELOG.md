@@ -234,6 +234,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `search_transcripts` description now instruct Jarvis never to reference or search earlier
   sessions unprompted.
 
+### Security
+
+- Bash in the browser chat runs under a seccomp filter (#156): io_uring, the kernel key rings, BPF,
+  userfaultfd, perf events, `AF_VSOCK` sockets and new user namespaces are refused, so a tester's
+  command cannot reach those kernel interfaces. C, Node and npm, Python and .NET work as before.
+
 ### Changed
 
 - New Jarvis Web sign-ins last 14 days instead of 24 hours. Sign-out and revocation

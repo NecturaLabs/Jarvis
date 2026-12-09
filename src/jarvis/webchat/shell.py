@@ -14,6 +14,7 @@ from jarvis.operations import Operation, OperationError, Request, Result, curren
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.web.proxy import EgressProxy
+from jarvis.webchat import seccomp
 from jarvis.webchat.usrview import no_hardware
 from jarvis.webchat.workspaces import open_tmp
 
@@ -195,8 +196,14 @@ def operation() -> Operation:
     )
 
 
-def _command_line(
-    command: str, sock_path: Path, auth_path: Path, bridge_path: Path, tmp_fd: int
+def _command_line(  # ruff: ignore[too-many-arguments] - each is a separate mount or descriptor
+    command: str,
+    sock_path: Path,
+    auth_path: Path,
+    bridge_path: Path,
+    *,
+    tmp_fd: int,
+    filter_fd: int,
 ) -> list[str]:
     return [
         "/usr/bin/prlimit",
@@ -206,6 +213,8 @@ def _command_line(
         BWRAP,
         *ISOLATED,
         *NO_NAMESPACES,
+        "--seccomp",
+        str(filter_fd),
         *SYSTEM,
         "--ro-bind-try",
         "/etc/ssl",
@@ -292,6 +301,19 @@ def _make_proxy(sock_path: Path) -> EgressProxy:
     )
 
 
+def _filter_fd() -> int:
+    """Return a descriptor holding the seccomp filter every command runs under.
+
+    Raises:
+        OperationError: the filter is not written for this machine's architecture.
+    """
+    try:
+        return seccomp.program_fd()
+    except seccomp.UnsupportedError as exc:
+        msg = "Commands run only on x86-64 PCs."
+        raise OperationError(msg) from exc
+
+
 def _run(args: dict[str, Any]) -> Result:
     request = current_request()
     refuse_unless_owner(
@@ -325,14 +347,18 @@ def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
     auth_path = egress_dir / "auth"
     bridge_path = egress_dir / "bridge.py"
     proxy = _make_proxy(sock_path)
+    filter_fd = -1
     try:
         proxy.start()
         _write_private(auth_path, proxy.credential + "\n", 0o600)
         _write_private(bridge_path, _EGRESS_BRIDGE, 0o500)
-        line = _command_line(command, sock_path, auth_path, bridge_path, tmp_fd)
+        filter_fd = _filter_fd()
+        line = _command_line(
+            command, sock_path, auth_path, bridge_path, tmp_fd=tmp_fd, filter_fd=filter_fd
+        )
         with subprocess.Popen(
             line,
-            pass_fds=(tmp_fd,),
+            pass_fds=(tmp_fd, filter_fd),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -363,6 +389,8 @@ def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
                     process.kill()
                 code = process.wait(timeout=2)
     finally:
+        if filter_fd >= 0:
+            os.close(filter_fd)
         proxy.stop()
         shutil.rmtree(egress_dir, ignore_errors=True)
     words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")

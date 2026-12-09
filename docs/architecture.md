@@ -218,7 +218,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
-| `pc/regexwork.py` | Regular expressions for `search_files`, matched in a child process stopped at a deadline. | Read a file or take other input. |
+| `pc/regexwork.py` | Regular expressions for `search_files`, matched in a child process with a deadline. | Read a file or take other input. |
 
 ### Support
 
@@ -226,19 +226,19 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `paths.py` | XDG paths. |  |
+| `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `server.py`, `transport.py`, `auth.py`, `chat.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `usrview.py`, `profile.py` | Isolated workers. | |
+| `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats. | |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
-| `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |
+| `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
 | `redact.py` | `redact`: token-shaped secrets masked in the audit log. | Mask what the model reads. |
-| `secretfile.py` | `write_private` and `read_private`: 0600 files, no links. |  |
-| `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. |  |
-| `privacy.py` | What Jarvis keeps: narrowing modes and expiry. |  |
-| `jsonutil.py` | `obj` and `objs`: typed JSON from outside. |  |
-| `wording.py` | The one shape of a refused or failed tool result. |  |
+| `secretfile.py` | `write_private` and `read_private`: 0600 files, no links. | |
+| `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
+| `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
+| `jsonutil.py` | `obj` and `objs`: typed JSON from outside. | |
+| `wording.py` | The one shape of a refused or failed tool result. | |
 
 ## The voice loop
 
