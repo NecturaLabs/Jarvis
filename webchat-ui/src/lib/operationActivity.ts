@@ -84,6 +84,8 @@ export function applyOperationEvent(steps: StepItem[], event: StreamEvent): Step
       name: event.name,
       call: event.call,
       input: event.input,
+      // A call that was not run says why, where a run call shows its result.
+      ...(event.outcome === "blocked" && event.summary ? { summary: event.summary } : {}),
       status: event.outcome === "blocked" ? "blocked" : "running",
     });
   }

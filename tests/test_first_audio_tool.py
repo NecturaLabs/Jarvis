@@ -275,10 +275,14 @@ def _failing_cases() -> dict[str, GoodThenBad]:
             clock, ScriptedModel([_unknown_call(i) for i in range(agent_module.MAX_STEPS + 1)])
         ),
         "time cap": GoodThenBad(clock, ScriptedModel([_unknown_call(0)] * 2, during=slow)),
+        # A reply goes on past the length cap; one cut more often than that stays cut.
         "reply cut": GoodThenBad(
             clock,
             ScriptedModel(
-                [{"role": "assistant", "content": REPLY, "finish_reason": "length"}],
+                [
+                    {"role": "assistant", "content": f"{REPLY} {n}", "finish_reason": "length"}
+                    for n in range(agent_module.MAX_GO_ON + 1)
+                ],
             ),
         ),
     }

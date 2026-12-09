@@ -822,7 +822,9 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
     given = {k: v for k, v in cast("dict[str, object]", args).items() if k not in theirs}
     for key, value in given.items():
         if key not in props:
-            raise ArgumentError(f"unknown argument {key!r}")
+            # Naming what it takes lets the model fix the call at once, not guess again.
+            offered = ", ".join(repr(name) for name in props) or "none"
+            raise ArgumentError(f"unknown argument {key!r} (its arguments: {offered})")
         kind = props[key].get("type")
         if key in op.verbatim and kind == "string":
             cleaned[key] = _check_string(key, props[key], value, verbatim=True)

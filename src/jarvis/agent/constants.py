@@ -169,6 +169,15 @@ LOOKED_ENOUGH = (
     "Answer the owner now from what you found, and say plainly what you could not find."
 )
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
+# A reply the length cap ends is carried on in further answers, each joined to the last, so a long
+# reply is never cut; this many at most, after which it ends with CUT_SHORT.
+MAX_GO_ON = 12
+GO_ON = (
+    "System note: your reply above reached the length one answer may take and was cut off there. "
+    "Write the rest of it now, starting exactly where it stopped, even in the middle of a word, "
+    "a list or a table. Repeat nothing already written and add no preamble."
+)
+MIN_OVERLAP = 6  # the fewest characters a carried-on part repeats of the end before it, to drop
 WHOLE_SHARE = 80  # percent of an answer a call that cannot be split may take, with its words
 CUT_BEFORE_ARGUMENTS = (
     "Not run: the answer reached its length limit before its arguments came, so it was not run. "

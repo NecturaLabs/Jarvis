@@ -7,13 +7,16 @@ import type { TodoItem } from "@/types";
  * The run's todo list as a compact checklist: the task being done is marked and reads as its
  * active form, done tasks are struck through. Folded, one line says how far it has got and what
  * is being done now, so it stays small on a phone.
+ *
+ * While its run goes on the list is `docked` above the message box, where the eye waits for the
+ * run, and stays put as the reply grows; once the run ends it is part of the reply's history.
  */
-export function TodoList({ todos, live = false }: { todos: TodoItem[]; live?: boolean }) {
+export function TodoList({ todos, live = false, docked = false }: { todos: TodoItem[]; live?: boolean; docked?: boolean }) {
   if (!todos.length) return null;
   const { done, total } = todoProgress(todos);
   const now = currentTask(todos);
   return (
-    <details className="todo-list" open={live || done < total}>
+    <details className={cn("todo-list", docked && "todo-dock")} open={live || done < total} aria-label={docked ? "The run's todo list" : undefined}>
       <summary>
         <ChevronRight className="step-chev" aria-hidden="true" />
         <span className="todo-count">{done} of {total} done</span>

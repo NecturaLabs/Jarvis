@@ -451,3 +451,20 @@ def test_a_call_run_on_its_own_is_told_with_its_time() -> None:
     (ran,) = [call for call in shown if call.text is not None]
     assert ran.seconds is not None
     assert ran.seconds >= 0
+
+
+def test_a_call_with_a_wrong_argument_is_shown_as_written_and_names_what_it_takes() -> None:
+    # The web chat showed three bare "Fetch: Not run" rows when the model wrote `path` for a page
+    # reader's `url` (2026-12-09): the call is shown as written, the reason names the arguments.
+    board = Board()
+    model = ScriptedModel(
+        [_message(("a", {"path": "x"})), _message(("a", {"q": "x"})), _say("Ok.")]
+    )
+    agent, audit = _agent(model, [_lookup(board, "a")])
+    shown: list[CallShown] = []
+
+    agent.handle("look it up", Hooks(call_shown=shown.append))
+
+    assert (shown[0].op, dict(shown[0].args), shown[0].digest) == ("a", {"path": "x"}, "")
+    rejected = [e for e in audit.events if e["event"] == "tool_rejected"]
+    assert rejected[0]["reason"] == "unknown argument 'path' (its arguments: 'q')"

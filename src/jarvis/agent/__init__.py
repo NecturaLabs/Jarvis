@@ -17,11 +17,13 @@ from jarvis.agent.constants import CONTEXT_FULL as CONTEXT_FULL
 from jarvis.agent.constants import CONTEXT_MARGIN as CONTEXT_MARGIN
 from jarvis.agent.constants import CUT_SHORT as CUT_SHORT
 from jarvis.agent.constants import FAILED_REMINDER as FAILED_REMINDER
+from jarvis.agent.constants import GO_ON as GO_ON
 from jarvis.agent.constants import HEARD_JUST_BEFORE_S as HEARD_JUST_BEFORE_S
 from jarvis.agent.constants import HEARD_NEVER_CHANGES as HEARD_NEVER_CHANGES
 from jarvis.agent.constants import LOOKED_REMINDER as LOOKED_REMINDER
 from jarvis.agent.constants import MAX_CALLS_PER_TURN as MAX_CALLS_PER_TURN
 from jarvis.agent.constants import MAX_DONE_SHOWN as MAX_DONE_SHOWN
+from jarvis.agent.constants import MAX_GO_ON as MAX_GO_ON
 from jarvis.agent.constants import MAX_SECONDS as MAX_SECONDS
 from jarvis.agent.constants import MAX_SIDE_BY_SIDE as MAX_SIDE_BY_SIDE
 from jarvis.agent.constants import MAX_SOUND_PARTS as MAX_SOUND_PARTS

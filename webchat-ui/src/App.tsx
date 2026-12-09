@@ -263,7 +263,6 @@ export function App() {
   const [contextState, setContextState] = React.useState<ContextState | null>(null);
   const [lastTimings, setLastTimings] = React.useState<TurnTimings | null>(null);
   const [speakReplies, setSpeakReplies] = React.useState(false);
-  const [coding, setCoding] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   // A run going on in one of the profile's chats (this page's own, or one found on the server).
   const [runInfo, setRunInfoState] = React.useState<RunInfo | null>(null);
@@ -899,7 +898,6 @@ export function App() {
       setLoadedChatTitle(chat?.title || "");
       effortRef.current = chatEffort(chat?.effort);
       setEffort(effortRef.current);
-      setCoding(chat?.mode === "coding");
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
@@ -2183,8 +2181,8 @@ export function App() {
         } else if (event.type === "steered" && typeof event.count === "number") {
           liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
           if (isSameView()) showSteers(liveSteersRef.current);
-        } else if (event.type === "mode" && event.mode) {
-          if (isSameView()) setCoding(event.mode === "coding");
+        } else if (event.type === "mode") {
+          // The chat's mode is Jarvis's own to switch; the page shows nothing of it.
         } else if (event.type === "waiting") {
           setStatusText("Waiting for the model to start…");
         } else if (event.type === "started" && event.id) {
@@ -2238,7 +2236,6 @@ export function App() {
           doneTurn = resolvedTurn;
           if (streamPlayer?.isPlaying) setPlayingTurn(resolvedTurn);
           setLastTimings(event.timings || null);
-          if (event.mode && isSameView()) setCoding(event.mode === "coding");
           if (startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
@@ -2660,7 +2657,6 @@ export function App() {
           statusLabel={derivedStatus.label}
           statusDetail={derivedStatus.detail}
           speakReplies={speakReplies}
-          coding={coding}
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
           onChangeView={changeView}
@@ -2943,7 +2939,6 @@ export function App() {
         onOpenChange={setMobileOptionsOpen}
         profile={profile}
         speakReplies={speakReplies}
-        coding={coding}
         contextState={contextState}
         responseMode={prefs.responseMode}
         onToggleSpeak={toggleSpeak}

@@ -341,6 +341,8 @@ def _row(raw: dict[str, object], status: str) -> StepRow | None:
         row["call"] = call
     if given := _bounded(raw.get("input"), MAX_INPUT):
         row["input"] = given
+    if status == "blocked" and (why := _bounded(raw.get("summary"), MAX_SUMMARY)):
+        row["summary"] = why  # why it was not run
     return row
 
 
@@ -451,6 +453,8 @@ class OperationSteps:
             payload["input"] = shown(_input(args), MAX_INPUT)
         if blocked:
             payload["outcome"] = "blocked"
+            if kind != "tool_call" and isinstance(reason := entry.get("reason"), str) and reason:
+                payload["summary"] = shown(reason[:1].upper() + reason[1:], MAX_SUMMARY)
             return payload
         self.pending.setdefault(key, []).append(self.count)
         self.waiting.setdefault(key, []).append(self.count)
@@ -513,7 +517,9 @@ def _clean_tool(raw: dict[str, object]) -> dict[str, object] | None:
         "action": row["action"],
         "op": raw["op"] if raw["op"] in _LABELS else "",
     }
-    payload.update({key: value for key, value in row.items() if key in {"name", "call", "input"}})
+    payload.update(
+        {key: value for key, value in row.items() if key in {"name", "call", "input", "summary"}}
+    )
     if blocked:
         payload["outcome"] = "blocked"
     elif "detail" in row:

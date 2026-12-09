@@ -1,7 +1,6 @@
 import {
   AudioLines,
   Brain,
-  Code2,
   FolderOpen,
   Menu,
   MessageSquare,
@@ -22,8 +21,6 @@ interface HeaderProps {
   statusLabel: string;
   statusDetail: string;
   speakReplies: boolean;
-  /** The open chat is in coding mode, which Jarvis switches by itself. */
-  coding: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onChangeView: (view: ActiveView) => void;
@@ -41,7 +38,6 @@ export function Header({
   statusLabel,
   statusDetail,
   speakReplies,
-  coding,
   drawerOpen,
   onToggleDrawer,
   onChangeView,
@@ -132,7 +128,7 @@ export function Header({
         </button>
 
         {/* Desktop/tablet Chat mode switches (icon-only below xl so 768px & 1024px stay airy) */}
-        {activeView === "chat" && (profile.speech || profile.sandbox) ? (
+        {activeView === "chat" && profile.speech ? (
           <div className="hidden items-center gap-1.5 md:flex">
             <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border xl:block" />
             {profile.speech ? (
@@ -152,21 +148,6 @@ export function Header({
                 <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden xl:inline">Speak replies</span>
               </button>
-            ) : null}
-
-            {profile.sandbox ? (
-              <span role="status" className="contents">
-                {coding ? (
-                  <span
-                    title="Jarvis moved this chat to coding mode for programming work: the workspace shell and more room to work. It switches back by itself."
-                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-accent-border bg-accent-tint px-2 text-xs font-semibold text-foreground xl:px-2.5"
-                  >
-                    <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden xl:inline">Coding</span>
-                    <span className="sr-only xl:hidden">Coding mode</span>
-                  </span>
-                ) : null}
-              </span>
             ) : null}
           </div>
         ) : null}

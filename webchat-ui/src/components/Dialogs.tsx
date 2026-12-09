@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Code2,
   Copy,
   Disc3,
   Download,
@@ -1856,7 +1855,6 @@ export function MobileOptionsDialog({
   onOpenChange,
   profile,
   speakReplies,
-  coding,
   contextState,
   responseMode,
   onToggleSpeak,
@@ -1868,8 +1866,6 @@ export function MobileOptionsDialog({
   onOpenChange: (open: boolean) => void;
   profile: Profile;
   speakReplies: boolean;
-  /** The chat is in coding mode, which Jarvis switches by itself. */
-  coding: boolean;
   contextState: ContextState | null;
   responseMode: ResponseMode;
   onToggleSpeak: () => void;
@@ -1892,7 +1888,7 @@ export function MobileOptionsDialog({
 
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-3">
-          {profile.speech || (profile.sandbox && coding) ? (
+          {profile.speech ? (
             <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-subtle">
               {profile.speech ? (
                 <label
@@ -1909,17 +1905,6 @@ export function MobileOptionsDialog({
                 </label>
               ) : null}
 
-              {profile.sandbox && coding ? (
-                <div className="flex min-h-13 items-center gap-3 px-3.5 py-2.5">
-                  <Code2 className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
-                  <span className="grid gap-0.5">
-                    <strong className="text-[0.875rem] font-semibold text-foreground">Coding mode</strong>
-                    <small className="text-xs text-muted-foreground">
-                      Jarvis moved this chat here for programming work and switches back by itself
-                    </small>
-                  </span>
-                </div>
-              ) : null}
             </div>
           ) : null}
 

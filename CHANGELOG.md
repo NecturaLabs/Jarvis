@@ -249,6 +249,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply is never cut off at the length one answer may take: the model is asked for the rest in
+  another answer, joined to what it wrote, up to 12 parts, and the reply streams on from where it
+  stopped. A long researched answer in the web chat ended mid-word with "That is as far as one reply
+  goes." before.
+- The web chat streams the reply as the model writes it. The worker gave the agent no hook that
+  starts a reply stream, so the whole reply arrived at the end and the page played it back in a few
+  big jumps.
+- A call with a wrong argument name is told which arguments the tool takes, and the web chat's step
+  log shows the arguments it was given and why it was not run, instead of a bare "Not run".
+- The web chat's todo list sits above the message box while its run goes on, and back in the reply
+  once it ends; the "Coding" badge in the header and the mobile options is gone (Jarvis still switches
+  the chat's mode by itself).
+
 - `web_read` reads pages it gave up on. A site that challenged Jarvis's HTTP/2 with a 403 is asked
   again over HTTP/1.1, which many answer. A page sent without a content type is read by what it holds,
   and an API's JSON answer is read as text instead of being refused as "not a web page". Where the

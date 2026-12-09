@@ -2397,18 +2397,83 @@ def test_every_model_call_is_capped_at_the_reply_tokens() -> None:
     assert model.max_tokens == [1234, 1234]
 
 
-def test_a_reply_the_token_cap_ended_is_kept_whole_and_says_so() -> None:
+def test_a_reply_the_token_cap_ended_is_carried_on_to_its_end() -> None:
+    # Responses are never cut off: a reply the length cap ended goes on in another answer, joined
+    # to what was written, and costs the request no step of its own.
     cut = {**_say("Here is the first half of a long answer"), "finish_reason": "length"}
-    model = ScriptedModel([_call("search"), cut])
+    model = ScriptedModel([_call("search"), cut, _say(" and here is the second half.")])
     agent, audit = _agent(model, [Counter().op("search")])
 
     reply = agent.handle("search", NO_HOOKS)
 
-    assert reply == f"Here is the first half of a long answer\n\n_{agent_module.CUT_SHORT}_"
+    assert reply == "Here is the first half of a long answer and here is the second half."
+    asked = model.seen[2]
+    assert asked[-2] == {"role": "assistant", "content": "Here is the first half of a long answer"}
+    assert asked[-1] == {"role": "user", "content": agent_module.GO_ON}
+    assert _events(audit).count("reply_went_on") == 1
     assert "reply_limit" in _events(audit)
 
 
-def test_a_reply_call_the_token_cap_ended_mid_way_keeps_its_words() -> None:
+def test_a_carried_on_reply_that_starts_again_before_the_cut_is_joined_without_the_repeat() -> None:
+    cut = {**_say("## Reception\n\n- **The Free"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _say("- **The Free market** is busy.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+
+    assert agent.handle("search", NO_HOOKS) == "## Reception\n\n- **The Free market** is busy."
+
+
+def test_a_reply_cut_again_and_again_goes_on_until_the_most_parts_then_says_so() -> None:
+    parts = [
+        {**_say(f"Part {n} of a very long answer. "), "finish_reason": "length"}
+        for n in range(agent_module.MAX_GO_ON + 1)
+    ]
+    model = ScriptedModel([_call("search"), *parts])
+    agent, audit = _agent(model, [Counter().op("search")])
+
+    reply = agent.handle("search", NO_HOOKS)
+
+    assert reply.startswith("Part 0 of a very long answer. Part 1 of a very long answer.")
+    assert f"Part {agent_module.MAX_GO_ON} of" in reply
+    assert reply.endswith(f"_{agent_module.CUT_SHORT}_")
+    assert _events(audit).count("reply_went_on") == agent_module.MAX_GO_ON
+
+
+def test_a_reply_cut_on_the_last_step_is_not_carried_on() -> None:
+    cut = {**_say("The answer starts here"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut])
+    agent, audit = _agent(model, [Counter().op("search")], limits=Limits(max_steps=2))
+
+    reply = agent.handle("search", NO_HOOKS)
+
+    assert reply == f"The answer starts here\n\n_{agent_module.CUT_SHORT}_"
+    assert "reply_went_on" not in _events(audit)
+
+
+def test_a_reply_carried_on_shows_in_a_window_as_one_growing_text() -> None:
+    # The web chat's page shows the reply as it is written; the part after the cut goes on from
+    # where the page had it, never starting over.
+    cut = {**_say("The first part is long. It ends mid"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _say("way through. The end.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+    shown: list[str] = []
+
+    reply = agent.handle("search", Hooks(preview=shown.append))
+
+    assert reply == "The first part is long. It ends midway through. The end."
+    assert shown
+    assert shown[-1] == reply
+    assert all(reply.startswith(text) for text in shown)
+
+
+def test_a_model_that_acts_instead_of_carrying_on_answers_afresh() -> None:
+    cut = {**_say("Here is a start"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _call("search", {"q": "more"}), _say("Fresh.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+
+    assert agent.handle("search", NO_HOOKS) == "Fresh."
+
+
+def test_a_reply_call_the_token_cap_ended_mid_way_goes_on_from_its_words() -> None:
     cut = {
         "role": "assistant",
         "content": "",
@@ -2417,16 +2482,17 @@ def test_a_reply_call_the_token_cap_ended_mid_way_keeps_its_words() -> None:
             {
                 "id": "c1",
                 "type": "function",
-                "function": {"name": "no_action", "arguments": '{"reply": "A long story about'},
+                "function": {"name": "no_action", "arguments": '{"reply": "A long story about '},
             }
         ],
     }
-    model = ScriptedModel([cut])
+    model = ScriptedModel([cut, _call("no_action", {"reply": "a fox."})])
     agent, _ = _agent(model, [])
 
     reply = agent.handle("tell me a story", NO_HOOKS)
 
-    assert reply == f"A long story about\n\n_{agent_module.CUT_SHORT}_"
+    assert reply == "A long story about a fox."
+    assert model.seen[1][-2] == {"role": "assistant", "content": "A long story about "}
 
 
 def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
@@ -3458,11 +3524,12 @@ def test_a_reply_call_the_token_cap_ended_keeps_its_words_without_a_copied_wrapp
             }
         ],
     }
-    agent, _ = _agent(ScriptedModel([cut]), [])
+    model = ScriptedModel([cut, _call("no_action", {"reply": " and on."})])
+    agent, _ = _agent(model, [])
 
     reply = agent.handle("how is it", NO_HOOKS)
 
-    assert reply == f"old new answer that goes on\n\n_{agent_module.CUT_SHORT}_"
+    assert reply == "old new answer that goes on and on."
 
 
 def _streamed(model: ScriptedModel) -> tuple[list[list[str]], list[str]]:

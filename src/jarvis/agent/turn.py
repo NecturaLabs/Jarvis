@@ -134,6 +134,11 @@ class TurnState:
     private: bool = False  # the owner's own data (a file, a command's output) is in it
     nudged: bool = False
     wordless: bool = False  # the model answered without words once, and was asked again
+    # The reply so far, when the length cap ended it and the model carries it on (`GO_ON`), and
+    # how many times it has.
+    went_on: str = ""
+    went_on_spoken: str = ""  # ... and what of it was passed on to be spoken
+    go_ons: int = 0
     open_tasks: int = 0  # the tasks its todo list leaves open, as the last `todo_write` set them
     carried_on: int = 0  # how often it answered in words with tasks open and was sent back
     carrying_on: bool = False  # sent back, and no tool call since: another answer in words stands

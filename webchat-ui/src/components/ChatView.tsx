@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { EffortPanel, EffortTrigger } from "@/components/EffortPanel";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { TodoList } from "@/components/TodoList";
+import { replyTodos, runTodos } from "@/lib/todos";
 import { OtherRunNotice } from "@/components/OtherRunNotice";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
@@ -345,7 +347,7 @@ export const MessageRow = React.memo(function MessageRow({
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
-        todos={msg.todos}
+        todos={replyTodos(msg)}
         run={live}
         lang={lang}
         onExpandVisual={onExpandVisual}
@@ -693,6 +695,8 @@ export function ChatView({
   const workedSeconds = useWorkedSeconds(liveRun?.startedAt);
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
+  // The running reply's todo list sits above the message box until its run ends.
+  const docked = runTodos(messages);
   const composerSection = (
     <div
       className={cn(
@@ -771,6 +775,8 @@ export function ChatView({
             onStop={onStopOtherRun}
           />
         ) : null}
+
+        {docked ? <TodoList todos={docked} live docked /> : null}
 
         <FollowUpQueue
           queue={queue}

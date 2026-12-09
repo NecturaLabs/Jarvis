@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RunStatus, StepLog } from "../src/components/StepLog";
 import { TodoList } from "../src/components/TodoList";
+import { replyTodos, runTodos } from "../src/lib/todos";
 import { compactionNote, resumedNote } from "../src/lib/operationActivity";
 import { GROUP_STEPS, RECENT_STEPS } from "../src/lib/stepFolding";
 import type { StepItem, TodoItem } from "../src/types";
@@ -128,6 +129,19 @@ describe("the todo list", () => {
     expect(html).toContain(", to do");
     const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.todo-list li\[data-status="completed"\] \.todo-text[^}]*line-through/);
+  });
+
+  test("a running reply's list is docked above the message box, and back in the reply once it ends", () => {
+    const running = { streaming: true, todos };
+    const finished = { streaming: false, todos };
+    expect(runTodos([finished, running])).toBe(todos);
+    expect(replyTodos(running)).toBeUndefined();
+    expect(runTodos([finished])).toBeUndefined();
+    expect(replyTodos(finished)).toBe(todos);
+    expect(runTodos([{ streaming: true, todos: [] }])).toBeUndefined();
+    const html = renderToStaticMarkup(<TodoList todos={todos} live docked />);
+    expect(html).toContain('class="todo-list todo-dock"');
+    expect(html).toContain(" open=");
   });
 
   test("an empty list shows nothing", () => {

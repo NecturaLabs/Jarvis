@@ -48,6 +48,18 @@ def test_a_lone_surrogate_in_an_argument_is_an_argument_error(*, verbatim: bool)
         validate_args(op, {"query": "ab\ud800c"})
 
 
+def test_an_unknown_argument_names_the_arguments_the_tool_takes() -> None:
+    # A model that wrote `path` for a page reader's `url` got only "unknown argument 'path'" and
+    # had to guess again; naming what it takes lets it fix the call at once.
+    with pytest.raises(
+        ArgumentError,
+        match=r"unknown argument 'path' \(its arguments: 'query', 'kind', 'percent', 'on'\)",
+    ):
+        validate_args(PLAY, {"query": "a", "path": "b"})
+    with pytest.raises(ArgumentError, match=r"its arguments: none"):
+        validate_args(_op({}, []), {"path": "b"})
+
+
 def test_a_lone_surrogate_in_an_array_item_is_an_argument_error() -> None:
     op = _op({"items": {"type": "array", "items": {"type": "string"}, "maxItems": 5}}, ["items"])
 

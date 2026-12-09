@@ -22,7 +22,7 @@ from jarvis.agent import (
     own_words,
     partial_reply,
 )
-from jarvis.agent.constants import CUT_SHORT, LOOPED
+from jarvis.agent.constants import LOOPED
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
@@ -1009,15 +1009,17 @@ def test_song_words_as_plain_text_are_left_whole() -> None:
     assert "reply_repeated" not in _events(audit)
 
 
-def test_song_words_the_reply_limit_cut_mid_verse_say_they_were_cut_not_looped() -> None:
+def test_song_words_the_reply_limit_cut_mid_verse_go_on_and_are_not_looped() -> None:
     words = _SONG[: _SONG.index("Neon signs") + len("Neon signs and a")]
-    model = ScriptedModel([_cut_call("no_action", words)])
+    rest = _SONG[len(words) :]
+    model = ScriptedModel([_cut_call("no_action", words), _call("no_action", {"reply": rest})])
     agent, audit = _agent(model, [])
 
     reply = agent.handle("give me the words of the song", Ear(model).hooks())
 
-    assert reply == f"{words}\n\n_{CUT_SHORT}_"
+    assert reply == _SONG
     assert "reply_repeated" not in _events(audit)
+    assert "reply_went_on" in _events(audit)
 
 
 def test_a_reply_the_model_ended_is_never_cut_however_it_repeats() -> None:
@@ -1057,13 +1059,13 @@ def test_a_cut_reply_with_a_refrain_between_other_lines_says_it_was_cut() -> Non
         "Morning comes with a silver light\nAnd still the lantern burns so bright",
     ]
     text = "\n\n".join(part for verse in verses for part in (verse, refrain)) + "\n\nThe la"
-    model = ScriptedModel([_cut_call("no_action", text)])
+    model = ScriptedModel(
+        [_cut_call("no_action", text), _call("no_action", {"reply": "st light."})]
+    )
     ear = Ear(model)
     agent, audit = _agent(model, [])
 
-    assert agent.handle("write me a poem with a refrain", ear.hooks()) == (
-        f"{text}\n\n_{CUT_SHORT}_"
-    )
+    assert agent.handle("write me a poem with a refrain", ear.hooks()) == f"{text}st light."
     assert "reply_repeated" not in _events(audit)
     assert " ".join(ear.heard).count("And every boat comes home tonight") == len(verses)
 
@@ -1095,24 +1097,26 @@ def test_a_reply_that_loops_on_a_group_of_sentences_until_the_limit_is_cut() -> 
 def test_a_cut_reply_whose_copies_stopped_before_the_cut_did_not_loop() -> None:
     # A run of copies the model left for new words was meant, even in a reply the limit cut.
     text = "Here is your day. " + "I see a meeting at noon. " * 9 + "Then lunch with the team at"
-    model = ScriptedModel([_cut_call("no_action", text)])
+    model = ScriptedModel([_cut_call("no_action", text), _call("no_action", {"reply": " one."})])
     agent, audit = _agent(model, [])
 
     reply = agent.handle("what's on today?", Ear(model).hooks())
 
-    assert reply == f"{text}\n\n_{CUT_SHORT}_"
+    assert reply == f"{text} one."
     assert "reply_repeated" not in _events(audit)
 
 
 def test_a_cut_reply_that_comes_back_to_one_sentence_between_others_was_cut_not_looped() -> None:
     # A sentence that comes back between changing ones is no run of copies (#70 counted it).
     text = " ".join(f"Step {n} is done. The build is still running." for n in range(30))
-    model = ScriptedModel([_cut_call("no_action", text)])
+    model = ScriptedModel(
+        [_cut_call("no_action", text), _call("no_action", {"reply": " That is all."})]
+    )
     agent, audit = _agent(model, [])
 
     reply = agent.handle("how is the build?", Ear(model).hooks())
 
-    assert reply == f"{text}\n\n_{CUT_SHORT}_"
+    assert reply == f"{text} That is all."
     assert "reply_repeated" not in _events(audit)
 
 

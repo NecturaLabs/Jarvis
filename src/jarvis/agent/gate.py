@@ -372,7 +372,15 @@ class AgentGate(AgentWords):
             self._audit.record("tool_duplicates_dropped", dropped=len(calls) - len(unique))
         return unique
 
-    def _parse_call(self, call: dict[str, Any]) -> tuple[Operation, dict[str, Any]] | Result:
+    def _parse_call(
+        self, call: dict[str, Any], hooks: Hooks
+    ) -> tuple[Operation, dict[str, Any]] | Result:
+        """Return the call's operation and checked arguments, or the result of one refused.
+
+        A call whose arguments do not fit is shown as the model wrote it (`Hooks.call_shown`,
+        with no digest, as its `tool_rejected` event has none), so a front end that shows the
+        work can say which arguments were wrong.
+        """
         function = obj(call.get("function"))
         name = str(function.get("name", ""))
         op = self._registry.get(name)
@@ -380,10 +388,13 @@ class AgentGate(AgentWords):
             reason = decide(None, name, self._overrides).reason
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
             return Result(_NO_SUCH_TOOL, ok=False)
+        asked: object = None
         try:
             asked = self._arguments(function)
             args = validate_args(op, asked)
         except ArgumentError as exc:
+            if hooks.call_shown is not None and isinstance(asked, dict):
+                hooks.call_shown(CallShown(name, cast("dict[str, Any]", asked), ""))
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
                 wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
@@ -409,7 +420,7 @@ class AgentGate(AgentWords):
         without the owner's grant, over the cap, failed to prepare), or the call ready to run,
         with its arguments bound and audited.
         """
-        screened = self._screened(call, turn)
+        screened = self._screened(call, turn, hooks)
         if isinstance(screened, Result):
             return screened
         op, args, asked_for, serious = screened
@@ -516,14 +527,14 @@ class AgentGate(AgentWords):
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
     def _screened(
-        self, call: dict[str, Any], turn: TurnState
+        self, call: dict[str, Any], turn: TurnState, hooks: Hooks
     ) -> Result | tuple[Operation, dict[str, Any], str, str]:
         """Parse one call and refuse it before the policy when it may not be weighed at all.
 
         Returns what to report (unknown, malformed, not offered, repeated, or serious and heard
         in PC audio), or the operation, its arguments, the call's hash and why it is serious.
         """
-        parsed = self._parse_call(call)
+        parsed = self._parse_call(call, hooks)
         if isinstance(parsed, Result):
             return parsed
         op, args = parsed

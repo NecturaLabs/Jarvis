@@ -228,6 +228,37 @@ def test_projection_is_bounded_and_ignores_unmatched_events() -> None:
     assert saved[-1]["step_id"] == MAX_STEPS
 
 
+def test_a_call_with_wrong_arguments_shows_them_and_why_it_was_not_run() -> None:
+    # Three bare "Fetch: Not run" rows said nothing of the `path` the model wrote for `url`.
+    ops = OperationSteps()
+    trace = StepTrace()
+    ops.call(CallShown("web_read", {"path": "https://example.org/faq"}, ""))
+    reason = "unknown argument 'path' (its arguments: 'result', 'url')"
+    row = ops.event({"event": "tool_rejected", "op": "web_read", "reason": reason})
+    assert row is not None
+    assert row["outcome"] == "blocked"
+    assert row["call"] == "https://example.org/faq"
+    assert row["summary"] == "Unknown argument 'path' (its arguments: 'result', 'url')"
+    cleaned = clean_step({"kind": "tool", **{k: v for k, v in row.items() if k != "kind"}})
+    assert cleaned is not None
+    assert cleaned["summary"] == row["summary"]
+    trace.observe(row)
+    (saved,) = read_trace(trace.saved())
+    assert saved["summary"] == row["summary"]
+    # A call the policy held keeps its policy words to itself.
+    held = ops.event(
+        {
+            "event": "tool_call",
+            "op": "web_read",
+            "action": "x",
+            "not_run": True,
+            "reason": "class safe",
+        }
+    )
+    assert held is not None
+    assert "summary" not in held
+
+
 def test_rejected_preparation_never_claims_later_success() -> None:
     ops = OperationSteps()
     trace = StepTrace()

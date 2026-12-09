@@ -472,6 +472,12 @@ def clean_step(raw: object) -> dict[str, object] | None:
     return clean
 
 
+def _long_event(event: dict[str, object]) -> bool:
+    """Whether an event may be longer than `MAX_EVENT`: a picture, a checkpoint or a reply."""
+    keys = set(event)
+    return keys in ({"shown_image", "caption"}, {"checkpoint"}, {"draft"}) or "done" in keys
+
+
 @dataclass(slots=True)
 class WorkerEvents:
     """Collect bounded worker output until a reply completes."""
@@ -508,7 +514,9 @@ class WorkerEvents:
             raise WorkspaceError from exc
         if not isinstance(event, dict):
             raise WorkspaceError
-        if len(line) > MAX_EVENT and set(event) not in ({"shown_image", "caption"}, {"checkpoint"}):
+        # A long reply is carried on past the length cap: its draft and its end may be
+        # longer than any other event, up to the longest line a worker may write.
+        if len(line) > MAX_EVENT and not _long_event(event):
             raise WorkspaceError
         if "shown_image" in event:
             self._image(event)

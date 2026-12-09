@@ -3,22 +3,25 @@
 import itertools
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.agent.calls import AgentCalls
-from jarvis.agent.claims import call_markup, own_words
+from jarvis.agent.claims import call_markup, own_words, partial_reply
 from jarvis.agent.constants import (
     AFTER_ACTION_CALL_S,
     CALL_AS_TEXT,
     CALL_TOO_LONG,
     COLD_LOAD_S,
     CUT_BEFORE_ARGUMENTS,
+    GO_ON,
     HEARD_BEFORE_STEER,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
+    MAX_GO_ON,
     MAX_STREAMED_CHARS,
     MIN_CALL_S,
+    MIN_OVERLAP,
     NO_ACTION,
     NO_PROGRESS_REMINDER,
     NOTHING_HEARD_BEFORE_STEER,
@@ -40,6 +43,7 @@ from jarvis.memory import HEARD_STEERED, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError
 from jarvis.operations import Result, inert
 from jarvis.policy import Origin
+from jarvis.sentences import looped_at
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -51,6 +55,36 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def raw_reply(call: Mapping[str, Any]) -> str | None:
+    """Return the `reply` of a `no_action` call as written, spaces and all, even when cut off."""
+    arguments = obj(call.get("function")).get("arguments")
+    if isinstance(arguments, dict):
+        reply = cast("dict[str, object]", arguments).get("reply")
+        return reply if isinstance(reply, str) else None
+    if not isinstance(arguments, str):
+        return None
+    try:
+        reply = obj(json.loads(arguments)).get("reply")
+    except ValueError, RecursionError:
+        return partial_reply(arguments)
+    return reply if isinstance(reply, str) else None
+
+
+def joined(before: str, part: str) -> str:
+    """Return a reply carried on: `before`, then `part` without what it repeats of its end.
+
+    A model asked to go on often starts again a little before the cut (the line it was writing);
+    a start of at least `MIN_OVERLAP` characters that the reply so far already ends in is dropped.
+    """
+    if not before:
+        return part
+    longest = min(len(before), len(part), 400)
+    for size in range(longest, MIN_OVERLAP - 1, -1):
+        if before.endswith(part[:size]):
+            return before + part[size:]
+    return before + part
+
+
 class AgentSteps(AgentCalls):
     """One model call after another until the request has its reply."""
 
@@ -60,7 +94,7 @@ class AgentSteps(AgentCalls):
         None once a song plays in this request (`TurnState.played`): words written before the next
         call (the next verse) would be heard between the verses, so only the final reply is said.
         """
-        if hooks.speak is None and hooks.draft is None:
+        if hooks.speak is None and hooks.draft is None and hooks.preview is None:
             return None
         if turn.played and hooks.play is not None:
             return None
@@ -75,6 +109,7 @@ class AgentSteps(AgentCalls):
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
+            carried=(turn.went_on, turn.went_on_spoken) if turn.went_on else ("", ""),
         )
 
     def _listener(
@@ -276,9 +311,7 @@ class AgentSteps(AgentCalls):
         turn.stopped = True
         return spoken or stopped_words(turn, hooks)
 
-    def _step(  # ruff: ignore[complex-structure, too-many-return-statements] - one model call's outcomes
-        self, turn: TurnState, hooks: Hooks, step: int
-    ) -> str | None:
+    def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
         Once the model repeats calls again after being told they were repeats (`turn.stuck`),
@@ -349,18 +382,68 @@ class AgentSteps(AgentCalls):
         calls = self._unique(objs(message.get("tool_calls")))
         if only_answer:
             calls = [c for c in calls if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
+        return self._answered(turn, hooks, message, calls)
+
+    def _answered(
+        self,
+        turn: TurnState,
+        hooks: Hooks,
+        message: Mapping[str, Any],
+        calls: list[dict[str, Any]],
+    ) -> str | None:
+        """Return the reply an answer gives, or None to go on: words, calls, or a reply cut short.
+
+        A reply the length cap ended is carried on in another answer (`_go_on`).
+        """
+        stream = turn.stream
         cut = message.get("finish_reason") == "length"
+        named = {str(obj(c.get("function")).get("name")) for c in calls}
+        if turn.went_on and named - {NO_ACTION}:
+            turn.went_on = turn.went_on_spoken = ""  # it acted: its next answer stands alone
         if cut:
             self._audit.record("reply_limit", tokens=self._limits.reply_tokens)
             salvaged = self._salvage(calls)
+            if salvaged is not None and self._go_on(turn, raw_reply(calls[0]) or salvaged):
+                return None
             if salvaged is not None:
                 self._cut(stream)
-                return self._final(turn, salvaged, cut=True)
+                return self._final(turn, joined(turn.went_on, salvaged).strip(), cut=True)
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
+            if not calls and self._go_on(turn, message_text(message)):
+                return None
         if not calls:
-            return self._worded(turn, own_words(message_text(message).strip()).strip(), cut=cut)
+            text = joined(turn.went_on, message_text(message))
+            return self._worded(turn, own_words(text.strip()).strip(), cut=cut)
         return self._act(turn, hooks, message, calls, cut=cut)
+
+    def _go_on(self, turn: TurnState, part: str) -> bool:
+        """Have the model carry on a reply the length cap ended; say whether it will.
+
+        The reply so far is kept (`TurnState.went_on`) and the model is asked for the rest
+        (`GO_ON`) in another answer, which costs the request no step of its own, so a long reply
+        is never cut. It is not carried on when it repeats itself up to the cut
+        (`looped_at`), on the request's last step, or after `MAX_GO_ON` parts.
+        """
+        so_far = joined(turn.went_on, part)
+        if (
+            turn.last
+            or turn.go_ons >= MAX_GO_ON
+            or not so_far.strip()
+            or looped_at(so_far) is not None
+        ):
+            return False
+        turn.went_on = so_far
+        stream = turn.stream
+        turn.went_on_spoken = stream.spoken if stream is not None else ""
+        turn.go_ons += 1
+        turn.earned += 1  # the part does not take a step the work needs
+        turn.progressed = True  # writing the reply is progress (`no_progress_calls`)
+        self._audit.record("reply_went_on", part=turn.go_ons, chars=len(so_far))
+        turn.messages.extend(
+            ({"role": "assistant", "content": so_far}, {"role": "user", "content": GO_ON})
+        )
+        return True
 
     def _worded(self, turn: TurnState, text: str, *, cut: bool) -> str | None:
         """Return the reply a message of words gives, or None after asking the model again.
@@ -421,6 +504,9 @@ class AgentSteps(AgentCalls):
             if lone_reply and results[0].ok:
                 return self._unworded(turn, WORDS_REMINDER)
             return None
+        if lone_reply and turn.went_on:
+            # The rest of a reply the length cap ended, as written: where it joins may be a space.
+            answer = own_words(joined(turn.went_on, raw_reply(calls[0]) or answer).strip()).strip()
         return self._replied(turn, answer, calls, lone=lone_reply)
 
     def _narrate(self, turn: TurnState, hooks: Hooks, calls: list[dict[str, Any]]) -> bool:

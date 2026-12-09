@@ -105,10 +105,17 @@ class ReplyStream:
         worked: bool = False,
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
+        carried: tuple[str, str] = ("", ""),
     ) -> None:
-        """Speak through `speak`; `claims_allowed` successful actions may be claimed early."""
+        """Speak through `speak`; `claims_allowed` successful actions may be claimed early.
+
+        `carried` is a reply the length cap ended that this answer carries on, and the part of
+        it already spoken: the answer's words follow it, so a window shows one growing text and
+        speech goes on from where it stopped, never saying a sentence twice.
+        """
         super().__init__()
-        self._max_chars = max_chars
+        self._before, spoken = carried
+        self._max_chars = max_chars + len(self._before)  # the cap is this answer's
         self._speak = speak
         self._hooks = hooks
         self._claims_allowed = claims_allowed
@@ -119,11 +126,11 @@ class ReplyStream:
         self._text = ""
         self._arguments = ""
         self._held = False
-        self.spoken = ""  # the start of the answer already passed on to be spoken
+        self.spoken = spoken  # the start of the answer already passed on to be spoken
         self.cut = False  # a tool call came after spoken words
         self.audited = False
         self._claimed = False  # a spoken sentence says something was done
-        self._told = False  # `Hooks.answering` was told the answer's words began
+        self._told = bool(spoken)  # `Hooks.answering` was told the answer's words began
         self._previewed = ""  # the answer as far as `hooks.preview` was last given it
 
     def feed(self, delta: Delta) -> None:
@@ -175,10 +182,10 @@ class ReplyStream:
 
     def _words(self) -> str | None:
         if self._source == "text":
-            return self._text.lstrip()
+            return (self._before + self._text).lstrip()
         if self._source == "reply" and self._reply_allowed:
             words = partial_reply(self._arguments)
-            return None if words is None else words.lstrip()
+            return None if words is None else (self._before + words).lstrip()
         return None
 
     @staticmethod

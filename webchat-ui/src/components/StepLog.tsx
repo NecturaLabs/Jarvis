@@ -100,7 +100,9 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
   const more = peek ? outLines.length - PEEK_LINES : 0;
   const result = step.status === "running" || step.status === "done"
     ? step.summary ?? STEP_RESULT[step.status]
-    : step.summary && step.status === "failed" ? step.summary : STEP_RESULT[step.status];
+    : step.summary && step.status === "failed" ? step.summary
+    // A call that was not run says why: "Not run: unknown argument 'path' …".
+    : step.summary && step.status === "blocked" ? `${STEP_RESULT.blocked}: ${step.summary}` : STEP_RESULT[step.status];
   const hasBody = Boolean(step.input || output);
   const args = step.call || step.detail;
   const chevron = hasBody ? <ChevronRight className="step-chev" aria-hidden="true" /> : null;
