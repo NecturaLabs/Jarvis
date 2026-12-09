@@ -22,6 +22,7 @@ import { ChartCard, parseChartSpec } from "@/components/ChartCard";
 import { MermaidDiagramCard, parseMermaid } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StepLog, ThinkingStatus } from "@/components/StepLog";
+import type { ReplyLanguage } from "@/lib/replyLanguage";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   highlightLines,
@@ -1110,6 +1111,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode = "streamed",
   reduceMotion = false,
   steps,
+  lang = "en",
   onExpandVisual,
 }: {
   content: string;
@@ -1117,6 +1119,8 @@ export const ReplyContent = React.memo(function ReplyContent({
   responseMode?: ResponseMode;
   reduceMotion?: boolean;
   steps?: StepItem[];
+  /** The reply's language, for the step log's own words. */
+  lang?: ReplyLanguage;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const parsed = React.useMemo(() => parseReply(content), [content]);
@@ -1148,9 +1152,9 @@ export const ReplyContent = React.memo(function ReplyContent({
   return (
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <div className="grid min-w-0 gap-1 empty:hidden">
-        {steps?.length ? <StepLog steps={steps} /> : null}
+        {steps?.length ? <StepLog steps={steps} lang={lang} /> : null}
         {streaming && visibleBlocks.length === 0 && !steps?.some((step) => step.status === "running") ? (
-          <ThinkingStatus />
+          <ThinkingStatus lang={lang} />
         ) : null}
       </div>
       {visibleBlocks.length > 0 ? (

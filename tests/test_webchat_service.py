@@ -204,6 +204,30 @@ def test_each_chat_keeps_one_transcript_in_its_profile(tmp_path: Path) -> None:
     assert not (tmp_path / "profiles" / "other").exists()
 
 
+def test_the_page_gets_when_each_request_was_sent_and_the_prompt_does_not(
+    tmp_path: Path,
+) -> None:
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.add("a" * 32, "Old", "Before times were kept", "Hello", 1)
+    started: list[str] = []
+
+    def send(kind: str, **values: object) -> None:
+        if kind == "started":
+            started.append(str(values["id"]))
+
+    before = time.time_ns() // 1_000_000
+    ChatService(_model()).reply(chats, "a" * 32, "Now", lambda: False, send, waited=2.0)
+    after = time.time_ns() // 1_000_000
+    shown = chats.get(started[0], with_images=True)
+    assert shown is not None
+    old, _, new, _ = shown[1]
+    assert "sent" not in old
+    assert before - 2000 <= new["sent"] <= after - 2000
+    prompt = chats.get(started[0])
+    assert prompt is not None
+    assert all("sent" not in message for message in prompt[1])
+
+
 def test_a_chat_saved_before_sessions_gets_one_and_unknown_chats_none(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "chat.sqlite3")
     chats.add("a" * 32, "Old", "Hi", "Hello", 1)

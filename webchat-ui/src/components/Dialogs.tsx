@@ -37,6 +37,7 @@ import {
   WhitelistSkeleton,
 } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { failureText } from "@/lib/connection";
 import {
   API,
   MAX_PERSONALITY_LEN,
@@ -1416,7 +1417,7 @@ export function ProfileSettingsDialog({
         flashTimerRef.current = null;
       }, 2000);
     } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : "Could not save settings.", tone: "error" });
+      setStatus({ text: failureText(err, "Could not save settings."), tone: "error" });
     } finally {
       setSaving(false);
     }

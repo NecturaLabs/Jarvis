@@ -31,6 +31,7 @@ class Message(TypedDict):
 
     role: str
     content: str
+    sent: NotRequired[int]  # a request's: when it was sent, Unix milliseconds
     reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
 
@@ -113,6 +114,10 @@ class Chats:
                             turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                         );
+                        CREATE TABLE IF NOT EXISTS turn_sent (
+                            turn INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                        );
                         CREATE TABLE IF NOT EXISTS chat_web_state (
                             chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
@@ -191,7 +196,11 @@ class Chats:
                 db.execute("UPDATE chat SET title = ? WHERE id = ?", (title, key))
 
     def get(self, key: str, *, with_images: bool = False) -> tuple[str, list[Message]] | None:
-        """Find a conversation by ID within this profile."""
+        """Find a conversation by ID within this profile.
+
+        `with_images` adds what only the page shows: reply images, steps and when each request
+        was sent.
+        """
         with self._open() as db:
             row = db.execute("SELECT title FROM chat WHERE id = ?", (key,)).fetchone()
             if row is None:
@@ -199,6 +208,7 @@ class Chats:
             messages: list[Message] = []
             images: dict[int, list[ReplyImage]] = {}
             activity: dict[int, list[StepRow]] = {}
+            sent: dict[int, int] = {}
             if with_images:
                 for seq, image, caption in db.execute(
                     "SELECT i.turn, i.id, i.caption FROM reply_image i "
@@ -213,6 +223,13 @@ class Chats:
                 ):
                     if rows := read_trace(snapshot):
                         activity[seq] = rows
+                sent.update(
+                    db.execute(
+                        "SELECT s.turn, s.at FROM turn_sent s "
+                        "JOIN turn t ON t.seq = s.turn WHERE t.chat = ?",
+                        (key,),
+                    )
+                )
             for seq, message, reply in db.execute(
                 "SELECT seq, message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
             ):
@@ -221,7 +238,10 @@ class Chats:
                     answer["reply_images"] = images[seq]
                 if seq in activity:
                     answer["steps"] = activity[seq]
-                messages.extend((Message(role="user", content=str(message)), answer))
+                asked = Message(role="user", content=str(message))
+                if type(at := sent.get(seq)) is int and at > 0:
+                    asked["sent"] = at
+                messages.extend((asked, answer))
             return row[0], messages
 
     def reply_image(self, key: str) -> tuple[str, bytes] | None:
@@ -345,8 +365,11 @@ class Chats:
         title_until: int = 0,
         activity: str = "",
         effort: str = "",
+        sent: int = 0,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
+
+        `sent` is when the request was sent, in Unix milliseconds (0 when not known).
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
         yet: one chosen while the turn ran (`set_effort`) stays.
@@ -383,6 +406,8 @@ class Chats:
             ).lastrowid
             if activity:
                 db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
+            if sent > 0:
+                db.execute("INSERT INTO turn_sent VALUES (?, ?)", (turn, sent))
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
             if refs:
                 db.executemany(

@@ -126,6 +126,8 @@ export interface ChatMessage {
   turn?: number;
   thumbs?: string[];
   steers?: SteerNote[];
+  /** When a request was sent, in Unix milliseconds. */
+  sent?: number;
   replyImages?: ReplyImageRef[];
   timings?: TurnTimings | null;
   streaming?: boolean;
@@ -141,6 +143,7 @@ export interface ChatDetail {
   messages: {
     role: "user" | "assistant";
     content: string;
+    sent?: number;
     images?: string[];
     reply_images?: ReplyImageRef[];
     steps?: StepItem[];

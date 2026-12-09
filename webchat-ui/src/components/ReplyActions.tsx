@@ -23,7 +23,7 @@ export function useReplyCopy(content: string, what = "Reply") {
   return { notice, copied: notice === `${what} copied.`, copy };
 }
 
-export function ReplyActions({ label, copied, onCopy, copyLabel = "Copy reply", playing = false, loading = false, onPlay, className }: {
+export function ReplyActions({ label, copied, onCopy, copyLabel = "Copy reply", playing = false, loading = false, onPlay }: {
   label: string;
   copied: boolean;
   onCopy: () => void;
@@ -31,11 +31,10 @@ export function ReplyActions({ label, copied, onCopy, copyLabel = "Copy reply", 
   playing?: boolean;
   loading?: boolean;
   onPlay?: () => void;
-  className?: string;
 }) {
   const playLabel = loading ? "Loading reply audio" : playing ? "Stop reply audio" : "Play reply aloud";
   return (
-    <div role="group" aria-label={label} className={cn("flex shrink-0 items-center gap-0.5", className)}>
+    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
       <button type="button" aria-label={copyLabel} title={copied ? "Copied" : copyLabel} onClick={onCopy} className={control}>
         {copied ? <Check className="size-4 text-ok" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>

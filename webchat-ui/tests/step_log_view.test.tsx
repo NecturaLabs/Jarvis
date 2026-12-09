@@ -32,6 +32,18 @@ test("each step is one line with its name, argument, time and result, in order",
   expect(rows[4]).toContain("(notes.md)");
 });
 
+test("a reply's thoughts are one row at the top, each later thought added to it", () => {
+  const html = renderToStaticMarkup(<StepLog steps={[
+    ...steps.slice(0, 2),
+    { step_id: 6, action: "thought", label: "Thinking", status: "done", text: "Now read the page.", seconds: 1.5 },
+  ]} />);
+  const rows = html.match(/<li\b[\s\S]*?<\/li>/g) ?? [];
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toContain("Thought for 3.5s");
+  expect(rows[0]!.indexOf("Search first.")).toBeLessThan(rows[0]!.indexOf("Now read the page."));
+  expect(rows[1]).toContain("<b>Fetch</b>");
+});
+
 test("a step opens to its full arguments and numbered result; a command shows a peek", () => {
   const html = renderToStaticMarkup(<StepLog steps={steps} />);
   const fetch = (html.match(/<li\b[\s\S]*?<\/li>/g) ?? [])[1]!;
@@ -51,7 +63,7 @@ test("a step opens to its full arguments and numbered result; a command shows a 
 test("the working line is announced and shows Jarvis's mark", () => {
   const html = renderToStaticMarkup(<ThinkingStatus />);
   expect(html).toContain('role="status"');
-  expect(html).toContain("<span>Thinking…</span>");
+  expect(html).toContain('<span lang="en">Thinking…</span>');
   expect(html).toContain("step-mark-live");
   expect(html).toContain('aria-hidden="true">0s</span>');
 });

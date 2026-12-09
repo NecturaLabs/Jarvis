@@ -26,7 +26,9 @@ import {
   formatTokens,
   numberFormat,
 } from "@/lib/api";
+import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { formatReplyTiming } from "@/lib/replyTiming";
+import { sentTime } from "@/lib/sentTime";
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
@@ -137,6 +139,16 @@ export function ComposerStatus({ text }: { text: string }) {
   );
 }
 
+/** When a message was sent: the time today, "Yesterday" and the time, else the date too. */
+function SentTime({ at }: { at: number }) {
+  const { short, full, iso } = sentTime(at);
+  return (
+    <time dateTime={iso} title={full} className="px-1 text-xs tabular-nums text-muted-foreground">
+      {short}
+    </time>
+  );
+}
+
 export const MessageRow = React.memo(function MessageRow({
   msg,
   assistantName,
@@ -149,6 +161,7 @@ export const MessageRow = React.memo(function MessageRow({
   onDismissNote,
   onOpenLightbox,
   onExpandVisual,
+  asked = "",
 }: {
   msg: ChatMessage;
   assistantName: string;
@@ -161,14 +174,16 @@ export const MessageRow = React.memo(function MessageRow({
   onDismissNote: (id: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
+  /** The request a reply answers: its language stands in until the reply has words of its own. */
+  asked?: string;
 }) {
   const copyText = msg.role === "user"
     ? [msg.content, ...(msg.steers ?? []).filter((steer) => steer.taken).map((steer) => steer.text)]
       .filter((part) => part.trim()).join("\n\n")
     : msg.content;
   const { notice, copied, copy } = useReplyCopy(copyText, msg.role === "user" ? "Message" : "Reply");
-  // Actions sit at the end of the text's own direction: on the left for Hebrew or Arabic.
-  const textDir = React.useMemo(() => detectTextDir(copyText), [copyText]);
+  const langSource = msg.role === "assistant" && msg.content.trim().length < 40 && asked ? asked : msg.content;
+  const lang = React.useMemo(() => detectReplyLanguage(langSource), [langSource]);
   if (msg.role === "system") {
     return (
       <li
@@ -206,7 +221,7 @@ export const MessageRow = React.memo(function MessageRow({
 
   if (msg.role === "user") {
     return (
-      <li className="group/sent flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
+      <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
         <div className="min-w-0 rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
           <span className="sr-only">You: </span>
           {msg.thumbs?.length ? (
@@ -249,29 +264,22 @@ export const MessageRow = React.memo(function MessageRow({
             </p>
           ))}
         </div>
-        {copyText ? (
-          <>
-            <ReplyActions
-              label="Message actions"
-              copyLabel="Copy message"
-              copied={copied}
-              onCopy={copy}
-              className={cn(
-                "mt-1",
-                textDir === "rtl" ? "self-start" : "self-end",
-                !copied && "opacity-0 transition-opacity group-hover/sent:opacity-100 group-focus-within/sent:opacity-100 [@media(hover:none)]:opacity-100",
-              )}
-            />
-            <span className="sr-only" role="status">{notice}</span>
-          </>
+        {copyText || msg.sent ? (
+          <div className="mt-1 -me-2.5 flex items-center justify-end gap-1 [@media(pointer:coarse)]:-me-3.5">
+            {msg.sent ? <SentTime at={msg.sent} /> : null}
+            {copyText ? (
+              <ReplyActions label="Message actions" copyLabel="Copy message" copied={copied} onCopy={copy} />
+            ) : null}
+          </div>
         ) : null}
+        {copyText ? <span className="sr-only" role="status">{notice}</span> : null}
       </li>
     );
   }
 
   const turn = msg.turn;
   const finished = !msg.streaming && turn !== undefined;
-  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps) : "";
+  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -282,23 +290,14 @@ export const MessageRow = React.memo(function MessageRow({
 
   return (
     <li className="min-w-0">
-      <div dir={textDir} className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
-        <div className="flex min-w-0 items-center gap-2">
-          <img src="/mark.svg" alt="" width={22} height={22} className="block shrink-0 rounded-md" />
-          <strong translate="no" dir="auto" className="break-words text-xs font-semibold tracking-tight text-foreground">
-            {assistantName}
-          </strong>
-        </div>
-        {actions ? <ReplyActions label="Reply header actions" {...actions} /> : null}
-      </div>
-      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
-
+      <span className="sr-only" translate="no">{assistantName}: </span>
       <ReplyContent
         content={msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
+        lang={lang}
         onExpandVisual={onExpandVisual}
       />
 
@@ -306,12 +305,16 @@ export const MessageRow = React.memo(function MessageRow({
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}
 
-      {timing ? (
-        <div dir={textDir} className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
-          <p dir="ltr" className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
-          {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
+      {/* The timing starts where the reply's lines do; the buttons stay at the right. */}
+      {actions || timing ? (
+        <div className={cn("mt-2 -me-2.5 flex min-h-9 items-center gap-2 [@media(pointer:coarse)]:-me-3.5", languageDir(lang) === "rtl" ? "justify-end" : "justify-between")}>
+          {timing ? (
+            <p lang={lang} dir={languageDir(lang)} className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
+          ) : <span />}
+          {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
         </div>
       ) : null}
+      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
     </li>
   );
 });
@@ -446,6 +449,15 @@ export function ChatView({
   const liveRequest = busy ? [...messages].reverse().find((m) => m.role === "user") : undefined;
   const pendingSteers = (liveRequest?.steers ?? []).filter((s) => !s.taken).map((s) => s.text);
   const inputDir = React.useMemo(() => detectTextDir(inputValue), [inputValue]);
+  // For each row, the last request sent before it: a reply's language until it has its own words.
+  const askedBefore = React.useMemo(() => {
+    let last = "";
+    return messages.map((msg) => {
+      const before = last;
+      if (msg.role === "user") last = msg.content;
+      return before;
+    });
+  }, [messages]);
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
     if (busy || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
@@ -1222,10 +1234,11 @@ export function ChatView({
               aria-label="Messages"
               className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-16"
             >
-              {messages.map((msg) => (
+              {messages.map((msg, i) => (
                 <MessageRow
                   key={msg.id}
                   msg={msg}
+                  asked={msg.role === "assistant" ? askedBefore[i] : undefined}
                   assistantName={assistantName}
                   speechEnabled={Boolean(profile.speech)}
                   responseMode={responseMode}

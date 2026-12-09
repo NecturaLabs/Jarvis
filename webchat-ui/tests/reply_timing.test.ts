@@ -4,9 +4,14 @@ import { formatReplyTiming } from "../src/lib/replyTiming";
 test("reports compact minutes and seconds with a TPS label", () => {
   expect(formatReplyTiming(130.34, 91.2)).toBe("Done in 2m 10.34s · 91.2\u00a0TPS");
   expect(formatReplyTiming(260)).toBe("Done in 4m 20s");
-  expect(formatReplyTiming(61)).toBe("Done in 1m 01s");
-  expect(formatReplyTiming(59.999)).toBe("Done in 1m 00s");
+  expect(formatReplyTiming(61)).toBe("Done in 1m 1s");
+  expect(formatReplyTiming(59.999)).toBe("Done in 1m");
   expect(formatReplyTiming(0)).toBe("Done in 0s");
+});
+
+test("reads in the reply's language", () => {
+  expect(formatReplyTiming(2.4, 91.2, "he")).toBe("הושלם תוך 2.4 שניות · 91.2\u00a0TPS");
+  expect(formatReplyTiming(260, undefined, "de")).toBe("Fertig in 4 Min., 20 Sek.");
 });
 
 test("omits unavailable timing or rate instead of displaying a misleading value", () => {

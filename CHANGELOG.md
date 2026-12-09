@@ -8,8 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- The web chat has a copy button under each message you sent, not only under Jarvis's replies.
-  In a right-to-left language the copy and playback buttons move to the left, where that text ends.
+- The web chat has a copy button under each message you sent, not only under Jarvis's replies,
+  beside when you sent it (`6:45 AM`, `Yesterday 6:45 AM`, then the date). Send times are kept
+  with each saved turn from now on. A reply no longer has a header with Jarvis's mark and name:
+  its copy and playback buttons sit once, at its bottom right, on the line with its timing. The
+  thinking and timing lines read in the reply's language, in 13 languages, with durations in that
+  language's units (spelled out in Hebrew and Arabic: `הושלם תוך 4.35 שניות`). A reply's thinking
+  is one `Thought for …` row at the top that each later thought adds to.
 
 - Where the browser is offered (the chat, by default), `web_read` reads a page it found no text on,
   one built by scripts, in a headless browser of its own that closes right after (#164), and says so.
@@ -133,6 +138,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- The web chat no longer shows a browser's own error words ("Load failed", "Failed to fetch") when a
+  connection drops: every error line uses plain words, and playing a reply whose audio download
+  dropped tries once more by itself before saying anything.
 
 - The Omarchy bar module shows a robot with a slash when Jarvis is not running, and a confused robot when
   the status check times out or reads something it cannot parse. The two glyphs were a calendar with a padlock

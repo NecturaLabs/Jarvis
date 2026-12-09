@@ -214,13 +214,18 @@ The signed-in profile determines how replies address the user; it does not chang
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
-composer shows the context meter at the right on desktop after a chat starts. Copy and playback
-are icon buttons at the right of the Jarvis name. When the server reports elapsed time and
-generation speed, the buttons also appear on the timing line beneath the reply, for example
-`Done in 4m 20s · 91.2 TPS` (tokens per second). Each message you sent has its own copy button
-beneath it, shown when you hover over or focus the message and always on touch screens. In a
-right-to-left language such as Hebrew or Arabic, these rows are mirrored: the buttons sit on the
-left. Streaming shows words
+composer shows the context meter at the right on desktop after a chat starts. A reply has no
+header: copy and playback are icon buttons at the bottom right, after its text. When the server
+reports elapsed time and generation speed, the same line starts with it, for example
+`Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
+Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
+date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
+saved before send times were kept show only the button. The thinking and timing lines read in the
+reply's language (Hebrew, Arabic, Spanish, French, German, Italian, Portuguese, Russian, Hindi,
+Japanese, Chinese and Korean, else English), with durations in that language's units, spelled out
+in Hebrew and Arabic; until the
+reply has words of its own, the request's language stands in. In Hebrew and Arabic those lines
+run right to left, while the buttons stay at the right. Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### Steer, queue and effort
@@ -248,8 +253,9 @@ Above the reply, each step Jarvis took is one line, in order, as a coding agent'
 the tool's name and what it was called with, such as `Fetch(docs.python.org/3/whatsnew/3.14.html)`,
 the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
-of its output and how many more there are. `Thought for 2.1s` rows, with Jarvis's mark, hold the
-model's thinking before a step. While Jarvis thinks and nothing else shows yet, the working line
+of its output and how many more there are. One `Thought for 2.1s` row, with Jarvis's mark, comes
+first and holds all of the reply's thinking: each later thought is added to it, and its time is
+their total. While Jarvis thinks and nothing else shows yet, the working line
 says so, with how long it has been thinking. When Jarvis can't answer because of the service
 (the model is down, or the page can't reach it), it says it is temporarily under maintenance and
 to try again later.

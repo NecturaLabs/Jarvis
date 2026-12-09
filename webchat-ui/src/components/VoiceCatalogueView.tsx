@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { failureText } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 import type { ProfileSettingsData, VoiceInfo } from "@/types";
 
@@ -255,7 +256,7 @@ export function VoiceCatalogueView({
         flashTimerRef.current = null;
       }, 2400);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "Could not save voice settings.");
+      setErrorText(failureText(err, "Could not save voice settings."));
     } finally {
       setSaving(false);
     }

@@ -22,6 +22,7 @@ import {
 import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
+import { failureText } from "@/lib/connection";
 import { call, formatBytes, formatDiskSize, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
@@ -312,7 +313,7 @@ export function FilesView({
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 2200);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not save file.");
+      setSaveError(failureText(err, "Could not save file."));
     } finally {
       setSaving(false);
     }

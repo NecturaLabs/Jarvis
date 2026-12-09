@@ -41,6 +41,7 @@ import {
 import { canRenameChat, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { loadReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -117,6 +118,7 @@ function toChatMessages(
     thumbs: m.images?.length ? m.images : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
+    sent: m.role === "user" && typeof m.sent === "number" && Number.isSafeInteger(m.sent) && m.sent > 0 ? m.sent : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
   }));
 }
@@ -688,7 +690,7 @@ export function App() {
       } catch (err) {
         if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
         setConnectionsStatus({
-          text: err instanceof Error ? err.message : "Could not load connections.",
+          text: failureText(err, "Could not load connections."),
           tone: "error",
         });
       } finally {
@@ -723,7 +725,7 @@ export function App() {
       setDiagnosticsError("");
     } catch (err) {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
-      setDiagnosticsError(err instanceof Error ? err.message : "Could not load diagnostics.");
+      setDiagnosticsError(failureText(err, "Could not load diagnostics."));
     }
   }, [api]);
 
@@ -740,7 +742,7 @@ export function App() {
     } catch (err) {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
       setWhitelistStatus({
-        text: err instanceof Error ? err.message : "Could not load the whitelist.",
+        text: failureText(err, "Could not load the whitelist."),
         tone: "error",
       });
     } finally {
@@ -759,7 +761,7 @@ export function App() {
     } catch (err) {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
       setWhitelistStatus({
-        text: err instanceof Error ? err.message : "Could not refresh the whitelist.",
+        text: failureText(err, "Could not refresh the whitelist."),
         tone: "error",
       });
     } finally {
@@ -786,7 +788,7 @@ export function App() {
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
           setWhitelistStatus({
-            text: err instanceof Error ? err.message : "Could not approve account.",
+            text: failureText(err, "Could not approve account."),
             tone: "error",
           });
         }
@@ -815,7 +817,7 @@ export function App() {
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
           setWhitelistStatus({
-            text: err instanceof Error ? err.message : "Could not revoke account.",
+            text: failureText(err, "Could not revoke account."),
             tone: "error",
           });
         }
@@ -1111,7 +1113,7 @@ export function App() {
         ) {
           return;
         }
-        setFilesError(err instanceof Error ? err.message : "Could not load files.");
+        setFilesError(failureText(err, "Could not load files."));
       } finally {
         if (epoch === sessionEpochRef.current && req === filesDirReqRef.current) {
           setLoadingDir(false);
@@ -1145,7 +1147,7 @@ export function App() {
           return;
         }
         setSelectedFile(null);
-        setFileError(err instanceof Error ? err.message : "Could not read file.");
+        setFileError(failureText(err, "Could not read file."));
       } finally {
         if (epoch === sessionEpochRef.current && req === fileReadReqRef.current) {
           setLoadingFile(false);
@@ -1172,7 +1174,7 @@ export function App() {
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
-          setFilesError(err instanceof Error ? err.message : "Download failed.");
+          setFilesError(failureText(err, "Download failed."));
         }
       }
     },
@@ -1215,7 +1217,7 @@ export function App() {
         setMemoryMore(data.more);
       } catch (err) {
         if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
-        setMemoryError(err instanceof Error ? err.message : "Could not load memories.");
+        setMemoryError(failureText(err, "Could not load memories."));
       } finally {
         if (epoch === sessionEpochRef.current) {
           setMemoryLoading(false);
@@ -1367,7 +1369,7 @@ export function App() {
       window.location.assign("/");
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(err instanceof Error ? err.message : "Could not sign out.");
+        setErrorText(failureText(err, "Could not sign out."));
       }
     }
   }, [api]);
@@ -1591,7 +1593,7 @@ export function App() {
           } catch (err) {
             URL.revokeObjectURL(objUrl);
             setPendingImages((prev) => prev.filter((item) => item.localId !== localId));
-            setErrorText(err instanceof Error ? err.message : "Could not upload image.");
+            setErrorText(failureText(err, "Could not upload image."));
           }
         }
       });
@@ -1621,9 +1623,9 @@ export function App() {
       const req = ++audioReqIdRef.current;
       setLoadingTurn(turn);
       try {
-        const res = await api("/api/speak", { chat: targetChat, turn });
+        const audioBlob = await loadReplyAudio(() => api("/api/speak", { chat: targetChat, turn }));
         if (req !== audioReqIdRef.current) return;
-        const url = URL.createObjectURL(await res.blob());
+        const url = URL.createObjectURL(audioBlob);
         if (req !== audioReqIdRef.current) {
           URL.revokeObjectURL(url);
           return;
@@ -1636,7 +1638,7 @@ export function App() {
       } catch (err) {
         if (req === audioReqIdRef.current) stopAudio();
         if (err instanceof Error && err.name !== "NotAllowedError" && !(err instanceof SessionEndedError)) {
-          setErrorText(err.message);
+          setErrorText(failureText(err, "Couldn’t play the reply. Try again."));
         }
       } finally {
         if (req === audioReqIdRef.current) setLoadingTurn(null);
@@ -1713,7 +1715,7 @@ export function App() {
       inputRef.current?.focus();
     } catch (err) {
       setStatusText("");
-      setErrorText(err instanceof Error ? err.message : "Could not transcribe audio.");
+      setErrorText(failureText(err, "Could not transcribe audio."));
     } finally {
       setMicDisabled(false);
     }
@@ -1785,7 +1787,7 @@ export function App() {
       await api("/api/stop", { request: reqId });
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(err instanceof Error ? err.message : "Could not stop reply.");
+        setErrorText(failureText(err, "Could not stop reply."));
       }
     }
   }, [api]);
@@ -1899,7 +1901,7 @@ export function App() {
 
     setMessages((prev) => [
       ...prev,
-      { id: userMsgId, role: "user", content: trimmed, thumbs: sentUrls },
+      { id: userMsgId, role: "user", content: trimmed, thumbs: sentUrls, sent: Date.now() },
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
 
@@ -2585,7 +2587,7 @@ export function App() {
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
               setConnectionsStatus({
-                text: err instanceof Error ? err.message : "Could not start account linking.",
+                text: failureText(err, "Could not start account linking."),
                 tone: "error",
               });
             }
@@ -2601,7 +2603,7 @@ export function App() {
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
               setConnectionsStatus({
-                text: err instanceof Error ? err.message : "Could not disconnect Spotify.",
+                text: failureText(err, "Could not disconnect Spotify."),
                 tone: "error",
               });
             }
@@ -2718,7 +2720,7 @@ export function App() {
             if (activeChatId && removed.has(activeChatId)) void openChat(null, true);
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
-              setDeleteError(err instanceof Error ? err.message : "Could not delete chat.");
+              setDeleteError(failureText(err, "Could not delete chat."));
             }
           } finally {
             setDeleteBusy(false);
@@ -2768,7 +2770,7 @@ export function App() {
             }
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
-              setForgetError(err instanceof Error ? err.message : "Could not forget memory.");
+              setForgetError(failureText(err, "Could not forget memory."));
             }
           } finally {
             setForgetBusy(false);
@@ -2802,7 +2804,7 @@ export function App() {
             void loadMemories({ reset: true, keepError: data.changed.length > 0 });
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
-              setForgetError(err instanceof Error ? err.message : "Could not forget the instruction.");
+              setForgetError(failureText(err, "Could not forget the instruction."));
             }
           } finally {
             setForgetBusy(false);
@@ -2836,7 +2838,7 @@ export function App() {
             if (selectedFile?.path === renamingFile.path) await openWorkspaceFile(data.path);
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
-              setRenameError(err instanceof Error ? err.message : "Could not rename file.");
+              setRenameError(failureText(err, "Could not rename file."));
             }
           } finally {
             setRenameBusy(false);

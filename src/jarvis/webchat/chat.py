@@ -94,6 +94,15 @@ class _TitleJob:
     retried: bool = False
 
 
+def _request_words(words: str, images: int) -> tuple[str, str]:
+    """Return how a request reads in the chat and to the model, standing in for a picture alone."""
+    if words:
+        return words, words
+    if images == 1:
+        return "[Image]", "What is in this picture?"
+    return f"[{images} images]", "What is in these pictures?"
+
+
 @dataclass(slots=True)
 class ChatService:
     """Serve requests first come, first served, each bound to its authenticated profile.
@@ -429,14 +438,12 @@ class ChatService:
         a paragraph of its own. Returns the thread still speaking the reply (to `send` too,
         with `speak`), so the model's turn can end before it does.
         """
+        sent = time.time_ns() // 1_000_000 - round(waited * 1000)
         previous = chats.get(key) if key else None
         if key and previous is None:
             send("error", error="This chat could not be found.")
             return None
-        display_words = words or ("[Image]" if len(images) == 1 else f"[{len(images)} images]")
-        prompt_words = words or (
-            "What is in this picture?" if len(images) == 1 else "What is in these pictures?"
-        )
+        display_words, prompt_words = _request_words(words, len(images))
         title, history = previous or (provisional_title(display_words), [])
         session = chats.session(key) if key else new_session_id()
         web_turn = WebTurn(
@@ -502,6 +509,7 @@ class ChatService:
                 title_until=until,
                 activity=web_turn.steps.saved(),
                 effort=effort,
+                sent=sent,
             ):
                 extra["reply_images"] = shown
             if isinstance(stats.get("context"), dict):

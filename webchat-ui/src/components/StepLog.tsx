@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { STEP_RESULT, stepName } from "@/lib/operationActivity";
+import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
@@ -66,15 +67,22 @@ function Panel({ title, meta, text, numbered = false }: {
   );
 }
 
-function Thought({ step }: { step: StepItem }) {
-  const took = step.seconds !== undefined && step.seconds >= 0.1 ? `Thought for ${secondsText(step.seconds)}` : "Thought";
+/** All of a reply's thinking as one row: each thought in turn, for the time they took together. */
+function Thought({ thoughts, lang }: { thoughts: StepItem[]; lang: ReplyLanguage }) {
+  const labels = replyLabels(lang);
+  const seconds = thoughts.reduce((sum, step) => sum + (step.seconds ?? 0), 0);
+  const took = seconds >= 0.1
+    ? labels.thoughtFor(formatDuration(seconds, lang, { tenths: true }))
+    : labels.thought;
   return (
-    <details className="step step-thought">
+    <details className="step step-thought" dir={languageDir(lang)}>
       <summary>
         <JarvisMark className="step-glyph" />
-        <span className="step-head"><span className="step-call">{took}<ChevronRight className="step-chev" aria-hidden="true" /></span></span>
+        <span className="step-head"><span className="step-call" lang={lang}>{took}<ChevronRight className="step-chev" aria-hidden="true" /></span></span>
       </summary>
-      <div className="step-body"><p dir="auto">{step.text}</p></div>
+      <div className="step-body">
+        {thoughts.map((step, i) => <p key={step.step_id ?? i} dir="auto">{step.text}</p>)}
+      </div>
     </details>
   );
 }
@@ -130,21 +138,27 @@ function Call({ step }: { step: StepItem }) {
   );
 }
 
-/** Each step of a reply in order, as a coding agent's log shows its work; each one opens in full. */
-export function StepLog({ steps }: { steps: StepItem[] }) {
+/**
+ * A reply's steps as a coding agent's log shows its work, each opening in full: its thinking first,
+ * as one row that later thoughts add to, then each call in order.
+ */
+export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: ReplyLanguage }) {
+  const thoughts = steps.filter((step) => step.action === "thought");
+  const calls = steps.filter((step) => step.action !== "thought");
   return (
     <ol className="step-log" aria-label="Steps">
-      {steps.map((step, i) => (
-        <li key={step.step_id ?? `row-${i}`} data-status={step.status}>
-          {step.action === "thought" ? <Thought step={step} /> : <Call step={step} />}
-        </li>
+      {thoughts.length ? (
+        <li key="thinking" data-status="done"><Thought thoughts={thoughts} lang={lang} /></li>
+      ) : null}
+      {calls.map((step, i) => (
+        <li key={step.step_id ?? `row-${i}`} data-status={step.status}><Call step={step} /></li>
       ))}
     </ol>
   );
 }
 
 /** The working line while Jarvis thinks, with how long it has been thinking. */
-export function ThinkingStatus() {
+export function ThinkingStatus({ lang = "en" }: { lang?: ReplyLanguage }) {
   const [began] = useState(() => performance.now());
   const [now, setNow] = useState(began);
   useEffect(() => {
@@ -153,13 +167,11 @@ export function ThinkingStatus() {
   }, []);
   const seconds = Math.floor((now - began) / 1000);
   return (
-    <div role="status" className="step-status">
+    <div role="status" className="step-status" dir={languageDir(lang)}>
       <JarvisMark className="step-glyph" live />
-      <span>Thinking…</span>
+      <span lang={lang}>{replyLabels(lang).thinking}</span>
       {/* The time ticks every second: kept out of the status, so it is not read out each time. */}
-      <span className="step-status-time" aria-hidden="true">
-        {seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}
-      </span>
+      <span className="step-status-time" lang={lang} aria-hidden="true">{formatDuration(seconds, lang)}</span>
     </div>
   );
 }
