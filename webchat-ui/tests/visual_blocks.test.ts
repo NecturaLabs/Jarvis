@@ -11,6 +11,11 @@ import {
   parseMermaid,
   scrollCue,
 } from "../src/components/MermaidDiagram";
+import {
+  highlightLines,
+  isDiagramCodeBlock,
+  shouldShowLineNumbers,
+} from "../src/markdown/highlight";
 
 function flow(source: string): FlowchartModel {
   const model = parseMermaid(source);
@@ -398,5 +403,66 @@ describe("C3 percentage donuts", () => {
   test("keeps a total that says something, and shares of plain amounts", () => {
     expect(donut("%", [40, 20])).toEqual(expect.arrayContaining(["60%", "Total", "40%"]));
     expect(donut(undefined, [45, 55])).toEqual(expect.arrayContaining(["100", "Total", "45 (45.0%)"]));
+  });
+});
+
+describe("K1 ASCII art and short snippets", () => {
+  const box = "+---------+      +---------+\n| Browser | ---> |   API   |\n+---------+      +---------+";
+  const handshake = [
+    "Client                                   Server",
+    "  |                                        |",
+    "  |  -------- ClientHello -------------->  |",
+    "  |           key_share (X25519 ...),      |",
+    "  |                                        |",
+    "  |  <------- ServerHello ---------------  |",
+    "  |                                        |",
+  ].join("\n");
+
+  test("treats box and arrow sketches as diagrams", () => {
+    for (const art of [box, handshake, "Browser --> API\nAPI <-- Database", ".\n|-- src\n|   `-- main.py\n`-- README"]) {
+      expect(isDiagramCodeBlock("", art)).toBe(true);
+      expect(isDiagramCodeBlock("text", art)).toBe(true);
+    }
+    expect(isDiagramCodeBlock("python", box)).toBe(false);
+  });
+
+  test("treats a bar chart drawn in blocks as a diagram", () => {
+    expect(isDiagramCodeBlock("", "Alpha  ████████████  120\nBeta   █████          50")).toBe(true);
+  });
+
+  test("leaves ordinary output and code alone", () => {
+    for (const code of [
+      "cat log\n  | grep error\n  | sort",
+      "==> Downloading sources\n==> Building package",
+      "<!-- one -->\n<!-- two -->",
+      "x = a | b\ny = c || d",
+      "--- a/file\n+++ b/file\n-old\n+new",
+      "plain block with no language\n  keeps its indentation",
+    ]) {
+      expect(isDiagramCodeBlock("", code)).toBe(false);
+    }
+  });
+
+  test("does not number a handful of shell lines", () => {
+    for (const lang of ["bash", "sh", "zsh", "shell", "console", "powershell"]) {
+      expect(shouldShowLineNumbers(lang, 5, false)).toBe(false);
+    }
+    // Install steps with a blank line and a comment between the commands.
+    expect(shouldShowLineNumbers("bash", 8, false)).toBe(false);
+    expect(shouldShowLineNumbers("bash", 12, false)).toBe(true);
+    expect(shouldShowLineNumbers("python", 3, false)).toBe(true);
+  });
+});
+
+describe("K2 Dockerfile highlighting", () => {
+  test("marks every instruction, and not words on a continued line", () => {
+    const instructions = ["FROM", "RUN", "CMD", "COPY", "ENV", "WORKDIR", "EXPOSE", "ENTRYPOINT", "ARG"];
+    const lines = highlightLines(instructions.map((i) => `${i} value`).join("\n"), "Dockerfile");
+    expect(lines.map((tokens) => tokens[0])).toEqual(instructions.map((text) => ({ cls: "kw", text })));
+
+    const staged = highlightLines("FROM python:3.14-slim AS build\nRUN a && \\\n    run b # c", "dockerfile");
+    expect(staged[0]).toContainEqual({ cls: "kw", text: "AS" });
+    expect(staged[2].filter((t) => t.cls === "kw")).toEqual([]);
+    expect(staged[2]).toContainEqual({ cls: "cmt", text: "# c" });
   });
 });
