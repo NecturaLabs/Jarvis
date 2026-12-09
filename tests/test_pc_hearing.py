@@ -659,6 +659,16 @@ def test_without_the_voice_service_every_listen_is_refused() -> None:
         op.run(validate_args(op, {"seconds": 3}))
 
 
+def test_a_listen_while_the_owner_muted_pc_audio_is_refused_before_it_starts() -> None:
+    transcriber = Transcriber()
+    listening = Listening(PcHearing(10), transcriber, muted=lambda: True)
+    (op,) = HearingOps(listening, heard="what discord plays", max_chars=3000).operations()
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="muted PC audio"):
+        op.run(validate_args(op, {"seconds": 3, "when": "last"}))
+    assert transcriber.heard == []
+
+
 def test_a_pause_while_listening_is_said() -> None:
     paused = threading.Event()
     paused.set()

@@ -143,7 +143,7 @@ class VoiceWatch(VoiceHearing):
             frame = next(frames, None)
             if frame is None or done.is_set():
                 return
-            if not self._speaker.interruptible:
+            if not self._speaker.interruptible or self._mic_muted():  # muted: silence
                 continue
             # A reply can be in synthesis behind an acknowledgement. Its echo must not
             # count as speech over the reply, though a wake word can still interrupt.

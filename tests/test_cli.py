@@ -4496,6 +4496,10 @@ def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failur
     assert listening.transcribe(frames) == "they said hello"
     assert heard == [3 * audio_module.FRAME]
     assert pc_listening(config.Config(), answer, paused=lambda: False) is None
+    muted = pc_listening(on, answer, paused=lambda: False, muted=lambda: True)
+    assert muted is not None
+    assert muted.muted()
+    assert muted.hearing.listen(3, cancelled=lambda: False) is None  # PC audio muted: ends at once
 
     phantom = pc_listening(on, lambda _s: "Thank you for watching!", paused=lambda: False)
     assert phantom is not None

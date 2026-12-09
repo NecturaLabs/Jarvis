@@ -1,4 +1,4 @@
-"""The microphone through `pw-record`, and letting go of it for `jarvis pause`."""
+"""The microphone through `pw-record`, letting go of it for `jarvis pause`, and its mute."""
 
 import contextlib
 import logging
@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from jarvis.audio.base import FRAME, STOP_WAIT_S, AudioError
+from jarvis.audio.base import FRAME, RATE, STOP_WAIT_S, AudioError
 from jarvis.audio.graph import pw_record_command
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ READER_JOIN_S = 0.5  # how long the reader gets to see the pipe end once the pro
 MIC_STALL_S = 5.0  # a microphone capture that sends nothing this long has lost its source
 REOPEN_FIRST_S = 1.0  # the wait before reopening a microphone whose capture ended on its own
 REOPEN_MAX_S = 30.0  # each failed reopen doubles the wait, up to this
+SILENT_FRAME_S = FRAME / RATE  # a muted microphone gives one silent frame this often
 
 
 def push_frame(buffer: queue.Queue[NDArray[np.int16]], frame: NDArray[np.int16]) -> None:
@@ -188,6 +189,10 @@ class PausableMic:
     paused raises it at once, so a request that was listening or about to ends; the loop then
     waits in `wait_resumed`, using no CPU. A capture that ends on its own (PipeWire restarted,
     the microphone unplugged) is started again by `recover`.
+
+    A mute (`mute`, the owner's switch) ends the capture too, but is no pause: a reader goes on
+    with silent frames at the capture's pace, so the voice loop still serves reminders, PC audio
+    and songs, and reads the capture again once `unmute` reopens it.
     """
 
     def __init__(
@@ -207,6 +212,10 @@ class PausableMic:
         self._interrupt = threading.Event()  # a pause or stop ends a reopen wait
         self._wait = wait
         self._failures = 0  # reopens since the last frame
+        self._muted = False
+        self._switches = 0  # mutes and unmutes so far; a reader turns to silence or the capture
+        self._hearing = threading.Event()  # set while not muted: wakes a reader giving silence
+        self._hearing.set()
 
     @property
     def pid(self) -> int | None:
@@ -218,9 +227,48 @@ class PausableMic:
         """Whether the microphone is let go."""
         return not self._running.is_set()
 
+    @property
+    def muted(self) -> bool:
+        """Whether the owner muted the microphone: no capture, and silence for every reader."""
+        return self._muted
+
     def start(self) -> None:
-        """Start capturing."""
-        self._mic.start()
+        """Start capturing, unless muted (`unmute` starts it then)."""
+        with self._lock:
+            if not self._muted:
+                self._mic.start()
+
+    def mute(self) -> bool:
+        """End the capture and give silence from now on; return False when muted or stopped.
+
+        A reader open at a mute reads silence from its next frame, so a request being said ends
+        as if the owner stopped talking.
+        """
+        with self._lock:
+            if self._stopped or self._muted:
+                return False
+            self._muted = True
+            self._switches += 1
+            self._hearing.clear()
+            self._mic.stop()
+        return True
+
+    def unmute(self) -> bool:
+        """Open the capture again; return False when not muted, or stopped.
+
+        While paused, `resume` opens it. A capture tool that cannot be started raises
+        `Microphone.start`'s `AudioError`, and the microphone stays muted.
+        """
+        with self._lock:
+            if self._stopped or not self._muted:
+                return False
+            if not self.paused:
+                self._mic.drain()
+                self._mic.start()
+            self._muted = False
+            self._switches += 1
+            self._hearing.set()
+        return True
 
     def pause(self) -> bool:
         """Let go of the microphone; return False when already paused or stopped."""
@@ -242,8 +290,9 @@ class PausableMic:
         with self._lock:
             if self._stopped or not self.paused:
                 return False
-            self._mic.drain()
-            self._mic.start()
+            if not self._muted:  # a muted microphone stays closed until `unmute`
+                self._mic.drain()
+                self._mic.start()
             self._running.set()
         return True
 
@@ -271,9 +320,9 @@ class PausableMic:
         with self._lock:
             if self._stopped:
                 return False
-            if self.paused:  # `resume` starts the next capture
+            if self.paused or self._muted:  # `resume` or `unmute` starts the next capture
                 return True
-            pauses = self._pauses
+            pauses, switches = self._pauses, self._switches
             self._interrupt.clear()
             self._mic.stop()  # the ended capture's process is reaped
         if self._wait(self._interrupt, delay) and self._stopped:  # ty: ignore[redundant-condition-strict] - stop can run during the wait
@@ -281,7 +330,8 @@ class PausableMic:
         with self._lock:
             if self._stopped:  # ty: ignore[redundant-condition-strict] - stop can run before the lock is reacquired
                 return False
-            if self._pauses != pauses:  # paused meanwhile; a resume has started its own capture
+            # A pause or a mute can come during the wait; a resume or an unmute starts its own.
+            if self._pauses != pauses or self._switches != switches:
                 return True
             self._mic.drain()
             try:
@@ -295,7 +345,7 @@ class PausableMic:
         self._running.wait()
 
     def frames(self) -> Iterator[NDArray[np.int16]]:
-        """Yield frames until the capture ends.
+        """Yield frames until the capture ends: the capture's, or silence while muted.
 
         Raises:
             MicPausedError: the microphone is paused, or a pause came while this reader was open.
@@ -307,17 +357,58 @@ class PausableMic:
         if self.paused:  # a request or watcher that would start now ends instead
             raise MicPausedError
         pauses = self._pauses
-        for frame in self._frames_until_ended():
+        while True:
+            switches = self._switches
+            if self._muted:
+                yield from self._silence(pauses, switches)
+                continue
+            yield from self._captured(pauses, switches)
+            if self._switches == switches:
+                return  # the capture's frames ran out with no mute (a test's capture)
+
+    def _captured(self, pauses: int, switches: int) -> Iterator[NDArray[np.int16]]:
+        """Yield the capture's frames until it ends or a mute or unmute comes.
+
+        The `AudioError` of a capture that ended on its own, or of a stop, passes on.
+
+        Raises:
+            MicPausedError: a pause came.
+        """
+        for frame in self._frames_until_ended(switches):
             if self._pauses != pauses:
                 raise MicPausedError
+            if self._switches != switches:
+                return  # muted: what was captured before it is dropped
             self._failures = 0
             yield frame
 
-    def _frames_until_ended(self) -> Iterator[NDArray[np.int16]]:
+    def _silence(self, pauses: int, switches: int) -> Iterator[NDArray[np.int16]]:
+        """Yield a silent frame each `SILENT_FRAME_S` until an unmute, a pause or a stop.
+
+        Raises:
+            MicPausedError: a pause came.
+            AudioError: the microphone was stopped.
+        """
+        while True:
+            self._wait(self._hearing, SILENT_FRAME_S)  # an unmute ends the wait early
+            if self._stopped:
+                msg = "the microphone was stopped"
+                raise AudioError(msg)
+            if self._pauses != pauses:
+                raise MicPausedError
+            if self._switches != switches:
+                return
+            yield np.zeros(FRAME, dtype=np.int16)
+
+    def _frames_until_ended(self, switches: int) -> Iterator[NDArray[np.int16]]:
         pauses = self._pauses
         try:
             yield from self._mic.frames()
         except AudioError:
-            if self._pauses != pauses and not self._stopped:
+            if self._stopped:
+                raise
+            if self._pauses != pauses:
                 raise MicPausedError from None
+            if self._switches != switches:
+                return  # the mute ended the capture
             raise

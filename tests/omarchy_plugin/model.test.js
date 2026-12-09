@@ -29,15 +29,28 @@ const M = load("Model.js");
 // ---- the status a line carries ------------------------------------------
 eq("a status line is read field by field",
   M.parseLine('{"status": {"ok": true, "state": "listening", "paused": false, "model": "loaded", "mode": "coding", "profile": "sandbox", "extra": 1}}'),
-  { kind: "status", status: { state: "listening", paused: false, model: "loaded", mode: "coding", profile: "sandbox" } });
+  { kind: "status", status: { state: "listening", paused: false, model: "loaded", mode: "coding", profile: "sandbox", micMuted: false, pcMuted: false, hearsPc: false } });
 eq("a failed status request is unavailable",
   M.normalizeStatus({ ok: false, error: "status failed; see the log" }).state, "unavailable");
 eq("an unknown state is unreadable, never passed on",
   M.normalizeStatus({ state: "<b>owned</b>" }).state, "unreadable");
 eq("unknown values are dropped",
   M.normalizeStatus({ state: "idle", model: "huge", mode: 3, profile: "work" }),
-  { state: "idle", paused: false, model: "", mode: "", profile: "" });
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false, pcMuted: false, hearsPc: false });
 eq("paused only when it is true", M.normalizeStatus({ state: "paused", paused: "yes" }).paused, false);
+eq("the mutes and whether PC audio is heard are read",
+  M.normalizeStatus({ state: "idle", mic_muted: true, pc_muted: true, hears_pc: true }),
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: true, pcMuted: true, hearsPc: true });
+eq("a mute only when it is true",
+  M.normalizeStatus({ state: "idle", mic_muted: "yes", pc_muted: 1, hears_pc: "true" }),
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false, pcMuted: false, hearsPc: false });
+eq("an idle Jarvis with the microphone muted shows muted",
+  M.liveState(M.normalizeStatus({ state: "idle", mic_muted: true })), "muted");
+eq("a muted microphone does not hide a reminder being said",
+  M.liveState(M.normalizeStatus({ state: "speaking", mic_muted: true })), "speaking");
+eq("muted PC audio alone leaves the state as it is",
+  M.liveState(M.normalizeStatus({ state: "idle", pc_muted: true })), "idle");
+eq("muted has its own face", M.face("muted").key, "state.muted");
 eq("a status that is not an object is unreadable", M.normalizeStatus([1]).state, "unreadable");
 for (const state of M.STATES) eq(`every state of control.STATES has a face: ${state}`, M.face(state) === M.FACES.unreadable, false);
 eq("an unknown state gets the unreadable face", M.face("weird"), M.FACES.unreadable);
@@ -47,7 +60,7 @@ eq("the alive line is read", M.parseLine('{"alive": true}'), { kind: "alive" });
 eq("a selected choice is marked with a check, not the checks' stethoscope", M.GLYPH.selected !== M.GLYPH.check, true);
 
 eq("a one-off status answer", M.statusReply('{"ok": true, "state": "speaking", "paused": false, "model": "loaded", "profile": "live"}'),
-  { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live" });
+  { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live", micMuted: false, pcMuted: false, hearsPc: false });
 eq("an answer that is not JSON", M.statusReply("nope"), null);
 
 // ---- the rest of the stream ----------------------------------------------
@@ -146,6 +159,8 @@ eq("a paused Jarvis lets the microphone go", M.micRow({ state: "paused", paused:
 eq("unavailable with the model fine is a lost microphone", M.micRow({ state: "unavailable", paused: false, model: "loaded" }).word, "mic.lost");
 eq("unavailable with the model down is not the microphone", M.micRow({ state: "unavailable", paused: false, model: "unreachable" }).word, "mic.inUse");
 eq("no status, no microphone row", M.micRow(null), null);
+eq("a muted microphone is shown muted", M.micRow({ state: "idle", paused: false, model: "loaded", micMuted: true }).word, "mic.muted");
+eq("a pause shows over a mute", M.micRow({ state: "paused", paused: true, model: "unloaded", micMuted: true }).word, "mic.free");
 const units = M.unitRows(JSON.stringify([
   { unit: "jarvis.service", load: "loaded", active: "active" },
   { unit: "jarvis-strata.service", load: "loaded", active: "active" }

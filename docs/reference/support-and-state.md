@@ -294,6 +294,7 @@ those of the conversations.
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
+| `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
 | `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |

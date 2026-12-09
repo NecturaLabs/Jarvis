@@ -52,6 +52,7 @@ var FACES = {
   "thinking": { glyph: GLYPH.brain, key: "state.thinking", tone: "active" },
   "speaking": { glyph: GLYPH.waveform, key: "state.speaking", tone: "active" },
   "paused": { glyph: GLYPH.micOff, key: "state.paused", tone: "quiet" },
+  "muted": { glyph: GLYPH.micOff, key: "state.muted", tone: "quiet" },
   "model loading": { glyph: GLYPH.timerSand, key: "state.loading", tone: "active" },
   "unavailable": { glyph: GLYPH.alert, key: "state.unavailable", tone: "alert" },
   "starting": { glyph: GLYPH.timerSand, key: "state.starting", tone: "quiet" },
@@ -84,10 +85,15 @@ function stepIndex(state) {
 }
 
 // The status a stream line carries, as the panel shows it: every field
-// checked, `state` one of STATES or "unreadable".
+// checked, `state` one of STATES or "unreadable". The mutes are the owner's
+// switches: `micMuted` and `pcMuted`, and `hearsPc` for whether Jarvis
+// listens to PC audio at all.
 function normalizeStatus(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { state: "unreadable", paused: false, model: "", mode: "", profile: "" }
+    return {
+      state: "unreadable", paused: false, model: "", mode: "", profile: "",
+      micMuted: false, pcMuted: false, hearsPc: false
+    }
   }
   var state = value.ok === false ? "unavailable" : oneOf(value.state, STATES)
   return {
@@ -95,8 +101,17 @@ function normalizeStatus(value) {
     paused: value.paused === true,
     model: oneOf(value.model, MODELS),
     mode: oneOf(value.mode, MODES),
-    profile: oneOf(value.profile, PROFILES)
+    profile: oneOf(value.profile, PROFILES),
+    micMuted: value.mic_muted === true,
+    pcMuted: value.pc_muted === true,
+    hearsPc: value.hears_pc === true
   }
+}
+
+// What a running Jarvis is shown doing: its state, or "muted" while the
+// microphone is muted and nothing else goes on.
+function liveState(status) {
+  return status.micMuted && status.state === "idle" ? "muted" : status.state
 }
 
 function normalizeAnnouncement(value) {
@@ -312,10 +327,11 @@ function unitWord(unit, u) {
   return timer ? "unit.offTimer" : "unit.stopped"
 }
 
-// The microphone, as the status tells it: in use, let go by a pause, or lost.
+// The microphone, as the status tells it: in use, let go by a pause, muted, or lost.
 function micRow(status) {
   if (!status) return null
   if (status.paused) return { key: "unit.mic", health: "off", word: "mic.free" }
+  if (status.micMuted) return { key: "unit.mic", health: "off", word: "mic.muted" }
   if (status.state === "unavailable" && (status.model === "loaded" || status.model === "unloaded")) {
     return { key: "unit.mic", health: "failed", word: "mic.lost" }
   }
@@ -422,7 +438,7 @@ function dimColor(fg, bg) {
 if (typeof module !== "undefined") {
   module.exports = {
     STATES: STATES, STEPS: STEPS, FACES: FACES, GLYPH: GLYPH, KEEP: KEEP, MAX_LINE: MAX_LINE,
-    face: face, stepIndex: stepIndex, normalizeStatus: normalizeStatus,
+    face: face, stepIndex: stepIndex, normalizeStatus: normalizeStatus, liveState: liveState,
     normalizeAnnouncement: normalizeAnnouncement, plainLine: plainLine, parseLine: parseLine, statusReply: statusReply,
     withAnnouncement: withAnnouncement, subscribeRequest: subscribeRequest,
     reconnectDelay: reconnectDelay, ago: ago, voiceOptions: voiceOptions, voiceTitle: voiceTitle,

@@ -15,6 +15,7 @@ from jarvis.audio import (
 )
 from jarvis.clock import boot_clock
 from jarvis.echo import PcEcho
+from jarvis.mutes import PcMute
 from jarvis.policy import Origin
 from jarvis.voice.capture import (
     EarlyTranscript,
@@ -147,6 +148,8 @@ class VoiceBase:
         audit: _Audit | None = None,
         paused: Callable[[], bool] = lambda: False,
         until_resumed: Callable[[], None] = lambda: None,
+        mic_muted: Callable[[], bool] = lambda: False,
+        pc_mute: PcMute | None = None,
         reopen: Callable[[], bool] | None = None,
         locked: Callable[[], bool] = lambda: False,
         asleep_s: Callable[[], float] = time_asleep,
@@ -180,6 +183,10 @@ class VoiceBase:
         Jarvis. `paused` says whether
         `jarvis pause` let go of the microphone: a request in flight then ends without an
         apology, and PC audio is not listened to; `until_resumed` returns once it is over.
+        `mic_muted` says whether the owner muted the microphone (its frames are silence then): no
+        wake word is looked for in them and no follow-up is listened for. While `pc_mute` is on,
+        PC audio is not listened to, as while paused, and no echo check runs on a microphone
+        request (#114).
         `reopen` starts the microphone again after its capture ended on its own (PipeWire
         restarted, the microphone unplugged) and answers False once Jarvis is stopping; without
         it, that end ends the loop. While `locked` is true, a wake word or a PC request is
@@ -250,6 +257,8 @@ class VoiceBase:
         self._audit = audit
         self._paused = paused
         self._until_resumed = until_resumed
+        self._mic_muted = mic_muted
+        self._pc_mute = pc_mute or PcMute(clock=clock)
         self._reopen = reopen
         self._locked = locked
         self._due, self._ran, self._begin = due, ran, begin
@@ -428,8 +437,27 @@ class VoiceBase:
         """The PC audio kept to compare microphone requests with; None without PC audio (#86)."""
         return self._pc_echo
 
+    def _pc_off(self) -> bool:
+        """Whether PC audio is not listened to now: Jarvis is paused, or the owner muted it."""
+        return self._paused() or self._pc_mute.on
+
+    def _echo(self, since: float | None) -> PcEcho | None:
+        """The PC audio kept for the echo check of speech since `since` (None: now).
+
+        None without PC audio, and when PC audio was muted at any time since then: what it kept
+        misses that time, so the echo check could not clear the speech (#114).
+        """
+        if self._pc_echo is None or not self._pc_mute.heard_since(since):
+            return None
+        return self._pc_echo
+
     def _cancelled(self) -> bool:
-        return self._should_stop() or self._paused() or self._barged_at is not None
+        return (
+            self._should_stop()
+            or self._paused()
+            or self._barged_at is not None
+            or (self._reply_origin is Origin.PC_AUDIO and self._pc_mute.on)  # muted meanwhile
+        )
 
     def _heard_on_pc(self, wake_at: float) -> bool:
         mic = self._mic_wake
@@ -604,7 +632,8 @@ class VoiceBase:
         log.info("%s was ignored: the screen is locked (audio.listen_when_locked is off)", what)
         return True
 
-    def _discard_pc_requests(self, reason: str) -> None:
+    def _discard_pc_requests(self, reason: str, *, keep: bool = True) -> None:
+        """Drop every queued PC-audio request; `keep` keeps their recordings as unanswered."""
         self._pc_generation += 1
         self._pc_wake_at = self._pc_queued_at = None
         if self._pc_echo is not None:  # paused or asleep: what it played is over
@@ -615,16 +644,19 @@ class VoiceBase:
             except queue.Empty:
                 return
             log.info("dropped a PC audio request: %s", reason)
-            self._keep_pc_unanswered(dropped)
+            if dropped.answered is not None:
+                dropped.answered.set()
+            if keep:
+                self._keep_pc_unanswered(dropped)
 
-    def _sample_audio_at_wake(self, wake_at: float) -> AudioSample | None:
+    def _sample_audio_at_wake(self, wake_at: float) -> AudioSample:
         """Start reading whether other audio plays for the wake word at `wake_at`, once.
 
-        Only when PC audio is not listened to: with it, the echo check decides (#114). The wake
-        word's own reading catches a short clip that has ended by the time the request has.
+        Read at every wake word: with PC audio listened to, the echo check decides (#114), and
+        the reading counts only when PC audio is muted before the request ends, so no echo check
+        can clear it. The wake word's own reading catches a short clip that has ended by the
+        time the request has.
         """
-        if self._pc_echo is not None:
-            return None
         if self._wake_audio is not None and self._wake_audio[0] == wake_at:
             return self._wake_audio[1]
         sample = AudioSample(self._media_playing)

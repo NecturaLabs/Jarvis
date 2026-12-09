@@ -75,12 +75,13 @@ With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held 
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
 `audio.pc_audio_recall_s` set (10 by default; 0 is off), the last that many seconds of PC audio (60 at most) are
 also held in memory while a stream plays, each frame dropped as a newer one comes, so Jarvis can tell you what
-was just said. Nothing is held while Jarvis is paused or speaks, and a pause or the end of the stream drops it
+was just said. Nothing is held while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute
+or the end of the stream drops it
 ([ADR 0015](adr/0015-listen-to-pc-audio.md)). Separately, with PC audio on, the last 10 s of it are always held in
 memory the same way, so Jarvis can tell a voice your speakers played into the microphone from your own (#86).
 They are only compared with each request heard at the microphone, as numbers, once: never transcribed, written,
 read by the model or kept with the request. Silence is held in their place while Jarvis speaks with every output
-listened to; a pause or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
+listened to; a pause, a PC audio mute or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
 call's last words is still checked). A copy taken for a request goes once it is checked, or once it is 10 s old. The words heard are not kept in the
 remembered conversation after the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's
 reply about them is remembered like every reply.

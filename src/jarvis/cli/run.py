@@ -11,7 +11,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from jarvis import config, control, modes, paths, privacy, profiles, strataguard, voices
+from jarvis import config, control, modes, mutes, paths, privacy, profiles, strataguard, voices
 from jarvis.activity import VOICE_VIA
 from jarvis.app import SetupError, build, echoes_hint
 from jarvis.audit import AuditLog
@@ -156,13 +156,18 @@ type Transcriber = Callable[[NDArray[np.int16]], str]
 
 
 def _pc_listening(
-    cfg: config.Config, answer: Transcriber, *, paused: Callable[[], bool]
+    cfg: config.Config,
+    answer: Transcriber,
+    *,
+    paused: Callable[[], bool],
+    muted: Callable[[], bool] = lambda: False,
 ) -> Listening | None:
     """Return how the voice service hears PC audio for `pc_audio_listen`; None while it is off.
 
     It reads with the unhinted speech-to-text: the vocabulary hint names the owner's tools and
     music, which another person's words in a call need not hold. A say-nothing hallucination
-    (`is_phantom`) counts as no speech. A listen ends once `paused` is true.
+    (`is_phantom`) counts as no speech. A listen ends once `paused` or `muted` is true, and none
+    starts while `muted` is (the owner muted PC audio).
     """
     if not cfg.audio.listen_to_pc:
         return None
@@ -178,7 +183,9 @@ def _pc_listening(
             raise OperationError(msg) from exc
         return "" if is_phantom(text) else text
 
-    return Listening(PcHearing(cfg.audio.pc_audio_recall_s, paused=paused), heard)
+    return Listening(
+        PcHearing(cfg.audio.pc_audio_recall_s, paused=lambda: paused() or muted()), heard, muted
+    )
 
 
 def transcribers(
@@ -585,7 +592,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     # first asked for once a request is heard.
     request, answer = transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda] - `jarvis` is built below
     mic = PausableMic(Microphone(cfg.audio.source, stall_s=MIC_STALL_S))
-    listening = _pc_listening(cfg, answer, paused=lambda: mic.paused)
+    pc_mute = mutes.restore(mic, hears_pc=cfg.audio.listen_to_pc)  # the owner's, kept
+    listening = _pc_listening(cfg, answer, paused=lambda: mic.paused, muted=lambda: pc_mute.on)
     recording = OutputRecorder(
         paths.recordings_dir(),
         on_saved=lambda path: jarvis.audit.record(
@@ -687,6 +695,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         audit=jarvis.audit,
         paused=lambda: mic.paused,
         until_resumed=mic.wait_resumed,
+        mic_muted=lambda: mic.muted,
+        pc_mute=pc_mute,
         reopen=mic.recover,
         locked=_never if cfg.audio.listen_when_locked else screen_locked,
         after_sleep=after_sleep,
@@ -712,6 +722,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prime_conversation=jarvis.agent.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
         songs=songs,
+        mutes=mutes.Mutes(mic, pc_mute, hears_pc=pc_audio is not None),
     )
     _start_model_worker(
         jarvis.switcher,

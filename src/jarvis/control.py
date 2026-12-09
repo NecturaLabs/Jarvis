@@ -1,4 +1,4 @@
-"""The control socket: `jarvis status`, `pause`, `resume` and `hush` reach Jarvis.
+"""The control socket: `jarvis status`, `pause`, `resume`, `hush` and the mutes reach Jarvis.
 
 `jarvis run` serves a Unix socket in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600) and
 answers only processes of the same user (`SO_PEERCRED`). Each connection carries one JSON line
@@ -27,6 +27,11 @@ only a file of that folder it can check (`handover.take`), removes it and queues
 voice loop; the reply says how often the singing was stopped (`stops`), which the chat sends with
 its next verse so a request the owner stopped is refused it. The same same-user rule applies.
 
+`mute_mic`, `unmute_mic`, `mute_pc` and `unmute_pc` are the owner's mutes (`jarvis.mutes`): each
+stops or starts Jarvis hearing one input and touches nothing else, the model included. The status
+says which are on (`mic_muted`, `pc_muted`) and whether PC audio is listened to at all
+(`hears_pc`).
+
 The public state, which the Omarchy bar reads (#14), is one of `STATES`.
 """
 
@@ -47,6 +52,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import announce, modes, paths, statusbell
 from jarvis.jsonutil import obj
+from jarvis.mutes import Input, MuteError, Mutes
 from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
 from jarvis.sing import handover
@@ -60,7 +66,14 @@ log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
 PLAY_SONG = "play_song"
-COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG)
+# Each mute command: the input it names, and whether it mutes it.
+MUTES: dict[str, tuple[Input, bool]] = {
+    "mute_mic": ("mic", True),
+    "unmute_mic": ("mic", False),
+    "mute_pc": ("pc", True),
+    "unmute_pc": ("pc", False),
+}
+COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG, *MUTES)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
@@ -182,6 +195,7 @@ class Controls:
         prime_conversation: Callable[[], bool | None] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
         songs: handover.SongQueue | None = None,
+        mutes: Mutes | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
         nobody_answering: Callable[[], AbstractContextManager[bool]] = modes.nobody_answering,
         clock: Callable[[], float] = time.monotonic,
@@ -194,12 +208,15 @@ class Controls:
         `prime_conversation` read ahead at a wake word what the request will start with
         (`Agent.prime_if_changed`, `Agent.prime_conversation`). `songs` is where the songs
         the chat hands over wait for the voice loop (`play_song`); without it none is taken.
+        `mutes` are the owner's mutes of the microphone and PC audio; without them, a mute
+        command is refused.
         """
         super().__init__()
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._prime_conversation = prime_conversation
         self._remote_status = remote_status
         self._songs = songs
+        self._mutes = mutes
         self._loop = loop
         self._mic = mic
         self._model = model
@@ -223,6 +240,8 @@ class Controls:
                 self._loop.hush()
                 self._audit.record("control", command="hush")
                 return {}
+            case _ if command in MUTES:
+                return self._mute(command)
             case _:
                 return self._status()
 
@@ -259,10 +278,27 @@ class Controls:
         self._audit.record("song_refused", reason=str(why), stopped=why.stopped)
         return {"ok": False, "error": str(why), "stopped": why.stopped}
 
+    def _mute(self, command: str) -> dict[str, Any]:
+        """Mute or unmute the input `command` names; the model and the rest go on as they were."""
+        if self._mutes is None:
+            self._audit.record("control", command=command, refused="no mutes")
+            return {"ok": False, "error": "this Jarvis has no mutes"}
+        what, on = MUTES[command]
+        try:
+            changed = self._mutes.set(what, on=on)
+        except MuteError as exc:
+            self._audit.record("control", command=command, refused="not listened to")
+            return {"ok": False, "error": str(exc)}
+        statusbell.ring()
+        self._audit.record("control", command=command, changed=changed)
+        return {"changed": changed, **self._mutes.status()}
+
     def _status(self) -> dict[str, Any]:
         report = self._report()
         songs = self._songs
         report |= {"profile": paths.profile(), "mode": modes.current()}
+        if self._mutes is not None:
+            report |= self._mutes.status()
         return report if songs is None else report | {"song_stops": songs.stops}
 
     def _report(self) -> dict[str, Any]:

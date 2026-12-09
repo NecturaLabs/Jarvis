@@ -76,7 +76,7 @@ class VoicePc(VoiceServe):
                 return
 
     def _watch_sessions(self, should_stop: Callable[[], bool]) -> None:
-        """Watch each PC-audio stream in turn; while paused, hold none open and look for none."""
+        """Watch each PC-audio stream in turn; paused or muted, hold none and look for none."""
         pc = self._pc
         assert pc is not None  # ruff: ignore[assert] - only started with a listener
         with contextlib.closing(pc.audio.sessions()) as sessions:
@@ -93,9 +93,9 @@ class VoicePc(VoiceServe):
                         return
 
     def _resumed(self, should_stop: Callable[[], bool]) -> bool:
-        """Wait while Jarvis is paused; return False once it is stopping."""
+        """Wait while Jarvis is paused or PC audio muted; return False once it is stopping."""
         waiting = threading.Event()
-        while self._paused() and not should_stop():
+        while self._pc_off() and not should_stop():
             waiting.wait(PAUSED_POLL_S)
         return not should_stop()
 
@@ -116,7 +116,7 @@ class VoicePc(VoiceServe):
         lead_in = self._pc_lead_in()  # a lead-in is one stream's unbroken run of frames
         try:
             for frame in frames:
-                if self._paused():
+                if self._pc_off():
                     if not paused:
                         self._forget_pc_audio(hearing)
                         paused = True
@@ -130,7 +130,7 @@ class VoicePc(VoiceServe):
                         echo.feed(frame, quiet=busy and not self._cfg.pc_audio_apps)
                 yield frame
         finally:
-            if not paused and self._paused():
+            if not paused and self._pc_off():
                 # The pause came after the last frame was kept and the watcher stopped on it, so
                 # the loop above never saw it: what that frame left goes now, not at `end`'s expiry.
                 self._forget_pc_audio(hearing)
@@ -149,7 +149,7 @@ class VoicePc(VoiceServe):
         return ring.append
 
     def _forget_pc_audio(self, hearing: HearingSource | None) -> None:
-        """Drop what `hearing` and the echo check's ring hold (Jarvis was paused)."""
+        """Drop what `hearing` and the echo check's ring hold (Jarvis paused, or PC audio muted)."""
         if hearing is not None:
             hearing.forget()
         if self._pc_echo is not None:
@@ -166,7 +166,7 @@ class VoicePc(VoiceServe):
         for frame in frames:
             if should_stop():
                 return True
-            if self._paused():
+            if self._pc_off():
                 return False  # the stream's recorders close; none is opened until resume
             state = self.state
             if self._pc_answer_window(pc, frame, state):
@@ -315,12 +315,12 @@ class VoicePc(VoiceServe):
         """Whether a cue for PC audio may play now, checked as the microphone's wake word is.
 
         Only while the loop is idle (a busy one plays the heard cue once it takes the request),
-        Jarvis is not paused, the screen lets requests in, the owner is not dictating and no
-        update holds requests out; and not while every PC output is listened to, where the cue
-        itself would be captured as PC audio. A cue would otherwise tell whoever is talking
-        through the PC that Jarvis heard its name where it takes nothing.
+        Jarvis is not paused nor PC audio muted, the screen lets requests in, the owner is not
+        dictating and no update holds requests out; and not while every PC output is listened to,
+        where the cue itself would be captured as PC audio. A cue would otherwise tell whoever is
+        talking through the PC that Jarvis heard its name where it takes nothing.
         """
-        if self.state is not State.IDLE or not self._cfg.pc_audio_apps or self._paused():
+        if self.state is not State.IDLE or not self._cfg.pc_audio_apps or self._pc_off():
             return False
         if self._locked() or self._dictating() is True:
             return False
@@ -364,8 +364,9 @@ class VoicePc(VoiceServe):
         heard = capture_utterance(tap, pc.vad, cfg, lead_frames=lead, wake_window_s=wake_window_s)
         if not capture.blocked:
             pc.wake.reset()
-        if self._paused():
-            log.info("dropped a PC audio request: Jarvis was paused meanwhile")
+        if self._pc_off():
+            why = "Jarvis was paused" if self._paused() else "PC audio was muted"
+            log.info("dropped a PC audio request: %s meanwhile", why)
             return False
         if capture.generation != self._pc_generation:
             log.info("dropped a PC audio request: listening restarted meanwhile")
@@ -420,7 +421,7 @@ class VoicePc(VoiceServe):
             state = self.state
             if (
                 self._pc_answer_window(pc, frame, state)
-                or self._paused()
+                or self._pc_off()
                 or self._should_stop()
                 or capture.generation != self._pc_generation
             ):
@@ -463,7 +464,7 @@ class VoicePc(VoiceServe):
         until = time.monotonic() + PC_PROMPT_WAIT_S
         early: deque[NDArray[np.int16]] = deque(maxlen=math.ceil(PC_PROMPT_WAIT_S / FRAME_S))
         while not answered.is_set():
-            if self._paused() or self._should_stop() or generation != self._pc_generation:
+            if self._pc_off() or self._should_stop() or generation != self._pc_generation:
                 answered.set()
                 return
             if time.monotonic() >= until:
@@ -506,6 +507,13 @@ class VoicePc(VoiceServe):
             recording=request.recording,
         )
 
+    def _drop_muted_pc(self, request: PcRequest) -> None:
+        """Drop `request` and every queued one, unanswered and unkept: PC audio was muted."""
+        log.info("dropped a PC audio request: PC audio was muted meanwhile")
+        if request.answered is not None:
+            request.answered.set()
+        self._discard_pc_requests("PC audio was muted meanwhile", keep=False)
+
     def _serve_queued_pc(self) -> bool:
         if self._pc_heard.empty():
             return False
@@ -513,6 +521,9 @@ class VoicePc(VoiceServe):
             if not admitted:
                 return False
             request = self._pc_heard.get_nowait()
+            if self._pc_mute.on:  # muted before it was taken: neither it nor the rest is answered
+                self._drop_muted_pc(request)
+                return True
             if request.generation != self._pc_generation:
                 self._keep_pc_unanswered(request)
                 return True

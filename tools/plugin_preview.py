@@ -128,6 +128,12 @@ SCENARIOS = {
     "loading": Scenario(_status("model loading", "loading")),
     "unavailable": Scenario(_status("unavailable", "unreachable"), _SAID),
     "coding-sandbox": Scenario(_status("idle", mode="coding", profile="sandbox")),
+    "muted": Scenario(_status("idle", mic_muted=True, pc_muted=True, hears_pc=True), _SAID),
+    "muted-keyboard": Scenario(
+        _status("idle", mic_muted=True, hears_pc=True),
+        _SAID,
+        {"cursorActive": True, "keyboardCursor": True, "cursorRow": "mic"},
+    ),
     "hostile": Scenario(_status("idle"), _HOSTILE),
     "keyboard": Scenario(
         _status("idle"),

@@ -13,6 +13,7 @@ from jarvis.audio import FRAME, Detection
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.echo import PcEcho
+from jarvis.mutes import PcMute
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
 from jarvis.voice import request as voice_request
@@ -430,6 +431,7 @@ def _mic_request(
     wake: WakeOnMark | None = None,
     clips: WakeClips | None = None,
     stream: type[Played] | None = None,
+    muted_after_playing: bool = False,
 ) -> tuple[Heard, VoiceLoop]:
     """Play `pc_sound` in PC audio, then have the microphone hear the wake word and `said`."""
     played = (Played if stream is None else stream)(_frames(pc_sound))
@@ -447,6 +449,7 @@ def _mic_request(
         pc=PcListener(played, NeverWake(), Vad()),
         clock=lambda: 100.0,
         clips=clips,
+        pc_mute=MutedOncePlayed(played) if muted_after_playing else None,
     )
     agent.kept = lambda: 0 if loop.pc_echo is None else loop.pc_echo.copies
     runner = threading.Thread(target=loop.run, args=(played.stop.is_set,), daemon=True)
@@ -469,6 +472,30 @@ def test_a_microphone_request_the_speakers_played_is_taken_as_pc_audio() -> None
     agent, _ = _mic_request(PC_SPEECH, echo)
 
     assert agent.calls == [(Origin.PC_AUDIO, True, "echo", None)]
+
+
+class MutedOncePlayed(PcMute):
+    """PC audio's mute, turned on by the owner once PC audio has played its script."""
+
+    def __init__(self, played: Played) -> None:
+        super().__init__(clock=lambda: 100.0)
+        self._played = played
+
+    @property
+    @override
+    def on(self) -> bool:
+        return self._played.ended.is_set()
+
+    @override
+    def heard_since(self, moment: float | None) -> bool:
+        return not self.on and super().heard_since(moment)
+
+
+def test_a_request_just_after_pc_audio_played_stays_marked_beside_it_once_muted() -> None:
+    # Muted, nothing can be echo-checked, but PC audio played within the overlap window.
+    agent, _ = _mic_request(PC_SPEECH, _speech(3, seed=9), muted_after_playing=True)
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
 
 
 def test_the_owners_own_request_while_pc_audio_plays_stays_theirs_and_is_marked() -> None:

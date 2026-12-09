@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch (keys `m` and `a`).
+  A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
+  reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.
+  The mutes outlast a restart, and the control socket takes them as `mute_mic`, `unmute_mic`, `mute_pc` and
+  `unmute_pc`, with `mic_muted`, `pc_muted` and `hears_pc` in its status. While PC audio is muted no echo check
+  can hear it, so a microphone request made over other audio counts as unchecked, as with `listen_to_pc` off.
+
 - `open_app` opens games installed through Steam by their name ("launch Hades"), started as
   Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
   are left out, and a launcher shortcut of the same name still wins (ADR 0054).

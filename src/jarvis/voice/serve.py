@@ -91,6 +91,7 @@ class VoiceServe(VoiceSteer):
         if (
             window_s <= 0
             or not self._answered
+            or self._mic_muted()  # nothing would be heard
             or self._pc_capture_at is not None
             or not self._pc_heard.empty()
         ):

@@ -89,12 +89,16 @@ Panel {
     || units.some(function(u) { return u.health === "failed" }))
   // The service turned the bar away: another profile's Jarvis, or too many followers.
   readonly property bool refused: link === "refused"
-  readonly property string shownState: running ? (silent ? "silent" : status.state)
+  readonly property string shownState: running ? (silent ? "silent" : Model.liveState(status))
     : starting ? "starting" : refused ? "refused" : "not running"
   readonly property var face: Model.face(shownState)
   readonly property bool paused: running && status.paused
   readonly property bool listeningOn: running && !status.paused
   readonly property bool canToggle: running && status.state !== "unreadable"
+  // The owner's mutes: each input on its own, with the model and the rest left as they are.
+  readonly property bool micHeard: running && !status.micMuted
+  readonly property bool pcHeard: running && !status.pcMuted
+  readonly property bool showsPc: laidOut && status !== null && status.hearsPc
   readonly property bool coding: running && status.mode === "coding"
   readonly property bool sandbox: running && status.profile === "sandbox"
   readonly property color faceColor: face.tone === "active" ? accent
@@ -258,7 +262,8 @@ Panel {
         var reply = null
         try { reply = JSON.parse(line) } catch (e) {}
         if (!reply || reply.ok === false) root.commandFailed()
-        else root.optimistic = null
+        else { root.optimistic = null; root.adoptMutes(reply) }
+        root.nextCommand()
       }
     }
     onError: function(error) {
@@ -266,6 +271,7 @@ Panel {
       answered = true
       pending = ""
       root.commandFailed()
+      root.nextCommand()
     }
     onConnectionStateChanged: {
       if (connected && pending !== "") {
@@ -276,12 +282,42 @@ Panel {
     }
   }
 
+  // One command at a time: one asked while another waits for its answer goes next, so a
+  // quick second key press is never lost. An answer that never comes frees the line.
+  property var waitingCommands: []
+
   function control(command) {
     if (!running) return
+    if (!commandSocket.answered) {
+      waitingCommands = waitingCommands.concat([command])
+      return
+    }
+    commandWait.restart()
     commandSocket.connected = false
     commandSocket.answered = false
     commandSocket.pending = JSON.stringify({ command: command }) + "\n"
     commandSocket.connected = true
+  }
+
+  function nextCommand() {
+    commandWait.stop()
+    if (waitingCommands.length === 0) return
+    var next = waitingCommands[0]
+    waitingCommands = waitingCommands.slice(1)
+    control(next)
+  }
+
+  Timer {
+    id: commandWait
+    interval: 3000
+    onTriggered: {
+      if (commandSocket.answered) return
+      commandSocket.answered = true
+      commandSocket.pending = ""
+      commandSocket.connected = false
+      root.commandFailed()
+      root.nextCommand()
+    }
   }
 
   // A pause or resume shows at once; the stream confirms it as soon as Jarvis has done it.
@@ -304,6 +340,26 @@ Panel {
     optimistic = Object.assign({}, status, { paused: !resume, state: resume ? "idle" : "paused" })
     Store.update({ status: optimistic })
     control(resume ? "resume" : "pause")
+  }
+
+  // A mute's answer says both mutes as they now are: shown at once, whatever was guessed.
+  function adoptMutes(reply) {
+    var now = Store.state.status
+    if (!now || typeof reply.mic_muted !== "boolean" || typeof reply.pc_muted !== "boolean") return
+    Store.update({ status: Object.assign({}, now, { micMuted: reply.mic_muted, pcMuted: reply.pc_muted }) })
+  }
+
+  // `input` is "mic" or "pc": its mute shows at once, as a pause does.
+  function toggleMute(input) {
+    if (!canToggle || (input === "pc" && !status.hearsPc)) return
+    var key = input === "mic" ? "micMuted" : "pcMuted"
+    var muting = !status[key]
+    var change = {}
+    change[key] = muting
+    beforeOptimistic = status
+    optimistic = Object.assign({}, status, change)
+    Store.update({ status: optimistic })
+    control((muting ? "mute_" : "unmute_") + input)
   }
 
   // Hush ends what the request in flight would still say, so it helps while Jarvis thinks too.
@@ -579,6 +635,7 @@ Panel {
     if (!running) return starting ? strings.t("explain.starting")
       : refused ? strings.t("explain.refused") : strings.t("explain.notRunning")
     if (silent) return strings.t("explain.silent")
+    if (Model.liveState(status) === "muted") return strings.t("explain.muted")
     switch (status.state) {
     case "paused": return strings.t("explain.paused")
     case "model loading": return strings.t("explain.loading")
@@ -646,7 +703,8 @@ Panel {
 
   // The rows the cursor walks are the rows the panel shows.
   readonly property bool showsStart: !running && !refused
-  readonly property var cursorRows: (laidOut ? ["listen"] : showsStart ? ["start"] : [])
+  readonly property var cursorRows: (laidOut ? ["listen", "mic"].concat(showsPc ? ["pc"] : [])
+    : showsStart ? ["start"] : [])
     .concat(["actions"], laidOut ? shownAnnouncements.map(function(a, i) { return "said" + i }) : [],
       ["service"], laidOut ? ["mode"] : [], ["voice", "speed"])
   readonly property var shownAnnouncements: announcements.slice(0, 4)
@@ -689,6 +747,8 @@ Panel {
   function adjustCursor(dx) {
     switch (cursorRow) {
     case "listen": if (listeningOn !== (dx > 0)) toggleListening(); break
+    case "mic": if (micHeard !== (dx > 0)) toggleMute("mic"); break
+    case "pc": if (pcHeard !== (dx > 0)) toggleMute("pc"); break
     case "mode": setMode(dx > 0 ? "coding" : "normal"); break
     case "speed":
       var from = pendingSpeed >= 0 ? pendingSpeed : (speed !== null ? speed : 1.0)
@@ -703,6 +763,8 @@ Panel {
   function activateCursor() {
     switch (cursorRow) {
     case "listen": toggleListening(); break
+    case "mic": toggleMute("mic"); break
+    case "pc": toggleMute("pc"); break
     case "start": start(); break
     case "mode": setMode(coding ? "normal" : "coding"); break
     case "voice": if (voiceDropdown && voices.length > 0) voiceDropdown.toggle(); break
@@ -1022,6 +1084,8 @@ Panel {
       onTextKey: function(t) {
         var key = t.toLowerCase()
         if (key === "p") root.toggleListening()
+        else if (key === "m") root.toggleMute("mic")
+        else if (key === "a") root.toggleMute("pc")
         else if (key === "s") root.hush()
         else if (key === "c") root.openChat()
         else if (key === "o") root.openLog()
@@ -1131,6 +1195,46 @@ Panel {
               text: said
               color: root.dim
               font.pixelSize: Style.font.bodySmall
+            }
+          }
+
+          // ---- The owner's mutes: what Jarvis hears, each on its own ---------------
+          Column {
+            visible: root.laidOut
+            opacity: root.running ? 1 : 0.5
+            width: parent.width
+            spacing: Style.space(2)
+
+            Repeater {
+              model: [
+                { input: "mic", label: strings.t("mute.mic"), on: "mute.micOn", off: "mute.micOff" },
+                { input: "pc", label: strings.t("mute.pc"), on: "mute.pcOn", off: "mute.pcOff" }
+              ]
+              delegate: SettingRow {
+                id: muteRow
+                required property var modelData
+                readonly property bool heard: modelData.input === "mic" ? root.micHeard : root.pcHeard
+                visible: modelData.input === "mic" || root.showsPc
+                rowKey: modelData.input
+                label: modelData.label
+                hint: strings.t(heard ? modelData.on : modelData.off)
+
+                ToggleSwitch {
+                  id: muteSwitch
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  checked: muteRow.heard
+                  interactive: root.canToggle
+                  hasCursor: false // the row draws the cursor
+                  foreground: root.foreground
+                  accent: root.accent
+                  onToggled: root.toggleMute(muteRow.modelData.input)
+                  Accessible.role: Accessible.CheckBox
+                  Accessible.name: muteRow.label
+                  Accessible.checked: checked
+                  Accessible.onToggleAction: root.toggleMute(muteRow.modelData.input)
+                }
+              }
             }
           }
 
