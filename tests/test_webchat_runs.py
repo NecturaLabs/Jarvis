@@ -4,7 +4,7 @@ import json
 import threading
 import time
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
@@ -13,7 +13,12 @@ from jarvis.agent.constants import STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.webchat import runs
-from jarvis.webchat.chat import ChatDrainingError, ChatElsewhereError, ChatService
+from jarvis.webchat.chat import (
+    ChatDrainingError,
+    ChatElsewhereError,
+    ChatService,
+    ChatStoppedError,
+)
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.store import Chats
@@ -358,7 +363,8 @@ def test_a_closed_connection_does_not_stop_the_run_and_a_follow_replays_it(
         found = _chats(tmp_path).get(chat)
         assert found is not None
         assert [m["content"] for m in found[1]] == ["Do it.", "Finished."]
-        assert not list((tmp_path / "runs").glob("*/*"))
+        # It lets go of its files after its queue went on, a moment after its last event.
+        _until(lambda: not list((tmp_path / "runs").glob("*/*")), "the run forgetting its files")
     finally:
         sandbox.gate.set()
         server.shutdown()
@@ -867,4 +873,87 @@ def test_a_run_cut_before_its_files_were_named_by_request_is_still_resumed(
     assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
     _until(lambda: second.run_of("mine") is None, "the resumed run ending")
     assert sandbox2.words == ["Long."]
-    assert not list(folder.glob("*"))
+    _until(lambda: not list(folder.glob("*")), "the resumed run forgetting its files")
+
+
+def test_a_drained_run_with_words_on_the_page_saves_its_turn_once_after_the_resume(
+    tmp_path: Path,
+) -> None:
+    sandbox = _Scripted(_partial)
+    first = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    chats.recent()  # the profile's folder exists once its page has loaded
+    run = first.start_run(chats, None, "Tell me about checkers.", request="a" * 32)
+    _until(lambda: any(e["type"] == "draft" for e in _events(run)), "the partial reply")
+    assert first.drain(wait_s=10) == 1
+    assert chats.get(run.chat) is None  # a restart's cut keeps no turn: the resume makes it
+    second = ChatService(_model(), sandbox=cast("Any", _Scripted(_answers("Fine."))))
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
+    _until(lambda: second.run_of("mine") is None, "the resumed run ending")
+    found = chats.get(run.chat)
+    assert found is not None
+    assert [m["content"] for m in found[1]] == ["Tell me about checkers.", "Fine."]
+
+
+class _Blocking(_Speaking):
+    """A reply's speech that holds the reply's model turn after its text is done."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    @override
+    def finish_later(self, _reply: str) -> threading.Thread:
+        self.entered.set()
+        self.release.wait(10)
+        thread = threading.Thread(target=lambda: None)
+        thread.start()
+        return thread
+
+
+def test_a_stop_that_comes_while_a_request_waits_for_the_finished_reply_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speaking = _Blocking()
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: speaking)
+    sandbox = _Scripted(_answers("First."), _answers("Second."))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    first = service.start_run(chats, None, "One.", request="a" * 32, speak=True)
+    assert speaking.entered.wait(5)  # its text is done, its model turn is not let go yet
+    outcome: list[BaseException | None] = []
+
+    def second() -> None:
+        try:
+            service.start_run(chats, first.chat, "Two.", request="b" * 32)
+            outcome.append(None)
+        except ChatStoppedError as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    time.sleep(0.3)  # the second request waits for the first to let go
+    assert service.stop("mine", "b" * 32) is False  # it is not here yet: the stop is kept
+    speaking.release.set()
+    thread.join(10)
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], ChatStoppedError)
+    assert sandbox.words == ["One."]
+    _until(lambda: first.finished, "the first run letting go")
+
+
+def test_a_stop_by_chat_while_a_run_is_being_set_up_ends_it(tmp_path: Path) -> None:
+    sandbox = _Scripted(_waits(threading.Event()))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    stopped: list[bool] = []
+    run = service.start_run(
+        chats,
+        None,
+        "Long.",
+        request="a" * 32,
+        before_start=lambda run: stopped.append(service.stop("mine", "", run.chat)),
+    )
+    assert stopped == [True]  # the run was admitted but not launched when the stop named its chat
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    assert _events(run)[-1]["type"] == "stopped"

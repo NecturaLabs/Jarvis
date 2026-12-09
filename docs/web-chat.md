@@ -226,11 +226,11 @@ slow link, is kept for a minute: that message then ends at once with `stopped` a
 A stopped request that wrote words or ran a step is saved with the chat as far as it went: your
 words, the steers it read, its partial reply (marked `stopped` in `GET /api/chat`) and its steps.
 The next request reads it with a note that you stopped it there. One stopped before any of that is
-not saved. `GET /api/chat?chat=<id>` says
-`running: {started_at, seq}` when that chat has a run going on, and `/api/me` says
-`run: {chat, title, started_at}` when any chat of the profile does. A run belongs to its profile:
-another profile's follow, stop or chat load finds nothing. A stream that falls more than 8 MiB
-behind is let go; the page follows again from the last number it read.
+not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
+ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
+to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
+than 8 MiB behind is let go; the page follows again from the last number it read.
 
 Messages typed to wait for a run are the server's too, kept per chat (ADR 0055) in
 `queues/<profile>.json` of the service's state folder (mode 0600), so a reload, another tab or
@@ -244,9 +244,13 @@ on each change reaches every page following it as a `queue` event. When a run en
 is stopped with **Stop**, the server starts the chat's next message as a new run of that chat, or
 else the one that has waited longest in another chat; as in Claude Code, Stop does not pause the
 queue. Words the request never read, and a steer it refused, wait first in its chat's queue. After
-an error the chat's queue is held (`held`) until **Send now** or a new message there; nothing starts
-after a sign-out, a revoked profile or a restart. A page that follows a chat whose queue is about
-to send waits up to five seconds for that run. Deleting a chat deletes its queue.
+an error the chat's queue is held (`held`), with the message whose reply failed first in it again,
+until **Send now** or a new message there; nothing starts after a sign-out, a revoked profile or a
+restart. Signing out drops the messages that browser session queued and, as a restart leaves no
+record of who queued a message, those too; revoking a profile deletes its whole queue and its file.
+Words a request never read are dropped with it when a sign-out or a revoked profile stopped it. A
+page that follows a chat whose queue is about to send waits up to five seconds for that run.
+Deleting a chat deletes its queue.
 
 The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`

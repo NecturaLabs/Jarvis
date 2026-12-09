@@ -63,13 +63,19 @@ _PAST = (
 # word or a pronoun ("Then it is done.") is left to the rules above. What the deed is reported of
 # is a thing, named in one or two words: a person or an auxiliary there ("She set.", "The game had
 # taken shape in England.") is a story about someone else's doing, not a report of Jarvis's.
+# "They are sent." and "We have been updated." still report: only a past-perfect auxiliary
+# ("They had paused the war.") makes the clause a story, and that is caught by the auxiliaries.
+_NOT_A_SUBJECT = (
+    r"(?!(?:i|he|she|you|who|had|has|have|was|were|be|been|being|is|are|am|did|does|do|"
+    r"will|would|can|could|should|may|might|must)\b)"
+)
 _NOT_A_THING = (
     r"(?!(?:i|he|she|they|we|you|who|had|has|have|was|were|be|been|being|is|are|am|did|does|do|"
     r"will|would|can|could|should|may|might|must)\b)"
 )
 _PASSIVE = re.compile(
     r"^(?!(?:then|and|so|but|it|that|this|there|which|what)\b)(?:the |your |my |a |an )?"
-    + _NOT_A_THING
+    + _NOT_A_SUBJECT
     + r"[a-z]+(?: "
     + _NOT_A_THING
     + r"[a-z]+)? (?:(?:(?:has|have|'s) been|is|are|'s) (?:now )?"

@@ -919,9 +919,9 @@ class Handler(BaseHTTPRequestHandler):
             user = self._identity()
             token = self._cookie(SESSION_COOKIE)
             if user is not None and token:
-                site.chat.stop_session(
-                    self._profile(user), hashlib.sha256(token.encode()).hexdigest()
-                )
+                profile, session = self._profile(user), hashlib.sha256(token.encode()).hexdigest()
+                site.chat.stop_session(profile, session)
+                site.chat.queues.drop_session(self._history(profile).file.parent, session)
             store.close(token)
             self._headers(
                 HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
@@ -1017,6 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         for affected in profiles:
             self._site.chat.stop_profile(affected)
+            self._site.chat.queues.clear(self._history(affected).file.parent)
         self._json(self._access_payload(store))
 
     def _link_signin(self, user: Identity, provider: object) -> None:
@@ -1090,6 +1091,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({})
             return
         if self.path in run_control.ROUTES:
+            if self.path in {"/api/steer", "/api/queue/add"}:
+                self._note_activity(user, "Sent a message")
             asker = Sender(user.owner, self._session_key(), self._profile_alive(profile))
             self._json(
                 *run_control.answer(site.chat, self._history(profile), self.path, body, asker)
