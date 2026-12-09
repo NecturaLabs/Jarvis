@@ -3,13 +3,15 @@
 Each profile's queue is kept per chat, in order, in the service's own state folder
 (`queues/<profile>.json`), outside the profile's workspace and its `runs/` files, so it outlives
 the page, a reload and a restart. The browser session that queued a message is kept in memory
-only. A chat's queue is held after its run failed (`held`), until it is sent again or emptied.
+only: after a restart nobody knows which browser queued one, so a sign-out of any browser drops
+those (`drop_session`). A revoked profile loses its whole queue (`clear`). A chat's queue is held
+after its run failed (`held`), until it is sent again or emptied.
 """
 
 import json
+import logging
 import threading
 import time
-from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, TypedDict
 from uuid import uuid4
@@ -21,6 +23,7 @@ from jarvis.webchat.store import chat_id
 if TYPE_CHECKING:
     from pathlib import Path
 
+LOG = logging.getLogger(__name__)
 MAX_QUEUED = 20  # messages one chat may hold
 MAX_QUEUED_ALL = 40  # and the whole profile
 MAX_WORDS = 10_000  # each message, as `/api/send` takes them (`chat.MAX_INPUT`)
@@ -74,7 +77,8 @@ class Queues:
         """Start with nothing read: a profile's file is read the first time it is used."""
         self._lock = threading.Lock()
         self._profiles: dict[str, dict[str, _Chat]] = {}
-        self._starting: dict[str, str] = {}  # profile: the chat whose next message is starting
+        self._starting: dict[str, list[str]] = {}  # profile: the chats whose next message starts
+        self._sent: dict[tuple[str, str], Queued] = {}  # (profile, request): what the run sends
 
     def view(self, root: Path, chat: str) -> QueueView:
         """Return a chat's queue as a page shows it: its messages in order, and whether held."""
@@ -96,7 +100,7 @@ class Queues:
         with self._lock:
             found = self._chats(root).get(chat)
             sending = bool(found and found.items and not found.held)
-            return sending or self._starting.get(root.name) == chat
+            return sending or chat in self._starting.get(root.name, ())
 
     def add(self, root: Path, chat: str, item: Queued, *, front: bool = False) -> None:
         """Queue `item` in `chat`, last, or first with `front`.
@@ -149,7 +153,7 @@ class Queues:
             found = chats.get(chat)
             if found is None or found.held or not found.items:
                 return None
-            self._starting[root.name] = chat
+            self._starting.setdefault(root.name, []).append(chat)
             item = found.items.pop(0)
             if not found.items:
                 del chats[chat]
@@ -162,10 +166,22 @@ class Queues:
             ready = [(c.items[0].at, chat) for chat, c in self._chats(root).items() if not c.held]
             return min(ready)[1] if ready else None
 
-    def started(self, root: Path) -> None:
-        """The message `pop` took has started as a run, or was put back."""
+    def started(self, root: Path, chat: str) -> None:
+        """The message `pop` took from `chat` has started as a run, or was put back."""
         with self._lock:
-            self._starting.pop(root.name, None)
+            pending = self._starting.get(root.name, [])
+            if chat in pending:
+                pending.remove(chat)
+
+    def began(self, root: Path, request: str, item: Queued) -> None:
+        """Note that `item` runs as `request`, so a failed run can give it back (`finished`)."""
+        with self._lock:
+            self._sent[root.name, request] = item
+
+    def finished(self, root: Path, request: str) -> Queued | None:
+        """Return the message the run `request` sent from the queue, if any, and forget it."""
+        with self._lock:
+            return self._sent.pop((root.name, request), None)
 
     def hold(self, root: Path, chat: str, *, held: bool) -> None:
         """Hold a chat's queue (its run failed) or let it send again."""
@@ -181,6 +197,24 @@ class Queues:
             if self._chats(root).pop(chat, None) is not None:
                 self._save(root)
 
+    def drop_session(self, root: Path, session: str) -> None:
+        """Forget what a browser session queued, and what no session is known for: it signed out."""
+        if not session:
+            return
+        with self._lock:
+            chats = self._chats(root)
+            for chat, found in list(chats.items()):
+                found.items = [i for i in found.items if i.session not in {session, ""}]
+                if not found.items:
+                    del chats[chat]
+            self._save(root)
+
+    def clear(self, root: Path) -> None:
+        """Forget a profile's whole queue and its file: the profile was revoked."""
+        with self._lock:
+            self._profiles[root.name] = {}
+            self._save(root)
+
     def _chats(self, root: Path) -> dict[str, _Chat]:
         if (found := self._profiles.get(root.name)) is None:
             found = self._profiles[root.name] = _read(queue_file(root))
@@ -189,10 +223,6 @@ class Queues:
     def _save(self, root: Path) -> None:
         chats = self._profiles.get(root.name, {})
         file = queue_file(root)
-        if not chats:
-            with suppress(OSError):
-                file.unlink()
-            return
         kept = {
             chat: {
                 "held": found.held,
@@ -202,8 +232,13 @@ class Queues:
             }
             for chat, found in chats.items()
         }
-        with suppress(OSError):
-            write_private(file, json.dumps({"version": VERSION, "chats": kept}).encode())
+        try:
+            if chats:
+                write_private(file, json.dumps({"version": VERSION, "chats": kept}).encode())
+            else:
+                file.unlink(missing_ok=True)
+        except OSError:
+            LOG.error("Could not save a web chat queue.")  # ruff: ignore[error-instead-of-exception] - paths are private
 
 
 def _count(chats: dict[str, _Chat]) -> int:
@@ -214,7 +249,7 @@ def _read(file: Path) -> dict[str, _Chat]:
     """Read a profile's kept queue; a damaged or forged one reads as what of it is valid."""
     try:
         raw = json.loads(file.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError:
         return {}
     chats: dict[str, _Chat] = {}
     kept = raw.get("chats") if isinstance(raw, dict) and raw.get("version") == VERSION else None

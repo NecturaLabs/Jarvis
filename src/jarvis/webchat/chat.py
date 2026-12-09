@@ -97,6 +97,7 @@ class _Ticket:
     request: str
     stop: threading.Event
     session: str = ""
+    chat: str = ""  # the chat its run is for, when it is a run (`admit`)
     steering: Steering = field(default_factory=Steering)
     ended: bool = False  # its reply is done and sent; the turn is let go a moment later
     started: bool = False  # it has had its first model turn: its worker runs
@@ -299,13 +300,13 @@ class ChatService:
             ChatDrainingError: the service is restarting.
             ChatStoppedError: the request was stopped before it arrived (`stop`).
         """
-        ticket = _Ticket(profile, request, stop, session)
+        ticket = _Ticket(profile, request, stop, session, chat)
         with self._turn:
+            # The browser sends the next message as soon as a reply is done, which can be just
+            # before that reply's request lets its turn go. A stop may come meanwhile.
+            self._turn.wait_for(lambda: not self._ending(profile), timeout=RELEASE_WAIT_S)
             if self._stopped_early(profile, request):
                 raise ChatStoppedError
-            # The browser sends the next message as soon as a reply is done, which can be just
-            # before that reply's request lets its turn go.
-            self._turn.wait_for(lambda: not self._ending(profile), timeout=RELEASE_WAIT_S)
             if self.draining:
                 raise ChatDrainingError
             job = self._runs.get(profile)
@@ -550,13 +551,8 @@ class ChatService:
         if request and ticket.request == request:
             return True
         job = self._runs.get(ticket.profile)
-        return (
-            bool(chat)
-            and job is not None
-            and job.ticket is ticket
-            and job.run.going()
-            and job.run.chat == chat
-        )
+        job = job if job is not None and job.ticket is ticket else None  # not launched yet
+        return bool(chat) and ticket.chat == chat and (job is None or job.run.going())
 
     def _stopped_early(self, profile: str, request: str) -> bool:
         """Whether a stop for `request` came before it; forget that stop either way."""
@@ -655,10 +651,10 @@ class ChatService:
         sends again after this request (`Queues.hold`).
         """
         chat = key or new_chat or uuid4().hex
-        self.queues.hold(chats.file.parent, chat, held=False)
         ticket = self.admit(
             chats.file.parent.name, request, threading.Event(), session=session, chat=chat
         )
+        self.queues.hold(chats.file.parent, chat, held=False)
         try:
             job = self._new_job(
                 chats,
@@ -778,8 +774,10 @@ class ChatService:
         from jarvis.webchat.run_control import Ended, go_on  # ruff: ignore[import-outside-top-level] - circular import guard
 
         ticket, meta = job.ticket, job.meta
-        ended = Ended(request.chats, request.alive, job.run, ticket.steering.left(), ticket.session)
         try:
+            gone = request.key is not None and request.chats.get(request.key) is None  # deleted
+            left = () if gone else ticket.steering.left()
+            ended = Ended(request.chats, request.alive, job.run, left, ticket.session)
             go_on(
                 self,
                 ended,
@@ -1113,7 +1111,8 @@ class ChatService:
             speaker.abort()
         self._end(ticket)
         partial = reply if isinstance(reply, str) else kept.web_turn.partial
-        send("stopped", **({"saved": True} if self._keep_stopped(kept, partial) else {}))
+        saved = (ticket is None or not ticket.cut) and self._keep_stopped(kept, partial)
+        send("stopped", **({"saved": True} if saved else {}))  # a cut run's resume saves its turn
         return True
 
     @staticmethod

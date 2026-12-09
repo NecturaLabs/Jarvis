@@ -37,7 +37,9 @@ message twice.
   service's state folder (`queues/<profile>.json`, mode 0600), outside the profile's workspace and its
   `runs/` files. Each holds the words and how its reply is made (speech, its format, the thinking effort,
   whether the sender is the owner). The browser session that queued it is kept in memory only, so signing
-  out ends a run it started.
+  out ends a run it started and drops the messages it queued. After a restart nobody knows which browser
+  queued a message, so a sign-out of any browser of the profile drops those too. Revoking a profile drops
+  its whole queue and deletes the file.
 - **Bounds.** At most 20 messages per chat and 40 per profile, each at most `MAX_INPUT` characters, the
   owner's own words like `/api/send`. A queue belongs to its profile: another profile can neither read nor
   change it. Deleting a chat deletes its queue.
@@ -47,10 +49,11 @@ message twice.
   on, each change also reaches every page following it as a `queue` event.
 - **When it sends.** When a run ends with `done`, or with `stopped` because the person pressed Stop, the
   server starts the chat's next message as a new run of that chat, as Claude Code does after Esc. When the
-  chat's queue is empty it starts the oldest message waiting in another chat. After `error` the chat's
-  queue is held, and the page says so with **Send now**. Nothing starts after a run ended by a sign-out, a
-  revoked profile or a restart. A steer the request never read, or one it refused, goes to the front of
-  its chat's queue.
+  chat's queue is empty it starts the oldest message waiting in another chat. After `error` the chat's queue
+  is held, with the message whose reply failed first again, and the page says so with **Send now**. Nothing
+  starts after a run ended by a sign-out, a revoked profile or a restart. A steer the request never read, or
+  one it refused, goes to the front of its chat's queue, unless a sign-out or a revoked profile ended the
+  run, or its chat was deleted.
 - **Following.** A page that follows a chat whose queue is about to send waits a moment for that run
   (`POST /api/run/follow`), so it follows the next reply as it did the last.
 - **What stays in the page.** Slash commands are not words for the model: they run at once, even while a
@@ -62,7 +65,8 @@ message twice.
   page closed. Every page shows the same queue.
 - **Bad:** a Stop no longer pauses the queue, so a message queued for a reply that was going wrong is sent
   after it. Remove it before or right after pressing Stop; it starts as the next run at once. A queued
-  message's reply after a restart runs with no browser session bound to it.
+  message's reply after a restart runs with no browser session bound to it, and a sign-out of any
+  browser of the profile drops that message.
 
 ## Related
 

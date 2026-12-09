@@ -12,7 +12,9 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis.webchat.chat import ChatService
+from jarvis.webchat import run_control
+from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis.webchat.chat import ChatDrainingError, ChatService
 from jarvis.webchat.queue import MAX_QUEUED, Queued, Queues, queue_file
 from jarvis.webchat.server import Server, Site
 from jarvis.webchat.steering import MAX_STEERS
@@ -84,9 +86,10 @@ def site(tmp_path: Path) -> Iterator[tuple[ChatService, _Worker, str]]:
         server.server_close()
 
 
-def _post(origin: str, path: str, body: Mapping[str, object]) -> httpx.Response:
+def _post(origin: str, path: str, body: Mapping[str, object], token: str = "") -> httpx.Response:
+    headers = {"Origin": origin, **({"Cookie": f"{SESSION_COOKIE}={token}"} if token else {})}
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        return client.post(path, json=body, headers={"Origin": origin})
+        return client.post(path, json=body, headers=headers)
 
 
 def _until(check: Callable[[], object], what: str = "the condition") -> None:
@@ -96,7 +99,7 @@ def _until(check: Callable[[], object], what: str = "the condition") -> None:
         time.sleep(0.01)
 
 
-def _start(origin: str, words: str, request: str, chat: str | None = None) -> str:
+def _start(origin: str, words: str, request: str, chat: str | None = None, token: str = "") -> str:
     """Send a request, read its first event and leave: the run goes on. Returns its chat.
 
     Raises:
@@ -105,9 +108,10 @@ def _start(origin: str, words: str, request: str, chat: str | None = None) -> st
     body: dict[str, object] = {"message": words, "request": request}
     if chat:
         body["chat"] = chat
+    headers = {"Origin": origin, **({"Cookie": f"{SESSION_COOKIE}={token}"} if token else {})}
     with (
         httpx.Client(base_url=origin, timeout=10, trust_env=False) as client,
-        client.stream("POST", "/api/send", json=body, headers={"Origin": origin}) as response,
+        client.stream("POST", "/api/send", json=body, headers=headers) as response,
     ):
         for line in response.iter_lines():
             if line:
@@ -207,22 +211,25 @@ def test_the_queue_goes_on_after_the_persons_stop_and_holds_after_an_error(
     time.sleep(0.3)
     assert "After." not in worker.words  # held after the error
     held = _chat(origin, chat)["queue"]
-    assert held == {"items": [{"id": held["items"][0]["id"], "text": "After."}], "held": True}
-    sent = _post(origin, "/api/queue/send", {"chat": chat, "id": held["items"][0]["id"]})
+    # The message whose reply failed is first again, so nothing the person queued is lost.
+    assert held["held"] is True
+    assert _texts(held) == ["Broken.", "After."]
+    worker.fail.clear()
+    sent = _post(origin, "/api/queue/send", {"chat": chat, "id": held["items"][1]["id"]})
     assert sent.status_code == 200
     assert sent.json()["run"]["chat"] == chat
     worker.gate("After.").set()
     _until(lambda: _saved(tmp_path, chat)[-1:] == ["Answered: After."])
 
 
-def test_nothing_starts_after_a_sign_out_ended_the_run(
+def test_nothing_starts_after_a_disconnect_ended_the_run(
     site: tuple[ChatService, _Worker, str],
 ) -> None:
     service, worker, origin = site
     chat = _start(origin, "Long.", "a" * 32)
     _until(worker.running.is_set)
     _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."})
-    service.stop_profile("local")  # not the person's Stop: a disconnect or a sign-out
+    service.stop_profile("local")  # not the person's Stop: an integration disconnected
     _until(lambda: service.run_of("local") is None)
     time.sleep(0.3)
     assert worker.words == ["Long."]
@@ -350,3 +357,266 @@ def test_deleting_a_chat_deletes_its_queue(
     service.queues.hold(root, chat, held=True)  # held, so it waits for the delete
     assert _post(origin, "/api/chats/delete", {"chat": chat}).status_code == 200
     assert service.queues.view(root, chat)["items"] == []
+
+
+# --- the queue after a sign-out or a revoked profile -----------------------------------------
+
+
+@pytest.fixture
+def signed_in(tmp_path: Path) -> Iterator[tuple[ChatService, _Worker, str, dict[str, str]]]:
+    """A site with sign-in: the owner in two browsers, and a tester in one."""
+    worker = _Worker()
+    service = ChatService(_model(), sandbox=cast("Any", worker))
+    store = AuthStore(tmp_path / "access.sqlite3")
+    owner = Identity("1111", "Owner", email="o@example.com")
+    tester = Identity("2222", "Tester", email="t@example.com")
+    store.allow_discord(owner.principal, permitted=True, owner=True)
+    store.allow_discord(tester.principal, permitted=True)
+    ids = {"owner_profile": owner.profile, "tester_profile": tester.profile}
+    for name, who in (("owner_a", owner), ("owner_b", owner), ("tester", tester)):
+        token = store.grant(who)
+        assert token is not None
+        ids[name] = token
+    auth = DiscordAuth("2000", "fixture", "http://127.0.0.1/auth/callback", store)
+    server = Server(0, Site("", tmp_path, service, auth=auth))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in ("owner_a", "owner_b", "tester"):
+        _post(origin, "/api/consent", {"version": TERMS_VERSION}, ids[name])
+    try:
+        yield service, worker, origin, ids
+    finally:
+        for gate in list(worker.gates.values()):
+            gate.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_message_queued_by_a_session_that_signed_out_is_never_sent(
+    tmp_path: Path, signed_in: tuple[ChatService, _Worker, str, dict[str, str]]
+) -> None:
+    service, worker, origin, ids = signed_in
+    profile = ids["owner_profile"]
+    chat = _start(origin, "Long.", "a" * 32, token=ids["owner_a"])
+    _until(worker.running.is_set)
+    queued = _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."}, ids["owner_a"])
+    assert queued.status_code == 200
+    assert _post(origin, "/auth/logout", {}, ids["owner_a"]).status_code == 204
+    _until(lambda: service.run_of(profile) is None, "the signed-out run ending")
+    # The same person goes on in another browser; its reply ends and the queue goes on.
+    other = _start(origin, "Other.", "b" * 32, token=ids["owner_b"])
+    worker.gate("Other.").set()
+    _until(lambda: _saved_of(tmp_path, profile, other)[-1:] == ["Answered: Other."])
+    time.sleep(0.3)
+    assert worker.words == ["Long.", "Other."]
+    assert not queue_file(tmp_path / "profiles" / profile).exists()
+
+
+def test_a_revoked_profile_loses_its_whole_queue_and_its_file(
+    tmp_path: Path, signed_in: tuple[ChatService, _Worker, str, dict[str, str]]
+) -> None:
+    service, worker, origin, ids = signed_in
+    profile = ids["tester_profile"]
+    chat = _start(origin, "Long.", "a" * 32, token=ids["tester"])
+    _until(worker.running.is_set)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."}, ids["tester"])
+    _post(origin, "/api/queue/add", {"message": "Elsewhere."}, ids["tester"])
+    root = tmp_path / "profiles" / profile
+    assert queue_file(root).exists()
+    revoked = _post(
+        origin, "/api/access/revoke", {"provider": "discord", "id": "2222"}, ids["owner_a"]
+    )
+    assert revoked.status_code == 200
+    _until(lambda: service.run_of(profile) is None, "the revoked run ending")
+    assert service.queues.view(root, chat) == {"items": [], "held": False}
+    assert not queue_file(root).exists()
+    assert worker.words == ["Long."]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/queue/add", {"message": "Queued."}),
+        ("/api/steer", {"message": "Steered."}),
+    ],
+)
+def test_queueing_and_steering_count_as_activity(
+    signed_in: tuple[ChatService, _Worker, str, dict[str, str]],
+    path: str,
+    body: dict[str, str],
+) -> None:
+    _service, worker, origin, ids = signed_in
+    chat = _start(origin, "Long.", "a" * 32, token=ids["tester"])
+    _until(worker.running.is_set)
+
+    def activity() -> str:
+        entries = _get(origin, "/api/access", ids["owner_a"]).json()["entries"]
+        return next(e for e in entries if e["id"] == "2222")["last_activity"]
+
+    assert activity() == "Sent a message"  # the request that started the run
+    _post(origin, "/api/profile", {"personality": "x"}, ids["tester"])  # something else, later
+    _until(lambda: activity() != "Sent a message", "another kind of activity")
+    assert _post(origin, path, {"chat": chat, **body}, ids["tester"]).status_code == 200
+    assert activity() == "Sent a message"
+
+
+def _get(origin: str, path: str, token: str) -> httpx.Response:
+    headers = {"Cookie": f"{SESSION_COOKIE}={token}"}
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        return client.get(path, headers=headers)
+
+
+def _saved_of(tmp_path: Path, profile: str, chat: str) -> list[str]:
+    found = Chats(tmp_path / "profiles" / profile / "chat.sqlite3").get(chat)
+    return [m["content"] for m in found[1]] if found else []
+
+
+def test_a_sign_out_drops_what_no_session_is_known_for_and_its_own_session(
+    tmp_path: Path,
+) -> None:
+    root, chat, other = tmp_path / "profiles" / "mine", "c" * 32, "d" * 32
+    before = Queues()
+    before.add(root, chat, Queued("Old.", session="s" * 64))
+    again = Queues()  # after a restart: nobody knows which browser queued it
+    again.add(root, chat, Queued("Mine.", session="t" * 64))
+    again.add(root, other, Queued("Theirs.", session="u" * 64))
+    again.drop_session(root, "t" * 64)
+    assert _texts(again.view(root, chat)) == []  # its own, and the one nobody can vouch for
+    assert _texts(again.view(root, other)) == ["Theirs."]
+    assert list(json.loads(queue_file(root).read_text())["chats"]) == [other]
+
+
+def test_clearing_a_profile_removes_its_queue_even_when_it_was_never_read(
+    tmp_path: Path,
+) -> None:
+    root, chat = tmp_path / "profiles" / "mine", "c" * 32
+    Queues().add(root, chat, Queued("Kept."))
+    fresh = Queues()  # after a restart, before anything read the file
+    fresh.clear(root)
+    assert fresh.view(root, chat) == {"items": [], "held": False}
+    assert not queue_file(root).exists()
+
+
+# --- how a queued message starts ------------------------------------------------------------
+
+
+def test_a_refused_send_leaves_a_held_queue_held(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+) -> None:
+    service, _worker, _origin = site
+    root, chat = tmp_path / "profiles" / "local", "c" * 32
+    service.queues.add(root, chat, Queued("Waiting."))
+    service.queues.hold(root, chat, held=True)
+    service.draining = True
+    with pytest.raises(ChatDrainingError):
+        service.start_run(
+            Chats(root / "chat.sqlite3"), None, "Now.", request="b" * 32, new_chat=chat
+        )
+    assert service.queues.view(root, chat)["held"] is True
+
+
+def test_a_message_whose_run_fails_to_start_unexpectedly_is_put_back(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _worker, origin = site
+    root, chat = tmp_path / "profiles" / "local", "c" * 32
+    service.queues.add(root, chat, Queued("Keep me."))
+    key = service.queues.view(root, chat)["items"][0]["id"]
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(ChatService, "start_run", boom)
+    _post(origin, "/api/queue/send", {"chat": chat, "id": key})
+    assert _texts(service.queues.view(root, chat)) == ["Keep me."]
+
+
+def test_a_start_that_ends_does_not_clear_another_starts_pending_flag(tmp_path: Path) -> None:
+    queues = Queues()
+    root, one, two = tmp_path / "profiles" / "mine", "a" * 32, "b" * 32
+    queues.add(root, one, Queued("One."))
+    queues.add(root, two, Queued("Two."))
+    assert queues.pop(root, one) is not None
+    assert queues.pop(root, two) is not None
+    queues.started(root, one)
+    assert queues.expects(root, two)
+    assert not queues.expects(root, one)
+    queues.started(root, two)
+    assert not queues.expects(root, two)
+
+
+def test_a_page_does_not_wait_for_a_run_that_cannot_start_yet(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+) -> None:
+    service, worker, origin = site
+    _start(origin, "Over there.", "a" * 32)
+    _until(worker.running.is_set)
+    root, chat = tmp_path / "profiles" / "local", "d" * 32
+    service.queues.add(root, chat, Queued("Later."))  # waits for the run in another chat
+    chats = Chats(root / "chat.sqlite3")
+    began = time.monotonic()
+    assert run_control.await_run(service, chats, chat) is None
+    assert time.monotonic() - began < 2
+    service.draining = True
+    worker.gate("Over there.").set()
+    _until(lambda: service.run_of("local") is None)
+    began = time.monotonic()
+    assert run_control.await_run(service, chats, chat) is None  # restarting: nothing starts
+    assert time.monotonic() - began < 2
+
+
+def test_a_deeply_nested_queue_file_reads_as_empty(tmp_path: Path) -> None:
+    root, chat = tmp_path / "profiles" / "mine", "c" * 32
+    file = queue_file(root)
+    file.parent.mkdir(parents=True)
+    file.write_text("[" * 200_000)  # deeper than the JSON reader goes
+    assert Queues().view(root, chat) == {"items": [], "held": False}
+
+
+def test_a_queue_that_cannot_be_written_is_logged_and_kept_in_memory(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root, chat = tmp_path / "profiles" / "mine", "c" * 32
+    queue_file(root).parent.write_text("a file where the folder should be")
+    queues = Queues()
+    with caplog.at_level("ERROR"):
+        queues.add(root, chat, Queued("Kept in memory."))
+    assert "queue" in caplog.text.lower()
+    assert _texts(queues.view(root, chat)) == ["Kept in memory."]
+
+
+def test_steers_the_request_never_read_are_not_queued_in_a_chat_deleted_meanwhile(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+) -> None:
+    service, worker, origin = site
+    worker.gate("Saved.").set()
+    chat = _start(origin, "Saved.", "a" * 32)
+    _until(lambda: service.run_of("local") is None)
+    _start(origin, "Long.", "b" * 32, chat=chat)
+    _until(lambda: "Long." in worker.words)
+    assert _post(origin, "/api/steer", {"chat": chat, "message": "Unread."}).json() == {
+        "steered": True
+    }
+    Chats(tmp_path / "profiles" / "local" / "chat.sqlite3").delete(chat)  # the person deleted it
+    assert _post(origin, "/api/stop", {"chat": chat}).json() == {"stopped": True}
+    _until(lambda: service.run_of("local") is None)
+    time.sleep(0.3)
+    assert "Unread." not in worker.words
+    assert service.queues.view(tmp_path / "profiles" / "local", chat)["items"] == []
+
+
+def test_a_queued_message_whose_run_fails_is_first_in_its_held_queue_again(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    worker.fail.add("Broken.")
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Broken."})
+    worker.gate("Long.").set()
+    _until(lambda: "Broken." in worker.words, "the queued message starting")
+    _until(lambda: service.run_of("local") is None, "its failed run ending")
+    view = _chat(origin, chat)["queue"]
+    assert _texts(view) == ["Broken."]
+    assert view["held"] is True
