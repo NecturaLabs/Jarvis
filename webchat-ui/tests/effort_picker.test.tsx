@@ -1,0 +1,60 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { EffortGlyph, EffortPicker, blurCloses, changedLevel, stepChoice } from "../src/components/EffortPicker";
+
+describe("the effort picker", () => {
+  test("a trigger names the level and opens a menu of each level, the chosen one checked", () => {
+    const html = renderToStaticMarkup(<EffortPicker effort="medium" onChange={() => {}} />);
+    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-label="Thinking effort: Medium"/);
+    expect(html).toMatch(/popovertarget="([^"]+)"[\s\S]*id="\1" popover="auto"/i);
+    expect(html).toContain('role="menu"');
+    expect((html.match(/role="menuitemradio"/g) ?? []).length).toBe(4);
+    expect((html.match(/aria-checked="true"/g) ?? []).length).toBe(1);
+    expect(html).toMatch(/aria-checked="true"[\s\S]*?>Medium</);
+    expect(html).toContain("New chats start at Low.");
+  });
+
+  test("on a crowded phone composer the trigger keeps its name for screen readers", () => {
+    const html = renderToStaticMarkup(<EffortPicker effort="high" iconOnly onChange={() => {}} />);
+    expect(html).toContain('aria-label="Thinking effort: High"');
+    expect(html).toMatch(/class="sr-only">High</);
+  });
+
+  test("the glyph lights one bar per level above Off", () => {
+    const lit = (level: "none" | "low" | "medium" | "high") =>
+      (renderToStaticMarkup(<EffortGlyph level={level} />).match(/data-lit="true"/g) ?? []).length;
+    expect([lit("none"), lit("low"), lit("medium"), lit("high")]).toEqual([0, 1, 2, 3]);
+  });
+
+  test("up and down move the focus through the menu and wrap; home and end jump", () => {
+    expect(stepChoice(1, "ArrowDown", 4)).toBe(2);
+    expect(stepChoice(3, "ArrowDown", 4)).toBe(0);
+    expect(stepChoice(0, "ArrowUp", 4)).toBe(3);
+    expect(stepChoice(2, "Home", 4)).toBe(0);
+    expect(stepChoice(0, "End", 4)).toBe(3);
+    // The menu is vertical: left and right leave the focus where it is.
+    expect(stepChoice(1, "ArrowRight", 4)).toBeNull();
+    expect(stepChoice(1, "ArrowLeft", 4)).toBeNull();
+    expect(stepChoice(0, "a", 4)).toBeNull();
+  });
+
+  test("choosing the level already set changes nothing", () => {
+    expect(changedLevel("low", "low")).toBeNull();
+    expect(changedLevel("low", "high")).toBe("high");
+  });
+
+  test("focus leaving for outside the picker closes the menu; moving within it does not", () => {
+    const trigger = { id: "trigger" } as unknown as Node;
+    const row = { id: "row" } as unknown as Node;
+    const elsewhere = { id: "send" } as unknown as Node;
+    const parts = [
+      { contains: (node: Node) => node === row },
+      { contains: (node: Node) => node === trigger },
+    ];
+    expect(blurCloses(elsewhere, parts)).toBe(true);
+    expect(blurCloses(row, parts)).toBe(false);
+    expect(blurCloses(trigger, parts)).toBe(false);
+    // Focus going nowhere (a click on the page) is left to the popover's own light dismiss.
+    expect(blurCloses(null, parts)).toBe(false);
+  });
+});
