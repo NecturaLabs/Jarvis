@@ -33,7 +33,7 @@ from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.grounding import printed_paths, read_path
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import OperationError, OperationStoppedError, Result
 from jarvis.policy import ON_THE_PC, TRUSTED_ORIGINS, Origin
@@ -213,6 +213,7 @@ class AgentCalls(AgentGate):
         going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
         turn.refused += refused
         self._note_tasks(turn, name, call, result)
+        self._note_call(turn, call, op, result)
         if going_on:
             # How hard to think, and in which mode, is not an action: the request still needs
             # its own tools.
@@ -263,13 +264,13 @@ class AgentCalls(AgentGate):
         if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
             given = op.answer_of(body) if op is not None and op.answer_of is not None else body
             turn.request.sources.stage(given)  # read by the model's next message, not this one
-        turn.messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": str(call.get("id", "")),
-                "content": handed_body(result, body),
-            }
-        )
+        answer = {
+            "role": "tool",
+            "tool_call_id": str(call.get("id", "")),
+            "content": handed_body(result, body),
+        }
+        turn.messages.append(answer)
+        self._tool_result_added(turn, answer)
         if self._transcript is not None:
             self._transcript.tool_result(
                 turn.session,
@@ -509,16 +510,12 @@ class AgentCalls(AgentGate):
         return [result]
 
     def _note_tasks(self, turn: TurnState, name: str, call: dict[str, Any], result: Result) -> None:
-        """Note what a call means for the open tasks (`_carry_on`)."""
+        """Note what a call means for the open tasks (`_carry_on`) and the run's progress."""
         if name != NO_ACTION:
             turn.carrying_on = False  # work was done: an answer alone may be sent back again
         if name == TODO_WRITE and result.ok:
-            turn.open_tasks = self._open_tasks(call)
-
-    def _open_tasks(self, call: dict[str, Any]) -> int:
-        """Return how many tasks a `todo_write` call that succeeded leaves not completed."""
-        try:
-            rows = objs(obj(self._arguments(obj(call.get("function")))).get("todos"))
-        except ValueError, TypeError, RecursionError:
-            return 0
-        return sum(1 for row in rows if row.get("status") != Status.COMPLETED.value)
+            rows = self._todo_rows(call)
+            if rows != turn.todo_rows:
+                turn.progressed = True  # the list changed: the run is going somewhere
+                turn.todo_rows = rows
+            turn.open_tasks = sum(1 for row in rows if row.get("status") != Status.COMPLETED.value)

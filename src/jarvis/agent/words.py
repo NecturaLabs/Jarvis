@@ -4,7 +4,6 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import (
-    WRAPPED,
     claimed_deeds,
     claims_action,
     own_words,
@@ -12,8 +11,6 @@ from jarvis.agent.claims import (
     report_of,
 )
 from jarvis.agent.constants import (
-    CLEARED_KEEP,
-    CONTEXT_MARGIN,
     CUT_SHORT,
     FAILED_REMINDER,
     LOOKED_REMINDER,
@@ -34,7 +31,7 @@ from jarvis.agent.constants import (
     WHOLE_SHARE,
     WORDS_REMINDER,
 )
-from jarvis.agent.content import answer_chars, message_cost, message_text, part_chars
+from jarvis.agent.content import answer_chars, part_chars
 from jarvis.agent.endings import (
     missed_actions,
     noted,
@@ -42,9 +39,8 @@ from jarvis.agent.endings import (
     too_many_steps,
     with_status,
 )
-from jarvis.agent.usage import AgentUsage
+from jarvis.agent.longrun import AgentLongRun
 from jarvis.jsonutil import obj
-from jarvis.memory import tokens
 from jarvis.replyguard import Trimmed, trimmed
 from jarvis.sentences import looped_at
 from jarvis.speechlang import STATUS_LINES
@@ -55,7 +51,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Result
 
 
-class AgentWords(AgentUsage):
+class AgentWords(AgentLongRun):
     """Cutting a reply or a call that is too long, and the words a request ends on."""
 
     def _carry_on(self, turn: TurnState, text: str, *, written: bool = False) -> bool:
@@ -205,35 +201,6 @@ class AgentWords(AgentUsage):
         return (
             f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
         )
-
-    def _make_room(self, turn: TurnState, schemas: int) -> None:
-        """Clear the oldest tool results of this request until the next call fits the window.
-
-        Each keeps its start, so the model still sees what it was. `schemas` is what the tool
-        definitions of this call take: routed, only those it is offered now (the remembered
-        conversation's own budget still counts them all, for the request that loads every group).
-        """
-        limit = int(self._limits.context_tokens / self._ratio)
-        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
-        messages = turn.messages
-        used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
-        turn.estimate = used
-        for message in messages[turn.first :]:
-            if used <= limit:
-                turn.estimate = used
-                return
-            text = message_text(message)
-            if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
-                continue
-            wrapped = WRAPPED.fullmatch(text)
-            kept = (
-                f"{wrapped['head']}{wrapped['body'][:CLEARED_KEEP]}</data>"
-                if wrapped
-                else text[:CLEARED_KEEP]
-            )
-            message["content"] = f"{kept} (the rest was cleared to make room)"
-            used -= tokens(text) - tokens(message["content"])
-            self._audit.record("result_cleared", chars=len(text))
 
     def _cut(self, stream: ReplyStream | None) -> None:
         """Stop a stream whose words turned out not to be the reply, and audit what was heard."""

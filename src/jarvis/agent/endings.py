@@ -10,6 +10,7 @@ from jarvis.agent.constants import (
     MAYBE_DONE,
     MAYBE_FIRST,
     NO_ANSWER,
+    NO_PROGRESS,
     NOT_CLEAN,
     RAN_OUT,
     STOPPED_AFTER_LOOKING,
@@ -112,10 +113,9 @@ def nothing_said(turn: TurnState) -> str:
 
 
 def too_many_steps(turn: TurnState) -> str:
-    """Say that the request took too many steps, and what it did first if it acted."""
-    return (
-        after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
-    )
+    """Say that the request took too many steps (or went nowhere), and what it did first."""
+    said = NO_PROGRESS if turn.stalled else TOO_MANY_STEPS
+    return after_acting(turn, said) if turn.succeeded or turn.uncertain else said
 
 
 def after_acting(turn: TurnState, said: str) -> str:

@@ -76,7 +76,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: one request into bounded model and tool calls, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/longrun.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: a request as model and tool calls, each run or refused, never asked about (ADR 0041). | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |

@@ -282,8 +282,9 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 |---|---|---|---|
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvis ask` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
-| `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat has no `depth` and reads on as its own keys say ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
-| `thorough_seconds` | `300.0` | 10 to 3600 | Longest a thorough request may take, never less than `max_seconds`. You can still stop it by voice. |
+| `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
+| `thorough_seconds` | `300.0` | 10 to 3600 | Longest a thorough request may take, never less than `max_seconds`. You can still stop it by voice. In `[chat]` it is `14400.0` (up to 86400), and with no look-up cap no step or call ceiling ends the request before its time does. |
+| `no_progress_calls` | `12` | 3 to 200 | Model calls in a row with no new successful call (a name and arguments not made before in this request, that worked) and no change to the todo list. A request that reaches it stops looking things up and reports what is done and what is left. Also in `[chat]` and `[coding.chat]`, where it guards runs of hours; compaction calls do not count. |
 | `max_tool_calls` | `24` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent waiting for your answer to a question Jarvis put to you (`ask_owner`) does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
 | `reply_tokens` | `1024` | 64 to 8192 | Most tokens the model writes in one answer. The prompt asks for replies that fit; a reply the cap ends anyway is kept and says it was cut short. An explicit request to repeat words aloud uses a phrase and a count. The expanded text must fit the spoken reply's character limit. One `write_file` call limits both `content` and `find` to about half the reply budget at three characters per token, up to 20,000 characters per field. The coding prompt gives the limit. New files above it are written in parts ending at line breaks. For an edit, use a unique passage within the limit. A tool call the cap cuts off anyway is not run: the model is told how much one answer holds and writes the text in parts (a song one verse to a `sing` call, sung in order); a second cut call ends the request and says so. |
@@ -360,7 +361,7 @@ until it ends; the chat's status line says so.
 ## `[chat]`: the same for typed requests in `jarvis chat`
 
 The same keys as `[agent]`, with room for longer written work: `max_steps` `30`, `max_lookups` `0`, `max_tool_calls` `40`,
-`max_seconds` `600.0`, `reply_tokens` `2048`, `tool_text_chars` `8000` (a read page fills it),
+`max_seconds` `600.0`, `thorough_lookups` `0` (no cap) and `thorough_seconds` `14400.0` (up to 86400: a thorough written request, the model's own call, may take hours and ends by its time, [ADR 0045](adr/0045-model-narrates-its-research.md)), `reply_tokens` `2048`, `tool_text_chars` `8000` (a read page fills it),
 `memory_tokens` unset (as much as the window leaves beside the prompt, the tools, a reply, two tool results and the raised thinking's room: with the default 49,152-token window, at least 5,000 tokens, which a test holds; less when a thinking cap is larger, more with a larger `strata.context`; set a number to cap it), `memory_detail` `full`, `memory_idle_s` `0.0` (never forget), `thinking` `none`, `thinking_tokens` `512`, `thinking_max` `high` and `thinking_raised_tokens` `1024`, `browser` `true` (the headless browser tools, `browser_screenshot` too, when agent-browser is installed), plus:
 
 | Key | Default | Allowed | What it does |
@@ -862,9 +863,10 @@ below, not the channel's; only a key the table lists as unset (`thinking_max`, a
 
 | Key | `[coding.chat]` | `[coding.voice]` |
 |---|---|---|
-| `max_steps` | `60` | `20` |
-| `max_tool_calls` | `120` | `40` |
-| `max_seconds` | `1800.0` | `300.0` |
+| `max_steps` | `20000` | `20` |
+| `max_tool_calls` | `40000` | `40` |
+| `max_seconds` | `14400.0` (up to 86400) | `300.0` |
+| `no_progress_calls` | unset | unset |
 | `reply_tokens` | `8192` | `4096` |
 | `tool_text_chars` | `20000` | unset |
 | `memory_tokens` | `40000` | unset |
@@ -874,7 +876,12 @@ below, not the channel's; only a key the table lists as unset (`thinking_max`, a
 | `thinking_raised_tokens` | `4096` | `2048` |
 | `auto` | `true` | `false` |
 
-The chat's overlay is for long, written work. The voice's is small on purpose: a spoken, `jarvis ask` or
+The chat's overlay is for long, written work: time is its ceiling (four hours by default), the step and call
+counts are set so high that no run meets them, and the no-progress guard (`no_progress_calls`) ends a run
+that goes nowhere. When a long run's messages outgrow the model's window, old call arguments and results are
+cut first, then the work so far is summarised by the model and the run goes on by itself from the summary,
+with your words, the todo list and what it read still marked as they were. Desktop chat, ACP and the web
+chat share this; the web chat's profiles all get the same budget. The voice's is small on purpose: a spoken, `jarvis ask` or
 scheduled request stays a quick command with its short memory, and only gets room to write a file.
 `coding.chat.auto` also governs the web chat, where each chat keeps its own mode and, since no model loads
 there, the model also leaves coding mode once the conversation has moved off programming (ADR 0051). `auto` is

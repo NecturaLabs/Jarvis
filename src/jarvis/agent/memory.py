@@ -19,7 +19,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import message_text
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
-from jarvis.model import Thinking
+from jarvis.model import ModelCancelledError, Thinking
 from jarvis.operations import REMEMBERED, Result
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.transcript import new_session_id
@@ -51,13 +51,16 @@ class AgentMemory(AgentBase):
         asked: tuple[str, Origin, Request],
         shared: tuple[Sequence[Picture], Sequence[str]],
         before: TurnState | None,
+        *,
+        kept: bool = True,
     ) -> str:
         """Bring the conversation up to date for a request; keep the request, return its session.
 
         The conversation is expired and read again from the shared file first, so the request is
         kept in the session it belongs to, and the index of earlier sessions is the one for this
         conversation. A request begun anew in another mode (`before`) was kept once already and
-        stays in that session.
+        stays in that session; one carried on from a checkpoint (`kept` False) was kept the first
+        time.
         """
         text, origin, request = asked
         pictures, pasted = shared
@@ -68,7 +71,8 @@ class AgentMemory(AgentBase):
         session = self._bind_session(foreign=origin not in TRUSTED_ORIGINS)
         self._follow_index()
         self._read_digest = self._prompt_digest()  # what this request's first call starts with
-        self._keep_request(session, text, (origin, request, sum(map(len, pasted))), pictures)
+        if kept:
+            self._keep_request(session, text, (origin, request, sum(map(len, pasted))), pictures)
         return session
 
     def _unseen(self, session: str) -> str:
@@ -215,18 +219,34 @@ class AgentMemory(AgentBase):
         for turn in folded:
             request, reply = turn.messages(work=False)
             transcript.append(f"Owner: {request['content']}\nAssistant: {reply['content']}")
-        words = SUMMARY_TOKENS * 2 // 3
+        try:
+            return self._summary_call(
+                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
+                "\n\n".join(transcript),
+                tokens=SUMMARY_TOKENS,
+            )
+        except ModelCancelledError:
+            return None  # stopped while it waited for the model's turn: it drops turns instead
+
+    def _summary_call(self, system: str, text: str, *, tokens: int) -> str | None:
+        """Ask the model, with no tools, for a summary of `text`; None when it fails.
+
+        The call runs inside the request's model turn (`Hooks.model_turn`) when one is in flight.
+
+        Raises:
+            ModelCancelledError: The request was stopped while it waited for the turn.
+        """
         self._primed = ""  # the server's cache now holds the summary's prompt
         try:
-            message = self._model.chat(
-                [
-                    {"role": "system", "content": SUMMARY_PROMPT.format(words=words)},
-                    {"role": "user", "content": "\n\n".join(transcript)},
-                ],
-                [],
-                timeout_s=self._limits.max_seconds,
-                max_tokens=SUMMARY_TOKENS,
-            )
+            with self._model_turn():
+                message = self._model.chat(
+                    [{"role": "system", "content": system}, {"role": "user", "content": text}],
+                    [],
+                    timeout_s=self._limits.max_seconds,
+                    max_tokens=tokens,
+                )
+        except ModelCancelledError:
+            raise
         except Exception as exc:  # ruff: ignore[blind-except] - a failed summary drops turns instead
             self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
             log.warning("the conversation could not be summarized: %s", exc)

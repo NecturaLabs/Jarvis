@@ -1272,7 +1272,7 @@ def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_va
     cfg = modes.effective(config.load(path), "coding")
 
     assert cfg.chat.reply_tokens == 1000  # written
-    assert cfg.chat.max_steps == 60  # left out: coding mode's own, not the chat's 5
+    assert cfg.chat.max_steps == 20000  # left out: coding mode's own, not the chat's 5
     assert cfg.chat.thinking == "medium"
     assert cfg.agent.max_steps == 7
     assert cfg.agent.max_tool_calls == 40

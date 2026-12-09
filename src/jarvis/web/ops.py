@@ -272,6 +272,7 @@ class WebOps:
         found: Found | None = None,
         browser_offered: bool = False,
         spoken: bool = False,
+        deepens: bool = False,
         owner: Callable[[], OwnerConfig] | None = None,
         memories: Callable[[str], list[str]] | None = None,
     ) -> None:
@@ -282,7 +283,8 @@ class WebOps:
         `browser_offered` says the channel offers `browser_open` (the registry sets it once it has
         its tools), which a page that builds its text with scripts is pointed to. A `spoken`
         channel's web and Reddit look-ups take the model's line about its work, and its searches
-        a depth (`Operation.narrated`, `Operation.deepens`, #120). `owner` gives the owner's
+        a depth (`Operation.narrated`, `Operation.deepens`, #120); `deepens` offers the depth to a
+        written channel too, where a thorough look may go on for hours. `owner` gives the owner's
         details as they are set now (`OwnerDetails.details`; the config's when not given), which
         no search may carry once outside text came in (`_may_send`); `memories` the text of the
         long-term memories most like a query, which it may not quote then either.
@@ -304,6 +306,7 @@ class WebOps:
         self._found = found or Found()
         self.browser_offered = browser_offered
         self._spoken = spoken
+        self._deepens = spoken or deepens
         self._owner = owner or (lambda: config.owner)
         self._memories = memories or (lambda _query: [])
         # Where the channel offers the browser, what reads a page a plain read could not (#164).
@@ -1339,7 +1342,7 @@ class WebOps:
                 concurrent=True,
                 slow=True,
                 narrated=self._spoken,
-                deepens=self._spoken,
+                deepens=self._deepens,
                 clamped=frozenset({"count", "read"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
                 contained=True,
@@ -1394,7 +1397,7 @@ class WebOps:
                 concurrent=True,
                 slow=True,
                 narrated=self._spoken,
-                deepens=self._spoken,
+                deepens=self._deepens,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
                 contained=True,

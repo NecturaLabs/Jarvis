@@ -5,12 +5,14 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis.agent.constants import (
     CONTEXT_TOKENS,
+    LONG_RUN_CEILING,
     MAX_CALLS_PER_TURN,
     MAX_SECONDS,
     MAX_STEPS,
     MAX_TOOL_TEXT,
     MEMORY_IDLE_S,
     MEMORY_TOKENS,
+    NO_PROGRESS_CALLS,
     REPLY_TOKENS,
     THINKING,
 )
@@ -43,7 +45,9 @@ class Limits:
     (`think_harder`), least first, each with its own cap; the window keeps room for the largest cap
     of all. A request the model made thorough (`depth`, #120) may look up `thorough_lookups` (0: no
     cap) in `thorough_seconds`, with as many more steps and tool calls as it gets look-ups
-    (`deeper`).
+    (`deeper`); with no look-up cap and more time than a quick request, time alone ends it. A
+    request ends too once `no_progress_calls` model calls in a row bring no new successful call and
+    no change to its todo list (the guard that replaces the caps for a long run).
     """
 
     max_steps: int = MAX_STEPS
@@ -61,11 +65,18 @@ class Limits:
     max_lookups: int = 0  # look-ups before the model must answer; 0: no cap
     thorough_lookups: int = 0  # look-ups of a thorough request; 0: no cap
     thorough_seconds: float = MAX_SECONDS
+    no_progress_calls: int = NO_PROGRESS_CALLS
 
     @property
     def deeper(self) -> int:
-        """The steps and tool calls a thorough request gets on top of the others."""
-        if not (self.max_lookups and self.thorough_lookups):
+        """The steps and tool calls a thorough request gets on top of the others.
+
+        With no look-up cap and more time than a quick request has, no step or call ceiling ends
+        it before its time does: they are lifted (`LONG_RUN_CEILING`).
+        """
+        if not self.thorough_lookups:
+            return LONG_RUN_CEILING if self.thorough_seconds > self.max_seconds else 0
+        if not self.max_lookups:
             return 0
         return max(0, self.thorough_lookups - self.max_lookups)
 
@@ -108,6 +119,7 @@ class Limits:
             if section.thorough_lookups and section.max_lookups
             else 0,
             max(section.thorough_seconds, section.max_seconds),
+            section.no_progress_calls,
         )
 
 

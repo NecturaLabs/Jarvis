@@ -51,6 +51,7 @@ max_lookups = 5
 # its look-ups (0: no cap) and seconds, never fewer than max_lookups and max_seconds.
 thorough_lookups = 15
 thorough_seconds = 300.0
+no_progress_calls = 12  # model calls in a row with nothing new that end a request
 max_tool_calls = 24
 max_seconds = 90.0
 reply_tokens = 1024
@@ -75,6 +76,12 @@ max_steps = 30
 max_lookups = 0
 max_tool_calls = 40
 max_seconds = 600.0
+# A thorough written request (the model's own call) may take hours with no look-up cap; its time is
+# the ceiling. no_progress_calls: model calls in a row with no new successful call and no change
+# to the todo list end a request.
+thorough_lookups = 0
+thorough_seconds = 14400.0
+no_progress_calls = 12
 reply_tokens = 2048
 tool_text_chars = 8000
 # memory_tokens = 8000   # unset: as much as the window leaves beside the prompt, a reply and the work
@@ -157,9 +164,12 @@ prompt = ""  # your own instructions for programming work
 # to keep [chat]'s. auto: the model moves a request that is programming work to coding mode
 # itself, and back when that work is over (in the web chat, also once the talk has moved on).
 [coding.chat]
-max_steps = 60
-max_tool_calls = 120
-max_seconds = 1800.0
+# Time is the ceiling of a long piece of work (up to 86400 s); steps and calls are set so high that
+# four hours never meet them, and no_progress_calls ends a run that goes nowhere (unset: [chat]'s).
+max_steps = 20000
+max_tool_calls = 40000
+max_seconds = 14400.0
+# no_progress_calls = 12
 reply_tokens = 8192
 tool_text_chars = 20000
 memory_tokens = 40000  # unset: [chat]'s

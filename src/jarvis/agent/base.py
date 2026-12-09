@@ -191,6 +191,8 @@ class AgentBase:
         # ... or began with Jarvis's own note of an answer, or is a job the owner set up earlier
         self._noted, self._scheduled = "", False
         self._ends = 0.0  # when the request in flight runs out of time
+        # What wraps each of its model calls (`Hooks.model_turn`), while a request runs.
+        self._turn_hook: Callable[[], AbstractContextManager[object]] | None = None
         self._shared_pictures = False  # the request in flight came with pictures
         self._shared = shared  # the conversation kept with the other channel, if any
         # The turns as last read from or written to it, kept so `_save_memory` knows its new ones.
@@ -250,6 +252,10 @@ class AgentBase:
         room = window - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
         wanted = room if limits.memory_tokens is None else int(limits.memory_tokens / self._ratio)
         return max(0, min(wanted, room))
+
+    def _model_turn(self) -> AbstractContextManager[object]:
+        """Return what a model call of the request in flight runs inside (`Hooks.model_turn`)."""
+        return self._turn_hook() if self._turn_hook is not None else contextlib.nullcontext()
 
     def set_system(self, prompt: str) -> None:
         """Give the model `prompt` as its instructions from the next request on."""

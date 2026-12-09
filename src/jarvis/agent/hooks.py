@@ -145,6 +145,16 @@ class Hooks:
     program played audio (or that could not be told) when PC audio is not listened to, so no
     echo check ran: a caller's voice from the speakers may be what the microphone heard, and
     only a serious call refuses it (#114). It is not `pc_overlap`, which more refusals read.
+    `context` hears how full the model's context is, `{"used", "window", "estimated"}` in tokens:
+    after every model call (from its own usage, `estimated` False) and after every tool result
+    joins the request (an estimate), and after a compaction. `compacted` hears
+    `{"before", "after"}` once for each time the request's own work was condensed to make room
+    (the run goes on by itself). `model_turn` wraps every model call the request makes, the
+    summary of a compaction too, in `with hooks.model_turn():`: it may wait for the model's turn
+    and may raise `ModelCancelledError` when the request is stopped while it waits. `checkpoint`
+    is given a JSON snapshot of the request at every compaction and every 8 model calls, to carry
+    the work on in a new process (`Agent.handle(..., resume=snapshot)`). A hook that raises
+    (but `model_turn`) never ends the request.
     `session` is told the transcript session the request is kept in, "" when none is kept (a
     request heard in PC audio, or no transcripts), once the conversation is brought up to date:
     the voice library labels the request's recording with it (ADR 0044).
@@ -192,6 +202,10 @@ class Hooks:
     # Told the name of an operation marked `slow` as it starts.
     started_slow: Callable[[str], None] = lambda _op: None
     narrate: Callable[[str], bool] = lambda _line: False
+    context: Callable[[dict[str, int | bool]], None] | None = None
+    compacted: Callable[[dict[str, int]], None] | None = None
+    model_turn: Callable[[], AbstractContextManager[object]] | None = None
+    checkpoint: Callable[[dict[str, object]], None] | None = None
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

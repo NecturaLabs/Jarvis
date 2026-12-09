@@ -20,6 +20,7 @@ from jarvis.agent.constants import (
     MAX_STREAMED_CHARS,
     MIN_CALL_S,
     NO_ACTION,
+    NO_PROGRESS_REMINDER,
     NOTHING_HEARD_BEFORE_STEER,
     WORDS_REMINDER,
 )
@@ -36,6 +37,7 @@ from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listener
 from jarvis.agent.turn import hold_outside
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import HEARD_STEERED, NOTED, STEERED, tokens
+from jarvis.model import ModelCancelledError
 from jarvis.operations import Result, inert
 from jarvis.policy import Origin
 
@@ -121,17 +123,26 @@ class AgentSteps(AgentCalls):
                 self._take_steering(turn, hooks)
                 at_lookup_cap = self._lookups_left(turn) == 0
                 last_step = self._last_step(turn, step)
-                if not turn.last and (at_lookup_cap or last_step):
+                stalled = turn.idle >= self._limits.no_progress_calls
+                if not turn.last and (at_lookup_cap or last_step or stalled):
                     # Rather than stop with nothing, the last call answers from what was found.
                     turn.last = True
-                    enough = at_lookup_cap and not last_step
-                    reminder = LOOKED_ENOUGH if enough else LAST_STEP_REMINDER
+                    if stalled:
+                        turn.stalled = True
+                        reminder = NO_PROGRESS_REMINDER.format(count=turn.idle)
+                        self._audit.record(
+                            "no_progress", calls=turn.idle, steps=step, made=len(turn.made)
+                        )
+                    else:
+                        enough = at_lookup_cap and not last_step
+                        reminder = LOOKED_ENOUGH if enough else LAST_STEP_REMINDER
+                        if enough:
+                            self._audit.record("lookups_capped", lookups=turn.lookups)
                     turn.messages.append({"role": "user", "content": reminder})
-                    if enough:
-                        self._audit.record("lookups_capped", lookups=turn.lookups)
                 done = self._step(turn, hooks, step)
                 if done is not None:
                     return done
+                self._after_step(turn, hooks)
             return too_many_steps(turn)
         finally:
             turn.cues.settle()
@@ -178,7 +189,7 @@ class AgentSteps(AgentCalls):
             if notice.words and turn.request is not None and not turn.foreign:
                 turn.request.added(notice.words)
             turn.stuck = False
-            turn.repeated = 0
+            turn.repeated = turn.idle = 0
 
     def _take_steer(self, turn: TurnState, steer: Steer) -> None:
         """Add one `Steer` to the request as whose words they are, or refuse it."""
@@ -211,7 +222,7 @@ class AgentSteps(AgentCalls):
             turn.pc_words.append(words)
         turn.messages.append({"role": "user", "content": line})
         turn.stuck = False  # new words: the model may act on them, not only answer
-        turn.repeated = 0
+        turn.repeated = turn.idle = 0
 
     def _take_over(self, turn: TurnState, steer: Steer) -> None:
         """Make a request PC audio began the owner's, from their words on (ADR 0008, 0042).
@@ -264,7 +275,9 @@ class AgentSteps(AgentCalls):
         turn.stopped = True
         return spoken or stopped_words(turn, hooks)
 
-    def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
+    def _step(  # ruff: ignore[complex-structure, too-many-return-statements] - one model call's outcomes
+        self, turn: TurnState, hooks: Hooks, step: int
+    ) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
         Once the model repeats calls again after being told they were repeats (`turn.stuck`),
@@ -280,27 +293,32 @@ class AgentSteps(AgentCalls):
         forced = only_answer and self._reply_allowed()
         turn.offered = turn.loaded
         turn.told = False  # no line said about this step's work yet
+        turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
+        if turn.stopped:  # stopped while the work so far was condensed
+            return stopped_words(turn, hooks)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
         self._after_prime(turn.limit_s - (self._clock() - turn.started))
         began = turn.step_began = self._clock()
         try:
-            message = self._model.chat(
-                turn.messages,
-                tools,
-                require_tool=NO_ACTION if forced else not only_answer and not turn.actions,
-                timeout_s=max(
-                    AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
-                    turn.limit_s - (began - turn.started),
-                ),
-                on_delta=on_delta,
-                max_tokens=self._limits.reply_tokens,
-                load_s=COLD_LOAD_S if turn.cold else 0.0,
-                thinking=turn.thinking,
-            )
-        except StreamStopped:
+            with self._model_turn():  # other requests may have the model between our calls
+                began = turn.step_began = self._clock()  # our turn came: the call starts now
+                message = self._model.chat(
+                    turn.messages,
+                    tools,
+                    require_tool=NO_ACTION if forced else not only_answer and not turn.actions,
+                    timeout_s=max(
+                        AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
+                        turn.limit_s - (began - turn.started),
+                    ),
+                    on_delta=on_delta,
+                    max_tokens=self._limits.reply_tokens,
+                    load_s=COLD_LOAD_S if turn.cold else 0.0,
+                    thinking=turn.thinking,
+                )
+        except StreamStopped, ModelCancelledError:  # the request was stopped
             message = None
         except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
             return self._failed(turn, exc)
@@ -313,6 +331,7 @@ class AgentSteps(AgentCalls):
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)
+        self._call_made(turn, counts)
         self._audit.record(
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )

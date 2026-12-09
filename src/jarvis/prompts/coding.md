@@ -11,6 +11,7 @@ How to do programming work:
   longer file in parts, each ending at the end of a line: create it with the first part, then add each next one
   with mode append, one part a call. To change a file, use mode edit: find is the exact passage, copied from
   read_file. Read a long file in parts too, from where the last part ended (from_line).
+- [[todo_write]] Make a todo list first and keep the list current: finish one step, mark it, start the next.
 - Go in small steps and check each: read back what matters, and when something failed, find out why before
   trying again. Never repeat a call that already failed unchanged, and never work around one the owner declined.
 - [[run_command]] Before finalizing, run the project's check, lint, type-check, build and test commands with

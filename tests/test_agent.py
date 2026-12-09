@@ -6871,7 +6871,10 @@ def test_a_refused_sum_is_made_again_after_many_others_were_refused() -> None:
         ]
     )
     agent, _ = _agent(
-        model, _sums(), limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10)
+        model,
+        _sums(),
+        # the guard against a run going nowhere would end it first: this test is about repeats
+        limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10, no_progress_calls=200),
     )
 
     agent.handle("what is the time", NO_HOOKS)
@@ -6927,7 +6930,13 @@ def _sings_verses(count: int, *, takes_s: float) -> tuple[str | None, list[Sound
     (sing,) = SingOps(Slow).operations()
     calls = [_call("sing", {"song": "", "notes": _verse(n)}, call_id=f"c{n}") for n in range(count)]
     model = ScriptedModel([*calls, _say("That was the song.")])
-    agent, audit = _agent(model, [sing], clock=clock, overrides={"sing": "safe"})
+    agent, audit = _agent(
+        model,
+        [sing],
+        clock=clock,
+        overrides={"sing": "safe"},
+        limits=Limits(no_progress_calls=200),  # the step and call caps are what these tests meet
+    )
     played: list[Sound] = []
 
     reply = agent.handle("sing the whole song", Hooks(play=played.append))

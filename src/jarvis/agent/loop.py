@@ -67,6 +67,8 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
         return
     turn.earlier = [*before.earlier, *before.actions]
     turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
+    turn.todo_rows = list(before.todo_rows)
+    turn.touched = {**before.touched, **turn.touched}
     turn.private = turn.private or before.private
     turn.outside = turn.outside or before.outside
     for words in before.steered:
@@ -119,6 +121,7 @@ class Agent(AgentSteps):
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        resume: Mapping[str, object] | None = None,
     ) -> str:
         """Answer one spoken request and return the reply.
 
@@ -152,6 +155,13 @@ class Agent(AgentSteps):
         if that text still were, as the guards that read outside text see it. A `scheduled`
         request's words are the model's, written when the job was added, so none count as the
         owner's own (`Request.words`): an address in them is not one the owner typed.
+
+        With `resume`, a snapshot `Hooks.checkpoint` was given, the request carries on from it in
+        a new process: its summary is the work so far (with the calls made since), its todo list
+        is set again, what it had read stays marked (nothing is dropped), its clock goes on from
+        the time it had taken and the model carries on at once, as after a condensing in the
+        request. `text` is the request as the owner made it, as before. The mode the snapshot
+        names is the caller's to set first.
 
         Operations run inside the request's scope (`request_scope`), so one can tell this
         request from the next and a request heard in PC audio from the owner's.
@@ -213,7 +223,11 @@ class Agent(AgentSteps):
                 request.saw(seen)
             source = (origin, request, frozenset(steered_by), turns)
             with self._answering:
-                return self._answer(text, hooks, source, (pictures, pasted))
+                self._turn_hook = hooks.model_turn
+                try:
+                    return self._answer(text, hooks, source, (pictures, pasted), None, resume)
+                finally:
+                    self._turn_hook = None
 
     def prime_if_changed(self) -> bool:
         """Have the model read the prompt when it changed since it last did (`_prompt_digest`).
@@ -296,20 +310,29 @@ class Agent(AgentSteps):
         )
         return True
 
-    def _answer(
+    def _answer(  # ruff: ignore[too-many-arguments, too-many-positional-arguments, complex-structure] - one request's parts
         self,
         text: str,
         hooks: Hooks,
         source: tuple[Origin, Request, frozenset[str], list[TurnState]],
         shared: tuple[Sequence[Picture], Sequence[str]],
         before: TurnState | None = None,
+        resume: Mapping[str, object] | None = None,
     ) -> str:
-        """Answer the request; `before` is its turn up to the mode switch that began it anew."""
+        """Answer the request; `before` is its turn up to the mode switch that began it anew.
+
+        `resume` is the checkpoint it carries on from (`handle`): given to the request's first
+        turn only, never to the one begun anew in another mode.
+        """
         origin, request = source[0], source[1]
         pictures = shared[0]
         started = self._begin(hooks, pictures=bool(pictures))
+        if resume is not None:
+            started -= max(0.0, float(resume.get("elapsed_s") or 0))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         foreign = origin not in TRUSTED_ORIGINS
         shown: dict[str, object] = {"pictures": [p.name for p in pictures]} if pictures else {}
+        if resume is not None:
+            shown["resumed"] = True
         if source[2]:  # outside text the request began with: a note's question, a scheduled job
             shown["steered_by"] = sorted(source[2])
         self._audit.record(
@@ -332,7 +355,7 @@ class Agent(AgentSteps):
                 else {}
             ),
         )
-        session = self._open(started, (text, origin, request), shared, before)
+        session = self._open(started, (text, origin, request), shared, before, kept=resume is None)
         logfiles.label(session=session)
         hooks.session(session)
         if pictures and not self._pictures:
@@ -347,7 +370,7 @@ class Agent(AgentSteps):
         )
         hit = (
             None
-            if pictures
+            if pictures or resume is not None
             else shortcuts.match(
                 text, self._registry.shortcuts(), self._names, reach=hooks.commands
             )
@@ -379,6 +402,8 @@ class Agent(AgentSteps):
             loaded=self._kept_groups(call=foreign) if remembered else (),
             session=session,
             when=before.when if before is not None else self._wall(),
+            hooks=hooks,
+            words=text,
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         if pictures:
@@ -387,6 +412,8 @@ class Agent(AgentSteps):
             self._look_hard(turn)
         count_steered(turn, source[2])
         _carried(turn, before)
+        if resume is not None:
+            self._resume_request(turn, resume)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None
         if reply is None:
             if hit is not None and remembered and self._given(call=foreign).over_budget():
@@ -426,7 +453,10 @@ class Agent(AgentSteps):
             return False
         turn.limit_s += self._clock() - began  # time spent waiting for the owner is theirs
         turn.interrupted = bool(reply.strip())
-        turn.last = turn.stuck = False  # the words are new: the model may act on them
+        turn.last = turn.stuck = turn.stalled = (
+            False  # the words are new: the model may act on them
+        )
+        turn.idle = 0
         return True
 
     def _recall(self, turn: TurnState, request: Request) -> None:

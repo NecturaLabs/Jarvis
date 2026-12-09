@@ -547,10 +547,14 @@ def web_ops(  # ruff: ignore[too-many-arguments] - the config; the rest are opti
     found: Found | None = None,
     *,
     spoken: bool = False,
+    deepens: bool = False,
     owner: OwnerDetails | None = None,
     memories: Callable[[str], list[str]] | None = None,
 ) -> WebOps:
-    """Build the channel's web tools: lazy clients, findings, pictures, speech, owner, memories."""
+    """Build the channel's web tools: lazy clients, findings, pictures, speech, owner, memories.
+
+    With `deepens` a written channel's searches take a `depth` too (`WebOps`).
+    """
     return WebOps(
         config,
         Clients(
@@ -562,6 +566,7 @@ def web_ops(  # ruff: ignore[too-many-arguments] - the config; the rest are opti
         shown=shown,
         found=found,
         spoken=spoken,
+        deepens=deepens,
         owner=owner.details if owner is not None else None,
         memories=memories,
     )
@@ -904,7 +909,13 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     shown = chat_pictures() if channel == "chat" else None
     memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
     online = web_ops(
-        web, shown, found, spoken=channel == "voice", owner=owner, memories=memory.like
+        web,
+        shown,
+        found,
+        spoken=channel == "voice",
+        deepens=True,  # a written look-up asks for a thorough look too: hours of reading
+        owner=owner,
+        memories=memory.like,
     )
     browsing = browser_ops(
         config,
@@ -1119,8 +1130,9 @@ def _start_shared_conversation(session: Session) -> None:
 
 # Tools that show the owner a picture in the chat window, which `jarvis acp` has no place for.
 SHOWS_PICTURES = frozenset({"image_search", "show_image"})
-# Front ends that show the todo list: the chat's panel, and an ACP client's plan (`jarvis acp`).
-SHOWS_TODOS = frozenset({"chat", "acp"})
+# Front ends that show the todo list: the chat's panel, an ACP client's plan (`jarvis acp`) and the
+# browser chat's list above the reply, which carries a long run.
+SHOWS_TODOS = frozenset({"chat", "acp", "web"})
 # How Jarvis answers, not tools: never switched off.
 ALWAYS_OFFERED = frozenset({"no_action", "think_harder", "stay_quiet", USE_TOOLS})
 

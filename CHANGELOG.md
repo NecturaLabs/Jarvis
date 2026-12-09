@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis can work for hours in the written channels (desktop chat, ACP, the web chat). Coding mode and a
+  thorough written research request now run up to four hours (`[coding.chat] max_seconds`, `[chat]
+  thorough_seconds`, settable up to 24 hours); time is their ceiling, and the step, tool-call and
+  look-up caps no longer end them first. A new guard, `no_progress_calls` (default 12), ends a run whose
+  last model calls brought nothing new (no new successful call, no change to the todo list) with a
+  report of what is done and what is left. When a long run outgrows the model's window, old call
+  arguments are cut like old results, then the work so far is summarised and the run goes on by itself,
+  any number of times, keeping your words, the todo list, what it read and where from. The web chat
+  offers the todo list too, and the prompts ask for one on multi-step work. Front ends get hooks for
+  the context size, compactions, the model's turn and checkpoints a restarted process can resume from.
+  The spoken channel keeps its short limits.
+
 - The web chat has no **Coding** switch any more (ADR 0051): Jarvis moves a chat into coding mode by
   itself when a request is programming work, and back once the conversation has moved on. Each chat
   keeps its own mode, and a new chat starts in normal mode; the header shows a **Coding** mark while

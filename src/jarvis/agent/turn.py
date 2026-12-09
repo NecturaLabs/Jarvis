@@ -195,6 +195,23 @@ class TurnState:
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
     thorough: bool = False  # the model asked for a thorough look: the deeper ceilings hold (#120)
     told: bool = False  # the owner was told what this step does: the model's line or a slow one
+    hooks: Hooks | None = None  # what the request tells its front end (context, compaction)
+    # The no-progress guard: the calls that worked (name and arguments), the model calls in a row
+    # with none new and no todo change, whether this step brought one, and whether it ended the run.
+    made: set[str] = field(default_factory=set[str])
+    idle: int = 0
+    progressed: bool = False
+    stalled: bool = False
+    model_calls: int = 0  # model calls that answered: a checkpoint is taken every few
+    checkpointed: int = 0  # ... the count at the last one
+    # What a long run needs to carry on after its messages were condensed or lost (`longrun`).
+    todo_rows: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    touched: dict[str, None] = field(default_factory=dict[str, None])  # files it wrote, in order
+    ledger: list[str] = field(default_factory=list[str])  # its calls since the last summary
+    summary: str = ""  # the work so far, as the model summarised it
+    compactions: int = 0
+    used: int = 0  # the tokens the context holds now: the last call's count, plus what joined
+    words: str = ""  # the request as the owner made it, for a checkpoint
 
     def unbind(self, key: str, *, nudge: bool) -> None:
         """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""

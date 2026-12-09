@@ -201,9 +201,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # so the prompt names the profile and `switch_environment` became `switch_profile`.
 # Changed on purpose again (2026-12-05, the owner's report): the first line says to name the
 # version and model only when asked.
+# Changed on purpose again (2026-12-09, long runs): the chat prompt asks for a todo list on long
+# research and says when a search may go thorough (`depth`).
 _PROMPT_SHA256 = {
     "voice": "ea62e5db248ba7da10295ddc006a4bfa0f97c47092ef7115384ea68083282256",
-    "chat": "0a214cde79a912a048ae40cb20165295951a3735baf39873d80511e745b16483",
+    "chat": "9f5b979b5eb6f9744833bac97096894067425048dc6f9987d9bfbd917356ac95",
 }
 
 

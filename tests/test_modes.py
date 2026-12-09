@@ -150,7 +150,7 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
     coding = modes.effective(cfg, "coding")
 
     assert coding.chat.reply_tokens == 8192
-    assert coding.chat.max_steps == 60
+    assert coding.chat.max_steps == 20000  # time is the ceiling of a long run
     assert coding.chat.thinking == "medium"
     assert coding.chat.thinking_max == cfg.chat.thinking_max  # unset there: the chat's own
     assert coding.chat.resume == cfg.chat.resume

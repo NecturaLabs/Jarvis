@@ -1,0 +1,614 @@
+"""The `Agent` layer for work that goes on for hours: its context in room, its progress watched.
+
+A long run is ended by its time, never by its context: old call arguments and results are cut to
+make room, and when that is not enough the request's own work so far is summarised by the model and
+the run goes on at once, as many times as it needs, with the owner's words, the todo list and what
+was read still marked as they were (ADR 0033, 0042). A request is also told to stop and report once
+it goes nowhere (`Limits.no_progress_calls`). Each step tells the front end how full the context
+is, and a snapshot is handed out now and then to carry the work on in a new process
+(`Hooks.checkpoint`, `Agent.handle(..., resume=...)`).
+"""
+
+import copy
+import hashlib
+import json
+import logging
+from typing import TYPE_CHECKING, Any
+
+from jarvis.agent.claims import WRAPPED, asked_args
+from jarvis.agent.constants import (
+    CARRY_ON,
+    CHECKPOINT_EVERY,
+    CLEARED_KEEP,
+    COMPACTED_HEAD,
+    CONTEXT_MARGIN,
+    CUT_ARG_KEEP,
+    CUT_ARG_OVER,
+    KEEP_EXCHANGES,
+    KEEP_TAIL_SHARE,
+    LEDGER_KEEP,
+    LEDGER_LINE,
+    MIN_FOLD,
+    NO_ACTION,
+    PATH_ARG,
+    SUMMARY_ARG_CHARS,
+    SUMMARY_CHUNK_SHARE,
+    SUMMARY_NOTE_CHARS,
+    SUMMARY_RESULT_CHARS,
+    TOUCHED_KEEP,
+    WORK_SUMMARY_PROMPT,
+    WORK_SUMMARY_TOKENS,
+)
+from jarvis.agent.content import message_cost, message_text
+from jarvis.agent.limits import call_name
+from jarvis.agent.turn import REPEATED
+from jarvis.agent.usage import AgentUsage
+from jarvis.jsonutil import obj, objs
+from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
+from jarvis.model import ModelCancelledError
+from jarvis.operations import REMEMBERED_ORIGINS, Heard, inert
+from jarvis.todos import NAME as TODO_WRITE
+from jarvis.todos import Status
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from jarvis.agent.hooks import Hooks
+    from jarvis.agent.turn import TurnState
+    from jarvis.operations import Operation, Result
+
+log = logging.getLogger(__name__)
+
+SNAPSHOT_VERSION = 1
+_WORDS = (STEERED, NOTED, HEARD_STEERED)  # what starts a line the owner or PC audio added
+_MARKS = {Status.COMPLETED.value: "x", Status.IN_PROGRESS.value: ">", Status.PENDING.value: " "}
+RESUMED = (
+    "Jarvis was restarted while you worked, so your messages were lost; the files you wrote are "
+    "still there."
+)
+FRESH = "Nothing of your work was kept: read the request again and begin with the todo list."
+
+
+def _cut_arguments(raw: object) -> str | None:
+    """Return a call's arguments with every long string cut to its start and size, else None."""
+    if not isinstance(raw, str) or len(raw) <= CUT_ARG_OVER:
+        return None
+    try:
+        args = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(args, dict):
+        return None
+    changed = False
+    for key, value in args.items():
+        if isinstance(value, str) and len(value) > CUT_ARG_OVER:
+            args[key] = f"{value[:CUT_ARG_KEEP]} … [cut to make room: {len(value)} characters]"
+            changed = True
+    return json.dumps(args, ensure_ascii=False) if changed else None
+
+
+def _is_note(message: Mapping[str, Any]) -> bool:
+    """Whether a message is Jarvis's own note on a condensed request (replaced each time)."""
+    content = message.get("content")
+    return (
+        message.get("role") == "user"
+        and isinstance(content, str)
+        and (content.startswith(COMPACTED_HEAD) or content == CARRY_ON)
+    )
+
+
+def _is_words(message: Mapping[str, Any]) -> bool:
+    """Whether a message is words that joined the request: the owner's steers, notes, PC audio."""
+    content = message.get("content")
+    return message.get("role") == "user" and isinstance(content, str) and content.startswith(_WORDS)
+
+
+def _strings(value: object) -> list[str]:
+    """Return the strings of a list a checkpoint holds, nothing else."""
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _raw_arguments(call: Mapping[str, Any]) -> str:
+    """Return a call's arguments as the model wrote them."""
+    return str(obj(call.get("function")).get("arguments", ""))
+
+
+def _line(name: str, args: str, *, ok: bool) -> str:
+    return f"{name} {args}".strip()[:LEDGER_LINE] + ("" if ok else " (failed)")
+
+
+class AgentLongRun(AgentUsage):
+    """Keeping a long request in room, watching its progress, and handing out its checkpoints."""
+
+    # --- telling the front end -------------------------------------------------------------------
+
+    @staticmethod
+    def _tell[T](hook: Callable[[T], None] | None, payload: T) -> None:
+        """Hand `payload` to a front end's hook; a hook that fails never ends the request."""
+        if hook is None:
+            return
+        try:
+            hook(payload)
+        except Exception:  # a front end's hook never ends a request
+            log.exception("a hook of the request failed")
+
+    def _tell_context(
+        self, turn: TurnState, *, used: int | None = None, estimated: bool = True
+    ) -> None:
+        """Tell the front end how full the context is: from a call's own count, or an estimate."""
+        if used is not None:
+            turn.used = used
+        hooks = turn.hooks
+        if hooks is None or hooks.context is None:
+            return
+        self._tell(
+            hooks.context,
+            {"used": turn.used, "window": self._limits.context_tokens, "estimated": estimated},
+        )
+
+    def _call_made(self, turn: TurnState, counts: Mapping[str, int]) -> None:
+        """Count a model call that answered and tell the front end the context it took.
+
+        The count is the call's own (prompt and output) when the server gave one, else what the call
+        was estimated to send.
+        """
+        turn.model_calls += 1
+        if "prompt_tokens" in counts and "completion_tokens" in counts:
+            used = counts["prompt_tokens"] + counts["completion_tokens"]
+            self._tell_context(turn, used=used, estimated=False)
+        else:
+            self._tell_context(turn, used=turn.estimate)
+
+    def _tool_result_added(self, turn: TurnState, message: Mapping[str, Any]) -> None:
+        """Count a tool result that joined the request in the context, and tell the front end."""
+        turn.used = (turn.used or turn.estimate) + message_cost(message)
+        self._tell_context(turn)
+
+    # --- progress ---------------------------------------------------------------------------------
+
+    def _note_call(
+        self, turn: TurnState, call: Mapping[str, Any], op: Operation | None, result: Result
+    ) -> None:
+        """Note what one call did for the run: whether it was new, the call itself and its file.
+
+        A call is new when its name and arguments (but the agent's own, such as the line it says
+        beside them) were not made before in this request, and it worked.
+        """
+        name = call_name(call)
+        function = obj(call.get("function"))
+        try:
+            args = obj(self._arguments(function))
+        except ValueError, TypeError, RecursionError:
+            args = {}
+        own = op.agent_args() if op is not None else frozenset[str]()
+        kept = {key: value for key, value in args.items() if key not in own}
+        if result.ok and result is not REPEATED and name != NO_ACTION:
+            key = hashlib.sha256(
+                f"{name}\0{json.dumps(kept, sort_keys=True, default=str)}".encode()
+            ).hexdigest()
+            if key not in turn.made:
+                turn.made.add(key)
+                turn.progressed = True
+        turn.ledger.append(_line(name, asked_args(function), ok=result.ok))
+        del turn.ledger[:-LEDGER_KEEP]
+        path = kept.get(PATH_ARG)
+        if result.ok and op is not None and op.side_effect and isinstance(path, str) and path:
+            turn.touched.pop(path, None)
+            turn.touched[path] = None
+            while len(turn.touched) > TOUCHED_KEEP:
+                del turn.touched[next(iter(turn.touched))]
+
+    def _todo_rows(self, call: Mapping[str, Any]) -> list[dict[str, object]]:
+        """Return the rows a `todo_write` call set, as the model wrote them."""
+        try:
+            rows = objs(obj(self._arguments(obj(call.get("function")))).get("todos"))
+        except ValueError, TypeError, RecursionError:
+            return []
+        return [
+            {
+                key: value
+                for key, value in row.items()
+                if key in {"content", "status", "activeForm"} and isinstance(value, str)
+            }
+            for row in rows
+        ]
+
+    def _after_step(self, turn: TurnState, hooks: Hooks) -> None:
+        """Count a model call that did not end the request toward the guard, and checkpoint it."""
+        turn.idle = 0 if turn.progressed else turn.idle + 1
+        turn.progressed = False
+        if turn.model_calls - turn.checkpointed >= CHECKPOINT_EVERY:
+            self._checkpoint(turn, hooks)
+
+    # --- keeping the request in room -----------------------------------------------------
+
+    @staticmethod
+    def _exchanges(turn: TurnState) -> list[int]:
+        """Return where each call the model made in this request begins, in its messages."""
+        return [
+            at
+            for at in range(turn.first + 1, len(turn.messages))
+            if turn.messages[at].get("role") == "assistant" and turn.messages[at].get("tool_calls")
+        ]
+
+    def _tail(self, turn: TurnState, room: int) -> int:
+        """Return where the newest exchanges, kept whole, begin.
+
+        The last `KEEP_EXCHANGES`, fewer when they would take more than `KEEP_TAIL_SHARE` of the
+        room; the very last is kept whatever it takes. The end of the messages when none was made.
+        """
+        starts = self._exchanges(turn)
+        for keep in range(min(KEEP_EXCHANGES, len(starts)), 0, -1):
+            at = starts[-keep]
+            if sum(message_cost(m) for m in turn.messages[at:]) <= room * KEEP_TAIL_SHARE:
+                return at
+        return starts[-1] if starts else len(turn.messages)
+
+    def _cut_old_arguments(self, turn: TurnState, tail: int, used: int) -> int:
+        """Cut what old calls carried (a file's text, a long command) to its start and size.
+
+        What identifies a call (its path, its mode) stays, and so does every call's shape: the
+        arguments are still a JSON object. Return what the request takes after it.
+        """
+        saved = cut = 0
+        for at in range(turn.first + 1, tail):
+            message = turn.messages[at]
+            calls = objs(message.get("tool_calls"))
+            if message.get("role") != "assistant" or not calls:
+                continue
+            fresh: list[dict[str, Any]] = []
+            changed = False
+            for call in calls:
+                function = obj(call.get("function"))
+                arguments = _cut_arguments(function.get("arguments"))
+                changed = changed or arguments is not None
+                fresh.append(
+                    call
+                    if arguments is None
+                    else {**call, "function": {**function, "arguments": arguments}}
+                )
+            if changed:
+                smaller = {**message, "tool_calls": fresh}
+                saved += message_cost(message) - message_cost(smaller)
+                turn.messages[at] = smaller
+                cut += 1
+        if cut:
+            self._audit.record("arguments_cut", calls=cut, tokens=saved)
+        return used - saved
+
+    @staticmethod
+    def _outside_origin(turn: TurnState) -> str:
+        """Return where the outside text this request read came from ("" when it read none)."""
+        if turn.outside:
+            return turn.outside
+        if turn.request is None:
+            return ""
+        origins = sorted(o for o in turn.request.outside if o not in REMEMBERED_ORIGINS)
+        return origins[0] if origins else ""
+
+    def _work_note(
+        self,
+        turn: TurnState,
+        summary: str,
+        *,
+        calls: Sequence[str] = (),
+        dropped: int = 0,
+        resumed: str = "",
+    ) -> dict[str, str]:
+        """Return the message that stands for the work condensed away.
+
+        It holds the summary, the todo list and the files written, as data when anything it was
+        written from was outside text.
+        """
+        parts = [summary.strip()] if summary.strip() else []
+        if resumed:
+            parts.append(resumed)
+        if dropped:
+            parts.append(
+                f"(Older work could not be summarised, so {dropped} of its calls were dropped "
+                "from here; the files written and the todo list below still stand.)"
+            )
+        if calls:
+            parts.append("Calls made since, oldest first:\n" + "\n".join(f"- {c}" for c in calls))
+        if turn.todo_rows:
+            rows = (
+                f"- [{_MARKS.get(str(row.get('status')), ' ')}] {row.get('content', '')}"
+                for row in turn.todo_rows
+            )
+            parts.append("Todo list as you last set it:\n" + "\n".join(rows))
+        if turn.touched:
+            parts.append("Files you wrote or changed: " + ", ".join(turn.touched))
+        body = "\n\n".join(parts) or FRESH
+        origin = self._outside_origin(turn)
+        if origin:
+            body = f'<data origin="{origin}">{inert(body)}</data>'
+        if turn.request is not None and origin:  # what it holds counts as read (ADR 0042)
+            turn.request.saw(origin, "\n".join(parts))
+        return {"role": "user", "content": f"{COMPACTED_HEAD}\n{body}"}
+
+    @staticmethod
+    def _rendered(message: Mapping[str, Any]) -> str:
+        """Return one message as the line the summary is written from."""
+        text = message_text(message).strip()
+        if message.get("role") == "tool":
+            return f"result: {text[:SUMMARY_RESULT_CHARS]}"
+        if message.get("role") == "assistant":
+            calls = [
+                f"call {call_name(c)}({_raw_arguments(c)[:SUMMARY_ARG_CHARS]})"
+                for c in objs(message.get("tool_calls"))
+            ]
+            return "\n".join(
+                part for part in (f"you wrote: {text}" if text else "", *calls) if part
+            )
+        return f"note: {text[:SUMMARY_NOTE_CHARS]}"
+
+    def _chunks(self, lines: list[str]) -> list[str]:
+        """Split the lines into pieces of work the model can read at once with its summary."""
+        window = int(self._limits.context_tokens / self._ratio)
+        fits = max(
+            500, min(int(window * SUMMARY_CHUNK_SHARE), window - 2 * WORK_SUMMARY_TOKENS - 600)
+        )
+        room = int(fits * CHARS_PER_TOKEN)
+        chunks: list[str] = []
+        current: list[str] = []
+        size = 0
+        for line in lines:
+            if current and size + len(line) > room:
+                chunks.append("\n".join(current))
+                current, size = [], 0
+            current.append(line)
+            size += len(line) + 1
+        if current:
+            chunks.append("\n".join(current))
+        return chunks
+
+    def _summarise(self, turn: TurnState, folded: list[dict[str, Any]]) -> tuple[str, bool, int]:
+        """Return the summary of the work so far with `folded` in it.
+
+        Also whether any of it was lost, and how many model calls it took.
+
+        It reads the old summary and the work in pieces. A piece that fails is tried once more;
+        failing again, the rest is dropped and what was summarised so far stands.
+        """
+        summary, calls = turn.summary, 0
+        lines = [line for message in folded if (line := self._rendered(message))]
+        words = WORK_SUMMARY_TOKENS * 2 // 3
+        for piece in self._chunks(lines):
+            text = (f"Summary of the work so far:\n{summary}\n\n" if summary else "") + (
+                f"Work since then:\n{piece}"
+            )
+            got = None
+            for _ in range(2):  # once, and once more
+                calls += 1
+                got = self._summary_call(
+                    WORK_SUMMARY_PROMPT.format(words=words), text, tokens=WORK_SUMMARY_TOKENS
+                )
+                if got is not None:
+                    break
+            if got is None:
+                return summary, True, calls
+            summary = got
+        return summary, False, calls
+
+    def _compact_request(self, turn: TurnState, schemas: int, room: int, used: int) -> int:
+        """Condense the request's own work so far, so it goes on by itself; return what it takes.
+
+        The messages after the system prompt, the remembered conversation and the owner's request
+        become: the words that joined the request (kept verbatim), a note holding the model's
+        summary of the work, the todo list and the files written, the newest exchanges whole and
+        one line to carry on. Nothing is asked of the owner and no reply is made; the request,
+        its clock, what it read and where from (`Request`) are the same ones. A summary that
+        fails twice drops the oldest exchanges instead. Nothing is done when too little of the
+        work is old enough to fold.
+        """
+        tail = self._tail(turn, room)
+        region = turn.messages[turn.first + 1 : tail]
+        words = [m for m in region if _is_words(m)]
+        folded = [m for m in region if not (_is_words(m) or _is_note(m))]
+        if sum(1 for m in folded if m.get("tool_calls")) < MIN_FOLD:
+            return used
+        summary, dropped, asked = self._summarise(turn, folded)
+        turn.summary = summary
+        newest = [m for m in turn.messages[tail:] if not _is_note(m)]
+        note = self._work_note(
+            turn, summary, dropped=sum(1 for m in folded if m.get("tool_calls")) if dropped else 0
+        )
+        turn.messages[turn.first + 1 :] = [
+            *words,
+            note,
+            *newest,
+            {"role": "user", "content": CARRY_ON},
+        ]
+        turn.ledger.clear()
+        turn.compactions += 1
+        after = schemas + sum(message_cost(m) for m in turn.messages)
+        self._audit.record(
+            "request_compacted",
+            before=used,
+            after=after,
+            folded=len(folded),
+            kept=len(newest),
+            summary_calls=asked,
+            dropped=dropped,
+            n=turn.compactions,
+        )
+        hooks = turn.hooks
+        if hooks is not None:
+            self._tell(hooks.compacted, {"before": used, "after": after})
+            self._tell_context(turn, used=after)
+            self._checkpoint(turn, hooks)
+        return after
+
+    def _make_room(self, turn: TurnState, schemas: int) -> None:
+        """Make the next call fit the window, cutting the oldest of this request's own work first.
+
+        In order, and each only while the call does not fit: what old calls carried (a file
+        written, a long command), the oldest tool results (each keeps its start, so the model
+        still sees what it was), then the work so far summarised by the model and the request
+        going on from the summary (`_compact_request`); last, the newest results too. `schemas` is
+        what the tool definitions of this call take: routed, only those it is offered now.
+        """
+        limit = int(self._limits.context_tokens / self._ratio)
+        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
+        messages = turn.messages
+        used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
+        turn.estimate = used
+        if used <= limit:
+            return
+        tail = self._tail(turn, limit)
+        used = self._cut_old_arguments(turn, tail, used)
+        used = self._clear_results(turn, tail, used, limit)
+        if used > limit:
+            try:
+                used = self._compact_request(turn, schemas, limit, used)
+            except ModelCancelledError:  # stopped while it waited for the model's turn
+                turn.stopped = True
+                return
+        used = self._clear_results(turn, len(messages), used, limit)
+        turn.estimate = used
+
+    def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:
+        """Clear the oldest tool results before message `stop` until the call fits; return its size.
+
+        Each keeps its start (`CLEARED_KEEP` characters), so the model still sees what it was.
+        """
+        for message in turn.messages[turn.first : stop]:
+            if used <= limit:
+                break
+            text = message_text(message)
+            if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
+                continue
+            wrapped = WRAPPED.fullmatch(text)
+            kept = (
+                f"{wrapped['head']}{wrapped['body'][:CLEARED_KEEP]}</data>"
+                if wrapped
+                else text[:CLEARED_KEEP]
+            )
+            message["content"] = f"{kept} (the rest was cleared to make room)"
+            used -= tokens(text) - tokens(message["content"])
+            self._audit.record("result_cleared", chars=len(text))
+        return used
+
+    # --- checkpoints and resuming ---------------------------------------------------------
+
+    @staticmethod
+    def _provenance(turn: TurnState) -> dict[str, object]:
+        """Return what the request read and where from, for a new process to hold the same marks.
+
+        It holds the outside text the request read (what the owner's own words are compared with,
+        ADR 0042), so a checkpoint is as private as the conversation: never logged.
+        """
+        request = turn.request
+        held = {
+            "outside": sorted(request.outside) if request else [],
+            "first_outside": list(request.first_outside) if request else [],
+            "heard": [
+                {"origin": h.origin, "text": h.text, "listing": h.listing}
+                for h in (request.heard_text if request else [])
+            ],
+            "printed": sorted(request.printed) if request else [],
+            "before": request.before if request else {},
+            "turn_outside": turn.outside,
+            "private": turn.private,
+        }
+        return copy.deepcopy(held)
+
+    def _checkpoint(self, turn: TurnState, hooks: Hooks) -> None:
+        """Hand the front end a snapshot of the running request (`Hooks.checkpoint`)."""
+        turn.checkpointed = turn.model_calls
+        if hooks.checkpoint is None:
+            return
+        snapshot: dict[str, object] = {
+            "version": SNAPSHOT_VERSION,
+            "words": turn.words,
+            "steers": list(turn.steered),
+            "summary": turn.summary,
+            "ledger": list(turn.ledger),
+            "todos": copy.deepcopy(turn.todo_rows),
+            "mode": self._mode,
+            "provenance": self._provenance(turn),
+            "elapsed_s": float(self._clock() - turn.started),
+            "thorough": turn.thorough,
+        }
+        self._tell(hooks.checkpoint, snapshot)
+
+    @staticmethod
+    def _restore_marks(turn: TurnState, held: object) -> None:
+        """Take back what the request had read, as a checkpoint kept it: marks are never dropped."""
+        marks = obj(held)
+        request = turn.request
+
+        def texts(key: str) -> list[str]:
+            return [str(v) for v in marks.get(key) or [] if isinstance(v, str)]
+
+        turn.outside = turn.outside or str(marks.get("turn_outside") or "")
+        turn.private = turn.private or bool(marks.get("private"))
+        if request is None:
+            return
+        request.outside.update(texts("outside"))
+        request.first_outside.extend(
+            o for o in texts("first_outside") if o not in request.first_outside
+        )
+        request.heard_text.extend(
+            Heard(str(h.get("origin", "")), str(h.get("text", "")), bool(h.get("listing")))
+            for h in objs(marks.get("heard"))
+        )
+        request.printed.update(texts("printed"))
+        for tool, calls in obj(marks.get("before")).items():
+            request.before.setdefault(tool, []).extend(objs(calls))
+
+    def _resume_request(self, turn: TurnState, snapshot: Mapping[str, object]) -> None:
+        """Make the request the work a checkpoint left: its steers, marks, todo list and summary.
+
+        The model then carries on from the summary and the calls made since (`ledger`) as it does
+        after a condensing, with the todo list set again where the front end shows it.
+        """
+        for words in _strings(snapshot.get("steers")):
+            if words.strip():
+                turn.steered.append(words)
+                if turn.request is not None:
+                    turn.request.added(words)
+                turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
+        self._restore_marks(turn, snapshot.get("provenance"))
+        turn.todo_rows = self._restored_rows(snapshot.get("todos"))
+        turn.open_tasks = sum(
+            1 for r in turn.todo_rows if r.get("status") != Status.COMPLETED.value
+        )
+        self._restore_todos(turn)
+        if snapshot.get("thorough"):
+            turn.thorough = True
+            turn.limit_s += max(0.0, self._limits.thorough_seconds - self._limits.max_seconds)
+        turn.summary = str(snapshot.get("summary") or "")
+        ledger = _strings(snapshot.get("ledger"))
+        turn.messages.append(self._work_note(turn, turn.summary, calls=ledger, resumed=RESUMED))
+        turn.messages.append({"role": "user", "content": CARRY_ON})
+        self._audit.record(
+            "request_resumed",
+            elapsed=round(float(snapshot.get("elapsed_s") or 0), 1),  # ty: ignore[invalid-argument-type]
+            summary=bool(turn.summary),
+            calls=len(ledger),
+            todos=len(turn.todo_rows),
+        )
+        turn.used = turn.estimate = sum(message_cost(m) for m in turn.messages)
+        self._tell_context(turn)
+
+    @staticmethod
+    def _restored_rows(rows: object) -> list[dict[str, object]]:
+        return [
+            {
+                k: v
+                for k, v in row.items()
+                if k in {"content", "status", "activeForm"} and isinstance(v, str)
+            }
+            for row in objs(rows)
+        ]
+
+    def _restore_todos(self, turn: TurnState) -> None:
+        """Set the todo list again, where the front end shows it, from the checkpoint's."""
+        op = self._registry.get(TODO_WRITE)
+        if op is None or not turn.todo_rows:
+            return
+        try:
+            op.run({"todos": turn.todo_rows})
+        except Exception:  # the list is a help; the run goes on
+            log.exception("the todo list could not be restored")

@@ -502,7 +502,7 @@ def test_the_ceilings_come_from_the_config_and_never_fall_below_the_quick_ones()
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])
-def test_only_the_voice_narrates_its_research_and_makes_it_thorough(
+def test_only_the_voice_narrates_its_research_and_both_channels_may_make_it_thorough(
     channel: app.Channel, tmp_path: Path
 ) -> None:
     cfg = Config()
@@ -514,7 +514,8 @@ def test_only_the_voice_narrates_its_research_and_makes_it_thorough(
         op = registry.get(name)
         assert op is not None
         assert op.narrated is spoken, name
-        assert op.deepens is (spoken and name in {"web_search", "reddit_search"}), name
+        # the written channels may look deeper too: a thorough request runs for hours (2026-12-09)
+        assert op.deepens is (name in {"web_search", "reddit_search"}), name
     assert not any(
         op.narrated or op.deepens
         for name in registry.names()

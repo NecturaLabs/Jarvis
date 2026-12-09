@@ -173,6 +173,7 @@ class AgentConfig(_Section):
     thorough_seconds: float = Field(default=300.0, ge=10, le=3600)
     max_tool_calls: int = Field(default=24, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
+    no_progress_calls: int = Field(default=12, ge=3, le=200)
     reply_tokens: int = Field(default=1024, ge=64, le=8192)
     tool_text_chars: int = Field(default=3000, ge=500, le=50000)  # of one tool result
     # Speech is short-term memory: a talk goes on over several requests ("the next ten answers"),
@@ -201,6 +202,8 @@ class ChatConfig(AgentConfig):
 
     max_steps: int = Field(default=30, ge=1, le=100)
     max_lookups: int = Field(default=0, ge=0, le=100)  # written research may read on
+    thorough_lookups: int = Field(default=0, ge=0, le=100)
+    thorough_seconds: float = Field(default=14400.0, ge=10, le=86400)
     max_tool_calls: int = Field(default=40, ge=1, le=200)
     max_seconds: float = Field(default=600.0, ge=10, le=3600)
     reply_tokens: int = Field(default=2048, ge=64, le=8192)
@@ -1085,9 +1088,10 @@ class CodingChatConfig(_Section):
     work, and back when that work is over.
     """
 
-    max_steps: int | None = Field(default=60, ge=1, le=500)
-    max_tool_calls: int | None = Field(default=120, ge=1, le=1000)
-    max_seconds: float | None = Field(default=1800.0, ge=10, le=14400)
+    max_steps: int | None = Field(default=20000, ge=1, le=100000)
+    max_tool_calls: int | None = Field(default=40000, ge=1, le=200000)
+    max_seconds: float | None = Field(default=14400.0, ge=10, le=86400)
+    no_progress_calls: int | None = Field(default=None, ge=3, le=200)  # unset: `[chat]`'s
     reply_tokens: int | None = Field(default=8192, ge=64, le=65536)
     tool_text_chars: int | None = Field(default=20000, ge=500, le=200000)
     memory_tokens: int | None = Field(default=40000, ge=0, le=200000)  # unset: `[chat]`'s
