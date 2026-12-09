@@ -81,6 +81,7 @@ VRAM_RESERVE_MIN_MIB = 100  # our floor, not the engine's: less leaves a game no
 VRAM_RESERVE_MAX_MIB = 65536
 STRATA_CONTEXT_MIN = 2048
 STRATA_CONTEXT_MAX = 262144
+KV_RESIDENT_MIN_CELLS = 20480  # the engine's own floor for `--kv-resident`
 
 
 def _reserve_or_unset(mib: int) -> int:
@@ -88,9 +89,6 @@ def _reserve_or_unset(mib: int) -> int:
         msg = f"must be 0 (unset) or at least {VRAM_RESERVE_MIN_MIB}"
         raise ValueError(msg)
     return mib
-
-
-KV_RESIDENT_MIN_CELLS = 20480  # the engine's own floor for `--kv-resident`
 
 
 def _streamed_or_unset(cells: int) -> int:
@@ -1155,16 +1153,15 @@ class CodingShellConfig(_Section):
 class CodingConfig(_Section):
     """Coding mode: what changes while Jarvis does programming work.
 
-    The mode is switched with `jarvis model` and the chat's `/model`, and by the model itself
-    where `chat.auto` or `voice.auto` allows it. In it `[coding.chat]` is laid over `[chat]` and
-    `[coding.voice]` over `[agent]`, the prompt gains its part
-    on programming work, and the model server runs `strata.coding_run_config` when one is set,
-    with `context` tokens of context. Its model calls may each take `request_timeout_s`, since
-    one call can write a whole file, and send no temperature (`temperature = "model"`, Strata's
-    card sampling; before Strata 0.2.22 greedy on a run config that drafts with MTP) unless a
-    number is set. A value left unset here (`expert_vram_gib`, `vram_reserve_mib` 0, an empty
-    `memory_max`, `kv_resident`, `keep_in_ram`, `pictures`, `effort_position`) stays as `[model]`
-    and `[strata]` have it.
+    The mode is switched with `jarvis model` and the chat's `/model`, and by the model itself where
+    `chat.auto` or `voice.auto` allows it. In it `[coding.chat]` is laid over `[chat]` and
+    `[coding.voice]` over `[agent]`, the prompt gains its part on programming work, and the model
+    server runs `strata.coding_run_config` when one is set, with `context` tokens of context. Its
+    model calls may each take `request_timeout_s`, since one call can write a whole file, and send
+    no temperature (`temperature = "model"`, Strata's card sampling; before Strata 0.2.22 greedy on
+    a run config that drafts with MTP) unless a number is set. A value left unset here
+    (`expert_vram_gib`, `vram_reserve_mib` 0, an empty `memory_max`, `kv_resident`, `keep_in_ram`,
+    `pictures`, `effort_position`) stays as `[model]` and `[strata]` have it.
     """
 
     chat: CodingChatConfig = Field(default_factory=CodingChatConfig)
@@ -1208,9 +1205,8 @@ class PrivacyConfig(_Section):
     `keep_days` is how long the audit log, the conversations, the chat archive, T3 Code's sessions,
     the shown pictures, the typed history, the output recordings and the wake clips are kept: older
     ones are deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for
-    ever.
-    Notes, reminders and your settings are kept until you remove them. `audit_text` "full" logs
-    what was said and done in words; "digest" logs only the length and SHA-256 of those words.
+    ever. Notes, reminders and your settings are kept until you remove them. `audit_text` "full"
+    logs what was said and done in words; "digest" logs only the length and SHA-256 of those words.
     `transcripts` keeps each session's transcript whole (ADR 0036), for `keep_days` too.
     """
 
