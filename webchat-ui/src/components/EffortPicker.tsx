@@ -16,6 +16,16 @@ export function blurCloses(next: Node | null, picker: { contains: (node: Node) =
   return next !== null && !picker.some((part) => part.contains(next));
 }
 
+/**
+ * Whether a click on the trigger closes the panel itself, given whether the panel was open when the
+ * press began (`null`: no press, as from the keyboard, where the browser toggles it). Some engines'
+ * light dismiss closes an open popover on the press, and the click's own toggle would then open it
+ * again; the trigger handles that click instead.
+ */
+export function clickCloses(openAtPress: boolean | null): boolean {
+  return openAtPress === true;
+}
+
 /** Three rising bars, as many lit as the level is high: none for Off, all three for High. */
 export function EffortGlyph({ level, className }: { level: EffortLevel; className?: string }) {
   const lit = Math.max(0, EFFORT_LEVELS.indexOf(level));
@@ -124,6 +134,8 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
   const openChangeRef = React.useRef(onOpenChange);
   openChangeRef.current = onOpenChange;
   const openRef = React.useRef(false);
+  /** Whether the panel was open when the current press on the trigger began. */
+  const openAtPressRef = React.useRef<boolean | null>(null);
 
   React.useEffect(() => {
     const panel = panelRef.current;
@@ -196,8 +208,29 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
         title="Thinking effort for this chat"
         onBlur={closeOnLeave}
         style={{ "--effort-anchor": anchorName } as React.CSSProperties}
+        // `openRef` follows the toggle events, which fire after a press-time light dismiss, so it
+        // still says open here when the panel was open as the press began.
+        onPointerDown={() => {
+          openAtPressRef.current = openRef.current;
+        }}
+        // A press dragged off the trigger ends in no click: forget it, or it would decide a later
+        // keyboard click.
+        onPointerLeave={() => {
+          openAtPressRef.current = null;
+        }}
+        onPointerCancel={() => {
+          openAtPressRef.current = null;
+        }}
+        onClick={(e) => {
+          const closes = clickCloses(openAtPressRef.current);
+          openAtPressRef.current = null;
+          if (!closes) return;
+          e.preventDefault();
+          close(false);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
+            openAtPressRef.current = null;
             // A held key's repeats would toggle the panel shut and open again.
             if (e.repeat) e.preventDefault();
             else byKeyRef.current = !open;

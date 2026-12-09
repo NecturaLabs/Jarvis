@@ -372,7 +372,7 @@ Medium). It opens a small panel with a slider for the chat's **thinking effort**
 **Medium** or **High**, its track lit in segments up to the level like the button's bars, and under
 it one line on what the current level does. Drag the slider or click a level's name; from the
 keyboard, open the panel with Enter, Space, Up or Down, set the level with the arrow keys, Home or
-End, and close it with Enter, Escape or Tab. On a phone the panel sits on the message box, as wide
+End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the panel sits on the message box, as wide
 as the box; in a short window it leaves out the line on what the level does. It sets how hard Jarvis
 thinks at the start of each request in that chat, as `chat.thinking` does in `jarvis chat`, and
 Jarvis may still think harder on a hard request. Each chat keeps its own effort, including one chosen while a reply runs; a new chat

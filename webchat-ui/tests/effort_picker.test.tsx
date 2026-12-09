@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EffortGlyph, EffortPicker, blurCloses, changedLevel, scriptPlacement } from "../src/components/EffortPicker";
+import { EffortGlyph, EffortPicker, blurCloses, changedLevel, clickCloses, scriptPlacement } from "../src/components/EffortPicker";
 import { EFFORT_ABOUT } from "../src/lib/effort";
 
 describe("the effort picker", () => {
@@ -124,6 +124,15 @@ describe("the effort picker", () => {
     expect(changedLevel("low", "low")).toBeNull();
     expect(changedLevel("low", undefined)).toBeNull();
     expect(changedLevel("low", "high")).toBe("high");
+  });
+
+  test("a click on the trigger closes a panel that was open when the press began", () => {
+    // Even where the engine already closed it on the press, so the click must not open it again.
+    expect(clickCloses(true)).toBe(true);
+    // Closed at the press: the click opens it, by the browser's own toggle.
+    expect(clickCloses(false)).toBe(false);
+    // No press (Enter or Space): the browser's toggle opens or closes it.
+    expect(clickCloses(null)).toBe(false);
   });
 
   test("focus leaving for outside the picker closes the panel; moving within it does not", () => {
