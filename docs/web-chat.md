@@ -367,7 +367,8 @@ queued messages are sent one at a time, in order, and with **Speak replies** on 
 heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
 now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Steered words wait first in the
 queue if the reply ended before it read them, or if the server could not hand them to it. Words
-steered when no reply runs are sent as a new message. A command (`/new`, `/theme`) typed
+steered when no reply runs are sent as a new message, or, while the page still waits for its reply
+to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
 Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
@@ -395,9 +396,8 @@ next row, else the previous one, else the message box. **Remove** shows `Removed
 the line above the box for six seconds (longer while the pointer or focus is on it), which puts the
 message back at its place; changing chat or doing something else clears it. A hidden status line
 says what changed (`Queued: …. 2 waiting.`, `Removed.`, `Sent now.`, `Message 2 edited.`). A chat
-that only holds a queue shows in the sidebar with the number waiting and opens to its queue; it
-cannot be renamed, and carries its first words as its title (the same one before and after a
-reload). When the server starts a waiting message the status line says `Sending: …. 1 waiting.`, and
+that only holds a queue shows in the sidebar with the number waiting and opens to its queue. It
+cannot be renamed and takes its first words as its title, the same before and after a reload. When the server starts a waiting message the status line says `Sending: …. 1 waiting.`, and
 a **Steer now** that had to put the words back first says `Moved to next.` The other chat's title
 in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
 
@@ -406,7 +406,7 @@ stop the reply. It is still running: press Stop again.`; a message that could no
 steered says `No connection. Your message is still in the box.` and stays there; a change to the
 waiting messages says `No connection. Your waiting messages are unchanged.`; a reply the connection
 cut off says `The connection to Jarvis was lost. Try again.` `Jarvis is temporarily under
-maintenance` is kept for a server that answered as down. Focus stays in the message box when
+maintenance` still shows when the server answered that it was down. Focus stays in the message box when
 the first message of a new chat, or the last waiting message of a queue-only chat, turns the page
 from the empty chat into the conversation.
 
@@ -431,8 +431,8 @@ else another chat's, and the line above the box says so: `Stopped. Sending your 
 `Stopped. Jarvis is now working in <chat title>.`; when the message that starts is in the chat you
 have open it says `Sending your next message.` instead. A stop with nothing to start clears an
 earlier `Sending your next message.` instead of leaving it. A steer the reply could not take (its
-answer had begun, or it was ending), or **Steer now** on a waiting message, says `This reply can't
-take it now. Your message goes next.`
+answer had begun, or it was ending), or **Steer now** on a waiting message, says `Jarvis is finishing its
+reply. Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server
 which run is going, so the other chat's timer stops. When a run ends while the tab is

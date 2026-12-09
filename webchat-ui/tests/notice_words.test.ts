@@ -8,6 +8,7 @@ import {
   composerSend,
   handoffNext,
   removedNotice,
+  stopTakesLine,
   stoppedNotice,
 } from "../src/lib/noticeWords";
 
@@ -39,7 +40,7 @@ describe("what the notice line says after a stop", () => {
 
 describe("the other notice words", () => {
   test("a steer the reply could not take explains where it went", () => {
-    expect(STEER_QUEUED).toBe("This reply can't take it now. Your message goes next.");
+    expect(STEER_QUEUED).toBe("Jarvis is finishing its reply. Your message goes next.");
   });
 
   test("a removed message is quoted, clipped", () => {
@@ -97,5 +98,20 @@ describe("what a failed action says when the browser could not reach the server"
 
   test("a reply the connection cut off says so, not that Jarvis is in maintenance", () => {
     expect(CONNECTION_LOST).toBe("The connection to Jarvis was lost. Try again.");
+  });
+});
+
+describe("a stop with nothing to say", () => {
+  test("clears an earlier stop's words", () => {
+    expect(stopTakesLine("Stopped. Sending your next message.", "")).toBe(true);
+  });
+
+  test("leaves another notice, such as a removed message's Undo, where it is", () => {
+    expect(stopTakesLine("Removed: Also add tests", "")).toBe(false);
+    expect(stopTakesLine(undefined, "")).toBe(false);
+  });
+
+  test("a stop with words always takes the line", () => {
+    expect(stopTakesLine("Removed: Also add tests", "Stopped. Sending your next message.")).toBe(true);
   });
 });

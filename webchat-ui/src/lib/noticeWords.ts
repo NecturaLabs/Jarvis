@@ -1,7 +1,18 @@
 import { clipWords } from "@/lib/queueEdit";
 
 /** Said when the reply could not take a steer (its answer had begun, or it was ending): it is queued. */
-export const STEER_QUEUED = "This reply can't take it now. Your message goes next.";
+export const STEER_QUEUED = "Jarvis is finishing its reply. Your message goes next.";
+
+/** Said when a steer reached a reply that was ending and its words went back to the box. */
+export const STEER_BACK = "Jarvis is finishing its reply. Your message is back in the box.";
+
+/**
+ * Whether a stop's notice takes the line. One with words always does; an empty one only clears an
+ * earlier stop's words, never another notice (a removed message's Undo).
+ */
+export function stopTakesLine(current: string | undefined, next: string): boolean {
+  return next !== "" || (current ?? "").startsWith("Stopped");
+}
 
 /** Said when a stop never reached the server: the reply goes on. */
 export const STOP_FAILED = "Could not stop the reply. It is still running: press Stop again.";

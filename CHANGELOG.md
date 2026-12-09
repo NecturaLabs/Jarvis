@@ -162,9 +162,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
   thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
   level in a measurement on the running model, with none more accurate. A failed stop or queue
-  action says what is left and what to press (`Could not stop the reply. It is still running`, `No
-  connection. Your message is still in the box.`) instead of "under maintenance", and focus stays in
-  the box when a new chat's first message opens the conversation.
+  action now says what is left and what to do (`Could not stop the reply. It is still running:
+  press Stop again.`, `No connection. Your message is still in the box.`) instead of "under
+  maintenance", and focus stays in the box when a new chat's first message opens the conversation.
 
 - Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
   instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one
@@ -327,9 +327,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The web chat page shows the server's queue instead of keeping its own. Queued messages are
   still there after a reload, in another tab and on a phone, and when a reply ends the page follows
   the next one the server starts. After a failed reply the queue says `Paused: the last reply
-  failed` with **Send now** on each message, and a queued message whose reply failed is first in
-  it again; a message you sent whose reply failed before it made anything comes back to the box. A command typed while a reply runs (`/new`, `/theme`) runs at
-  once instead of waiting in the queue. A new chat that only holds queued messages, because Jarvis
+  failed` with **Send now** on each message. A queued message whose reply failed is first in the
+  queue again. A message you sent whose reply failed before it made anything comes back to the box.
+  A command typed while a reply runs (`/new`, `/theme`) runs at once instead of waiting in the queue. A new chat that only holds queued messages, because Jarvis
   works in another chat, stays in the sidebar after a reload with the number waiting, and opens to
   its queue. While Jarvis works in another chat, the send button and the hint say **Queue**.
 

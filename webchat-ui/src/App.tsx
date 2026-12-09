@@ -46,10 +46,12 @@ import {
   NOTICE_MS,
   NO_CONNECTION_QUEUE,
   NO_CONNECTION_WORDS,
+  STEER_BACK,
   STEER_QUEUED,
   STOP_FAILED,
   handoffNext,
   removedNotice,
+  stopTakesLine,
   stoppedNotice,
 } from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
@@ -1994,7 +1996,7 @@ export function App() {
       return stopped;
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(failureText(err, "Could not stop reply.", STOP_FAILED));
+        setErrorText(failureText(err, "Could not stop the reply.", STOP_FAILED));
       }
       return false;
     }
@@ -2151,8 +2153,10 @@ export function App() {
       showSteers(liveSteersRef.current);
     }
     if (answer.kind === "send") {
-      if (refusedSteer({ stillRunning: requestIdRef.current === reqId }) === "restore") restoreWords(text);
-      else void submitOverrideRef.current?.(text);
+      if (refusedSteer({ stillRunning: requestIdRef.current === reqId }) === "restore") {
+        restoreWords(text);
+        showNotice(STEER_BACK);
+      } else void submitOverrideRef.current?.(text);
       return;
     }
     applyQueue(answer.chat, answer.queue);
@@ -2605,7 +2609,7 @@ export function App() {
         // the chat as saved says what is left, so there is nothing to report.
         end = "";
       } else if (sameSession() && !(err instanceof SessionEndedError)) {
-        const errMsg = failureText(err, "Could not send message.", CONNECTION_LOST);
+        const errMsg = failureText(err, "Could not send the message.", CONNECTION_LOST);
         setErrorText(errMsg);
         notifyBackground(`${assistantName} couldn’t finish`, errMsg, "failed");
       }
@@ -2712,7 +2716,8 @@ export function App() {
           showNotice(stoppedNotice({ restored: restoredByStop, next: "same" }));
         } else {
           // Words of an earlier stop ("Sending your next message") are not true of this one: it replaces them.
-          showNotice(stoppedNotice({ restored: restoredByStop, next: "none" }));
+          const words = stoppedNotice({ restored: restoredByStop, next: "none" });
+          if (stopTakesLine(noticeRef.current?.text, words)) showNotice(words);
           void announceHandoff(endedChat ?? "", restoredByStop);
         }
       }
