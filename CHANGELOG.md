@@ -160,7 +160,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Song words, poems and lists are no longer cut as "repeating myself" (#70). Only a reply that ran
   into the reply limit while repeating the same lines right up to it is cut as a loop. A reply the
-  model ended itself is kept whole, however often its hook or chorus comes back.
+  model ended itself is kept whole, however often its hook or chorus comes back. Spoken, a hook
+  sung many times no longer holds the rest of the song back until the reply is written, and
+  lines without a full stop are spoken as they come.
 
 - One repeated tool call no longer ends the work. The model is told to use the result it already
   has, and the request goes on. It must answer only after two messages in a row in which every
