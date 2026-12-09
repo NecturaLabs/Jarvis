@@ -32,6 +32,7 @@ import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { contextFigure } from "@/lib/runWords";
 import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
+import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
 import type {
   BusySendMode,
@@ -530,6 +531,14 @@ export function ChatView({
     setSlashDismissed(false);
   }, [inputValue]);
 
+  // The box is uncontrolled (`TypedTexts`): set it only to a draft that was not typed in it.
+  const typedRef = React.useRef(new TypedTexts());
+  React.useLayoutEffect(() => {
+    const box = inputRef.current;
+    if (!box || typedRef.current.rendered(inputValue)) return;
+    if (box.value !== inputValue) box.value = inputValue;
+  }, [inputValue, inputRef]);
+
   React.useEffect(() => {
     if (!slashItems.length) return;
     document.getElementById(`slash-opt-${slashIndex}`)?.scrollIntoView({ block: "nearest" });
@@ -841,8 +850,11 @@ export function ChatView({
                     ? `Message ${assistantName}…`
                     : `Message ${assistantName}… (type / for commands)`
                 }
-                value={inputValue}
-                onChange={(e) => onInputChange(e.target.value)}
+                defaultValue={inputValue}
+                onChange={(e) => {
+                  typedRef.current.typed(e.target.value);
+                  onInputChange(e.target.value);
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}

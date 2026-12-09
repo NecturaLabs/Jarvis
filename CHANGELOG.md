@@ -268,6 +268,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   as saying the work finished, and the answer after it is what is checked; a reply that is only
   "Done." is still checked as a claim.
 
+- The web chat's message box no longer loses letters typed fast. React wrote back the draft of a
+  keystroke whose render had not landed yet, so a letter here and there went missing from what was
+  sent. The box now keeps what is typed and is set only when the page changes the draft itself
+  (cleared on send, a slash command, dictated words, a queued message to edit).
+
 - An answer that opens with "Done -" after a look-up is spoken, and shown in the web chat, as it
   is written. The streaming check read "Done" as a claim of an action and held the whole answer
   back, voice and text, until it was finished, so a long answer was heard only at its end.

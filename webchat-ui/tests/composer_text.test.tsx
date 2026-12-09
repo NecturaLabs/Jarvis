@@ -1,0 +1,39 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { TypedTexts } from "../src/lib/typedTexts";
+
+describe("what the composer's box holds", () => {
+  test("a draft typed in the box is never written back, even when its render lands late", () => {
+    const typed = new TypedTexts();
+    typed.typed("h");
+    typed.typed("he");
+    typed.typed("hel");
+    // The render of "he" lands after "hel" is already in the box: it must not set the box to "he".
+    expect(typed.rendered("he")).toBe(true);
+    expect(typed.rendered("hel")).toBe(true);
+  });
+
+  test("a draft set from outside is written to the box", () => {
+    const typed = new TypedTexts();
+    typed.typed("send this");
+    expect(typed.rendered("")).toBe(false); // cleared on send
+    expect(typed.rendered("/help ")).toBe(false); // a slash command chosen
+  });
+
+  test("after a draft set from outside, older typed drafts no longer count as typed", () => {
+    const typed = new TypedTexts();
+    typed.typed("a");
+    expect(typed.rendered("dictated words")).toBe(false);
+    expect(typed.rendered("a")).toBe(false);
+  });
+
+  test("the box takes its first text once and is not controlled by the draft", () => {
+    // A controlled box (`value=`) let React write back a keystroke's stale draft: letters went missing.
+    const source = readFileSync(new URL("../src/components/ChatView.tsx", import.meta.url), "utf8");
+    const box = source.slice(source.indexOf("<textarea"), source.indexOf("/>", source.indexOf("<textarea")));
+    expect(box).toContain("defaultValue={inputValue}");
+    expect(box).not.toMatch(/\bvalue=\{/);
+    expect(renderToStaticMarkup(<textarea defaultValue="draft" readOnly />)).toContain(">draft</textarea>");
+  });
+});
