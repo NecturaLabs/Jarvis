@@ -14,6 +14,7 @@ from strata_fixture import engine_run_config, inkling_run_config, install_engine
 from jarvis import modes, paths, services
 from jarvis.cli.common import pinned_bytes
 from jarvis.config import AudioConfig, Config, ConfigError, StrataConfig
+from jarvis.pictures import PICTURE_TOKENS
 
 
 @pytest.fixture
@@ -427,12 +428,12 @@ def _engine(tmp_path: Path, *versions: str) -> Path:
     return root
 
 
-def test_the_picture_reader_runs_on_the_processor_and_only_when_a_picture_comes(
+def test_the_picture_reader_runs_on_the_processor_when_asked_and_only_when_a_picture_comes(
     tmp_path: Path,
 ) -> None:
     engine = _engine(tmp_path, "0.1.60-x", "0.1.62-x")
     reader = tmp_path / "models" / "mmproj.gguf"
-    cfg = _config(tmp_path, vision_idle_s=90)
+    cfg = _config(tmp_path, vision_idle_s=90, picture_reader="cpu")
 
     profile = json.loads(json.dumps(services.strata_profile(cfg)))
 
@@ -441,11 +442,37 @@ def test_the_picture_reader_runs_on_the_processor_and_only_when_a_picture_comes(
     assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision")
     assert vision["mmproj"] == str(reader)
     assert vision["model"] == str(tmp_path / "models" / "q4.gguf")
-    assert vision["gpu"] is False  # in RAM, not in the VRAM games need
+    assert vision["gpu"] is False  # in RAM, as asked
     assert vision["elastic"] is True  # started by the first picture, stopped when idle
     assert vision["elastic_idle_s"] == 90
-    assert vision["max_tokens"] == 300  # Strata's own choice for the model
+    # Jarvis's budget, the number it counts each picture as, whatever the run config says (#160)
+    assert vision["max_tokens"] == PICTURE_TOKENS
+    assert "cpu_exe" not in vision
     assert 1 <= vision["threads"] <= 16
+
+
+def test_the_picture_reader_runs_on_the_card_by_default(tmp_path: Path) -> None:
+    engine = _engine(tmp_path, "0.1.62-x")
+    (engine / "0.1.62-x" / "strata-vision-hip").write_bytes(b"")
+    cfg = _config(tmp_path)
+
+    vision = json.loads(json.dumps(services.strata_profile(cfg)))["vision"]
+
+    assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision-hip")
+    assert vision["gpu"] is True
+    assert vision["cpu_exe"] == str(engine / "0.1.62-x" / "strata-vision")  # Strata's fallback
+    assert vision["elastic"] is True  # the card's memory is given back when idle
+    assert vision["max_tokens"] == PICTURE_TOKENS
+
+
+def test_an_engine_without_the_card_reader_reads_on_the_processor(tmp_path: Path) -> None:
+    engine = _engine(tmp_path, "0.1.62-x")
+    cfg = _config(tmp_path, picture_reader="gpu")
+
+    vision = json.loads(json.dumps(services.strata_profile(cfg)))["vision"]
+
+    assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision")
+    assert vision["gpu"] is False
 
 
 def test_a_picture_reader_without_the_engine_program_is_a_setup_error(tmp_path: Path) -> None:

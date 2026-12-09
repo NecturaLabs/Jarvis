@@ -49,6 +49,7 @@ CONTAINED = frozenset(
         "reddit_read",
         "image_search",
         "show_image",
+        "see_pictures",
         "memory_save",
         "memory_search",
         "memory_forget",

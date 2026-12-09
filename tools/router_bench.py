@@ -859,6 +859,11 @@ STUBS: dict[str, Stub] = {
     "web_read": _say(
         "A short article: the main point is that the new schedule starts in spring.", Origin.WEB
     ),
+    "see_pictures": _say("Pictures, in the order they follow:\n1. A harbour at dusk.", Origin.WEB),
+    "watch_video": _say(
+        "Video: 4:12 long.\nWhat it says:\n[0:00] Today we look at how bridges carry weight.",
+        Origin.WEB,
+    ),
     "search_transcripts": _of(
         lambda a: (
             f"Session [{a['session']}], newest first.\n\n"

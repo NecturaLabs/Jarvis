@@ -23,8 +23,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-PICTURE_TOKENS = 300  # what Strata's picture reader makes of one picture, at most
-MAX_SIDE = 1568  # pixels on the longest side: enough to read a screenshot's text
+# What Strata's picture reader makes of one picture, at most: Jarvis writes it into the profile it
+# serves (`services._vision`). Measured 2026-12-09 (#160, tools/picture_bench.py): 300 and 768
+# missed 14-pixel text in a screenshot; 4,096, with the picture at `MAX_SIDE`, read every case
+# (a 2560x1440 screenshot is 3,602 tokens, about 8 s on the card's reader).
+PICTURE_TOKENS = 4096
+PATCH_PIXELS = 32  # one image token covers a square this many pixels wide (16-pixel patches, 2x2)
+MAX_SIDE = 2560  # pixels on the longest side: a 1440p screenshot at its own size
 MAX_PIXELS = 40_000_000  # refused before decoding: a small file can claim a huge picture
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_PNG_BYTES = 3 * 1024 * 1024  # a picture still larger as PNG is a photo: sent as JPEG
@@ -35,6 +40,26 @@ FORMATS_SAID = "PNG, JPEG, WebP, GIF or BMP"
 SHOWN_SIDE = 1024  # a picture shown in the chat: enough for a terminal's width
 KEPT_PICTURES = 50
 _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg"}
+
+
+def tokens_of(url: str) -> int:
+    """Return about how many tokens of the model's context the picture at `url` takes.
+
+    A PNG `data:` address says its size in its first bytes: one token per `PATCH_PIXELS` square,
+    at most `PICTURE_TOKENS`. Any other picture counts as the most one can take.
+    """
+    head = "data:image/png;base64,"
+    if not url.startswith(head):
+        return PICTURE_TOKENS
+    try:
+        start = base64.b64decode(url[len(head) : len(head) + 32], validate=False)
+    except ValueError:
+        return PICTURE_TOKENS
+    if len(start) < 24 or not start.startswith(b"\x89PNG\r\n\x1a\n"):  # ruff: ignore[magic-value-comparison] - IHDR's end
+        return PICTURE_TOKENS
+    width, height = int.from_bytes(start[16:20]), int.from_bytes(start[20:24])
+    patches = -(-width // PATCH_PIXELS) * -(-height // PATCH_PIXELS)
+    return min(PICTURE_TOKENS, max(1, patches))
 
 
 class PictureError(Exception):

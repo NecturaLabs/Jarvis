@@ -8,6 +8,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis can watch a video (`watch_video`, #112): a web address (YouTube and the other sites yt-dlp
+  reads) or a video file on the PC. The model gets what it says, as a transcript marked every minute,
+  several frames it sees as pictures (8 by default, up to 16, at 720p), and its facts (length, cuts
+  between shots, and for a link the title, channel, upload date and counts). Up to an hour at a time;
+  `start` and `end` pick a part of a longer one. A link is admitted as `web_read` admits one and
+  downloaded at 720p in `media_download`'s sandbox; FFmpeg reads the video in a sandbox with no
+  network; Voxtype transcribes it on the speech engine's own settings, detecting its language. A
+  ten-minute video took 21.5 s from a file on this PC. Not in the web chat.
+
+- The model can look at pictures from the web itself (`see_pictures`): a picture's address, all the
+  pictures of a page (by its address or a search result), or the `image_id`s `image_search` and
+  `web_read` listed, up to eight at once. `web_read` now lists every picture a page shows (up to 12,
+  hidden ones, icons and tracking pixels left out), not only its own, and in every channel.
+
 - Web chats quiet for seven days are compressed and restored on demand: the transcript with
   Zstandard, the recordings to Opus at 32 kbit/s (about a twelfth of a WAV), by FFmpeg when it is
   installed. Jarvis reads a compressed transcript as it is; opening the chat restores the
@@ -90,6 +104,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   previews, primary/fallback slots, model and gender filters, and a sticky save bar.
 
 ### Changed
+
+- Pictures are read at a budget of 4,096 image tokens on the card's picture reader by default
+  (#160): Jarvis now writes the budget into the Strata profile itself, and sends a picture at up to
+  2,560 pixels (a 1440p screenshot at its own size) instead of 1,568. Measured on a set of eight
+  drawn pictures (`tools/picture_bench.py`): 300 tokens, the old budget, read none of the
+  screenshots with 13- or 14-pixel text; 4,096 on the card read all 24 runs right, about 8 s for a
+  full screenshot. `strata.picture_reader = "cpu"` keeps the reader in RAM. A conversation now
+  counts each picture by its size, not as the whole budget.
 
 - A model call that thinks samples as the model's card says for thinking (Qwen4: temperature 1.0, top-p
   0.95, top-k 20) instead of at `model.temperature`, which now applies only to calls that do not think

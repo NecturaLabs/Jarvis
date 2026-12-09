@@ -385,9 +385,9 @@ class StrataConfig(_Section):
     # Let an engine that keeps a routing profile (`--expert-profile`) learn which experts Jarvis's
     # requests use, and start from them: those experts are on the card from the first request.
     learn_experts: bool = True
-    # Read pictures with the reader the run config names; off: the profile drops it.
-    pictures: bool = True
+    pictures: bool = True  # read pictures with the run config's reader; off: the profile drops it
     vision_idle_s: int = Field(default=120, ge=10, le=86400)  # the reader stops after this idle
+    picture_reader: Literal["cpu", "gpu"] = "gpu"  # where it runs (docs/configuration.md)
 
     @model_validator(mode="after")
     def _check_mode(self) -> Self:

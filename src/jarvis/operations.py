@@ -510,8 +510,9 @@ class Result:
     `groups` asks the agent to offer those tool groups for the rest of the request (`use_tools`).
     `look` is a picture the model is to see next (a screenshot, a picture file), when it can see
     pictures; the agent adds it to the conversation as outside data, and says in the result's
-    text whether it did. `delivered` is told the result as the model got it, cut to the agent's
-    cap (and wrapped, for outside text), so an operation can hold to what was really read.
+    text whether it did. `looks` are several such pictures, in order (a video's frames).
+    `delivered` is told the result as the model got it, cut to the agent's cap (and wrapped, for
+    outside text), so an operation can hold to what was really read.
     `ends` closes the request with `spoken` as its reply, without another model call, when
     the call ran alone in its message (`chat_hand_off`: the work went to the chat). `note` is
     Jarvis's own word to the model about the result (how to read on, what to try next): it
@@ -536,6 +537,7 @@ class Result:
     ends: bool = False
     groups: tuple[str, ...] = ()
     look: Picture | None = None
+    looks: tuple[Picture, ...] = ()
     delivered: Callable[[str], None] | None = None
     note: str = ""
     uncertain: bool = False

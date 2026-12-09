@@ -693,9 +693,33 @@ from it, none measured under load yet:
   at revision `04996a1e2c45009b6a04f2af126cb6bdb2ba3587`, Apache-2.0, sha256 `6589eff4…6fc677`. Each digest was
   checked against the file on this PC, the one Strata recorded at download, and the upstream LFS record
   (2026-11-23).
-- On the main engine Strata runs the reader on the processor (`strata-vision`): it starts with the first
-  picture (a few seconds) and stops after `strata.vision_idle_s`; a picture becomes at most 300 tokens.
+- On the main engine Strata runs the reader on the card (`strata-vision-hip`, `strata.picture_reader = "gpu"`,
+  the default) or on the processor (`strata-vision`, `"cpu"`): it starts with the first picture and stops after
+  `strata.vision_idle_s`, and Strata falls back to the processor's reader when the card has no room. A
+  picture becomes at most 4,096 tokens (`PICTURE_TOKENS`, written into the profile by Jarvis); one token
+  covers 32 by 32 pixels, so a 2560x1440 screenshot, sent at its own size (`MAX_SIDE`), is 3,602.
   Inkling's engine reads pictures itself. `strata.pictures = false` drops the reader.
+- The budget was measured on 2026-12-09 (#160) with `tools/picture_bench.py`: eight pictures it draws
+  (screenshots of a terminal, a settings dialog, a code editor and a table with 13- and 14-pixel text, a
+  document page with a 15-pixel footnote, a bar chart, shapes to count and a large title), each asked one
+  question three times with thinking off, on UD-Q6_K_XL. Right answers of 24, seconds for a picture's first
+  read, and the reader's RAM:
+
+  | Reader | Budget | Longest side sent | Right | Seconds | Reader RAM |
+  |---|---|---|---|---|---|
+  | processor | 300 | 1,568 | 11 to 13 | 1.0 | 0.95 GB |
+  | processor | 768 | 1,568 | 20 | 2.5 | 1.05 GB |
+  | processor | 1,024 | 1,568 | 21 | 3.9 | 1.1 GB |
+  | processor | 1,536 | 1,568 | 23 | 5.7 | 1.2 GB |
+  | card | 300 | 1,568 | 14 | 0.5 | 0.45 GB, +1.35 GB VRAM |
+  | card | 768 | 1,568 | 19 | 0.9 | as above |
+  | card | 1,536 | 1,568 | 21 | 1.8 | as above |
+  | card | 4,096 | 2,560 | 24 | 2.2 to 8.1 | 0.48 GB |
+
+  At 300 and 768 tokens no screenshot with 14-pixel text was read; at 1,024 the code editor's 13-pixel
+  `7350` was read as `7360` all three times. Most other misses were the count of shapes. The card at 4,096
+  with pictures at their own size read every run right, 8 s for a full 1440p screenshot and 2 to 3 s for
+  a smaller picture.
 
 ### Prompt size
 

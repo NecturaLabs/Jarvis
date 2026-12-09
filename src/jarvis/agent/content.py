@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
 from jarvis.agent.constants import NAME_CHARS, PICTURE_NOTE, SCREENSHOT_NOTE
-from jarvis.jsonutil import objs
+from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, message_tokens
 from jarvis.operations import Result, inert, one_line
-from jarvis.pictures import PICTURE_TOKENS, Picture
+from jarvis.pictures import Picture, tokens_of
 from jarvis.policy import ON_THE_PC
 
 if TYPE_CHECKING:
@@ -71,8 +71,12 @@ def message_text(message: Mapping[str, Any]) -> str:
 
 def message_cost(message: Mapping[str, Any]) -> int:
     """Return the tokens a message takes in the model's context, its pictures included."""
-    pictures = sum(1 for part in objs(message.get("content")) if part.get("type") == "image_url")
-    return message_tokens({**message, "content": message_text(message)}) + pictures * PICTURE_TOKENS
+    pictures = sum(
+        tokens_of(str(obj(part.get("image_url")).get("url", "")))
+        for part in objs(message.get("content"))
+        if part.get("type") == "image_url"
+    )
+    return message_tokens({**message, "content": message_text(message)}) + pictures
 
 
 ON_THE_PC_VALUES = frozenset(origin.value for origin in ON_THE_PC)

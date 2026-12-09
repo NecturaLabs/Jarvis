@@ -147,6 +147,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   its sound, into `~/Downloads` in the background, through the system's `yt-dlp`, and says when it is done.
   Only an address you typed or said yourself is taken, never one from a page or PC audio
   ([privacy](docs/privacy.md)).
+- **Videos and web pictures:** ask what a video says or shows, from a link (YouTube and most video sites)
+  or a video file on the PC, and Jarvis watches it: a transcript made on the PC, several frames it looks
+  at, and its facts, up to an hour at a time or a part of a longer one. It can also look at a picture on
+  the web, or at all the pictures of a page, itself.
 - **Browser:** through [agent-browser](https://github.com/vercel-labs/agent-browser), which the installer requires, the chat opens
   pages that need a real browser (built by scripts, or used through a search box), reads them and shows you a
   picture of one. It runs headless with its own throwaway profile, reaches only public addresses, and asks

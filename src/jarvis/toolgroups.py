@@ -174,6 +174,8 @@ GROUPS = (
             "image_search",
             "show_image",
             "media_download",
+            "watch_video",
+            "see_pictures",
         ),
         (
             ("search it", ("web_search",)),
@@ -183,6 +185,8 @@ GROUPS = (
             ("find pictures", ("image_search",)),
             ("show pictures", ("show_image",)),
             ("download a video or its sound", ("media_download",)),
+            ("watch a video, a link or a file: what it says and shows", ("watch_video",)),
+            ("look at pictures on the web yourself", ("see_pictures",)),
         ),
     ),
     ToolGroup(

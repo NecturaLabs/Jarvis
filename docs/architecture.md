@@ -114,7 +114,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 |---|---|---|
 | `web/zones.py` | A country's clocks from the PC's zone files. | Send anything off the PC. |
 | `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
-| `web/ops.py`, `web/found.py`, `web/forecast.py` | `WebOps`: time, weather, web and Reddit look-ups. | Open what no search returned; trust outside text. |
+| `web/ops.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
@@ -124,7 +124,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
 | `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for odd ids. |
-| `media/download.py` | `media_download`: yt-dlp through its own `EgressProxy`. | Take an address the owner did not give. |
+| `media/download.py`, `media/watch.py` | Get or watch a video: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
 ### Services and CLI
 

@@ -33,7 +33,7 @@ from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MemoryStore
-from jarvis.media import download
+from jarvis.media import download, watch
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -1010,6 +1010,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         ).operations(),
         profileops.operation(),
         *download.operations(),
+        *watch.operations(config.audio, online.admit, files_boundary(config).readable),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,

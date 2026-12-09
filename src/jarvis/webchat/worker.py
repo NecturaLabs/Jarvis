@@ -45,6 +45,7 @@ UNAVAILABLE = frozenset(
         "ask_owner",
         "forget_conversation",
         "media_download",
+        "watch_video",
         "open_app",
         "open_url",
         "os_skill",

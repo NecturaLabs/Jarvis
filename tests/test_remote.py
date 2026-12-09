@@ -158,7 +158,7 @@ DEV_PROFILE = """\
   "mmproj": "<home>/models/mmproj.gguf",
   "model": "<home>/models/q4.gguf",
   "gpu": false,
-  "max_tokens": 300,
+  "max_tokens": 4096,
   "threads": 8,
   "elastic": true,
   "elastic_idle_s": 120

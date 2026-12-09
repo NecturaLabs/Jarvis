@@ -45,8 +45,10 @@ from jarvis.memory import tokens
 # fact the owner tells in passing (the owner's request, 2026-12-07; 46 tokens in `memory_save`'s
 # description, ADR 0040), measured 18,693 on 2026-12-07; and to 18,760 for a search that reads its
 # first results (#163, the owner's request, 2026-12-08: 62 tokens in `web_search`'s `read`),
-# measured 18,755 on 2026-12-08.
-VOICE_FIRST_CALL_CEILING = 18_760
+# measured 18,755 on 2026-12-08; and to 19,120 for watching videos and seeing web pictures
+# (`watch_video`, `see_pictures`, the owner's request, 2026-12-09, #112: 364 tokens in their
+# schemas and the web group's lines), measured 19,119 on 2026-12-09.
+VOICE_FIRST_CALL_CEILING = 19_120
 
 
 @pytest.fixture(scope="module")
@@ -153,6 +155,7 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("pc_volume", "percent"),
         ("pc_watch", "every_s"),
         ("pc_watch", "for_min"),
+        ("watch_video", "frames"),
         ("reddit_search", "count"),
         ("schedule_add", "every_minutes"),
         ("schedule_add", "in_minutes"),
