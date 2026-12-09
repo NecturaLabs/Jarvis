@@ -849,6 +849,13 @@ Panel {
           else if (modelData.danger) root.stopArmed = false // an armed Stop the pointer leaves disarms
         }
 
+        // The kit fades a button's fill both ways, so a quick swipe left a trail of lit
+        // buttons. Here the fill comes in quickly and goes at once.
+        Behavior on color {
+          enabled: rowButton.hot
+          ColorAnimation { duration: Style.duration(80) }
+        }
+
         CursorRing { shown: rowButton.hasCursor }
 
         PanelToolTip {
@@ -1421,6 +1428,11 @@ Panel {
                     fontSize: Style.font.bodySmall
                     onClicked: root.setMode(modelData.value)
                     onHovered: function(isHovered) { if (isHovered) root.setCursor("mode") }
+
+                    Behavior on color { // in quickly, out at once, as the row buttons
+                      enabled: modeChip.hot
+                      ColorAnimation { duration: Style.duration(80) }
+                    }
 
                     CursorRing { shown: modeChip.hasCursor }
                   }
