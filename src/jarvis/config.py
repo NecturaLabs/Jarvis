@@ -1474,11 +1474,11 @@ def dumps(config: Config, text: str = "") -> str:
     doc = tomlkit.parse(text) if text.strip() else tomlkit.document()
     if "schema_version" not in doc:
         doc["schema_version"] = SCHEMA_VERSION
-    _merge(doc, config, Config(), keep=frozenset({"schema_version"}))
+    merge_toml(doc, config, Config(), keep=frozenset({"schema_version"}))
     return tomlkit.dumps(doc)
 
 
-def _merge(
+def merge_toml(
     table: MutableMapping[str, Any],
     model: BaseModel,
     default: BaseModel,
@@ -1501,9 +1501,9 @@ def _merge(
                 continue
             if not isinstance(table.get(key), MutableMapping):
                 table[key] = tomlkit.table()
-            _merge(table[key], section, cast("BaseModel", getattr(default, key)))
+            merge_toml(table[key], section, cast("BaseModel", getattr(default, key)))
         elif key in table:
-            if _plain(table[key]) == value:
+            if plain_value(table[key]) == value:
                 continue
             if value == defaults[key] and key not in keep:
                 del table[key]
@@ -1513,7 +1513,7 @@ def _merge(
             table[key] = value
 
 
-def _plain(item: object) -> object:
+def plain_value(item: object) -> object:
     """Return a TOML item's plain value."""
     unwrap = getattr(item, "unwrap", None)
     return unwrap() if callable(unwrap) else item
@@ -1528,7 +1528,7 @@ def lock_file(path: Path | None = None) -> Path:
     return target.with_name(f".{target.name}.lock")
 
 
-def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseModel:
+def changed_since(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseModel:
     """Return `current` with what `config` changed from `base`, and nothing else.
 
     A section is merged key by key, and so is a table (`boundaries.classes`): an entry `config`
@@ -1545,9 +1545,9 @@ def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseMode
             and isinstance(was, BaseModel)
             and isinstance(here, BaseModel)
         ):
-            updates[key] = _changed(here, was, mine)
+            updates[key] = changed_since(here, was, mine)
         elif isinstance(mine, dict) and isinstance(was, dict) and isinstance(here, dict):
-            updates[key] = _changed_entries(
+            updates[key] = changed_entries(
                 cast("dict[object, object]", here),
                 cast("dict[object, object]", was),
                 cast("dict[object, object]", mine),
@@ -1557,7 +1557,7 @@ def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseMode
     return current.model_copy(update=updates)
 
 
-def _changed_entries(
+def changed_entries(
     current: dict[object, object], base: dict[object, object], config: dict[object, object]
 ) -> dict[object, object]:
     """Return `current` with the entries `config` added, changed or took out since `base`."""
@@ -1616,7 +1616,7 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
             _keep_older(target, text)
         if base is not None:
             # Checked again whole: two saves may each be valid alone and not together.
-            merged = _changed(load(target), base, config)
+            merged = changed_since(load(target), base, config)
             config = Config.model_validate(merged.model_dump())
         write_atomic(target, dumps(config, text), 0o600)
     finally:
