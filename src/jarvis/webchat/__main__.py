@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -9,6 +10,7 @@ from jarvis import config, services
 from jarvis.app import strata_model
 from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis.webchat.chat import ChatService
+from jarvis.webchat.coldstore import start_sweeper
 from jarvis.webchat.images import sweep
 from jarvis.webchat.profile import SpotifyLink
 from jarvis.webchat.sandbox import Sandbox
@@ -162,6 +164,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
     sweep(args.state_dir)  # pictures left waiting while the service was down
+    start_sweeper(args.state_dir / "profiles", threading.Event())
     site = Site(
         origin,
         args.state_dir,

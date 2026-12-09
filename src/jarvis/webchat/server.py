@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__, voices
 from jarvis.config import EFFORTS, ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
+from jarvis.transcript import SUFFIX, thaw_transcript
 from jarvis.webchat.auth import (
     FLOW_AGE,
     GOOGLE_AVATAR_ORIGIN,
@@ -30,7 +31,7 @@ from jarvis.webchat.auth import (
     cookie,
     read_cookie,
 )
-from jarvis.webchat.chat import MAX_INPUT, ChatBusyError, ChatStoppedError
+from jarvis.webchat.chat import MAX_INPUT, ChatBusyError, ChatStoppedError, transcript_folder
 from jarvis.webchat.hardware import HARDWARE
 from jarvis.webchat.images import (
     ALLOWED_MIMES,
@@ -560,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
         if found is None:
             return None
         title, messages = found
+        # Opening a quiet chat restores its transcript first, ready for the next request.
+        thaw_transcript(transcript_folder(history.file.parent) / f"{history.session(key)}{SUFFIX}")
         detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
         if effort := history.effort(key):
             detail["effort"] = effort

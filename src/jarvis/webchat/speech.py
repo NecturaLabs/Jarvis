@@ -35,6 +35,7 @@ import numpy as np
 from jarvis import config, voices
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis.webchat.chat import state_folder, transcript_folder
+from jarvis.webchat.coldstore import restore_recording
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
@@ -610,7 +611,11 @@ def _move_heard(root: Path, session: str, clip: str, name: str) -> str:
 
 
 def _read_kept(root: Path, session: str, name: str) -> bytes:
-    """Return a kept spoken reply; none there, or a link, raises OSError (`_read_regular`)."""
+    """Return a kept spoken reply; none there, or a link, raises OSError (`_read_regular`).
+
+    One compressed since its chat went quiet is restored first (`restore_recording`).
+    """
+    restore_recording(speech_folder(root) / session / name)
     folder = _speech_dir(root, session)
     try:
         return _read_regular(folder, name, limit=MAX_REPLY_BYTES)

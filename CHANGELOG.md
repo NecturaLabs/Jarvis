@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web chats quiet for seven days are compressed and restored on demand: the transcript with
+  Zstandard, the recordings to Opus at 32 kbit/s (about a twelfth of a WAV), by FFmpeg when it is
+  installed. Jarvis reads a compressed transcript as it is; opening the chat restores the
+  transcript, and playing a reply restores that one recording. Nothing is deleted for being old.
+
 - The web chat has a copy button under each message you sent, not only under Jarvis's replies,
   beside when you sent it (`6:45 AM`, `Yesterday 6:45 AM`, then the date). Send times are kept
   with each saved turn from now on. A reply no longer has a header with Jarvis's mark and name:

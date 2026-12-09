@@ -3376,3 +3376,25 @@ def test_a_reply_not_kept_is_spoken_piece_by_piece_then_kept(tmp_path: Path) -> 
         kept.read_bytes()
     ]
     assert speech.whole == []
+
+
+def test_opening_a_quiet_chat_restores_its_transcript(site: tuple[Server, str]) -> None:
+    from jarvis.transcript import (  # ruff: ignore[import-outside-top-level]
+        COLD_SUFFIX,
+        Transcript,
+        freeze_transcript,
+    )
+
+    server, origin = site
+    _consent(origin)
+    root = server.site.root / "profiles" / "local"
+    chats = Chats(root / "chat.sqlite3")
+    chats.add("c" * 32, "Old", "Hi", "Hello", 1)
+    session = chats.session("c" * 32)
+    Transcript(transcript_folder(root), "web").reply(session, "Hello", seconds=1.0)
+    kept = transcript_folder(root) / f"{session}.jsonl"
+    assert freeze_transcript(kept)
+    status, _, _ = _call(origin, "GET", f"/api/chat?chat={'c' * 32}")
+    assert status == 200
+    assert kept.exists()
+    assert not kept.with_name(f"{session}{COLD_SUFFIX}").exists()

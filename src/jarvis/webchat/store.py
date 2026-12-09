@@ -7,16 +7,16 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
-from jarvis.transcript import SESSION_ID, new_session_id
+from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis.webchat.steps import StepRow, read_trace
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
-    from pathlib import Path
 
     from jarvis.pictures import Picture
 
@@ -39,7 +39,9 @@ class Message(TypedDict):
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
     """Move a deleted chat's transcript under `transcripts/deleted/` without following symlinks."""
     folder = root / "state" / "jarvis" / "transcripts"
-    src = folder / f"{session}.jsonl"
+    src = folder / f"{session}{SUFFIX}"
+    if not src.is_file() and not src.is_symlink():
+        src = folder / f"{session}{COLD_SUFFIX}"  # compressed while its chat was quiet
     archived = folder / "deleted"
     if not SESSION_ID.fullmatch(session) or not folder.is_dir() or folder.is_symlink():
         return False
@@ -47,7 +49,7 @@ def _archive_deleted_transcript(root: Path, session: str) -> bool:
         return False
     try:
         archived.mkdir(mode=0o700, exist_ok=True)
-        dst = archived / f"{session}.jsonl"
+        dst = archived / src.name
         if dst.is_symlink():
             return False
         src.replace(dst)
@@ -305,9 +307,9 @@ class Chats:
         moved = 0
         with contextlib.suppress(OSError):
             for entry in os.scandir(folder):
-                if not entry.name.endswith(".jsonl") or not entry.is_file(follow_symlinks=False):
+                session = session_of(Path(entry.name))
+                if not session or not entry.is_file(follow_symlinks=False):
                     continue
-                session = entry.name[:-6]
                 if session == keep or session in active or not SESSION_ID.fullmatch(session):
                     continue
                 if _archive_deleted_transcript(self.file.parent, session):

@@ -32,6 +32,7 @@ import stat
 import threading
 import time
 import uuid
+from compression import zstd
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -62,6 +63,9 @@ log = logging.getLogger(__name__)
 
 SESSION_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 SUFFIX = ".jsonl"
+COLD_SUFFIX = ".jsonl.zst"  # a quiet session's transcript, compressed (`freeze_transcript`)
+COLD_LEVEL = 19
+MAX_THAWED = 256 * 1024 * 1024  # a compressed transcript that grows past this is not ours
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = " [... cut: the rest was longer than a transcript keeps]"
@@ -351,6 +355,7 @@ class Transcript:
                 self.records.append(entry)
                 return
             try:
+                thaw_transcript(path)
                 self._append(path, entry, create=create)
             except FileNotFoundError:
                 if create:
@@ -474,6 +479,8 @@ def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
     line cut by the budget left out. Only a regular file, never through a link; none when it
     cannot be read.
     """
+    if path.name.endswith(COLD_SUFFIX):
+        return _read_cold(path, budget, tail=tail)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except OSError:
@@ -495,6 +502,93 @@ def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
     return [line.decode("utf-8", "replace") for line in lines if line], len(data)
 
 
+def _read_cold(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
+    """Read a compressed transcript as `_read` reads one: in memory, the file left compressed."""
+    data = _thawed(path)
+    if data is None:
+        return [], 0
+    size = min(len(data), budget)
+    part = data[len(data) - size :] if tail else data[:size]
+    lines = part.split(b"\n")
+    if 0 < size < len(data):  # the budget cut through a line, unless a newline sits at the cut
+        if tail and data[len(data) - size - 1 : len(data) - size] != b"\n":
+            lines = lines[1:]
+        elif not tail:
+            lines = lines[:-1]
+    return [line.decode("utf-8", "replace") for line in lines if line], len(part)
+
+
+def _regular_bytes(path: Path) -> bytes | None:
+    """Return a regular file's bytes, never through a link; None when it cannot be read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(os.dup(fd), "rb") as raw:
+            return raw.read()
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _thawed(path: Path) -> bytes | None:
+    """Return a compressed transcript's text, None when it cannot be read or is not ours."""
+    if (packed := _regular_bytes(path)) is None:
+        return None
+    try:
+        data = zstd.ZstdDecompressor().decompress(packed, max_length=MAX_THAWED + 1)
+    except zstd.ZstdError:
+        return None
+    return data if len(data) <= MAX_THAWED else None
+
+
+def session_of(path: Path) -> str:
+    """Return the session a transcript file holds, compressed or not ("" for another file)."""
+    for suffix in (COLD_SUFFIX, SUFFIX):
+        if path.name.endswith(suffix):
+            name = path.name[: -len(suffix)]
+            return name if SESSION_ID.fullmatch(name) else ""
+    return ""
+
+
+def freeze_transcript(path: Path) -> bool:
+    """Compress a quiet session's transcript beside it (`COLD_SUFFIX`); True when it was.
+
+    Readers read it as before (`sessions`, `_read`); writing to it restores it first.
+    """
+    if (data := _regular_bytes(path)) is None or not session_of(path):
+        return False
+    try:
+        cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
+        write_atomic_bytes(cold, zstd.compress(data, COLD_LEVEL), _PRIVATE)
+        path.unlink()
+    except OSError:
+        log.warning("a quiet transcript could not be compressed", exc_info=True)
+        return False
+    return True
+
+
+def thaw_transcript(path: Path) -> bool:
+    """Restore a compressed transcript to `path` before it is written to; True when it was."""
+    cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
+    if path.exists() or not cold.is_file() or cold.is_symlink():
+        return False
+    data = _thawed(cold)
+    if data is None:
+        return False
+    try:
+        write_atomic_bytes(path, data, _PRIVATE)
+        cold.unlink()
+    except OSError:
+        log.warning("a compressed transcript could not be restored", exc_info=True)
+        return False
+    return True
+
+
 def sessions(folder: Path, *, strict: bool = False) -> list[Path]:
     """Return the kept transcripts, newest session first; nothing when the folder is not there.
 
@@ -508,14 +602,21 @@ def sessions(folder: Path, *, strict: bool = False) -> list[Path]:
     if folder.is_symlink():
         return []
     try:
-        found = [p for p in folder.iterdir() if p.suffix == SUFFIX and SESSION_ID.fullmatch(p.stem)]
+        named = {p: session_of(p) for p in folder.iterdir()}
     except FileNotFoundError:
         return []
     except OSError:
         if strict:
             raise
         return []
-    return sorted(found, key=lambda p: p.stem, reverse=True)
+    # A session restored while its compressed copy could not be removed is read once, as restored.
+    plain = {session for path, session in named.items() if path.name.endswith(SUFFIX)}
+    found = [
+        path
+        for path, session in named.items()
+        if session and (path.name.endswith(SUFFIX) or session not in plain)
+    ]
+    return sorted(found, key=session_of, reverse=True)
 
 
 def _texts(record: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
@@ -561,7 +662,7 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
     hits: list[Hit] = []
     budget = SEARCH_BYTES
     for path in sessions(folder, strict=True)[:max_files]:
-        if path.stem == skip:
+        if session_of(path) == skip:
             continue
         if budget <= 0:
             break
@@ -579,7 +680,7 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
                     first = re.search(re.escape(query.split(maxsplit=1)[0]), text, re.IGNORECASE)
                     at = first.start() if first is not None else 0  # in the text, not its folding
                     shown = one_line(kind)[:MAX_KIND_CHARS]
-                    hits.append(Hit(path.stem, when, shown, _words(text, at, width)))
+                    hits.append(Hit(session_of(path), when, shown, _words(text, at, width)))
                     if len(hits) >= limit:
                         return hits
     return hits
@@ -729,7 +830,11 @@ def session_exchanges(  # ruff: ignore[too-many-arguments] - the session, what t
     when no earlier session has that tag (`skip`, the session in progress, never counts). `where`
     names the profile the session was kept in, when more than one is read.
     """
-    matching = [p for p in sessions(folder, strict=True) if tag(p.stem) == short and p.stem != skip]
+    matching = [
+        p
+        for p in sessions(folder, strict=True)
+        if tag(session_of(p)) == short and session_of(p) != skip
+    ]
     if not matching:
         return None
     words = [w.casefold() for w in query.split() if w]
@@ -890,9 +995,10 @@ class TranscriptSearch:
         newest: tuple[str, str, Path] | None = None  # the newest session of the tag: stem, where
         for where, folder in self._sources:
             for path in sessions(folder, strict=True):
-                if tag(path.stem) == short and path.stem != skip:
-                    if newest is None or path.stem > newest[0]:
-                        newest = (path.stem, where, folder)
+                session = session_of(path)
+                if tag(session) == short and session != skip:
+                    if newest is None or session > newest[0]:
+                        newest = (session, where, folder)
                     break
         if newest is None:
             return None
@@ -967,7 +1073,7 @@ def index_note(
             for where, root in ((label, folder), *others)
             for path in sessions(root)[:INDEX_FILES]
         ),
-        key=lambda found: found[0].stem,
+        key=lambda found: session_of(found[0]),
         reverse=True,
     )
     listed: list[str] = []
@@ -975,15 +1081,15 @@ def index_note(
     for path, where in candidates:
         if len(listed) >= INDEX_SESSIONS:
             break
-        if path.stem == skip or (found := first_request(path)) is None:
+        if session_of(path) == skip or (found := first_request(path)) is None:
             continue
         when, words = found
         try:
             day = datetime.fromisoformat(when).astimezone(zone)
         except ValueError:
             continue
-        listed.append(f"- {day:%b} {day.day} [{tag(path.stem)}]{_mark(where)}: {words}")
-        named.add(path.stem)
+        listed.append(f"- {day:%b} {day.day} [{tag(session_of(path))}]{_mark(where)}: {words}")
+        named.add(session_of(path))
     if not listed:
         return Index()
     apart = (

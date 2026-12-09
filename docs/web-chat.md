@@ -399,6 +399,13 @@ in the desktop Jarvis layout:
 - speech/pending/: recordings turned into text but not sent yet, capped at 16 per profile and
   deleted after a day.
 
+Recordings and transcripts are never deleted for being old. A chat none of whose files changed for
+seven days is compressed (`webchat/coldstore.py`, a few minutes after the service starts and every
+six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each recording
+`<name>.<rate>.opus` (Opus at 32 kbit/s, about a twelfth of the WAV, by FFmpeg; without FFmpeg the
+recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
+is, opening the chat restores its transcript, and playing a reply restores only that recording.
+
 Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
 terms of use say so.
 
