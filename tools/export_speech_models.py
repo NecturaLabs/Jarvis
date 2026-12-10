@@ -2,8 +2,8 @@
 # /// script
 # requires-python = ">=3.12,<3.15"
 # dependencies = [
-#   "torch==2.11.0", "torchaudio==2.11.0", "onnx==1.21.0", "onnxruntime==1.32.0", "numpy",
-#   "einops", "rotary-embedding-torch", "torchinfo",
+#   "torch==2.11.0", "torchaudio==2.11.0", "onnx==1.21.0", "onnxruntime==1.32.0", "numpy==2.5.5",
+#   "einops==0.8.2", "rotary-embedding-torch==0.9.2", "torchinfo==1.8.0",
 # ]
 # [[tool.uv.index]]
 # name = "pytorch-cpu"

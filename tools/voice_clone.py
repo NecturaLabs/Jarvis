@@ -36,7 +36,7 @@ from jarvis.cloning.fit import HEARD, fit, pick, split
 from jarvis.cloning.judges import FILES, JUDGES, Judges, best_first, voiced
 from jarvis.cloning.say import TAKES, Booth, speaker
 from jarvis.cloning.voice import ENCODER, RATE, SAME_SPEAKER, Encoder, enough, read_style
-from jarvis.secretfile import private_folder, write_private
+from jarvis.secretfile import private_folder, read_private, write_private
 
 BLUETTS = "voices/bluetts"
 CLONED = "voices/cloned"
@@ -116,11 +116,12 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:
     """
     _needs(data_dir, *(f"{JUDGES}/{file}" for file in FILES))
     voice = _voice_file(data_dir, args.name)
-    if not voice.is_file():
+    saved = read_private(voice)
+    if saved is None:
         msg = f"no voice is called {args.name}: make it with `build {args.name}`"
         raise CloneError(msg)
-    style = read_style(voice)
-    real = np.asarray(json.loads(voice.read_text(encoding="utf-8"))["speaker"], np.float32)
+    style = read_style(saved)
+    real = np.asarray(json.loads(saved)["speaker"], np.float32)
     judges = Judges(data_dir / JUDGES)
     hear = None
     if not args.unchecked:

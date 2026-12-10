@@ -157,3 +157,25 @@ def test_before_hearing_half_the_original_is_kept(
 
     assert ready is not None
     assert _apart_db(np.rint(tone * clean.HEARING_KEEP).astype(np.int16), ready(tone)) > 35
+
+
+def test_a_recording_that_cannot_be_cleaned_is_heard_as_it_is(
+    tmp_path: Path, model: Callable[[float], _Model], caplog: pytest.LogCaptureFixture
+) -> None:
+    stand_in = model(1.0)
+    file = tmp_path / CLEANER_MODEL
+    file.parent.mkdir()
+    file.touch()
+    ready = for_hearing(tmp_path)
+    assert ready is not None
+    tone = _tone(0.5)
+
+    def broken(_outputs: None, feed: dict[str, NDArray[np.float32]]) -> list[np.ndarray]:
+        del feed
+        msg = "the model broke"
+        raise RuntimeError(msg)
+
+    stand_in.run = broken
+
+    assert ready(tone) is tone
+    assert "the model broke" in caplog.text

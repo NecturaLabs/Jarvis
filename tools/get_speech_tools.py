@@ -5,7 +5,8 @@ Run it yourself, once: `uv run tools/get_speech_tools.py` (or `--data-dir PATH`)
 the rest (0.6 GB) is for `tools/voice_clone.py` (ADR 0059). Every file is fetched from its pinned
 upstream revision over HTTPS and kept only once its size and sha256 match. Two come as PyTorch
 checkpoints: `tools/export_speech_models.py` turns them into the ONNX files Jarvis runs, with
-PyTorch in an environment of its own (about 1 GB, made by uv), so Jarvis itself never needs it.
+PyTorch in an environment of its own (about 1 GB, made by uv from the script's lock file, whose
+hashes it checks), so Jarvis itself never needs it.
 """
 
 import argparse
@@ -154,7 +155,17 @@ def export(model: str, parts: tuple[Download, ...], target: Path, client: httpx.
         for part in parts:
             fetch(part, folder, client)
         made = folder / target.name
-        command = ["uv", "run", "--quiet", "--script", str(EXPORT), model, str(folder), str(made)]
+        command = [
+            "uv",
+            "run",
+            "--quiet",
+            "--locked",
+            "--script",
+            str(EXPORT),
+            model,
+            str(folder),
+            str(made),
+        ]
         if subprocess.run(command, check=False).returncode != 0 or not made.is_file():
             msg = f"could not turn {model} into {target.name}"
             raise DownloadError(msg)

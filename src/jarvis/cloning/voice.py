@@ -54,9 +54,9 @@ class Style(NamedTuple):
         }
 
 
-def read_style(path: Path) -> Style:
-    """Return the voice in a BlueTTS voice file."""
-    saved = json.loads(path.read_text(encoding="utf-8"))
+def read_style(text: str) -> Style:
+    """Return the voice in a BlueTTS voice file's `text`."""
+    saved = json.loads(text)
     ttl, dp = (
         np.asarray(saved[name]["data"], np.float32).reshape(saved[name]["dims"])
         for name in ("style_ttl", "style_dp")
@@ -122,7 +122,10 @@ class Encoder:
             quiet_session_options(THREADS),
             providers=["CPUExecutionProvider"],
         )
-        self.stock = [read_style(path) for path in sorted((model_dir / "voices").glob("*.json"))]
+        self.stock = [
+            read_style(path.read_text(encoding="utf-8"))
+            for path in sorted((model_dir / "voices").glob("*.json"))
+        ]
         self._mean = np.mean([voice.ttl for voice in self.stock], axis=0)
 
     def __call__(self, samples: NDArray[np.float32], rate: int, *, treble: bool = False) -> Style:

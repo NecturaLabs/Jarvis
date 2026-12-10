@@ -1,5 +1,6 @@
 """Cloning a voice: which recordings are used, how the voice is searched for and spoken with."""
 
+import ast
 import json
 import math
 import wave
@@ -188,12 +189,10 @@ def test_treble_is_rebuilt_from_the_band_below_it_and_nothing_else_changes() -> 
     assert not is_narrow(out, RATE)
 
 
-def test_a_voice_survives_its_file(tmp_path: Path) -> None:
+def test_a_voice_survives_its_file() -> None:
     style = Style(np.random.default_rng(0).random((1, 3, 4), np.float32), np.ones((1, 2), "f4"))
-    path = tmp_path / "v.json"
-    path.write_text(json.dumps(style.payload()))
 
-    back = read_style(path)
+    back = read_style(json.dumps(style.payload()))
 
     np.testing.assert_array_equal(back.ttl, style.ttl)
     np.testing.assert_array_equal(back.dp, style.dp)
@@ -359,13 +358,24 @@ def test_the_closest_take_without_wrong_words_is_kept() -> None:
     assert (unchecked.wrong, unchecked.likeness) == (None, pytest.approx(0.9))
 
 
+def _imports(file: Path) -> set[str]:
+    """Return every module and name `file` imports, relative ones by their last part."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {name.name for name in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            found |= {module, *(f"{module}.{name.name}" for name in node.names)}
+    return found
+
+
 def test_no_part_of_jarvis_can_reach_cloning() -> None:
     source = Path(fitting.__file__).parents[1]
     users = [
         str(file.relative_to(source))
         for file in source.rglob("*.py")
-        if "jarvis.cloning" in file.read_text(encoding="utf-8")
-        and file.parent != source / "cloning"
-        and file != source / "bluetts.py"  # says in words where else a voice may come from
+        if file.parent != source / "cloning"
+        and any("cloning" in name.split(".") for name in _imports(file))
     ]
     assert not users
