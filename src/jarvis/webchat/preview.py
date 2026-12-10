@@ -4,9 +4,9 @@ import math
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
-from jarvis import config
+from jarvis import config, voices
 from jarvis.model import Thinking
-from jarvis.personaprompt import browser_audience, identity_line, persona_block
+from jarvis.personaprompt import browser_audience, identity_line, persona_block, voice_note
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
@@ -81,29 +81,26 @@ def recent_turns(history: list[Message], words: str) -> list[Message]:
     return kept
 
 
-def saved_persona(root: Path) -> config.PersonaConfig:
-    """Return the persona the profile saved, or the default one when it has none to read."""
-    try:
-        return config.load(settings_path(root)).persona
-    except config.ConfigError, OSError:
-        return config.PersonaConfig()
-
-
-def persona_prompt(persona: config.PersonaConfig, *, web_owner: bool = False) -> str:
+def persona_prompt(root: Path, *, web_owner: bool = False) -> str:
     """Return the preview's system prompt with the profile's name and described personality.
 
     The personality is framed as the user's description under the rules, as in the sandboxed
-    agent's browser prompt (`jarvis.personaprompt.persona_block`).
+    agent's browser prompt (`jarvis.personaprompt.persona_block`). The voice the profile saved
+    decides how Jarvis refers to itself. Settings that can't be read are the default ones.
     """
-    block = persona_block(persona, described=True, owner=web_owner)
+    try:
+        saved = config.load(settings_path(root))
+    except config.ConfigError, OSError:
+        saved = config.Config()
     return " ".join(
         part
         for part in (
-            identity_line(persona, described=True),
+            identity_line(saved.persona, described=True),
             SYSTEM,
             browser_audience(owner=web_owner),
             WEB_RULES,
-            block,
+            persona_block(saved.persona, described=True, owner=web_owner),
+            voice_note(voices.gender(saved.audio.voice, saved.audio.rvc)).strip(),
         )
         if part
     )

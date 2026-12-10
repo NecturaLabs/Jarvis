@@ -32,6 +32,7 @@ from jarvis.app import (
     offered_lines,
     pc_operations,
     quiet_operation,
+    self_note,
     speech_hint,
     strata_key_file,
     system_prompt,
@@ -68,6 +69,7 @@ from jarvis.pc.hearing import Listening, PcHearing
 from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
+from jarvis.persona import PersonaStore
 from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
 from jarvis.sentences import MAX_SPOKEN_CHARS
@@ -75,6 +77,7 @@ from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
 from jarvis.transcript import Transcript
+from jarvis.voices import VoiceControl
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -959,6 +962,21 @@ def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offer
     names = build(config, via=via).agent._registry.names()  # what the model is given
 
     assert ("sing" in names) is offered
+
+
+def test_the_pronouns_follow_the_voice_jarvis_speaks_in_now(tmp_path: Path) -> None:
+    persona = PersonaStore(tmp_path / "persona.json")
+    persona.save("a pirate")
+    config = Config()  # its voice is a female one
+    control = VoiceControl(config.audio.voice, lambda _voice: None)
+
+    for note in (self_note(config, persona, None), self_note(config, persona, control)):
+        assert "your pronouns are she/her" in note
+        assert "a pirate" in note
+    with request_scope(foreign=False, words="Use a man's voice"):
+        control.operation().run({"voice": "am_michael"})
+
+    assert "your pronouns are he/him" in self_note(config, persona, control)
 
 
 def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no_file() -> None:

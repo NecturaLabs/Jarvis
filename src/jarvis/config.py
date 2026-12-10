@@ -390,6 +390,7 @@ class RvcVoiceConfig(_Section):
     pitch: int = Field(default=0, ge=-24, le=24)  # semitones
     base: str = "kokoro:am_michael"  # the voice whose speech is converted
     about: SafeText = Field(default="", max_length=200)  # what it sounds like, for the catalogue
+    gender: Literal["", "female", "male"] = ""  # how Jarvis refers to itself in it; "": no note
 
     @model_validator(mode="after")
     def _check(self) -> Self:

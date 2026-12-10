@@ -49,7 +49,8 @@ DEFAULT_MALE = "am_michael"  # the voice "male" picks
 class Voice:
     """One voice: its id, accent, gender, grade, what it sounds like and its gain in dB.
 
-    An RVC voice has the `rvc:` prefix, no accent or gender of its own, and grade "RVC".
+    An RVC voice has the `rvc:` prefix, no accent, the gender its settings give it (or none),
+    and grade "RVC".
     """
 
     id: str
@@ -174,7 +175,7 @@ BLUETTS_VOICES: tuple[Voice, ...] = (
 def rvc_voices(rvc: RvcConfig) -> tuple[Voice, ...]:
     """Return the owner's RVC voices, by name."""
     return tuple(
-        Voice(name, "", "", "RVC", voice.about, 0.0, RVC)
+        Voice(name, "", voice.gender, "RVC", voice.about, 0.0, RVC)
         for name, voice in sorted(rvc.voices.items())
     )
 
@@ -376,6 +377,12 @@ class VoiceControl:
             contained=True,
             clamped=frozenset({"speed"}),
         )
+
+
+def gender(setting: str, rvc: RvcConfig | None = None) -> str:
+    """Return the gender of the voice `setting` names: "female", "male", "mixed", or "" for none."""
+    found = find(setting, rvc)
+    return "" if found is None else found.gender
 
 
 def gain(voice_id: str) -> float:

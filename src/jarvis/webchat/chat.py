@@ -23,7 +23,6 @@ from jarvis.webchat.preview import (
     preview_stats,
     preview_thinking,
     recent_turns,
-    saved_persona,
 )
 from jarvis.webchat.queue import Queues
 from jarvis.webchat.run_meta import (
@@ -44,7 +43,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
-    from jarvis import config
     from jarvis.model import Delta, StrataModel
     from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
@@ -1344,9 +1342,8 @@ class ChatService:
                     cancelled,
                     send,
                     stats,
-                    persona=saved_persona(root),
+                    persona=persona_prompt(root, web_owner=web_turn.web_owner),
                     pictures=pictures,
-                    web_owner=web_turn.web_owner,
                     speaker=speaker,
                     effort=effort,
                     web_turn=web_turn,
@@ -1441,9 +1438,8 @@ class ChatService:
         send: Callable[..., None],
         stats: dict[str, object],
         *,
-        persona: config.PersonaConfig,
+        persona: str,
         pictures: Sequence[Picture] = (),
-        web_owner: bool = False,
         speaker: StreamSpeaker | None = None,
         effort: str = "",
         web_turn: WebTurn | None = None,
@@ -1467,7 +1463,7 @@ class ChatService:
             if reported
             else "Strata has not reported a model ID. Say it is unavailable if asked."
         )
-        prompt = f"{persona_prompt(persona, web_owner=web_owner)} {backend}"
+        prompt = f"{persona} {backend}"
         thinking = preview_thinking(effort)
         result = self.model.chat(
             preview_messages(history, words, prompt, pictures),

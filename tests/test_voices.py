@@ -1,6 +1,7 @@
 """The voice catalogue: the English Kokoro voices Jarvis can speak with, and `jarvis voice`."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -391,3 +392,20 @@ def test_voice_switches_to_a_blend(
 
     assert config.load().audio.voice == "kokoro:bf_emma*0.75+af_nicole*0.25"
     assert "a blend of 75% Emma, 25% Nicole" in capsys.readouterr().out
+
+
+def test_a_voice_setting_tells_its_gender() -> None:
+    rvc = config.RvcConfig(
+        directory=Path("/rvc"),
+        voices={
+            "labelled": config.RvcVoiceConfig(model=Path("/models/a.pth"), gender="male"),
+            "plain": config.RvcVoiceConfig(model=Path("/models/b.pth")),
+        },
+    )
+
+    assert voices.gender("kokoro:af_heart") == "female"
+    assert voices.gender("kokoro:bm_george") == "male"
+    assert voices.gender("kokoro:af_heart*1+am_michael*1") == "mixed"
+    assert voices.gender("rvc:labelled", rvc) == "male"
+    assert not voices.gender("rvc:plain", rvc)
+    assert not voices.gender("piper:unlisted")

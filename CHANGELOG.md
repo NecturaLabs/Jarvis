@@ -21,6 +21,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The web chat shows your words in the message box while you dictate, with a speech server set, for up to five
   minutes instead of one. An edit made meanwhile is kept, and sending finishes the dictation first (ADR 0058).
 
+- Jarvis's pronouns match its voice, in written and spoken replies: she/her in a female voice, he/him in a male
+  one, with the matching forms in languages whose words show the speaker's gender. An RVC voice can be given a `gender` for this.
+
 - Hands-free listening in the web chat: the ear button has the page wait for your wake words, then sends what you
   say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is
   sent or kept before it is heard, and only the microphone is used. Everyone must accept the updated terms of use.

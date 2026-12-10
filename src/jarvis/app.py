@@ -25,6 +25,7 @@ from jarvis import (
     replyguard,
     services,
     skills,
+    voices,
 )
 from jarvis import modes as mode_state
 from jarvis.about import AboutOps
@@ -83,6 +84,7 @@ from jarvis.personaprompt import (
     for_browser_user,
     identity_line,
     persona_block,
+    voice_note,
 )
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
@@ -1383,6 +1385,15 @@ def _screen_watch(audit: AuditLog) -> ScreenWatch:
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
 
+def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:
+    """Return the prompt's note on how Jarvis refers to itself and talks now.
+
+    It is read for each request: the voice and the style can change while Jarvis runs.
+    """
+    voice = config.audio.voice if voice_control is None else voice_control.setting()
+    return voice_note(voices.gender(voice, config.audio.rvc)) + persona.note()
+
+
 def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
     config: Config,
     *,
@@ -1568,7 +1579,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
         pc_audio_source=config.audio.pc_audio_source,
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
-        style=persona.note,
+        style=lambda: self_note(config, persona, voice_control),
         notes=lambda: owner.note() + notes.note(),
         language=persona.language,
         limits=normal.limits,

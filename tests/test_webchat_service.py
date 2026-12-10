@@ -1827,6 +1827,12 @@ def _persona_settings(root: Path, text: str) -> None:
             "How you come across:",
             "runs this computer for the owner",
         ),
+        (
+            '[audio]\nvoice = "kokoro:am_adam"\n',
+            "You are Jarvis. ",
+            "your pronouns are he/him",
+            "she/her",
+        ),
     ],
 )
 def test_the_preview_answers_as_the_profile_named_its_assistant(

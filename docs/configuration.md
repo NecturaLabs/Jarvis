@@ -1051,6 +1051,7 @@ tables so spoken voice selection sees the new entries.
 | `pitch` | `0` | integer, −24 to 24 | Raise or lower the pitch by this many semitones. |
 | `base` | `"kokoro:am_michael"` | voice setting | Kokoro or Piper voice that supplies the source speech. |
 | `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
+| `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
 
 Names are 1–32 lowercase letters, digits, hyphens or underscores and begin with a letter or digit.
 
@@ -1162,6 +1163,9 @@ Every value is one line of printable text. `jarvis setup` writes only the flags 
 its limit, naming the key; the chat's `/config` has a Persona tab where Enter opens a value for typing, Enter saves,
 Esc keeps the old one, and a value over its limit is refused on the row in plain words with nothing saved. A change
 reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
+Jarvis's pronouns follow its voice, in written and spoken replies: she/her in a female voice, he/him in a male one,
+and the matching forms in a language whose words show the speaker's gender. A `personality` that says otherwise wins. Another voice changes them
+from the next request on. A blend of both and an RVC voice without a `gender` give it none.
 A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
 language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so. Only your

@@ -18,6 +18,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.persona import MAX_STYLE, NAME, PersonaStore, style_note
+from jarvis.personaprompt import voice_note
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -465,3 +466,20 @@ def test_a_style_that_could_not_be_read_is_kept_aside_when_it_is_cleared(tmp_pat
     assert not path.exists()
     (kept,) = tmp_path.glob("persona.json.bad-*")
     assert kept.read_bytes() == b'{"style": "keep \xff me"}'
+
+
+@pytest.mark.parametrize(
+    ("gender", "pronouns", "forms"),
+    [("female", "she/her", "feminine"), ("male", "he/him", "masculine")],
+)
+def test_the_voice_decides_the_pronouns(gender: str, pronouns: str, forms: str) -> None:
+    note = voice_note(gender)
+
+    assert f"You are {gender}" in note
+    assert f"your pronouns are {pronouns}, in written and spoken replies alike" in note
+    assert f"use the {forms} forms for yourself" in note
+
+
+@pytest.mark.parametrize("gender", ["", "mixed"])
+def test_a_voice_of_no_one_gender_gives_no_pronouns(gender: str) -> None:
+    assert not voice_note(gender)

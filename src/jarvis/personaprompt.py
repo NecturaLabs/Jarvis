@@ -97,6 +97,22 @@ def persona_block(persona: PersonaConfig, *, described: bool = False, owner: boo
     return "\n".join(lines)
 
 
+def voice_note(gender: str) -> str:
+    """Return the prompt's note on how Jarvis refers to itself in a voice of `gender`.
+
+    "" for a voice that is neither "female" nor "male" (a mixed blend, an unlabelled RVC voice).
+    """
+    if gender not in {"female", "male"}:
+        return ""
+    pronouns, forms = ("she/her", "feminine") if gender == "female" else ("he/him", "masculine")
+    return (
+        f"\n\nYou are {gender}, like your voice: your pronouns are {pronouns}, in written and "
+        "spoken replies alike, unless your description above says otherwise. In a language whose "
+        f"words show the speaker's gender, use the {forms} forms for yourself. Do not bring this "
+        "up unasked."
+    )
+
+
 ABILITIES = (
     ("spotify_play", "run the owner's Spotify"),
     ("time_now", "tell the time"),
