@@ -341,6 +341,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Tapping the web chat's thinking-effort button on a phone while its panel is open closes the panel again. The
+  button's second tap re-opened the panel the press had just dismissed, because a touchscreen reports the finger
+  leaving the button before the tap's click, and the button took that as a press that would not click.
+
 - The web chat no longer hears Jarvis's own reply as part of your request. A reply that became ready while you were
   talking was spoken over you, and Firefox's echo removal did not take it out of the microphone's sound. Jarvis is
   now silent while you talk to the page; a reply that was waiting is dropped if you said something, and spoken if

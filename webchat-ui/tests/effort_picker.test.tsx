@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EffortGlyph, EffortPicker, blurCloses, changedLevel, clickCloses, scriptPlacement } from "../src/components/EffortPicker";
+import { EffortGlyph, EffortPicker, blurCloses, changedLevel, clickCloses, forgetsPressOnLeave, liftedOff, scriptPlacement } from "../src/components/EffortPicker";
 import { EFFORT_ABOUT } from "../src/lib/effort";
 
 describe("the effort picker", () => {
@@ -133,6 +133,21 @@ describe("the effort picker", () => {
     expect(clickCloses(false)).toBe(false);
     // No press (Enter or Space): the browser's toggle opens or closes it.
     expect(clickCloses(null)).toBe(false);
+  });
+
+  test("a tap's pointerleave before its click does not make the trigger forget the press", () => {
+    // A touchscreen fires `pointerleave` after `pointerup` with nothing down, before the click it
+    // belongs to: forgetting the press there left the tap to the browser's toggle, which re-opened a
+    // panel the press had just dismissed. Only a pointer dragged off with a button down forgets it.
+    expect(forgetsPressOnLeave(0)).toBe(false);
+    expect(forgetsPressOnLeave(1)).toBe(true);
+  });
+
+  test("a pointer lifted off the trigger forgets the press; one lifted on it does not", () => {
+    const box = { left: 100, right: 150, top: 700, bottom: 738 };
+    expect(liftedOff(box, 125, 719)).toBe(false);
+    expect(liftedOff(box, 100, 700)).toBe(false);
+    for (const [x, y] of [[99, 719], [151, 719], [125, 699], [125, 739]]) expect(liftedOff(box, x, y)).toBe(true);
   });
 
   test("focus leaving for outside the picker closes the panel; moving within it does not", () => {
