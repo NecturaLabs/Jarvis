@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 class FakeSource {
   buffer: unknown = null;
@@ -34,13 +34,17 @@ class FakeContext {
   createBufferSource(): FakeSource {
     return new FakeSource(this.started);
   }
+  routed: unknown[] = [];
+  createMediaElementSource(audio: unknown): { connect(to: unknown): void } {
+    return { connect: (to) => void (to === this.destination && this.routed.push(audio)) };
+  }
 }
 
 const global = globalThis as { AudioContext?: unknown; window?: unknown };
 const original = global.AudioContext;
 global.AudioContext = FakeContext;
 global.window ??= globalThis; // the player decodes sentences with `window.atob`
-const { StreamAudioPlayer, probeOpus } = await import("../src/lib/streamAudio");
+const { StreamAudioPlayer, maySpeak, playThroughPage, probeOpus, takeFloor } = await import("../src/lib/streamAudio");
 
 afterAll(() => {
   global.AudioContext = original;
@@ -106,6 +110,100 @@ describe("replies heard one after another", () => {
     player.enqueueBase64(sentence);
     await settle();
     expect(started.length).toBe(before);
+  });
+});
+
+describe("while the person talks to the page", () => {
+  let started: FakeSource[];
+  beforeAll(() => {
+    started = contexts[0].started;
+  });
+
+  test("a reply that is ready starts only once they are done, when they asked nothing", async () => {
+    const before = started.length;
+    const giveBack = takeFloor();
+    const player = new StreamAudioPlayer();
+    player.enqueueBase64(sentence);
+    player.markStreamDone();
+    await settle();
+    expect(started.length).toBe(before);
+    giveBack(false);
+    await settle();
+    expect(started.length).toBe(before + 1);
+    player.stop();
+  });
+
+  test("it is never spoken when they asked something, and the next reply is", async () => {
+    const before = started.length;
+    const giveBack = takeFloor();
+    const player = new StreamAudioPlayer();
+    player.enqueueBase64(sentence);
+    player.enqueueBase64(sentence);
+    await settle();
+    giveBack(true);
+    await settle();
+    expect(player.isStopped).toBe(true);
+    expect(started.length).toBe(before);
+    expect(await maySpeak()).toBe(true);
+    const next = new StreamAudioPlayer();
+    next.enqueueBase64(sentence);
+    await settle();
+    expect(started.length).toBe(before + 1);
+    next.stop();
+  });
+
+  test("a queued reply that came meanwhile is dropped with the one it waits for", async () => {
+    const before = started.length;
+    const giveBack = takeFloor();
+    const first = new StreamAudioPlayer();
+    first.enqueueBase64(sentence);
+    const next = new StreamAudioPlayer(undefined, first);
+    next.enqueueBase64(sentence);
+    await settle();
+    giveBack(true);
+    await settle();
+    expect(first.isStopped).toBe(true);
+    expect(next.isStopped).toBe(true);
+    expect(started.length).toBe(before);
+  });
+
+  test("a reply none of which came meanwhile is spoken afterwards", async () => {
+    const before = started.length;
+    const player = new StreamAudioPlayer();
+    const giveBack = takeFloor();
+    player.hush();
+    giveBack(true);
+    player.enqueueBase64(sentence);
+    await settle();
+    expect(started.length).toBe(before + 1);
+    player.stop();
+  });
+
+  test("a hush stops the reply being heard, not one that waits to be", async () => {
+    const before = started.length;
+    const first = new StreamAudioPlayer();
+    first.enqueueBase64(sentence);
+    await settle();
+    const next = new StreamAudioPlayer(undefined, first);
+    next.enqueueBase64(sentence);
+    const giveBack = takeFloor();
+    next.hush();
+    await settle();
+    expect(first.isStopped).toBe(true);
+    expect(next.isStopped).toBe(false);
+    expect(started.length).toBe(before + 1);
+    giveBack(false);
+    await settle();
+    expect(started.length).toBe(before + 2);
+    next.hush();
+    expect(next.isStopped).toBe(true);
+  });
+
+  test("a kept reply can play through the page, where Firefox takes it out of the microphone", () => {
+    const audio = {} as HTMLAudioElement;
+    playThroughPage(audio);
+    playThroughPage(audio); // a browser refuses to route one twice
+    expect(contexts[0].routed).toEqual([audio]);
   });
 });
 

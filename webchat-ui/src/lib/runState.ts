@@ -46,10 +46,19 @@ const ENDS_COMPACTING = new Set<StreamEvent["type"]>([
   "compacted", "step", "draft", "text", "done", "stopped", "error", "resumed",
 ]);
 
+/**
+ * The event's place in its run, if it has one. A piece of speech has none: its `seq` is its place
+ * in the reply's speech (`runs.py`, `Run.emit`).
+ */
+export function runSeq(event: StreamEvent): number | null {
+  return typeof event.seq === "number" && event.type !== "audio" ? event.seq : null;
+}
+
 export function reduceRun(state: RunState, event: StreamEvent, now: number): RunState {
-  if (typeof event.seq === "number") {
-    if (event.seq <= state.seq) return state;
-    state = { ...state, seq: event.seq };
+  const seq = runSeq(event);
+  if (seq !== null) {
+    if (seq <= state.seq) return state;
+    state = { ...state, seq };
   }
   if (PAST_THE_LINE.has(event.type) && state.queuedPlace !== null) state = { ...state, queuedPlace: null };
   if (state.compacting !== null && ENDS_COMPACTING.has(event.type) && !(event.type === "step" && event.kind === "status")) {

@@ -22,6 +22,11 @@ describe("waiting for a first model turn", () => {
     }
   });
 
+  test("a piece of speech leaves the run's own count alone", () => {
+    const state = play([{ type: "draft", seq: 3, text: "Hi" }, { type: "audio", seq: 9, data: "a" }]);
+    expect(state.seq).toBe(3);
+  });
+
   test("a later queued event moves the place", () => {
     expect(play([{ type: "queued", place: 3 }, { type: "queued", place: 1 }]).queuedPlace).toBe(1);
   });

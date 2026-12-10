@@ -22,7 +22,7 @@ import { Sidebar } from "@/components/Sidebar";
 import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { AppBootSkeleton } from "@/components/ui/skeleton";
-import { StreamAudioPlayer, playsOpus } from "@/lib/streamAudio";
+import { StreamAudioPlayer, maySpeak, playThroughPage, playsOpus, takeFloor } from "@/lib/streamAudio";
 import {
   ALLOWED_IMAGE_TYPES,
   API,
@@ -61,7 +61,7 @@ import { streamRun } from "@/lib/runFollow";
 import { initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
 import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
-import { keptAudioKey, rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
+import { SpeechPieces, keptAudioKey, rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -159,6 +159,8 @@ interface Driver {
   superseded: boolean;
   /** Its reply is spoken even with Speak replies off: it answers what was said hands-free. */
   aloud?: boolean;
+  /** More was said hands-free while it ran, which may have stopped its speech. */
+  saidMore?: boolean;
   abort: AbortController;
   cut?: () => void;
 }
@@ -480,6 +482,7 @@ export function App() {
   const askedAloudRef = React.useRef(new Set<string>());
   const dictationRef = React.useRef<Dictation<{ action?: BusySendMode }> | null>(null);
   const listeningRef = React.useRef(false); // hands-free, in this tab
+  const askedRef = React.useRef(false); // words were heard since the person began to talk to the page
   const initialBuildRef = React.useRef<string | null>(null);
   const lastVersionCheckRef = React.useRef(0);
   const memoryOffsetRef = React.useRef(0);
@@ -1785,6 +1788,14 @@ export function App() {
 
   /* --- Voice Playback & Recording ---------------------------------------------------- */
 
+  /** Whether playback `req` may start now: it waits while the person talks to the page. */
+  const mayStart = React.useCallback(async (req: number) => {
+    const speak = await maySpeak();
+    if (req !== audioReqIdRef.current) return false; // stopped, or something else plays
+    if (!speak) stopAudio();
+    return speak;
+  }, [stopAudio]);
+
   const togglePlayTurn = React.useCallback(
     async (turn: number) => {
       const targetChat = activeChatIdRef.current;
@@ -1830,7 +1841,9 @@ export function App() {
           // A kept reply plays in a media element, which a phone keeps playing when it locks.
           player.stop();
           streamAudioRef.current = null;
+          if (!(await mayStart(req))) return;
           const audio = new Audio(URL.createObjectURL(kept));
+          if (listeningRef.current) playThroughPage(audio);
           audioRef.current = audio;
           setPlayingTurn(turn);
           audio.addEventListener("ended", stopAudio);
@@ -1849,7 +1862,7 @@ export function App() {
         if (req === audioReqIdRef.current) setLoadingTurn(null);
       }
     },
-    [playingTurn, stopAudio, api],
+    [playingTurn, stopAudio, mayStart, api],
   );
 
   const toggleVoicePreview = React.useCallback(
@@ -1866,7 +1879,9 @@ export function App() {
       const req = ++audioReqIdRef.current;
       setPreviewLoadingVoiceId(voiceId);
       try {
+        if (!(await mayStart(req))) return;
         const audio = new Audio(`/voice-demos/${demoFile}.mp3`);
+        if (listeningRef.current) playThroughPage(audio);
         audioRef.current = audio;
         setPreviewVoiceId(voiceId);
         audio.addEventListener("ended", stopAudio);
@@ -1880,7 +1895,7 @@ export function App() {
         if (req === audioReqIdRef.current) setPreviewLoadingVoiceId(null);
       }
     },
-    [previewVoiceId, stopAudio],
+    [previewVoiceId, stopAudio, mayStart],
   );
 
   const transcribeWhole = React.useCallback(async (samples: Int16Array): Promise<Heard | null> => {
@@ -1919,6 +1934,7 @@ export function App() {
           setDictating(null);
           if (error) setErrorText(failureText(error, "Could not transcribe audio."));
           else if (clip !== undefined) {
+            askedRef.current = true;
             clipRef.current = clip || null;
             if (send) setDictatedSend(send);
             else setStatusText("Check the text, then send it.");
@@ -2133,10 +2149,11 @@ export function App() {
       void submitOverrideRef.current?.(text);
       return;
     }
+    const driver = driverRef.current;
     const note: SteerNote = { text, taken: false };
     liveSteersRef.current = [...liveSteersRef.current, note];
     showSteers(liveSteersRef.current);
-    const chat = driverRef.current?.chat;
+    const chat = driver?.chat;
     const sent = steerChainRef.current.then(() => api("/api/steer", {
       request: reqId, message: text, ...(chat ? { chat } : {}),
     }));
@@ -2153,7 +2170,7 @@ export function App() {
       return;
     }
     if (answer.kind === "joined") {
-      askedAloudRef.current.delete(text);
+      if (askedAloudRef.current.delete(text) && driver) driver.aloud = true;
       return;
     }
     // The request may have ended meanwhile and settled this note already (`settleSteers`).
@@ -2312,15 +2329,13 @@ export function App() {
     let doneText = "";
     let imagesTaken = false;
     let streamedAudioChunks = 0;
+    const pieces = new SpeechPieces();
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
     // What was said while the page listens is answered aloud, also with Speak replies off.
     driver.aloud = askedAloudRef.current.delete(driver.words) || (!attach && listeningRef.current && Boolean(clipRef.current));
     const wantStreamSpeak = Boolean(profile?.speech && (speakReplies || driver.aloud));
     let streamPlayer: StreamAudioPlayer | null = null;
-    if (wantStreamSpeak) {
-      // A queued message's reply is heard after the reply before it; any other send cuts that off.
-      const heard = streamAudioRef.current;
-      const before = followUp && heard && !heard.isStopped ? heard : null;
+    const openPlayer = (before: StreamAudioPlayer | null) => {
       if (!before) stopAudio();
       audioReqIdRef.current += 1;
       const player: StreamAudioPlayer = new StreamAudioPlayer((playing) => {
@@ -2332,9 +2347,14 @@ export function App() {
           if (streamAudioRef.current === player) streamAudioRef.current = null;
         }
       }, before);
-      streamPlayer = player;
       streamAudioRef.current = player;
       player.prime();
+      return player;
+    };
+    if (wantStreamSpeak) {
+      // A queued message's reply is heard after the reply before it; any other send cuts that off.
+      const heard = streamAudioRef.current;
+      streamPlayer = openPlayer(followUp && heard && !heard.isStopped ? heard : null);
     }
 
     const stopPacer = () => {
@@ -2409,12 +2429,13 @@ export function App() {
     });
     const endSpeech = () => {
       streamPlayer?.markStreamDone();
-      // Nothing was spoken as it streamed: play the kept reply, unless another message followed.
+      // Nothing was spoken as it streamed, or a part was missed: play the kept reply, unless another message followed.
+      const incomplete = streamedAudioChunks === 0 || (pieces.missed && !streamPlayer?.isStopped);
       if (
         isSameView() &&
         (speakReplies || driver.aloud) &&
         doneTurn !== undefined &&
-        streamedAudioChunks === 0 &&
+        incomplete &&
         sendSeqRef.current === sendSeq &&
         !waitsForRun(openQueue())
       ) {
@@ -2472,6 +2493,13 @@ export function App() {
         } else if (event.type === "steered" && typeof event.count === "number") {
           liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
           if (isSameView()) showSteers(liveSteersRef.current);
+          // Words said over this reply's speech stopped it: the answer to them is spoken again.
+          if (driver.saidMore && streamPlayer?.isStopped && isSameView() && sendSeqRef.current === sendSeq) {
+            streamPlayer = openPlayer(null);
+            streamedAudioChunks = 0;
+            pieces.restart();
+          }
+          driver.saidMore = false;
         } else if (event.type === "mode") {
           // The chat's mode is Jarvis's own to switch; the page shows nothing of it.
         } else if (event.type === "waiting") {
@@ -2506,7 +2534,8 @@ export function App() {
             );
           }
         } else if (event.type === "audio" && typeof event.data === "string") {
-          if (streamPlayer && !streamPlayer.isStopped) {
+          const follows = pieces.take(event.seq ?? 0);
+          if (follows && streamPlayer && !streamPlayer.isStopped) {
             streamedAudioChunks += 1;
             streamPlayer.enqueueBase64(event.data);
           }
@@ -2601,6 +2630,7 @@ export function App() {
         },
         onEvent: handleEvent,
         onLink: (link) => {
+          if (link === "lost") pieces.lost();
           setStatusText(link === "lost" ? "Reconnecting to Jarvis…" : `${assistantName} is working…`);
         },
         onReader: (cut) => {
@@ -2798,7 +2828,8 @@ export function App() {
     const waits = requestIdRef.current || (runInfoRef.current && runInfoRef.current.chat !== activeChatIdRef.current);
     clipRef.current = waits ? null : heard.clip; // a recording goes with the request it starts
     askedAloudRef.current.add(heard.text);
-    if (driverRef.current) driverRef.current.aloud = true; // it may join the running reply
+    askedRef.current = true;
+    if (driverRef.current) driverRef.current.saidMore = true;
     void submitOverrideRef.current?.(heard.text);
   }, []);
   const handsFree = useHandsFree({
@@ -2806,13 +2837,26 @@ export function App() {
     held: recording || dictating === "finishing",
     onWoken: () => {
       setErrorText("");
-      stopAudio();
       setActiveView("chat");
     },
     onAsked: submitAsked,
     onLost: () => setErrorText("Jarvis couldn’t hear your request: the connection failed. Say it again."),
   });
-  listeningRef.current = ["listening", "held", "hearing"].includes(handsFree.view.kind);
+  const listening = ["loading", "listening", "held", "hearing"].includes(handsFree.view.kind);
+  listeningRef.current = listening;
+  React.useEffect(() => {
+    if (listening && audioRef.current) playThroughPage(audioRef.current);
+  }, [listening]);
+  // While the person talks to the page, Jarvis is silent: the microphone would hear it speak.
+  const talking = dictating !== null || handsFree.view.kind === "hearing";
+  React.useEffect(() => {
+    if (!talking) return;
+    askedRef.current = false;
+    const giveBack = takeFloor();
+    if (audioRef.current) stopAudio();
+    else streamAudioRef.current?.hush();
+    return () => giveBack(askedRef.current);
+  }, [talking, stopAudio]);
   const toggleHandsFree = () => {
     setErrorText("");
     updatePrefs({ ...prefs, handsFree: !prefs.handsFree });

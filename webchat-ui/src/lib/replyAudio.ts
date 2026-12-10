@@ -57,3 +57,36 @@ export function rememberKeptAudio(kept: Map<string, Blob>, key: string, audio: B
     kept.delete(oldest);
   }
 }
+
+/**
+ * Follows the numbers of a running reply's pieces of speech (from 0, without a gap), which the
+ * server sends once: a page that was away meanwhile missed some.
+ */
+export class SpeechPieces {
+  private next = 0;
+  private gap = false;
+  private away = false;
+
+  /** Take piece `seq`; false once a piece before it was missed. */
+  take(seq: number): boolean {
+    if (seq !== this.next) this.gap = true;
+    this.next = seq + 1;
+    this.away = false;
+    return !this.gap;
+  }
+
+  /** The connection went down: what is spoken until it is back is missed. */
+  lost(): void {
+    this.away = true;
+  }
+
+  /** A new answer is spoken from here on. */
+  restart(): void {
+    this.gap = false;
+  }
+
+  /** Whether some of the speech may not have arrived. */
+  get missed(): boolean {
+    return this.gap || this.away;
+  }
+}

@@ -51,6 +51,11 @@ Passes over a WebSocket, and the wake word in the browser.
   message box stays there. The reply is spoken, whatever **Speak replies** says.
 - The page asks the browser to take out everything the computer plays, and refuses an input that is the
   computer's own sound (a monitor or loopback device).
+- Jarvis starts no speech while the person talks to the page (added 2026-12-10): the browser's echo removal is
+  not relied on for Jarvis's own voice. A reply that became ready meanwhile is dropped when words were heard and
+  spoken when none were.
+- While the page listens, every reply plays through Web Audio. Measured in Firefox 162, its echo removal took a
+  reply played that way down by 59 dB and one played by a media element not at all.
 - The page's security policy allows WebAssembly (`'wasm-unsafe-eval'`), which still allows no other code.
 
 ## Consequences

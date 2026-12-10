@@ -45,6 +45,44 @@ function audioContext(): AudioContext | null {
   return sharedContext;
 }
 
+let floor: Promise<boolean> = Promise.resolve(true);
+
+/**
+ * Give the person the floor: no speech starts until they give it back, so the microphone hears
+ * them and not Jarvis. What was ready to be spoken meanwhile then starts, or is dropped when they
+ * `asked` something.
+ */
+export function takeFloor(): (asked: boolean) => void {
+  let settle: (speak: boolean) => void = () => {};
+  const held = new Promise<boolean>((resolve) => {
+    settle = resolve;
+  });
+  floor = held;
+  return (asked) => {
+    if (floor === held) floor = Promise.resolve(true);
+    settle(!asked);
+  };
+}
+
+/** Whether speech that is ready now may start: settles once nobody is talking to the page. */
+export function maySpeak(): Promise<boolean> {
+  return floor;
+}
+
+const throughPage = new WeakSet<HTMLAudioElement>();
+
+/**
+ * Have `audio` play through the page's audio context. Firefox takes what a context plays out of
+ * the microphone, and leaves in what a media element plays by itself.
+ */
+export function playThroughPage(audio: HTMLAudioElement): void {
+  const ctx = audioContext();
+  if (!ctx || throughPage.has(audio)) return;
+  throughPage.add(audio);
+  if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+  ctx.createMediaElementSource(audio).connect(ctx.destination);
+}
+
 export class StreamAudioPlayer {
   private nextTime = 0;
   private active = new Set<AudioBufferSourceNode>();
@@ -101,7 +139,8 @@ export class StreamAudioPlayer {
     for (let i = 0; i < raw.length; i++) {
       bytes[i] = raw.charCodeAt(i);
     }
-    this.chain = this.chain.then(() => this.schedule(bytes.buffer)).catch(() => {
+    const wanted = maySpeak(); // what comes while the person talks is dropped when they asked something
+    this.chain = this.chain.then(() => this.schedule(bytes.buffer, wanted)).catch(() => {
       // Skip malformed chunk without breaking the rest of the stream
     });
   }
@@ -142,7 +181,13 @@ export class StreamAudioPlayer {
     this.resolveFinished();
   }
 
-  private async schedule(arrayBuffer: ArrayBuffer): Promise<void> {
+  /** Stop what is being heard, of this reply or the one before it; what has not begun stays to be spoken. */
+  hush(): void {
+    if (this.isPlaying) this.stop();
+    else this.before?.hush();
+  }
+
+  private async schedule(arrayBuffer: ArrayBuffer, wanted: Promise<boolean>): Promise<void> {
     if (this.stopped) return;
     const ctx = audioContext();
     if (!ctx) return;
@@ -155,6 +200,7 @@ export class StreamAudioPlayer {
     }
     if (this.stopped) return;
     const buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (!(await wanted) || !(await maySpeak())) this.stop(false);
     if (this.stopped) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;

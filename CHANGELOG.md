@@ -333,6 +333,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The web chat no longer hears Jarvis's own reply as part of your request. A reply that became ready while you were
+  talking was spoken over you, and Firefox's echo removal did not take it out of the microphone's sound. Jarvis is
+  now silent while you talk to the page; a reply that was waiting is dropped if you said something, and spoken if
+  you did not.
+
+- A web chat reply is spoken while it is being written again, with **Speak replies** on or hands-free. The page
+  mistook the pieces of speech for events it had already read, so it spoke only once the whole reply was done.
+
+- Hands-free listening no longer stops with "Another tab is listening" at the first key press after a reload.
+
 - Watching a video no longer stops the local model: its sound was always transcribed on the graphics card, also
   when the card was full, which pushed the model off it. It now keeps to the processor when there is no room, as
   spoken requests do.

@@ -50,6 +50,16 @@ describe("following a run", () => {
     expect(h.afters).toEqual([]);
   });
 
+  test("a piece of speech keeps its own number, which is not the run's", async () => {
+    const h = harness([response([{ type: "done", seq: 4, text: "ok" }])]);
+    await streamRun(response([
+      { type: "run", seq: 1 }, { type: "draft", seq: 2, text: "o" },
+      { type: "audio", seq: 0, data: "a" }, { type: "audio", seq: 9, data: "b" }, { type: "text", seq: 3, text: "k" },
+    ]), h.options);
+    expect(h.seen.map((e) => e.type)).toEqual(["run", "draft", "audio", "audio", "text", "done"]);
+    expect(h.afters).toEqual([3]);
+  });
+
   test("a page that reloads follows from the start", async () => {
     const h = harness([response([{ type: "run", seq: 1, chat: "c" }, { type: "done", seq: 2, text: "ok" }])]);
     await streamRun(null, h.options);

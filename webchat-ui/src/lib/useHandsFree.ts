@@ -33,6 +33,16 @@ function chime(): void {
   });
 }
 
+/** Call `then` at the first press of a pointer or a key, once: a second would take listening over from this very page. */
+export function onFirstTouch(page: EventTarget, then: () => void, signal: AbortSignal): void {
+  const touches = ["pointerdown", "keydown"];
+  const first = () => {
+    for (const touch of touches) page.removeEventListener(touch, first);
+    then();
+  };
+  for (const touch of touches) page.addEventListener(touch, first, { signal });
+}
+
 /** Keep a phone's screen on while it listens: a locked one mutes the microphone. */
 function keepAwake(): () => void {
   let lock: WakeLockSentinel | null = null;
@@ -132,7 +142,7 @@ export function useHandsFree({ on, held, onWoken, onAsked, onLost }: {
     let stopWaiting = () => {};
     if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
       setView({ kind: "untouched" });
-      for (const touch of ["pointerdown", "keydown"]) window.addEventListener(touch, take, { once: true, signal });
+      onFirstTouch(window, take, signal);
     } else take();
     return () => {
       stopWaiting();

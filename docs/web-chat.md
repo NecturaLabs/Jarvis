@@ -324,20 +324,28 @@ the button again to finish, or send: the message goes once its last words are in
 when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
 (voxtype-web.toml in Jarvis's config folder). If the connection breaks, the page uploads the recording it holds.
 
+While you talk to the page, with the button or after the wake word, Jarvis is silent: a reply being spoken stops
+and does not resume, and a reply that becomes ready waits. If you said something, the waiting reply is not spoken
+(**Play** under it still works); if you said nothing or cancelled, it starts then.
+
 The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
 in that browser and off until you turn it on:
 
 - The page waits for the wake words of `audio.wake_words`, with their own thresholds. The browser
   listens by itself: before a wake word, no sound leaves the device. The models (about 7 MB each) are fetched the
   first time.
-- After the wake word, two short tones say it was heard and a reply being spoken stops. Say the request; it is
+- After the wake word, two short tones say it was heard. Say the request; it is
   sent when you stop talking. **Cancel** or Esc drops it. If the connection fails meanwhile, the page says so.
 - Its reply is always spoken, also with **Speak replies** off, as is the reply to a message you dictate while the
   page listens.
 - It goes to the open chat, or starts a new one when none is open. While a reply runs, it is added to it or
-  queued, as your setting for sending during a reply says. What is in the message box stays there.
-- Only the microphone is used. The page asks the browser to remove the computer's own sound, and refuses an input
-  that is nothing else.
+  queued, as your setting for sending during a reply says. The answer to words added this way is spoken, also when
+  they stopped the reply's speech. What is in the message box stays there.
+- Only the microphone is used, and the page refuses an input that is the computer's own sound. What the speakers
+  play still reaches a microphone in the same room, so the page asks the browser to take it out. Chrome and Edge
+  on Windows and macOS take out everything the computer plays. Firefox, and any browser on Linux, take out only
+  what they play themselves; Firefox only what goes through Web Audio, so while it listens the page plays every
+  reply that way.
 - One tab of a browser listens: the one you last turned to. A page must be open and, on a phone, visible; the
   page keeps the phone's screen on.
 - Leave it off on a PC where the desktop Jarvis listens too: both would answer.

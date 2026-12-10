@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { HandsFree, MicrophoneError, type HandsFreeState } from "../src/lib/handsFree";
 import { PLAYBACK } from "../src/lib/micStream";
+import { onFirstTouch } from "../src/lib/useHandsFree";
 import type { Heard } from "../src/lib/listenSocket";
 import { STEP, WakeStream, type Session } from "../src/lib/wakeModel";
 
@@ -192,4 +193,17 @@ test("an input that carries what the computer plays is not a microphone", () => 
   for (const name of ["", "Built-in Microphone", "Webcam with a Monitor Mount", "Headset (Hands-Free)"]) {
     expect(PLAYBACK.test(name)).toBe(false);
   }
+});
+
+test("a page starts listening at its first touch only, and not once that is over", () => {
+  const page = new EventTarget();
+  let started = 0;
+  onFirstTouch(page, () => void started++, new AbortController().signal);
+  for (const touch of ["pointerdown", "keydown", "pointerdown"]) page.dispatchEvent(new Event(touch));
+  expect(started).toBe(1);
+  const over = new AbortController();
+  onFirstTouch(page, () => void started++, over.signal);
+  over.abort();
+  page.dispatchEvent(new Event("keydown"));
+  expect(started).toBe(1);
 });

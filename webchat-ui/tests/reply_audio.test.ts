@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ServiceUnavailableError } from "../src/lib/connection";
 
 // The API module reads the page's meta tags when it loads.
 Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
-const { KEPT_AUDIO_REPLIES, keptAudioKey, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
+const { SpeechPieces, KEPT_AUDIO_REPLIES, keptAudioKey, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
 Reflect.deleteProperty(globalThis, "document");
 
 function stream(lines: object[], dropAfter?: number): Response {
@@ -76,4 +76,37 @@ test("a page holds the newest kept replies' speech, the one played again countin
 test("a reply's speech is held by its words, and not at all when they are not known", () => {
   expect(keptAudioKey("c", 99, "Four.")).not.toBe(keptAudioKey("c", 99, "Five.")); // same turn, another reply
   expect(keptAudioKey("c", 0, "")).toBeNull();
+});
+
+describe("the pieces of a reply spoken as it runs", () => {
+  test("pieces in order are all there", () => {
+    const pieces = new SpeechPieces();
+    expect([0, 1, 2].map((seq) => pieces.take(seq))).toEqual([true, true, true]);
+    expect(pieces.missed).toBe(false);
+  });
+
+  test("a gap, or a start after the first piece, means some were missed", () => {
+    for (const seqs of [[0, 2, 3], [4, 5]]) {
+      const pieces = new SpeechPieces();
+      expect(seqs.map((seq) => pieces.take(seq)).at(-1)).toBe(false);
+      expect(pieces.missed).toBe(true);
+    }
+  });
+
+  test("a lost connection may have missed the last ones, unless the next piece follows on", () => {
+    const pieces = new SpeechPieces();
+    pieces.take(0);
+    pieces.lost();
+    expect(pieces.missed).toBe(true);
+    expect(pieces.take(1)).toBe(true);
+    expect(pieces.missed).toBe(false);
+  });
+
+  test("a new answer is whole again, whatever its first piece's number", () => {
+    const pieces = new SpeechPieces();
+    pieces.take(3);
+    pieces.restart();
+    expect(pieces.take(4)).toBe(true);
+    expect(pieces.missed).toBe(false);
+  });
 });

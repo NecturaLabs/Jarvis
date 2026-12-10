@@ -1,3 +1,4 @@
+import { runSeq } from "@/lib/runState";
 import { isTransient } from "@/lib/connection";
 import { readReplyStream } from "@/lib/replyStream";
 import type { StreamEvent } from "@/types";
@@ -61,10 +62,11 @@ export async function streamRun(first: Response | null, options: StreamRunOption
   let fromApp: { error: unknown } | null = null;
 
   const deliver = (event: StreamEvent) => {
-    if (typeof event.seq === "number") {
+    const seq = runSeq(event);
+    if (seq !== null) {
       numbered = true;
-      if (event.seq <= last) return;
-      last = event.seq;
+      if (seq <= last) return;
+      last = seq;
     }
     if (following && event.type === "error" && NOT_THERE.test(event.error ?? "") && notThere < NOT_THERE_TRIES && last > 0) {
       notThere += 1;
