@@ -15,7 +15,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
   `jarvis doctor` says whether it answers. It runs Whisper `large-v3`, compressed and with beam search, which
   hears artist names better than turbo (475 of 770 against 444), and takes about 2 GiB of graphics memory. A
-  recording of more than half a minute, such as a video's sound, is sent in parts, so the words at each
+  recording of more than half a minute, such as a video's sound, is sent in parts, so the words at the end of each
   half minute are no longer lost.
 
 - The web chat shows your words in the message box while you dictate, with a speech server set, for up to five

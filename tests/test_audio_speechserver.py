@@ -29,7 +29,7 @@ from jarvis.cli.run import transcribers
 from jarvis.media import watch
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from numpy.typing import NDArray
 
@@ -93,7 +93,7 @@ def _sent_samples(body: bytes) -> NDArray[np.int16]:
 
 def test_a_long_recording_is_sent_in_parts_cut_at_quiet_moments() -> None:
     # whisper-server without timestamps cuts at every 30 s, in the middle of a word or not, and the
-    # words around the cut are lost (2026-12-10: 2 points more of the words wrong).
+    # words around the cut are lost (2026-12-10: 14 % of the words of one-minute readings).
     sound = _loud(62)
     for quiet_s in (18.0, 43.0):
         sound[int(quiet_s * 16_000) : int((quiet_s + 0.2) * 16_000)] = 0
@@ -117,6 +117,27 @@ def test_no_part_is_longer_than_whisper_hears_at_once(seconds: float) -> None:
     assert sum(sizes) == noise.size
     assert min(sizes) >= 10 * 16_000
     assert max(sizes) <= 30 * 16_000
+
+
+def test_every_part_carries_the_hint_and_its_own_language() -> None:
+    def answer(text: str, spoken: str) -> httpx.Response:
+        return httpx.Response(200, json={"text": text, "language_probabilities": {spoken: 0.9}})
+
+    # The second part is taken for French, so it alone is heard again in the first language.
+    answers = iter(
+        [answer("one", "en"), answer("deux", "fr"), answer("two", "en"), answer("three", "he")]
+    )
+    sent: list[bytes] = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        sent.append(request.read())
+        return next(answers)
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(serve))
+
+    assert client.transcribe(_loud(62), ["en", "he"], "Night Circuit.") == "one two three"
+    assert len(sent) == 4
+    assert all(b"Night Circuit." in body for body in sent)
 
 
 def test_up_to_half_a_minute_is_sent_whole() -> None:
@@ -262,6 +283,10 @@ def test_a_tailscale_address_is_reached_through_tailscale_only(
     assert SpeechServer(url).transcribe(SOUND, ["en"]) == "hi"
     assert made == [options]
 
+    made.clear()
+    assert SpeechServer(url).transcribe(_loud(62), ["en"]) == "hi hi hi"
+    assert made == [options] * 3  # every part of a long recording goes the same way
+
 
 # httpcore drops the refused connection without closing it: Python closes it, with this warning.
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
@@ -280,6 +305,41 @@ def test_without_tailscales_link_a_machine_that_answers_gets_no_sound(
         connection, _ = other.accept()
         with connection:
             assert connection.recv(1) == b""
+
+
+@pytest.mark.parametrize("reply", ["slow", "endless"])
+def test_a_server_that_goes_on_answering_is_given_up(reply: str) -> None:
+    # httpx's read timeout starts again with every byte, so it never ends such an answer.
+    now = [0.0]
+    given = [0]
+
+    def body() -> Iterator[bytes]:
+        for _ in range(10_000):
+            given[0] += 1
+            now[0] += 1.0 if reply == "slow" else 0.0
+            yield b" " * (1 if reply == "slow" else 100_000)
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=body()))
+    client = SpeechServer(URL, transport=transport, clock=lambda: now[0])
+
+    with pytest.raises(SpeechServerError):
+        client.transcribe(SOUND, ["en"])
+    assert given[0] < 20
+
+
+def test_a_stopped_request_is_not_heard_again_in_another_language() -> None:
+    stop = StopRun()
+    sent: list[None] = []
+
+    def serve(_request: httpx.Request) -> httpx.Response:
+        sent.append(None)
+        stop.stop()
+        return httpx.Response(200, json={"text": "deux", "language_probabilities": {"fr": 0.9}})
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(serve))
+    with stoppable(stop), pytest.raises(AudioProgramStoppedError):
+        client.transcribe(SOUND, ["en", "he"])
+    assert len(sent) == 1
 
 
 def test_a_stopped_request_gives_no_words() -> None:

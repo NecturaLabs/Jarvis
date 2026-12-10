@@ -9,6 +9,7 @@ own link or not at all. When it does not answer, Voxtype transcribes here instea
 
 import functools
 import io
+import json
 import logging
 import math
 import socket
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 CONNECT_S = 0.5  # a machine that is off costs a request this long, once in `REST_S`
 READ_S = 5.0  # an answer takes under two seconds; one this late is better made here
 READ_PER_S = 0.1  # more time for each second of sound
+ANSWER_BYTES = 1_000_000  # far more than half a minute of words takes
 REST_S = 30.0  # how long a server that failed is not asked again
 WINDOW_S = 30  # what Whisper hears at once; a longer recording is sent in parts
 PART_S = 25  # a part's length before its end moves to a quiet moment, at most
@@ -60,6 +62,17 @@ def parts(samples: NDArray[np.int16]) -> list[NDArray[np.int16]]:
         found.append(samples[:end])
         samples = samples[end:]
     return [*found, samples]
+
+
+def _check_stop() -> None:
+    """Give up when the run was stopped.
+
+    Raises:
+        AudioProgramStoppedError: it was.
+    """
+    if stop_asked():
+        msg = "the transcription was stopped: its speech went on"
+        raise AudioProgramStoppedError(msg)
 
 
 class SpeechServerError(AudioError):
@@ -102,11 +115,11 @@ class SpeechServer:
         Speech that Whisper takes for another language is heard again in the first of `languages`.
         `prompt` hints Whisper with words to expect. Whisper's full window is always used: a
         shorter one makes it repeat itself. Inside a `stoppable` block that was stopped the words
-        are dropped and no further part is sent; a part itself is too short to be worth cutting.
+        are dropped (`AudioProgramStoppedError`) and nothing more is sent; a part itself is too
+        short to be worth cutting.
 
         Raises:
             SpeechServerError: no transcript came back, or the server failed a moment ago.
-            AudioProgramStoppedError: the run was stopped.
         """
         if self._clock() < self._rests_until:
             msg = "the speech server did not answer a moment ago"
@@ -120,9 +133,7 @@ class SpeechServer:
                 self._rests_until = self._clock() + REST_S
                 msg = f"the speech server gave no transcript: {type(exc).__name__}"
                 raise SpeechServerError(msg) from exc
-            if stop_asked():
-                msg = "the transcription was stopped: its speech went on"
-                raise AudioProgramStoppedError(msg)
+            _check_stop()
             # For a stretch of quiet Whisper writes a full stop, or a phrase such as "Thank you.".
             if any(map(str.isalnum, text)) and not (len(sound) > 1 and is_phantom(text)):
                 heard += text.split()
@@ -134,6 +145,7 @@ class SpeechServer:
         several = len(languages) > 1
         text, spoken = self._ask(samples, pinned, prompt, tell_language=several)
         if several and spoken and spoken not in languages:
+            _check_stop()
             text, _ = self._ask(samples, languages[0], prompt)
         return text
 
@@ -202,16 +214,28 @@ class SpeechServer:
             "no_timestamps": "true",
             "response_format": "verbose_json" if tell_language else "json",
         } | ({"prompt": prompt} if prompt else {})
-        with self._client(READ_S + len(samples) / RATE * READ_PER_S) as client:
-            answer = client.post(
+        allowed_s = READ_S + len(samples) / RATE * READ_PER_S
+        give_up = self._clock() + allowed_s
+        body = bytearray()
+        with (
+            self._client(allowed_s) as client,
+            client.stream(
+                "POST",
                 "/inference",
                 files={"file": ("speech.wav", wav.getvalue(), "audio/wav")},
                 data=fields,
-            )
-        if answer.status_code != httpx.codes.OK:
-            msg = f"HTTP {answer.status_code}"
-            raise ValueError(msg)
-        said = obj(answer.json())
+            ) as answer,
+        ):
+            if answer.status_code != httpx.codes.OK:
+                msg = f"HTTP {answer.status_code}"
+                raise ValueError(msg)
+            # httpx's own timeout starts again with every byte that comes.
+            for piece in answer.iter_bytes():
+                body += piece
+                if len(body) > ANSWER_BYTES or self._clock() > give_up:
+                    msg = "the answer is too long or too slow"
+                    raise ValueError(msg)
+        said = obj(json.loads(body))
         text, heard_in = said.get("text"), obj(said.get("language_probabilities"))
         if not isinstance(text, str):
             msg = "no text in the answer"

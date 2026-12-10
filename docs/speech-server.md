@@ -78,6 +78,7 @@ Whisper hears 30 seconds at once. Asked for no timestamps, `whisper-server` star
 30 seconds later, whatever the model wrote of the last one, so the end of a sentence at each window is lost. Jarvis
 therefore cuts a longer recording itself (`parts` in `audio/speechserver.py`) at quiet moments into parts of at most
 half a minute and sends them one after another, so a spoken request can go between two parts of a video's minute.
+A part that holds only a phrase Whisper writes for silence ("Thank you.") adds nothing, even if it was said.
 One minute of continuous reading (60 recordings, 33 readers, LibriSpeech `test-other`), with the setup below:
 
 | | Words wrong | Words missed | Wait, median | Longest wait |
@@ -121,8 +122,9 @@ network, through an SSH tunnel.
 - **Compression**: `q8_0` (2.6 GiB) was within chance of `q5_0` on 350 of the names and on talk. So was `large-v3`
   uncompressed (3.5 GiB) on 150 of the names and on talk, without beam search.
 - OpenAI's own program gave the same words as faster-whisper in 428 of 430 recordings, so the converted models are
-  faithful. `large-v2`, `medium.en` and `small.en` got 1.6 to 1.7 points more of the words wrong than turbo.
-- **Room on the card**: beside it, Plex's own transcoder converted three 4K HDR films to 1080p at once, or two
+  faithful. `large-v2`, `medium.en` and `small.en` got 2.0 to 2.1 points more of the
+  words wrong than turbo there.
+- **Room on the card**: beside it, a media server's own transcoder converted three 4K HDR films to 1080p at once, or two
   from 4K to 4K, at playing speed, and a short request took 0.03 to 0.06 s longer beside the
   three. One film more failed for lack of memory. Turbo would leave 0.2 GiB more, less than one film takes (1 to
   1.4 GiB).
@@ -149,7 +151,7 @@ With several languages in `transcribe_languages`, Whisper listens twice, first f
 recordings under 5 s took a median of 0.86 s instead of 0.45 s.
 
 Voxtype on the PC loads the model for every request: 0.8 s on a card with room, 1.5 s on the processor, with
-`large-v3-turbo`. Its words on these recordings were as good as the same model's on the server.
+`large-v3-turbo`. Both running that model, Voxtype and the server heard these recordings equally well.
 
 What it saves the local model is in [ADR 0057](adr/0057-speech-server.md): beside a Whisper run on this PC's
 card the model wrote at 60 tokens a second instead of 79 and once stopped for 1.4 s; beside one on the second

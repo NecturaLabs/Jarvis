@@ -56,7 +56,7 @@ Passes over a WebSocket, and the wake word in the browser.
 ## Consequences
 
 - **Good:** words appear 0.8 to 1 s after they are first said, and the final text about 0.3 s after the person
-  stops ([measurements](../web-chat.md#speak)).
+  stops, with the speech model of that day ([measurements with today's](../web-chat.md#speak)).
 - **Good:** the browser's wake word is the voice service's: over 1,118 steps of 12 recorded wakes the scores
   differed by less than 0.000001.
 - **Bad:** a page hears only while it is open. A phone mutes a page that is hidden or locked.

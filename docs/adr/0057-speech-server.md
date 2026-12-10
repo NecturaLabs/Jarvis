@@ -76,15 +76,16 @@ compressed to `q5_0` with `--beam-size 5`, and Jarvis sends a recording of more 
   beam search; 95 % interval of the difference 14 to 49). On ordinary speech the two are level. It holds
   0.2 GiB more graphics memory, and a short request takes 0.2 s longer, most of it while the request's end is
   still waited for.
-- **The parts.** `whisper-server` without timestamps loses the words at the end of each 30-second window: 10 %
-  (turbo) to 15 % of the words of one-minute recordings. Sent in parts, 3.3 % of the words are wrong instead of
-  17.1 %, and a spoken request waits behind one part, not a whole minute.
+- **The parts.** `whisper-server` without timestamps loses the words at the end of each 30-second window: 14 %
+  of the words of one-minute recordings (10 % with turbo). Sent in parts, 3.3 % of the words are wrong instead of
+  17.1 %, and a spoken request waits behind one part, up to about two seconds, not a whole minute.
 - **Not chosen.** Turbo with beam search is quicker and hears names worse. faster-whisper hears as well as
   whisper.cpp with beam search and is no faster, and it has no server: Jarvis would have to write, secure and
   maintain one, with NVIDIA's CUDA libraries beside it. The uncompressed model and `q8_0` are no better and take
   memory from a media server on the same card. Timestamps instead of parts make Whisper repeat itself.
-- **What it costs.** While someone dictates in the web chat the words are renewed every 0.87 s instead of 0.65 s. After
-  the wake word, noise with nothing said becomes words more often than with turbo.
+- **What it costs.** While someone dictates in the web chat the words are renewed every 0.87 s instead of 0.65 s. With
+  the hint a spoken request carries, noise with nothing said becomes words more often than with turbo (23 of 40
+  recordings against 7). A short request is transcribed in about 0.4 s, not the 0.3 s above.
 
 Voxtype on this PC keeps turbo as the fallback.
 

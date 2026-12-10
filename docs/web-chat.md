@@ -343,8 +343,8 @@ in that browser and off until you turn it on:
 - Leave it off on a PC where the desktop Jarvis listens too: both would answer.
 
 Measured 2026-12-10 with ten one-minute readings sent at speaking pace to the [speech server](speech-server.md) as
-set up there: new words came every 0.87 s (1.4 s at p90). A second after the last word, the final text took 0.06 s
-more (0.76 s at p90). Stopped in the middle of speech, it took 1.4 s (2.1 s at p90).
+set up there: new words came every 0.87 s (1.4 s at p90). Dictation stopped a second after the last word gave its
+final text 0.06 s later (0.76 s at p90), and stopped in the middle of speech 1.4 s later (2.1 s at p90).
 
 ## Images
 
