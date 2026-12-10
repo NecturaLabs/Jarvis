@@ -36,7 +36,6 @@ MODULE_LINES_ABOVE: dict[str, int] = {
     "pc/files.py": 1599,
     "spotify/ops.py": 1880,
     "app.py": 1626,
-    "config.py": 1543,
     "pluginsync.py": 1548,
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow

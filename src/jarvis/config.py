@@ -3,10 +3,9 @@
 import fcntl
 import os
 import re
-import socket
 import time
 import tomllib
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from urllib.parse import urlsplit
@@ -24,6 +23,16 @@ from pydantic import (
 )
 
 from jarvis import config_migrate, logfiles, paths
+from jarvis.addresses import (
+    CONTROL,
+    DNS_HOST,
+    URL_PATH,
+    local_url,
+    loopback,
+    no_control,
+    private_address,
+    remote_url,
+)
 from jarvis.config_merge import changed_since, merge_toml
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
@@ -35,7 +44,7 @@ from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
@@ -52,33 +61,15 @@ type ToolMode = Literal["all", "routed"]
 EFFORTS: tuple[Effort, ...] = ("none", "low", "medium", "high")  # least to most thinking
 
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_PRIVATE_NETWORKS = tuple(
-    ip_network(network)
-    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
-)
-_DNS_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
-_NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")  # a part of a short-form IPv4 address
-_URL_PATH = re.compile(r"(?:/[a-zA-Z0-9_.~-]+)*/?")
-
-
-def _no_control(text: str) -> str:
-    if _CONTROL.search(text):
-        msg = "must not contain control characters (newlines included)"
-        raise ValueError(msg)
-    return text
-
-
 def _no_control_path(path: Path) -> Path:
-    _no_control(str(path))
+    no_control(str(path))
     return path
 
 
 # Paths and names end up in systemd unit files, so a newline or other control character in one could
 # add a directive; refuse them at the config, where the error can name the key.
 SafePath = Annotated[Path, AfterValidator(_no_control_path)]
-SafeText = Annotated[str, AfterValidator(_no_control)]
+SafeText = Annotated[str, AfterValidator(no_control)]
 
 VRAM_RESERVE_MIN_MIB = 100  # our floor, not the engine's: less leaves a game no real room
 VRAM_RESERVE_MAX_MIB = 65536
@@ -108,29 +99,7 @@ VramReserve = Annotated[
 ]
 
 
-def _check_endpoint(url: str) -> str:
-    """Return `url` when it is an `http` or `https` URL on this machine; empty means unset.
-
-    Jarvis runs locally (docs/plan.md): the model server is on this machine, so a request and the
-    key it carries never leave it.
-
-    Raises:
-        ValueError: the URL has control characters, a password, another scheme or another host.
-    """
-    if not url:
-        return url
-    _no_control(url)
-    parts = urlsplit(url)
-    if parts.username is not None or parts.password is not None:
-        msg = "must not hold a user name or password (keys never live in the config)"
-        raise ValueError(msg)
-    if parts.scheme not in {"http", "https"} or parts.hostname not in _LOOPBACK_HOSTS:
-        msg = "must be an http or https URL on this machine (127.0.0.1, localhost or ::1)"
-        raise ValueError(msg)
-    return url
-
-
-Endpoint = Annotated[str, AfterValidator(_check_endpoint)]
+Endpoint = Annotated[str, AfterValidator(local_url)]
 
 
 class _Section(BaseModel):
@@ -244,88 +213,6 @@ _REPLACED_BY_RUN_CONFIG = frozenset(
 )
 
 
-def _private_address(host: str) -> bool:
-    try:
-        address = ip_address(host)
-    except ValueError:
-        return False
-    return "%" not in host and (
-        address.is_loopback or any(address in network for network in _PRIVATE_NETWORKS)
-    )
-
-
-def resolve_addresses(host: str) -> list[str]:
-    """Return every address a host name resolves to (none when it does not resolve)."""
-    try:
-        found = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return []
-    return sorted({str(info[4][0]) for info in found})
-
-
-def private_endpoint(host: str, resolve: Callable[[str], list[str]] | None = None) -> bool:
-    """Return whether every address of `host` is on this machine or a private network.
-
-    An IP literal is judged as written; a name by everything it resolves to (`resolve`, else the
-    system's resolver), and a name that does not resolve fails.
-    """
-    try:
-        ip_address(host)
-    except ValueError:
-        addresses = (resolve or resolve_addresses)(host)
-        return bool(addresses) and all(_private_address(address) for address in addresses)
-    return _private_address(host)
-
-
-def _loopback(host: str) -> bool:
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return host == "localhost"
-
-
-def _remote_url(url: str, *, allow_plain_http: bool) -> None:
-    _no_control(url)
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-        host = parts.hostname or ""
-    except ValueError:
-        msg = "strata.url must have a valid host and port"
-        raise ValueError(msg) from None
-    authority = f"[{host}]" if ":" in host else host
-    if (
-        not url.startswith(("http://", "https://"))
-        or not host
-        or port == 0
-        or (parts.netloc.casefold() != (f"{authority}:{port}" if port is not None else authority))
-    ):
-        msg = "strata.url needs an HTTP(S) host and optional port, without credentials"
-        raise ValueError(msg)
-    if (
-        {"?", "#"}.intersection(url)
-        or not _URL_PATH.fullmatch(parts.path)
-        or ({"..", "."}.intersection(parts.path.split("/")))
-    ):
-        msg = "strata.url needs a valid path without a query or fragment"
-        raise ValueError(msg)
-    try:
-        ip_address(host)
-    except ValueError:
-        labels = host.removesuffix(".").split(".")
-        dns_name = all(_DNS_HOST.fullmatch(label) for label in labels) and not labels[-1].isdigit()
-        if not dns_name or (parts.scheme == "http" and host != "localhost"):
-            msg = "strata.url needs HTTPS for host names other than localhost"
-            raise ValueError(msg) from None
-    else:
-        if not _private_address(host):
-            msg = "strata.url must point at an address on your own machine or private network"
-            raise ValueError(msg)
-    if parts.scheme == "http" and not _loopback(host) and not allow_plain_http:
-        msg = "strata.url needs HTTPS for LAN access unless strata.allow_plain_http is true"
-        raise ValueError(msg)
-
-
 class StrataConfig(_Section):
     """Where Strata runs, and how Jarvis serves it or connects to it."""
 
@@ -401,14 +288,14 @@ class StrataConfig(_Section):
             ValueError: a setting is invalid or belongs to another mode.
         """
         if self.mode == "remote":
-            _remote_url(self.url, allow_plain_http=self.allow_plain_http)
+            remote_url(self.url, allow_plain_http=self.allow_plain_http)
             if self.tls_ca != Path() and not self.url.startswith("https://"):
                 msg = "strata.tls_ca requires an HTTPS URL"
                 raise ValueError(msg)
         elif self.url or self.allow_plain_http or self.tls_ca != Path() or self.remote_pictures:
             msg = "strata.url, allow_plain_http, tls_ca and remote_pictures need remote mode"
             raise ValueError(msg)
-        if not _private_address(self.listen) or (
+        if not private_address(self.listen) or (
             self.mode != "backend" and self.listen != "127.0.0.1"
         ):
             msg = "strata.listen must be a loopback or private IP address in backend mode"
@@ -421,11 +308,11 @@ class StrataConfig(_Section):
 
     def serves_beyond_loopback(self) -> bool:
         """Whether a backend listens where other machines reach it, in cleartext HTTP."""
-        return self.mode == "backend" and not _loopback(self.listen)
+        return self.mode == "backend" and not loopback(self.listen)
 
     def plain_lan(self) -> bool:
         """Whether client requests and credentials travel in cleartext beyond loopback."""
-        return self.url.startswith("http://") and not _loopback(urlsplit(self.url).hostname or "")
+        return self.url.startswith("http://") and not loopback(urlsplit(self.url).hostname or "")
 
     @model_validator(mode="before")
     @classmethod
@@ -912,7 +799,7 @@ def _check_root(root: str) -> str:
     Raises:
         ValueError: anything else, or a root with a control character.
     """
-    if not root or _CONTROL.search(root) or not (root == "~" or root.startswith(("~/", "/"))):
+    if not root or CONTROL.search(root) or not (root == "~" or root.startswith(("~/", "/"))):
         msg = "a root must be ~, a path under ~/ or an absolute path, on one line"
         raise ValueError(msg)
     return root
@@ -1228,6 +1115,7 @@ class UpdateConfig(_Section):
 
 # A name in a plugin marketplace or plugin: lowercase letters, digits and hyphens.
 _PLUGIN_NAME = r"[a-z0-9][a-z0-9-]{0,39}"
+_NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")  # a part of a short-form IPv4 address
 GITHUB_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}")
 _PRIVATE_SUFFIXES = (".local", ".internal", ".lan", ".localhost", ".home.arpa")
 MAX_PLUGIN_URL_CHARS = 300
@@ -1250,7 +1138,7 @@ def _public_host(source: str) -> None:
     if not plain:
         msg = "must be owner/repo on GitHub or a plain https:// address of a Git repository"
         raise ValueError(msg)
-    if not _URL_PATH.fullmatch(parts.path) or ".." in parts.path.split("/") or parts.path == "/":
+    if not URL_PATH.fullmatch(parts.path) or ".." in parts.path.split("/") or parts.path == "/":
         msg = "must name a repository on its host"
         raise ValueError(msg)
     try:
@@ -1263,7 +1151,7 @@ def _public_host(source: str) -> None:
     labels = host.split(".")
     if (
         len(labels) < MIN_HOST_LABELS
-        or not all(_DNS_HOST.fullmatch(label) for label in labels)
+        or not all(DNS_HOST.fullmatch(label) for label in labels)
         or _NUMBER_LABEL.fullmatch(labels[-1])  # 127.1 and 0x7f.1 are addresses to the resolver
     ):
         msg = "must name a public host (a name with a dot and a top-level name that is no number)"
@@ -1281,7 +1169,7 @@ def marketplace_url(source: str) -> str:
     network (an IP address, a name without a dot, `.local`, `.lan` and the like). Anything else
     raises `ValueError`.
     """
-    _no_control(source)
+    no_control(source)
     if GITHUB_REPO.fullmatch(source):
         return f"https://github.com/{source.removesuffix('.git')}.git"
     _public_host(source)

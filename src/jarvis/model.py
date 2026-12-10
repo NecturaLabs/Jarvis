@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from jarvis import ramguard, statusbell
-from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN, private_endpoint
+from jarvis.addresses import private_endpoint
+from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN
 from jarvis.efforts import Routing
 from jarvis.jsonutil import obj, objs, unbroken_json
 

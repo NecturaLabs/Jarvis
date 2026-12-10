@@ -10,7 +10,7 @@ import termios
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import config, installed, modes, paths, services, update
+from jarvis import addresses, config, installed, modes, paths, services, update
 from jarvis.cli.common import load_config, pinned_bytes
 from jarvis.cli.shared import setup_persona
 from jarvis.cli.units import SYSTEMCTL_S, systemctl, unit_state
@@ -358,7 +358,7 @@ def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.C
 def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     if cfg.strata.tls_ca != Path():
         tls_context(cfg.strata.tls_ca)
-    if not config.private_endpoint(cfg.strata.host()):
+    if not addresses.private_endpoint(cfg.strata.host()):
         msg = f"strata.url's {NOT_PRIVATE}"
         raise config.ConfigError(msg)
     # An explicit endpoint always needs a key. A routine setup reuses private state.

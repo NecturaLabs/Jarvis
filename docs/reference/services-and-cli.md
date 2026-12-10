@@ -310,6 +310,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Write the log.
 
+### `addresses.py`
+
+**Owns.** Which web addresses the config may name: this PC (`local_url`), the owner's model server on another machine (`remote_url`), and whether a name leads only to private addresses when it is used (`private_endpoint`).
+
+**Must not.** Connect to anything, or look a name up when the config is read.
+
 ### `config_migrate.py`
 
 **Owns.** The ordered steps that bring a config file from any past `schema_version` to the current one, run by `config.load` in memory; `SCHEMA_VERSION` is one more than the number of steps, and `tests/fixtures/config/v<N>.toml` keeps a file of each past version loading.

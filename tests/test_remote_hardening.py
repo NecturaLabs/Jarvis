@@ -140,7 +140,7 @@ def _resolving(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> list[str]:
         asked.append(host)
         return list(addresses)
 
-    monkeypatch.setattr(config, "resolve_addresses", resolve)
+    monkeypatch.setattr("jarvis.addresses.resolve_addresses", resolve)
     return asked
 
 
