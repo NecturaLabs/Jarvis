@@ -187,6 +187,7 @@ def test_importing_the_tool_loads_no_audio_voice_or_subprocess_module() -> None:
         "sounddevice",
         "livekit",
         "piper",
+        "piper_tts",
         "onnxruntime",
     ]
     code = (

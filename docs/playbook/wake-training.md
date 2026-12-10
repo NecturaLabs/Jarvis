@@ -19,9 +19,8 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
   uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.4" "livekit-wakeword-bench==0.1.2"
   ```
 
-  Jarvis's own runtime stays pinned at `livekit-wakeword` 2.1.3 in `pyproject.toml`. A model trained with 2.1.4
-  runs on the 2.1.3 runtime: the two score the same clips within 2.4e-7, so train with 2.1.4 and deploy to the
-  pinned runtime as it is.
+  Jarvis's own runtime is pinned at `livekit-wakeword` 2.1.4 in `pyproject.toml`, the version that trains. It
+  scores the same clips as 2.1.3 did within 2.4e-7, so models trained with either deploy to it as they are.
 
   The trainer's `setup` step downloads about 20 GB of noise, room and speech sources into the Hugging Face cache
   in your home folder (`~/.cache/huggingface`), and keeps generated speech under `WORK/.cache/lkwb`. Log in to

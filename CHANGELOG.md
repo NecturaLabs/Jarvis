@@ -228,6 +228,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Dependencies moved to their latest releases: `aioquic` 1.9.3, `livekit-wakeword` 2.1.4 (the version that trains wake
+  models), `piper-tts` 1.9.0 (Jarvis imports it as `piper_tts` now, the package's new name), and `coverage` and
+  `hypothesis` for the tests.
+
 - A microphone request is yours whatever else plays when no echo check can run (`audio.listen_to_pc` off, or PC
   audio muted): serious actions and downloads are no longer refused because music or a video plays, and the
   `unchecked_audio` mark is gone from the audit log. A voice from your speakers that says the wake word is then

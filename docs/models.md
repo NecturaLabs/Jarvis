@@ -1183,7 +1183,7 @@ TEXT --out FILE` speaks with it. Only the maintainer's tool can: Jarvis has no s
 
 ### Piper (any other `audio.voice` value)
 
-- `piper-tts` 1.8.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
+- `piper-tts` 1.9.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
   `<name>.onnx.json` beside it and set `audio.voice = "<name>"`. `audio.speech_speed` sets Piper's length
   scale (the voice's own scale divided by the speed).
 - Licence: `piper-tts` is GPL-3.0-or-later (package metadata). Each Piper voice has its own licence: check
@@ -1293,7 +1293,7 @@ and Silero VAD from v6.2.3. It leaves a file at the destination untouched if it 
 pin. Run it again to continue an interrupted download, or check the installed files with
 `jarvis doctor`.
 
-- **Wake word:** the LiveKit `hey_jarvis` model, run by `livekit-wakeword` 2.1.3 on CPU, at
+- **Wake word:** the LiveKit `hey_jarvis` model, run by `livekit-wakeword` 2.1.4 on CPU, at
   `<data_dir>/wake/hey_jarvis.onnx`. Threshold: `audio.wake_threshold`, or its own in
   `audio.wake_thresholds`. Licence: Apache-2.0 for the code (package metadata) and the weights (the wheel's
   `NOTICE`); the file is pinned to release 2.1.3 in `models.py`.
@@ -1381,16 +1381,16 @@ alone never scored above 0.052. The full table and the choice are in
 
 | Package | Version | Licence (package metadata) |
 |---|---|---|
-| aioquic (HTTP/3 and TLS certificate handling) | 1.9.2 | BSD-3-Clause |
+| aioquic (HTTP/3 and TLS certificate handling) | 1.9.3 | BSD-3-Clause |
 | cryptography (local TLS certificates) | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | h2 (HTTP/2) | 4.4.1 | MIT |
 | httpcore (used directly by the web guard) | 1.0.9 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
-| livekit-wakeword | 2.1.3 | Apache-2.0 |
+| livekit-wakeword | 2.1.4 | Apache-2.0 |
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | onnxruntime | 1.32.0 | MIT |
 | pillow (checks and shrinks pictures for the model) | 13.0.0 | MIT-CMU |
-| piper-tts | 1.8.0 | GPL-3.0-or-later |
+| piper-tts | 1.9.0 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
 | pydantic | 2.14.4 | MIT |
 | pykakasi (Japanese kanji as kana, for speaking Japanese) | 2.3.0 | GPL-3.0-or-later |

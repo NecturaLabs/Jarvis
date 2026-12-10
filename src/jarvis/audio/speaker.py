@@ -178,7 +178,7 @@ def _build_synthesizer(
             language=language,
         )
         return lambda text: (blue.synthesize(text).tobytes(), BLUETTS_RATE)
-    from piper import PiperVoice, SynthesisConfig
+    from piper_tts import PiperVoice, SynthesisConfig
 
     piper = PiperVoice.load(files[0])
     # Piper's length scale is the time per sound, so a faster speed is a shorter one.

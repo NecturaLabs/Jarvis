@@ -50,6 +50,7 @@ banned-module-level-imports = [
   "livekit",
   "parselmouth",
   "piper",
+  "piper_tts",
   "trafilatura",
 ]
 

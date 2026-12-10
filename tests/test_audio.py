@@ -1393,7 +1393,7 @@ class _FakePiperVoice:
 def test_a_piper_voice_speaks_at_the_configured_speed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import piper
+    import piper_tts as piper
 
     _FakePiperVoice.loaded.clear()
     monkeypatch.setattr(piper, "PiperVoice", _FakePiperVoice)
@@ -1412,7 +1412,7 @@ def test_an_english_piper_voice_says_a_lone_capital_a_as_the_letter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, espeak_voice: str, said: str
 ) -> None:
     """Piper phonemizes with the same espeak, which reads every lone "A" as the article."""
-    import piper
+    import piper_tts as piper
 
     _FakePiperVoice.loaded.clear()
     monkeypatch.setattr(_FakePiperVoice, "espeak_voice", espeak_voice)

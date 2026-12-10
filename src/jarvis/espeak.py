@@ -24,7 +24,7 @@ _NEXT_WORD = re.compile(r"\s+[\"\u201c'\u2018(\[]?([^\W\d_])")
 
 def lock() -> threading.Lock:
     """Return the one lock every espeak call in the process holds: Piper's own."""
-    from piper import voice
+    from piper_tts import voice
 
     # Piper's voices take this lock; sharing it keeps their calls and ours apart.
     return voice._ESPEAK_PHONEMIZER_LOCK  # ruff: ignore[private-member-access] - Piper's own lock
@@ -35,8 +35,8 @@ def clauses(text: str, voice: str) -> list[tuple[str, str, bool]]:
 
     Each clause comes with its terminator and whether a sentence ends there.
     """
-    from piper import espeakbridge
-    from piper.phonemize_espeak import ESPEAK_DATA_DIR
+    from piper_tts import espeakbridge
+    from piper_tts.phonemize_espeak import ESPEAK_DATA_DIR
 
     with lock():
         espeakbridge.initialize(str(ESPEAK_DATA_DIR))
