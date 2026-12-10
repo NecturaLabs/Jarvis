@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 from dataclasses import replace
+from email.message import Message
 from typing import TYPE_CHECKING, override
 
 import httpx
@@ -407,6 +408,24 @@ def test_the_page_hosted_apart_may_listen_and_no_other_site(
         page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
         assert page.status == status
         page.close()
+
+
+def test_a_page_gone_before_it_is_answered_frees_its_place(tmp_path: Path, speech: Speech) -> None:
+    server, page = socket.socketpair()
+    page.close()
+    handshake = Message()
+    for name, value in (
+        ("Connection", "Upgrade"),
+        ("Upgrade", "websocket"),
+        ("Sec-WebSocket-Version", "13"),
+        ("Sec-WebSocket-Key", base64.b64encode(os.urandom(16)).decode()),
+    ):
+        handshake[name] = value
+    with server:
+        listener = listen.Listener(speech, tmp_path, lambda: True)
+        assert listen.serve(server, handshake, listener) is None
+    with speech.dictation(tmp_path):
+        pass
 
 
 def test_a_page_that_sends_next_to_nothing_is_let_go(
