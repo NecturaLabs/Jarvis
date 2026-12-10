@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no `unchecked_audio` mark
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -297,3 +297,8 @@ With sounds, a short reply and one after a tool are unchanged within the noise: 
 the first piece, its synthesis and the own-voice check. The stand-in player starts in about as long as the
 synthesis hides, so the gain of starting `pw-play` early, whose start-up was not measured (it would need the
 owner's audio), is not in these figures.
+
+## Amendment (2026-12-10): no mark for other audio
+
+The `unchecked_audio` mark named above is gone: only `pc_overlap` makes the owner's words a request of their own, or is carried into a request they take over. With PC audio off or muted, a microphone
+request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).

@@ -173,7 +173,6 @@ def test_a_file_already_there_keeps_its_name(tmp_path: Path) -> None:
         {"words": f"download {URL}", "scheduled": True},  # a job that fell due
         {"words": f"download {URL}", "outside": {"web"}},  # a page was read
         {"words": f"download {URL}", "pc_overlap": True},  # PC audio played over it
-        {"words": f"download {URL}", "unchecked_audio": True},  # other audio, no echo check
     ],
 )
 def test_an_address_not_surely_given_by_the_owner_in_this_request_is_refused(

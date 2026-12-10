@@ -94,10 +94,9 @@ class Steer:
     text: str
     origin: Origin = Origin.OWNER_SPEECH
     heard: str = ""
-    # The owner's words came just after PC audio played, or over other audio no check could hear:
-    # a request PC audio began that they take over carries the mark (`Request.take_over`).
+    # The owner's words came just after PC audio played: a request PC audio began that they take
+    # over carries the mark (`Request.take_over`).
     pc_overlap: bool = False
-    unchecked_audio: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,10 +147,8 @@ class Hooks:
     microphone request. One that stays the owner's is refused a serious call, since nothing
     asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
     wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
-    "echo", "none" or "not_run". `unchecked_audio` marks a microphone request made while another
-    program played audio (or that could not be told) when PC audio is not listened to, so no
-    echo check ran: a caller's voice from the speakers may be what the microphone heard, and
-    only a serious call refuses it (#114). It is not `pc_overlap`, which more refusals read.
+    "echo", "none" or "not_run", or "muted" when PC audio was muted and no check ran, which is only
+    audited (ADR 0056).
     `context` hears how full the model's context is, `{"used", "window", "estimated"}` in tokens:
     after every model call (from its own usage, `estimated` False) and after every tool result
     joins the request (an estimate), and after a compaction. `compacted` hears
@@ -205,7 +202,6 @@ class Hooks:
     pc_overlap: bool | None = None
     pc_wake_gap_s: float | None = None
     pc_echo: str = ""
-    unchecked_audio: bool = False
     commands: shortcuts.Reach = shortcuts.Reach.NONE
     # Told the name of an operation marked `slow` as it starts.
     started_slow: Callable[[str], None] = lambda _op: None

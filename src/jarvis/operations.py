@@ -169,9 +169,7 @@ class Request:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
     audio source during an explicit owner grant, without changing who spoke. `pc_overlap` marks
     one kept as the owner's that came just after PC audio played (#86): a caller's echo the check
-    missed may be what asked, so what would pass the owner's words on refuses it. `unchecked_audio`
-    marks a microphone request made while another program played audio and PC audio is not
-    listened to, so no echo check ran (#114): only a serious call refuses it. Tools that can
+    missed may be what asked, so what would pass the owner's words on refuses it. Tools that can
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
@@ -205,7 +203,6 @@ class Request:
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
-    unchecked_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
     sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
     said: str = field(default="", repr=False)  # what a request heard in PC audio said (ADR 0043)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
@@ -358,13 +355,13 @@ class Request:
         self.steered.append(words)
         self.sources.give(words)
 
-    def take_over(self, heard: str, *, pc_overlap: bool, unchecked_audio: bool) -> None:
+    def take_over(self, heard: str, *, pc_overlap: bool) -> None:
         """Make a request PC audio began the owner's: the owner spoke over it (ADR 0008).
 
         From now on it acts with the owner's authority. What PC audio said in it (`heard`) stays
         outside text with its origin, so a side effect it steered is refused as for any owner's
-        request that read outside text (ADR 0042); the owner's words carry their own marks
-        (`pc_overlap`, `unchecked_audio`). A frozen record changes only here, once.
+        request that read outside text (ADR 0042); the owner's words carry their own mark
+        (`pc_overlap`). A frozen record changes only here, once.
         """
         if not self.foreign:
             return
@@ -372,7 +369,6 @@ class Request:
             "foreign": False,
             "delegated": False,
             "pc_overlap": pc_overlap,
-            "unchecked_audio": unchecked_audio,
         }
         for name, value in changed.items():
             # The record is frozen so nothing else changes whose it is; this is its one change.
@@ -439,7 +435,6 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     noted: str = "",
     delegated: bool = False,
     pc_overlap: bool = False,
-    unchecked_audio: bool = False,
     said: str = "",
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
@@ -455,7 +450,6 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
         noted=noted,
         delegated=delegated,
         pc_overlap=pc_overlap,
-        unchecked_audio=unchecked_audio,
     )
     token = _CURRENT.set(request)
     try:

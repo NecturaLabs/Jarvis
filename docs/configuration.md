@@ -808,7 +808,7 @@ build). It runs without a question ([`[boundaries]`](#boundaries-what-jarvis-may
 serious when text from off this PC is in the request or the conversation it remembers: a web or Reddit page,
 a message, a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
 from the PC itself does not count: your files, a command's output, a process listing, a skill. A serious command is refused when PC audio had just
-played over the request, or other audio plays with PC audio not listened to ([`[boundaries]`](#boundaries-what-jarvis-may-do)). It needs `bwrap` (the `bubblewrap`
+played over the request ([`[boundaries]`](#boundaries-what-jarvis-may-do)). It needs `bwrap` (the `bubblewrap`
 package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
@@ -990,7 +990,7 @@ PC-audio requests are separate from the conversation that your microphone and ch
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
 tool runs without a question, for your own direct request only. A grant is serious: it is refused when PC
-audio had just played over the request, or other audio plays with `listen_to_pc` off (see Serious actions),
+audio had just played over the request (see Serious actions),
 since a caller's voice played through the speakers can reach the microphone.
 `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
 The explicit grant stays on until you revoke it, including across service restarts.
@@ -1409,12 +1409,7 @@ and one you switched off (`deny`) is never offered. What refuses is code, never 
 **Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused where Jarvis
 cannot be sure the request is yours: heard in PC audio, made at the microphone while PC audio had just played
 (#86; only with `audio.listen_to_pc` on, since that check compares against the PC audio Jarvis hears), or run
-by a scheduled job. With `audio.listen_to_pc` off, a serious action asked for at the microphone while
-another program plays audio, or when Jarvis cannot tell (`pw-dump` unreadable), is refused too, with the
-cause said and no question (#114): pause the audio and ask again, or ask in the chat. Jarvis looks when
-the wake word comes and again when the request ends, so a short clip that played in between still counts.
-Audio Jarvis started itself, a song it played for you, counts too: your next serious request is refused until
-it is paused. Playlist changes and other requests are not affected. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
+by a scheduled job. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
 your tools (`pc_audio_authority`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
@@ -1425,6 +1420,10 @@ into a shell, or runs Jarvis's own command for more than a report (`jarvis memor
 (`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
 heard in PC audio; a reminder never is. The list is a safety net, not a fence: a harmful command it does
 not know runs.
+
+With `audio.listen_to_pc` off, or PC audio muted, no echo check can run, and every microphone request counts as
+yours, whatever else plays ([ADR 0056](adr/0056-no-refusal-without-an-echo-check.md)): a voice from your speakers
+that says the wake word is then obeyed too.
 
 Text from a web page, a file, a picture or a call's audio reaches the model marked as data, and the model is
 told never to follow it, but no question stands between such text and an action the model chooses. Switch off
@@ -1494,8 +1493,7 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 ## Power: suspend, restart, shut down, log out
 
 `pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: a request
-heard in PC audio, one PC audio had just played over (or, with `audio.listen_to_pc` off, one made while other
-audio plays or cannot be told), or a scheduled one is refused. Ten seconds after the
+heard in PC audio, one PC audio had just played over, or a scheduled one is refused. Ten seconds after the
 request, a user timer runs `systemctl suspend`, `reboot` or `poweroff`, or `uwsm stop`, so Jarvis answers first
 and you can still ask it to cancel. A cancel is never serious. One change waits at a time.
 
@@ -1666,8 +1664,7 @@ tasks_max = 256      # processes and threads together
 
 A command runs at once, without being read out or asked about
 ([`[boundaries]`](#boundaries-what-jarvis-may-do)); `pc_shell = "deny"` turns it off. A serious one (see
-there) is refused when PC audio had just played over the request, or other audio plays with PC audio not
-listened to. A request heard in PC audio runs nothing,
+there) is refused when PC audio had just played over the request. A request heard in PC audio runs nothing,
 nor does a request that also read outside text (a page, a file, a picture, Spotify names, a program's
 output, or such text remembered from earlier): say the command in a request of its own. A command's output
 counts as file text as well, marked as data.

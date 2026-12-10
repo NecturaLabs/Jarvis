@@ -111,14 +111,6 @@ _SERIOUS_OVERLAP = Result(
     spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
     "it's quiet.",
 )
-_SERIOUS_OTHER_AUDIO = Result(
-    "Refused: this can be done only on the owner's own request, and another program was playing "
-    "audio when this one was made, or could not be told, with PC audio not listened to, so it may "
-    "have been a voice from the speakers. Say that, and that the owner can pause the audio and "
-    "ask again, or ask in the chat window.",
-    ok=False,
-    spoken="Other audio is playing, or I can't tell. Pause it and ask again.",
-)
 _SERIOUS_SCHEDULED = Result(
     "Refused: a scheduled request cannot do this, since nobody is there to be sure it is wanted. "
     "Say what was not done, and that the owner can ask for it themselves.",
@@ -696,12 +688,6 @@ class AgentGate(AgentWords):
             # nothing asks: refused, as heard in PC audio is.
             self._audit.record("tool_rejected", op=op.name, reason="serious, PC audio just played")
             return _SERIOUS_OVERLAP
-        if turn.request and turn.request.unchecked_audio:
-            # Music or a call played (or that could not be told) and no echo check ran, as PC
-            # audio is not listened to: a caller's voice from the speakers may be what the
-            # microphone heard (#114).
-            self._audit.record("tool_rejected", op=op.name, reason="serious, other audio unchecked")
-            return _SERIOUS_OTHER_AUDIO
         if turn.request and turn.request.scheduled:
             # Nobody may be there, and the words came from a request set earlier (ADR 0041).
             self._audit.record("tool_rejected", op=op.name, reason="serious, scheduled")

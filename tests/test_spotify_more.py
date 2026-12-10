@@ -415,17 +415,6 @@ def test_someone_else_changes_a_playlist_only_with_its_own_switch(tmp_path: Path
     assert fake.calls("POST", "/playlists/p1/items")
 
 
-def test_a_playlist_change_made_over_other_audio_is_not_refused_for_it(tmp_path: Path) -> None:
-    # #114: music playing marks only a serious call's refusal, not the playlist one (#99).
-    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
-    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
-
-    with request_scope(foreign=False, words="add this to road trip", unchecked_audio=True):
-        _run(library, _ROAD_TRIP)
-
-    assert fake.calls("POST", "/playlists/p1/items")
-
-
 def test_a_playlist_change_outside_any_request_is_refused(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)

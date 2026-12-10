@@ -33,7 +33,6 @@ from jarvis.voice.constants import (
     State,
 )
 from jarvis.voice.parts import (
-    AudioSample,
     MicWake,
     Transcription,
 )
@@ -91,7 +90,6 @@ class VoiceRequest(VoiceAcknowledge):
         self._cue_at = None  # set by this request's own chime, if it gets one
         if same_wake(self._pc_wake_at, wake_at):
             wake.echoed = True
-        self._sample_audio_at_wake(wake_at)  # a barge-in sampled at its own wake word already
         try:
             if heard is None:
                 self._capture_mic(wake_at, commands)
@@ -107,7 +105,6 @@ class VoiceRequest(VoiceAcknowledge):
         finally:
             self._close_recording(wake_at)  # the activation is over, however it ended
             self._mic_wake = None
-            self._wake_audio = None
             self._end_clip(wake.outcome, wake_at)
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
@@ -284,6 +281,8 @@ class VoiceRequest(VoiceAcknowledge):
     def _beside_pc(self, samples: NDArray[np.int16], wake_at: float | None) -> _PcBeside | None:
         """Say what PC audio did around a microphone request; None when it is not listened to.
 
+        Muted for any of that time counts as not listened to: the request is the owner's (ADR 0056).
+
         The request is compared with the PC audio kept when its capture ended (`echo_of`), or,
         for one not captured here, with what is kept now. A check that fails leaves the request
         as it was, says it did not run, and marks it as beside PC audio: it was not cleared.
@@ -292,7 +291,7 @@ class VoiceRequest(VoiceAcknowledge):
         since = began - OVERLAP_S
         echo = self._echo(since)
         if echo is None:
-            return self._beside_muted_pc(began, since)
+            return None
         pc_wake_at, captured_at = self._pc_wake_at, self._pc_captured_at
         overlap = self._pc_capture_at is not None or any(
             at is not None and at >= since for at in (echo.sound_at, pc_wake_at, captured_at)
@@ -315,48 +314,13 @@ class VoiceRequest(VoiceAcknowledge):
         )
         return _PcBeside(overlap, gap, "echo" if found.echo else "none")
 
-    def _beside_muted_pc(self, began: float, since: float) -> _PcBeside | None:
-        """Say a request PC audio was muted during is beside it, unchecked, when it played since.
-
-        None without PC audio, or when nothing of it came since `since`: other audio playing then
-        marks the request (`_sample_unchecked_audio`).
-        """
-        echo, pc_wake_at = self._pc_echo, self._pc_wake_at
-        if echo is None:
-            return None
-        times = (echo.sound_at, pc_wake_at, self._pc_captured_at)
-        if self._pc_capture_at is None and not any(at is not None and at >= since for at in times):
-            return None
-        gap = None if pc_wake_at is None else round(began - pc_wake_at, 2)
-        return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
+    def _unheard_pc(self, origin: Origin) -> str:
+        """Say, for the audit log alone, that a mute kept a request from the echo check."""
+        return "muted" if origin is Origin.OWNER_SPEECH and self._pc_echo is not None else ""
 
     def _began(self, samples: NDArray[np.int16], wake_at: float | None) -> float:
         """When a request began: its wake word, or, for one heard without, its first sample."""
         return wake_at if wake_at is not None else self._clock() - samples.size / RATE
-
-    def _sample_unchecked_audio(
-        self, origin: Origin, wake_at: float | None, since: float | None = None
-    ) -> list[AudioSample]:
-        """Start reading whether other audio plays for a microphone request (#114).
-
-        Only when PC audio is not listened to, or was muted since the request began (`since`,
-        else `wake_at`): then no echo check can tell a caller's voice from the speakers from the
-        owner's, and a serious call is refused while other audio plays (or that cannot be told).
-        One reading was begun at the wake word (`handle_wake`); this is the second, as the
-        capture ends. Both run off the loop's thread.
-        """
-        began = since if since is not None else wake_at
-        checked_from = None if began is None else began - OVERLAP_S  # as `_beside_pc` checks
-        if origin is not Origin.OWNER_SPEECH or self._echo(checked_from) is not None:
-            return []
-        woke = None if wake_at is None else self._sample_audio_at_wake(wake_at)
-        now = AudioSample(self._media_playing)
-        return [now] if woke is None else [woke, now]
-
-    @staticmethod
-    def _unchecked_audio(samples: list[AudioSample]) -> bool:
-        """Whether any reading found other audio playing or could not tell (fail closed)."""
-        return any(sample.playing() is not False for sample in samples)
 
     def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
@@ -426,8 +390,6 @@ class VoiceRequest(VoiceAcknowledge):
         kept: Recording | None = None,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
-        # read while it is transcribed
-        audio = self._sample_unchecked_audio(origin, wake_at, self._began(samples, wake_at))
         spoken = self._speaks()  # a spoken line, once the request is taken, in the chime's place
         if (
             self._cues_on()
@@ -494,7 +456,6 @@ class VoiceRequest(VoiceAcknowledge):
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
             commands=commands,
             beside=beside,
-            unchecked_audio=self._unchecked_audio(audio),
             taken=spoken and origin is Origin.OWNER_SPEECH,
             session=_untold if kept is None else kept.kept_in,
         )
@@ -580,7 +541,6 @@ class VoiceRequest(VoiceAcknowledge):
         pc_audio_at: float | None = None,
         commands: Reach = Reach.NONE,
         beside: _PcBeside | None = None,
-        unchecked_audio: bool = False,
         taken: bool = False,
         session: Callable[[str], None] = _untold,
     ) -> float:
@@ -589,9 +549,8 @@ class VoiceRequest(VoiceAcknowledge):
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
         is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
         `commands` is how far the way the words were heard lets them take a plain command.
-        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`);
-        `unchecked_audio` that it was made over other audio with no echo check
-        (`Hooks.unchecked_audio`). `taken` says a line once the work is under way (`_say_taken`).
+        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`).
+        `taken` says a line once the work is under way (`_say_taken`).
         `session` is told the transcript session the request is kept in (`Hooks.session`).
         Words said over it while it runs steer it (`VoiceSteer`), until its reply has played.
         """
@@ -633,7 +592,7 @@ class VoiceRequest(VoiceAcknowledge):
             self._work_event(entry)
 
         self._arm_failed(origin, scheduled=scheduled)
-        self._open_steering(origin, (bool(beside is not None and beside.overlap), unchecked_audio))
+        self._open_steering(origin, overlap=beside is not None and beside.overlap)
         self._watch_work()
         working = self._working_timer(
             origin, scheduled=scheduled, taken=self._say_taken if taken else None
@@ -662,8 +621,13 @@ class VoiceRequest(VoiceAcknowledge):
                     narrate=self.say_progress,
                     pc_overlap=None if beside is None else beside.overlap,
                     pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
-                    pc_echo="" if beside is None else beside.echo,
-                    unchecked_audio=unchecked_audio,
+                    pc_echo=(
+                        beside.echo
+                        if beside is not None
+                        else ""
+                        if scheduled
+                        else self._unheard_pc(origin)
+                    ),
                     session=session,
                     steer=self._take_steers,
                     steering=self._steering,

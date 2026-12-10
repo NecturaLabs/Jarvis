@@ -1,6 +1,6 @@
 # ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
 
-**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox
+**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio
 **Date:** 2026-12-03
 **Amends:** [ADR 0031](0031-pc-audio-authority.md)
 
@@ -273,3 +273,8 @@ The owner decided the sandbox may play, queue and control Spotify on their accou
 - `src/jarvis/paths.py`, `src/jarvis/profiles.py`, `src/jarvis/profileops.py`, `src/jarvis/cli/profile.py`,
   `src/jarvis/agent/gate.py` (`_ungranted`, `_contained_scope`), `src/jarvis/operations.py`
   (`Operation.contained`, `Request.sandboxed`, `Request.said`), `src/jarvis/persona.py`, `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.
+
+## Amendment (2026-12-10): no refusal for other audio
+
+`switch_environment` is no longer refused for other audio playing with none listened to, as said above. With PC audio off or muted, a microphone
+request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).

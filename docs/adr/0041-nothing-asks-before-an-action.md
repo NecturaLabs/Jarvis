@@ -1,6 +1,6 @@
 # ADR: Nothing asks before an action
 
-**Status:** accepted; amended 2026-12-03 (below): a serious call from the microphone is refused while other audio plays when PC audio is not listened to; amended by [ADR 0042](0042-outside-text-steers-no-side-effect.md) (2026-12-03): a side effect that outside text steered is refused
+**Status:** accepted; amended 2026-12-03 (below): a serious call from the microphone is refused while other audio plays when PC audio is not listened to (withdrawn by [ADR 0056](0056-no-refusal-without-an-echo-check.md), 2026-12-10); amended by [ADR 0042](0042-outside-text-steers-no-side-effect.md) (2026-12-03): a side effect that outside text steered is refused
 **Date:** 2026-12-02
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0003](0003-pc-audio-is-not-the-owner.md),
 [ADR 0009](0009-lookups-without-a-yes-and-searxng-idle.md), [ADR 0016](0016-headless-browser.md),
@@ -73,7 +73,7 @@ asked is code a later change could wake.
 - **The echo check is off by default.** A request the speakers played that the microphone took for the
   owner's is caught only by the echo check (#86), which compares against the PC audio Jarvis hears and
   so works only with `audio.listen_to_pc` on. With it off (the default), a serious call from such a
-  request runs; before, it was asked about. (Amended 2026-12-03, below: not while other audio plays.)
+  request runs; before, it was asked about. (An amendment of 2026-12-03, below, refused it while other audio played; withdrawn by [ADR 0056](0056-no-refusal-without-an-echo-check.md).)
 - **Scheduled jobs.** A scheduled request runs unasked like any other, and its serious calls are
   refused; adding one tells the model so, so it can tell the owner.
 
@@ -84,6 +84,8 @@ asked is code a later change could wake.
 - `src/jarvis/policy.py`, `src/jarvis/agent/`, `src/jarvis/config_migrate.py`, `docs/reference/agent-and-policy.md`
 
 ## Amendment (2026-12-03): a serious call over other audio, with no echo check
+
+**Withdrawn 2026-12-10 by [ADR 0056](0056-no-refusal-without-an-echo-check.md); kept as history.**
 
 The echo note above left a gap: with `audio.listen_to_pc` off, nothing could tell a caller's voice from the
 speakers from the owner's, so a serious call from the microphone ran even while a call or a video played.

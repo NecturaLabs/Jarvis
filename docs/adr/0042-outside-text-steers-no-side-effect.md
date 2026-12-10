@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -241,3 +241,7 @@ text". The model, told the owner "can ask for it themselves", guessed where the 
   egress is the real cost: such a command can send the profile's workspace files to a public host
   on ports 80 and 443. The owner's files and other profiles' workspaces stay out of its reach.
 
+## Amendment (2026-12-10): no refusal for other audio
+
+The refusal of a serious call over other audio, named above, is gone. With PC audio off or muted, a microphone
+request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).

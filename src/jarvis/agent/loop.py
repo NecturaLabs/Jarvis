@@ -222,7 +222,6 @@ class Agent(AgentSteps):
                 hushed=hooks.hushed,
                 making_sound=hooks.making_sound,
                 pc_overlap=bool(hooks.pc_overlap) and not foreign,
-                unchecked_audio=hooks.unchecked_audio and not foreign,
             ) as request,
             self._audit.watching(hooks.recorded),
         ):
@@ -351,7 +350,6 @@ class Agent(AgentSteps):
             **({"input_recording": hooks.input_recording} if hooks.input_recording else {}),
             **({"source": "spoken"} if self._spoken else {}),
             **({"source": "note", "note": self._noted} if self._noted else {}),
-            **({"unchecked_audio": True} if hooks.unchecked_audio else {}),
             **(
                 {
                     "pc_overlap": hooks.pc_overlap,
@@ -359,6 +357,8 @@ class Agent(AgentSteps):
                     "pc_echo": hooks.pc_echo,
                 }
                 if hooks.pc_overlap is not None
+                else {"pc_echo": hooks.pc_echo}
+                if hooks.pc_echo
                 else {}
             ),
         )

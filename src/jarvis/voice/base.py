@@ -28,7 +28,6 @@ from jarvis.voice.constants import (
     time_asleep,
 )
 from jarvis.voice.parts import (
-    AudioSample,
     MicWake,
     PcListener,
     PcRequest,
@@ -186,7 +185,7 @@ class VoiceBase:
         `mic_muted` says whether the owner muted the microphone (its frames are silence then): no
         wake word is looked for in them and no follow-up is listened for. While `pc_mute` is on,
         PC audio is not listened to, as while paused, and no echo check runs on a microphone
-        request (#114).
+        request (ADR 0056).
         `reopen` starts the microphone again after its capture ended on its own (PipeWire
         restarted, the microphone unplugged) and answers False once Jarvis is stopping; without
         it, that end ends the loop. While `locked` is true, a wake word or a PC request is
@@ -288,8 +287,6 @@ class VoiceBase:
         # The PC audio kept to compare microphone requests with (#86).
         self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: MicWake | None = None
-        # Whether other audio played when the wake word came, for the request it begins (#114).
-        self._wake_audio: tuple[float, AudioSample] | None = None
         self._pc_speech: int = 0  # PC speech frames heard while waiting for a follow-up
         self._chiming: threading.Thread | None = None
         self._cue_at: float | None = None  # when the wake chime's player started (`clock`)
@@ -312,11 +309,10 @@ class VoiceBase:
         self._steer_added = threading.Event()
         self._steers: list[Steering] = []
         # Whether the request in flight takes words said over it, whose request it is, and
-        # whether it came just after PC audio played or over other audio no check could hear
-        # (`pc_overlap`, `unchecked_audio`).
+        # whether it came just after PC audio played (`pc_overlap`).
         self._steerable = False
         self._steer_origin: Origin | None = None
-        self._steer_marks = (False, False)
+        self._steer_overlap = False
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
@@ -445,7 +441,7 @@ class VoiceBase:
         """The PC audio kept for the echo check of speech since `since` (None: now).
 
         None without PC audio, and when PC audio was muted at any time since then: what it kept
-        misses that time, so the echo check could not clear the speech (#114).
+        misses that time, so no echo check runs on the speech (ADR 0056).
         """
         if self._pc_echo is None or not self._pc_mute.heard_since(since):
             return None
@@ -648,20 +644,6 @@ class VoiceBase:
                 dropped.answered.set()
             if keep:
                 self._keep_pc_unanswered(dropped)
-
-    def _sample_audio_at_wake(self, wake_at: float) -> AudioSample:
-        """Start reading whether other audio plays for the wake word at `wake_at`, once.
-
-        Read at every wake word: with PC audio listened to, the echo check decides (#114), and
-        the reading counts only when PC audio is muted before the request ends, so no echo check
-        can clear it. The wake word's own reading catches a short clip that has ended by the
-        time the request has.
-        """
-        if self._wake_audio is not None and self._wake_audio[0] == wake_at:
-            return self._wake_audio[1]
-        sample = AudioSample(self._media_playing)
-        self._wake_audio = (wake_at, sample)
-        return sample
 
     def _direct_pc_wake(self, wake_at: float) -> bool:
         return same_wake(self._pc_capture_at, wake_at) or (

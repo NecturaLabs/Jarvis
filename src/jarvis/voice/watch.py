@@ -160,7 +160,6 @@ class VoiceWatch(VoiceHearing):
         if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
             return False
         self._keep_clip(wake_at)
-        self._sample_audio_at_wake(wake_at)  # the request it begins is answered later
         # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it answers
         # that; without, it goes on.
         if self._hold_for_request(frames, wake_at, speaking=speaking):
@@ -320,14 +319,14 @@ class VoiceWatch(VoiceHearing):
         del samples, wake_at, capture_s
         return None
 
-    def _open_steering(self, origin: Origin, marks: tuple[bool, bool]) -> None:
+    def _open_steering(self, origin: Origin, *, overlap: bool) -> None:
         """Let the request now in flight take words said over it; `origin` says whose it is.
 
-        `marks` are its `pc_overlap` and `unchecked_audio`: words heard with a mark the request
-        lacks are a request of their own, so they keep the refusals it brings.
+        `overlap` is its `pc_overlap`: words heard with that mark when the request lacks it are a
+        request of their own, so they keep the refusals it brings.
         """
         with self._steer_lock:
-            self._steerable, self._steer_origin, self._steer_marks = True, origin, marks
+            self._steerable, self._steer_origin, self._steer_overlap = True, origin, overlap
 
     def _close_steering(self) -> None:
         """Take no more words into the request in flight: from now, they are their own request."""

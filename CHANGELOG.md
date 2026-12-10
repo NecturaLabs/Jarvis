@@ -12,8 +12,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
   reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.
   The mutes outlast a restart, and the control socket takes them as `mute_mic`, `unmute_mic`, `mute_pc` and
-  `unmute_pc`, with `mic_muted`, `pc_muted` and `hears_pc` in its status. While PC audio is muted no echo check
-  can hear it, so a microphone request made over other audio counts as unchecked, as with `listen_to_pc` off.
+  `unmute_pc`, with `mic_muted`, `pc_muted` and `hears_pc` in its status.
 
 - `open_app` opens games installed through Steam by their name ("launch Hades"), started as
   Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
@@ -198,6 +197,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A microphone request is yours whatever else plays when no echo check can run (`audio.listen_to_pc` off, or PC
+  audio muted): serious actions and downloads are no longer refused because music or a video plays, and the
+  `unchecked_audio` mark is gone from the audit log. A voice from your speakers that says the wake word is then
+  obeyed; `audio.listen_to_pc` on keeps the check (ADR 0056).
 - `open_app` opens on workspace 1 when the owner names no workspace, instead of asking where.
 - `pc_window` and `pc_window_close` take the program's name: a program with one window open is
   changed or closed in one call, with no window list first. A number from `pc_windows` still names
@@ -1886,8 +1889,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shown to it. Words said while the reply plays continue the same request. The owner steers any request; PC audio
   steers only a request PC audio began, and never pauses or steers the owner's (`steer_refused` in the audit
   log). The owner's words over a request PC audio began make it the owner's (`taken_over`): their own words act,
-  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come with a mark their request
-  lacks (PC audio just played, or other audio no check could hear), or that the request ended before taking, are
+  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come just after PC audio
+  played, when their request did not, or that the request ended before taking, are
   answered as a request of their own, as before. The audit log keeps each steer as `steered` with its origin.
 
 - The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
@@ -1939,12 +1942,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The local chat singing test uses the shared wait helper to check that the voice service removes
   the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
 
-- With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
-  audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
-  again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
-  PipeWire delays nothing. Before, nothing could tell a caller's voice from the speakers from yours, so it
-  ran. Audio Jarvis started itself counts too. Other requests, playlist changes and the shells are
-  unaffected; with `listen_to_pc` on, the echo check decides as before.
 - `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
   (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
   `jarvis.voice` still cover them all.

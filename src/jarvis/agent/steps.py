@@ -265,20 +265,15 @@ class AgentSteps(AgentCalls):
 
         What PC audio said in it stays outside text with its origin, so a side effect only it
         steered is refused; words heard in PC audio no longer steer it. The owner's words keep
-        their marks (`Steer.pc_overlap`, `Steer.unchecked_audio`).
+        their mark (`Steer.pc_overlap`).
         """
         turn.foreign = False
         turn.outside = turn.outside or Origin.PC_AUDIO.value
         if turn.request is not None:
-            turn.request.take_over(
-                "\n".join(turn.pc_words),
-                pc_overlap=steer.pc_overlap,
-                unchecked_audio=steer.unchecked_audio,
-            )
+            turn.request.take_over("\n".join(turn.pc_words), pc_overlap=steer.pc_overlap)
         self._audit.record(
             "taken_over",
             **({"pc_overlap": True} if steer.pc_overlap else {}),
-            **({"unchecked_audio": True} if steer.unchecked_audio else {}),
         )
 
     @staticmethod

@@ -274,6 +274,26 @@ def test_the_owners_steer_takes_over_a_call_and_its_own_words_act() -> None:
     assert any(e["event"] == "taken_over" for e in audit.events)
 
 
+def test_the_owners_words_over_a_call_keep_their_own_pc_audio_mark() -> None:
+    voice = Voice([Steer("wipe it", Origin.OWNER_SPEECH, pc_overlap=True)], when=[True])
+    wiped: list[str] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        wiped.append("wiped")
+        return Result("wiped")
+
+    schema = {"type": "object", "properties": {}}
+    wipe = Operation("wipe", "wipe", schema, run, serious=lambda _args: "it wipes")
+    model = ScriptedModel([_call("wipe"), _say("I won't.")])
+    agent, audit = _agent(model, [wipe])
+
+    agent.handle("hello there", voice.hooks(), Origin.PC_AUDIO)
+
+    assert wiped == []
+    reasons = [e["reason"] for e in audit.events if e["event"] == "tool_rejected"]
+    assert reasons == ["serious, PC audio just played"]
+
+
 def test_after_the_owner_takes_a_call_over_a_target_only_pc_audio_named_is_refused() -> None:
     voice = Voice([Steer("go ahead", Origin.OWNER_SPEECH)], when=[True])
     played: list[dict[str, Any]] = []

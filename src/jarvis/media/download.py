@@ -83,10 +83,6 @@ NOT_GIVEN = (
     "I only download from an address you said or typed yourself in this request. Say or paste "
     "the address, and ask again."
 )
-NOT_SURE = (
-    "Other audio played while you spoke and I could not tell it apart, so I won't download on "
-    "it. Ask again when it is quiet, or type it."
-)
 FORMATS: dict[str, tuple[str, ...]] = {
     "video": (
         *("-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4"),
@@ -314,8 +310,6 @@ def owner_address(args: dict[str, Any]) -> str:
     request = refuse_unless_owner(
         current_request(), "download that", allowed_outside=frozenset(), allow_overlap=False
     )
-    if request.unchecked_audio:
-        raise OperationRefusedError(NOT_SURE)
     url = str(args["url"]).strip()
     if urlsplit(url).scheme not in {"http", "https"} or url not in written_addresses(request):
         raise OperationRefusedError(NOT_GIVEN)

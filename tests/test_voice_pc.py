@@ -491,11 +491,11 @@ class MutedOncePlayed(PcMute):
         return not self.on and super().heard_since(moment)
 
 
-def test_a_request_just_after_pc_audio_played_stays_marked_beside_it_once_muted() -> None:
-    # Muted, nothing can be echo-checked, but PC audio played within the overlap window.
+def test_a_request_just_after_pc_audio_played_is_the_owners_unmarked_once_muted() -> None:
+    # ADR 0056: muted counts as not listened to, the seconds before the mute included.
     agent, _ = _mic_request(PC_SPEECH, _speech(3, seed=9), muted_after_playing=True)
 
-    assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
+    assert agent.calls == [(Origin.OWNER_SPEECH, None, "muted", None)]
 
 
 def test_the_owners_own_request_while_pc_audio_plays_stays_theirs_and_is_marked() -> None:

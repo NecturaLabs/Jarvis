@@ -82,7 +82,7 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 ### `voice/steer.py`
 
-**Owns.** `VoiceSteer`: words said over the request in flight, made out while the work still waits and handed to it as a `Steer` with whose words they are (owner, 2026-12-03, ADR 0008). At the microphone they are PC audio's when PC audio held the same wake word or the speakers played them, else the owner's; the owner's steer any request, unless they bring a mark the request lacks (`pc_overlap`, `unchecked_audio`), and then are a request of their own; over a request PC audio began they take it over (it is the owner's from then on, PC audio's words in it stay outside text, ADR 0042) and carry their marks into it. PC audio's steer only a request PC audio began: over the owner's the speech goes on and `steer_refused` is audited, and the microphone's copy of words PC audio's watcher hears itself is dropped. PC audio's watcher holds a reply to PC audio and steers it from named apps only (`_held_for_pc`, `_pc_steer`). What was heard of the answer goes with the words (`Steer.heard`), and the heard cue plays as for a request taken.
+**Owns.** `VoiceSteer`: words said over the request in flight, made out while the work still waits and handed to it as a `Steer` with whose words they are (owner, 2026-12-03, ADR 0008). At the microphone they are PC audio's when PC audio held the same wake word or the speakers played them, else the owner's; the owner's steer any request, unless they bring a `pc_overlap` the request lacks, and then are a request of their own; over a request PC audio began they take it over (it is the owner's from then on, PC audio's words in it stay outside text, ADR 0042) and carry that mark into it. PC audio's steer only a request PC audio began: over the owner's the speech goes on and `steer_refused` is audited, and the microphone's copy of words PC audio's watcher hears itself is dropped. PC audio's watcher holds a reply to PC audio and steers it from named apps only (`_held_for_pc`, `_pc_steer`). What was heard of the answer goes with the words (`Steer.heard`), and the heard cue plays as for a request taken.
 
 **Must not.** Decide what the words mean or do (the model does), or let PC audio's words reach the owner's request.
 
@@ -400,17 +400,13 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `pc_duplicate_dropped` (`overlap_s`, `peak`, `share`, `lag_s`, numbers only) and logged at info.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
-   listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread
-   (`AudioSample`, so a slow `pw-dump` holds up neither the chime nor the transcription): at the wake
-   word (`_sample_audio_at_wake`, also at a barge-in's own wake word) and as the capture ends; it is
-   joined just before the agent is called, and a request is marked `Hooks.unchecked_audio` (#114) when
-   either reading is True, failed or did not finish (fail closed). No echo check ran then, and only a
-   serious call refuses it. **Provenance is first attached here.**
+   listened to, or muted at any time since then, no check runs and the request is the owner's, unmarked
+   ([ADR 0056](../adr/0056-no-refusal-without-an-echo-check.md)). **Provenance is first attached here.**
 3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
-   A microphone request marked `unchecked_audio` has `unchecked_audio: true` in its event instead.
+   A request during which PC audio was muted holds only `pc_echo: muted`.
    `pc_overlap` also reaches the request's operations (`Request.pc_overlap`): `chat_hand_off` refuses
    such a request, so a missed echo is not passed to the chat as the owner's words. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
@@ -436,8 +432,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and
      a serious call (`Operation.serious`) is refused when the request was heard in PC audio, came while
-     PC audio played (`Request.pc_overlap`, #86), other audio played with PC audio not listened to
-     (`Request.unchecked_audio`, #114) or was scheduled (`tool_rejected`).
+     PC audio played (`Request.pc_overlap`, #86) or was scheduled (`tool_rejected`).
    - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
      concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
      binds the resolved path, the folders it would make and a replaced file's size and identity),

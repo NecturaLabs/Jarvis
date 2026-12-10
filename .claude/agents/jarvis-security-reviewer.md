@@ -28,7 +28,7 @@ Check, with file:line evidence for every finding:
    both refuse them, audited as `steer_refused`); the owner's steer any request, and over one PC audio began
    take it over (`Request.take_over`, `taken_over`): it acts as the owner's, PC audio's words in it stay
    outside text so ADR 0042 refuses what only they asked for, the owner's marks carry over, and PC audio
-   steers it no more. Words that bring a `pc_overlap` or `unchecked_audio` mark an owner's request lacks are
+   steers it no more. Words that bring a `pc_overlap` mark an owner's request lacks are
    a request of their own. A path that lets a steer change a request's origin, marks or `Request.words`
    against these rules, or drops PC audio's words from `heard_text` on a take-over, is a finding.
 2. **Outside text stays data** — every result keeps its origin, so outside text reaches the model wrapped as

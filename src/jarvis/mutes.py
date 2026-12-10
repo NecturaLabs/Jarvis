@@ -5,10 +5,9 @@ input, reminders, announcements, songs and the chat go on (`jarvis pause` frees 
 the model together). Each mute is kept in `mutes.json`, so a restart (an update, a settings
 change) keeps it; a missing or damaged file is no mute.
 
-While PC audio is muted, no echo check can hear it, so a microphone request made while other audio
-plays is marked as unchecked, as when PC audio is not listened to at all (#114). `PcMute` says
-whether PC audio has been heard all along since a moment, for the echo check of a request that
-began before an unmute.
+While PC audio is muted no echo check runs, and a microphone request is the owner's, as when PC
+audio is not listened to at all (ADR 0056). `PcMute` says whether PC audio has been heard all along
+since a moment, for the echo check of a request that began before an unmute.
 """
 
 import logging
