@@ -20,3 +20,10 @@ include = ["src/jarvis/azure_wake_helper.py"]
 [overrides.analysis]
 # The optional Azure Speech SDK runs in the wake helper's separate environment (ADR 0010).
 allowed-unresolved-imports = ["azure.cognitiveservices.speech"]
+
+[[overrides]]
+include = ["tools/export_speech_models.py"]
+
+[overrides.analysis]
+# PyTorch is only in this script's own environment, which uv makes from its header.
+allowed-unresolved-imports = ["torch", "torch.**"]

@@ -144,6 +144,7 @@ MACHINE_AUDIO = (
     "wake_engine",
     "azure_python",
     "speech_server",
+    "clean_speech",
     "transcribe_engine",
     "transcribe_model",
     "voice",

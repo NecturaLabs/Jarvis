@@ -67,3 +67,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0056](0056-no-refusal-without-an-echo-check.md) | A microphone request is the owner's when no echo check can run: nothing is refused for other audio playing (amends 0008, 0033, 0041, 0042, 0043) | accepted |
 | [0057](0057-speech-server.md) | Speech to text may run on another machine of the owner's, so this PC's graphics card stays the model's (amends 0005, 0020) | accepted; amended 2026-12-10: `large-v3` with beam search, long recordings in parts |
 | [0058](0058-webchat-live-speech.md) | The web chat hears speech while it is said, and its wake word runs in the browser (amends 0046) | accepted |
+| [0059](0059-clean-speech-and-clone-voices.md) | Turn noise down before transcribing, and make voices only with a maintainer's tool | accepted |

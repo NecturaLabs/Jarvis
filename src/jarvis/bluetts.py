@@ -251,28 +251,36 @@ def chunk_text(text: str, limit: int) -> list[str]:
     return out
 
 
+def _voice_file(model_dir: Path, voice: str) -> dict[str, Any]:
+    path = model_dir / "voices" / f"{voice}.json"
+    if not path.is_file():
+        msg = f"unknown BlueTTS voice {voice!r} (no file at {path})"
+        raise ValueError(msg)
+    return cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))
+
+
 class BlueTTS:
     """One BlueV3 voice; `synthesize` returns int16 PCM at 44.1 kHz."""
 
     def __init__(
         self,
         model_dir: Path,
-        voice: str,
+        voice: str | dict[str, Any],
         *,
         speed: float = 1.0,
         language: Callable[[], str] = str,
+        seed: int | None = None,
     ) -> None:
         """Load the shared BlueV3 ONNX bundle and `voice` style JSON from `model_dir`.
 
-        Raises:
-            ValueError: `voice` has no JSON file under `model_dir / "voices"`.
+        `voice` is the name of a file under `model_dir / "voices"` (a ValueError without one), or
+        the content of a voice file kept elsewhere (`jarvis.cloning`). With a `seed` the same text
+        always sounds the same.
         """
         super().__init__()
-        voice_path = model_dir / "voices" / f"{voice}.json"
-        if not voice_path.is_file():
-            msg = f"unknown BlueTTS voice {voice!r} (no file at {voice_path})"
-            raise ValueError(msg)
-        style_data = cast("dict[str, Any]", json.loads(voice_path.read_text(encoding="utf-8")))
+        style_data = voice if isinstance(voice, dict) else _voice_file(model_dir, voice)
+        name = "" if isinstance(voice, dict) else voice
+        self._seed = seed
         self._bundle = _bundle(str(model_dir))
         self._renikud_path = str(model_dir / "renikud_int8.onnx")
         self._ttl = np.asarray(style_data["style_ttl"]["data"], dtype=np.float32).reshape(
@@ -284,8 +292,8 @@ class BlueTTS:
         self._speed_scale = cast("dict[str, float]", style_data.get("speed_scale", {}))
         self._speed = speed
         self._language = language
-        self._gain = voices.gain(voices.BLUETTS + voice)
-        found = voices.find(voices.BLUETTS + voice)
+        self._gain = voices.gain(voices.BLUETTS + name)
+        found = voices.find(voices.BLUETTS + name)
         self._speaker_hint = 1 if found and found.gender == "male" else 2
 
     def _phonemize_hebrew(self, text: str) -> str:
@@ -318,7 +326,7 @@ class BlueTTS:
     ) -> NDArray[np.float32]:
         b = self._bundle
         xt = (
-            np.random.default_rng()
+            np.random.default_rng(self._seed)
             .standard_normal((1, b.ldim * b.compress, latent_len))
             .astype(np.float32)
         )

@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The noise behind your speech is turned down before it is transcribed (`audio.clean_speech`, ADR 0059), once its model
+  is fetched with `uv run tools/get_speech_tools.py --only clean`. In a noisy room Whisper got a fifth fewer words wrong;
+  in a quiet one nothing changes. It takes about 0.1 s per second of speech. `tools/voice_clone.py`, for the maintainer,
+  makes a BlueTTS voice from recordings of a person who agreed to it, and no part of Jarvis uses such a voice.
+
 - Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
   that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
   web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on

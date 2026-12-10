@@ -1060,6 +1060,32 @@ daemon and never your Voxtype config or recordings. Each run is
 - Licence: Voxtype is MIT (its Arch package), Whisper's code and weights are MIT (openai/whisper) and the
   `ggml-*.bin` conversions come from whisper.cpp, MIT; checked on 2026-11-21.
 
+### Turning noise down first
+
+With `audio.clean_speech` (on) and its model in place, the noise behind a recording is turned down before it is
+transcribed, here or on the speech server, and half of the original is mixed back in
+([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Wrong words on 2026-12-10, with Whisper `large-v3` `q5_0`
+and beam search on the speech server; the range holds 95 % of resamples over the speakers:
+
+| Recordings | As recorded | Half cleaned (what Jarvis does) | Change | Cleaned only |
+|---|---|---|---|---|
+| read aloud, quiet (150) | 4.7 % | 4.4 % | -0.3 (-0.6 to 0.0) | 4.3 % |
+| the same with a real room's noise, 5 dB under the speech | 7.7 % | 6.2 % | -1.5 (-2.7 to -0.7) | 7.3 % |
+| the same, noise 3 dB over the speech | 16.4 % | 12.9 % | -3.5 (-5.4 to -1.9) | 15.0 % |
+| the same with hum, hiss, clicks or a chord, 5 dB under | 7.3 % | 7.2 % | -0.1 (-0.7 to +0.5) | 7.7 % |
+| recorded conversations in several English accents (370) | 14.1 % | 14.1 % | +0.1 (-0.4 to +0.2) | 14.1 % |
+| sentences with invented names (60) | 9.1 % | 9.5 % | +0.4 (0.0 to +1.1) | 9.7 % |
+
+So it helps where a room is noisy and changes next to nothing elsewhere. On 40 recordings without speech Whisper wrote
+words as often as before (27 of them, 5 past Jarvis's own filter).
+The room noise is what the cleaner itself took from real microphone recordings, which may favour it.
+
+- `clean/mossformer2_se_48k.onnx` under `data_dir` (227 MB), from `uv run tools/get_speech_tools.py --only clean`.
+  It is MossFormer2_SE_48K of ClearerVoice-Studio (`alibabasglab/MossFormer2_SE_48K`, Apache-2.0 on its model card, checked
+  2026-12-10), turned into ONNX by `tools/export_speech_models.py`, which checks that both answer the same.
+- Cost on the reference machine: 0.25 s for 2 s of speech, 0.5 s for 5 s and 0.8 s for 10 s, on four CPU threads;
+  0.4 GB of memory, and 1.3 s more at start. Idle it uses no processor.
+
 ## Voices
 
 `audio.voice` picks the voice. Both voices run on the CPU; Kokoro uses at most 8 threads and never spin-waits.
@@ -1129,6 +1155,31 @@ the sentences before and after it can.
   `af_heart` 1,691 ms / 14.2×), Hebrew including G2P 906–952 ms (**26.0–27.4× real-time**). Voices
   carry per-voice `gain_db` (-5.5 to -9.2 dB) in `src/jarvis/voices.py` to match Kokoro's -22.04 dBFS
   level.
+
+#### Cloning a voice
+
+`uv run python tools/voice_clone.py build NAME FILES` makes a BlueTTS voice from 16-bit WAV recordings, and `say NAME
+TEXT --out FILE` speaks with it. Only the maintainer's tool can: Jarvis has no setting, operation or page for it
+([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's licence
+(OpenRAIL-M) forbids impersonating anyone without their consent and passing generated speech off as real.
+
+- Nothing is trained. BlueV3's reference encoder turns 9 seconds of speech into the voice's numbers; the tool
+  averages 24 random mixes of the cleaned recordings. 10 to 30 s of quiet speech recorded at 44.1 or 48 kHz is the
+  best start. Its English follows the recordings' tone and pitch, not the person's way of speaking.
+- `--best` ranks the recordings by sound and uses the share that makes the closest voice. It matters when an
+  archive is uneven: with the recordings around the wake word in it, one archive's likeness went from 0.76 with all of them
+  to 0.82 with the best 30 %. On two even archives every share came out equally close.
+- `--fit` searches for a closer voice for about ten minutes: 30 rounds of 16 slightly different voices, each compared
+  with the recordings. Two speaker models steer it; a third, the referee, takes no part. On recordings kept
+  out of the voice its mark went from 0.70 to 0.73 for one person and from 0.81 to 0.86 for another. These are a
+  model's marks: no listener has compared the voices.
+- `say` speaks a sentence 12 times, has Jarvis's speech to text listen, and keeps the closest take without wrong words.
+- Files, fetched by `uv run tools/get_speech_tools.py` into `data_dir` with a pinned size and sha256 each:
+  `voices/bluetts/reference_encoder.onnx` (136 MB, MIT, `notmax123/BlueV3-onnx`) and, in `voices/cloning/`,
+  `campplus.onnx` (28 MB, Apache-2.0, `FunAudioLLM/CosyVoice2-0.5B`), `resnet34.onnx` and `ecapa512.onnx` (27 and
+  25 MB, CC-BY-4.0, WeSpeaker), `dnsmos.onnx` (1 MB, CC-BY-4.0, `microsoft/DNS-Challenge`) and `utmos.onnx` (412 MB, made
+  from the MIT checkpoint of `tarepan/SpeechMOS`). Licences checked 2026-12-10 on each model card or repository.
+  A made voice goes to `voices/cloned/`, readable only by you.
 
 ### Piper (any other `audio.voice` value)
 

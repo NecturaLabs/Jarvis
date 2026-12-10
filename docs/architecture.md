@@ -41,13 +41,14 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/steer.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
-| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/cardroom.py`, `audio/stt.py`, `audio/speechserver.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, speech-to-text, the speaker. | Edit Voxtype's config or drive its daemon. |
+| `voice/`: `loop.py`, `speakable.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
+| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py` | Mic, app capture, wake words, VAD, noise removal, speech-to-text, the speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `vendor/renikud_onnx.py` | Kokoro (timed) and BlueTTS v3 ONNX speech (RenikudPlus G2P). | Play audio; download. |
+| `cloning/`: `recordings.py`, `voice.py`, `judges.py`, `fit.py`, `say.py` | Makes a BlueTTS voice; only `tools/voice_clone.py` uses it (ADR 0059). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvis speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
 | `levels.py` | The sound levels of one capture, logged before transcribing. | Keep or log the sound. |
@@ -76,7 +77,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/longrun.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: a request as model and tool calls, each run or refused, never asked (ADR 0041). | Run a refused operation or exceed the side-effect cap. |
+| `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, each run or refused, never asked (ADR 0041). | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |

@@ -290,15 +290,18 @@ def transcribers(
     on this PC when there is none or it does not answer. Voxtype runs with Jarvis's own settings,
     written here to `settings_file` in Jarvis's config folder; the owner's Voxtype config is never
     touched. Voxtype rereads the file for each run, so a command trying another engine beside a
-    running Jarvis writes its own.
+    running Jarvis writes its own. With `audio.clean_speech` the noise behind the speech is turned
+    down first; the recording itself stays as it was for whoever else keeps it.
     """
     from jarvis.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - as above
 
     audio = cfg.audio
     hear = _server_first(audio, _voxtype(audio, paths.config_dir() / settings_file))
+    clean = for_hearing(cfg.data_dir) if audio.clean_speech else None
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
-        text = hear(samples, primed)
+        text = hear(samples if clean is None else clean(samples), primed)
         if foreign_language(text, audio.transcribe_languages):
             log.info("ignored a transcript in a language not configured")
             return ""

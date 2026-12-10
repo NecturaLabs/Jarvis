@@ -16,15 +16,15 @@ FRAME = 1280  # 80 ms, the wake model's step
 STOP_WAIT_S = 5.0  # how long a capture process gets to exit before it is killed
 
 
-def quiet_session_options() -> ort.SessionOptions:
-    """Return ONNX Runtime options for a small streaming model: one thread, no spin-waiting.
+def quiet_session_options(threads: int = 1) -> ort.SessionOptions:
+    """Return ONNX Runtime options that never spin-wait: one thread, for a small streaming model.
 
     The defaults start a thread per core that spins between calls, which kept about three cores
     busy while Jarvis only waited for the wake word.
     """
     options = ort.SessionOptions()
     options.inter_op_num_threads = 1
-    options.intra_op_num_threads = 1
+    options.intra_op_num_threads = threads
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.add_session_config_entry("session.inter_op.allow_spinning", "0")
     return options

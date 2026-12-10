@@ -178,6 +178,18 @@ Whether a transcript is in none of `audio.transcribe_languages` is `foreign_lang
 
 **Must not.** Follow a redirect, use a proxy from the environment, send to a Tailscale address outside Tailscale's link, or shorten Whisper's window (`audio_ctx`).
 
+### `audio/clean.py`
+
+**Owns.** `Cleaner`: a recording without the noise behind its speech, by MossFormer2 (`CLEANER_MODEL`) on four CPU threads. It is brought to one level and to 48 kHz, the model says how much of each frequency in each 8 ms is speech, the rest is turned down, and it goes back to its own level and the rate asked for, with the share of the original `keep` asks for. More than `WINDOW_S` is cleaned in parts that fade into each other. `for_hearing` loads it for speech to text at start (`HEARING_KEEP`), or returns None without a usable model; `cli/run.py`'s `transcribers` runs it before the speech server and Voxtype with `audio.clean_speech` ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md)). `resampled` changes a rate and keeps the whole band, which `base.resample_pcm` does not.
+
+**Must not.** Change the samples it is given: the voice library and the own-voice check keep the recording as it was heard.
+
+### `audio/fbank.py`
+
+**Owns.** `fbank`: log mel bands as Kaldi computes them, without its random noise, for the models trained on them.
+
+**Must not.** Import beyond NumPy and the standard library.
+
 ### `audio/textlang.py`
 
 **Owns.** `other_language`: which of English, French, Spanish, Portuguese, Italian, German and Dutch a Latin-letter transcript is clearly in when it is none of the configured ones: at least two of that language's most common small words, not counting one that is also English, and not one word of a configured language. English keeps a wider list (its function words and most common verbs), so English that names a title or a place in another language stays English.
@@ -221,6 +233,12 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 **Owns.** Kokoro text to speech on ONNX Runtime, phonemized by espeak-ng (`espeak.py`); with `audio.kokoro_phoneme_map`, espeak's phonemes are rewritten first (`phonemes.py`). `timed` also gives how long each phoneme symbol lasts (the model's second output), for singing. A model file loads once per process, whichever voices use it.
 
 **Must not.** Play audio. It returns samples.
+
+### `cloning/`
+
+**Owns.** A BlueTTS voice made from recordings of a person who agreed to it ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md)). `recordings.py` finds them (folders, or the voice library's), cleans and levels them, cuts pauses and keeps the one person most of them hold. `voice.py` is BlueV3's reference encoder: `Encoder.voice` averages the voice heard in `MIXES` random 9-second mixes, with the treble a 16 kHz recording lacks rebuilt. `judges.py` holds the models that mark sound and likeness. `fit.py` keeps good recordings apart to judge by (`split`), finds the share of an archive that clones best (`pick`) and searches for a closer voice (`fit`), which is used only when the `referee`, a speaker model the search never sees, finds it closer too. `say.py` speaks a sentence several times and keeps the closest take without wrong words. `tools/voice_clone.py` is its only user.
+
+**Must not.** Be imported by anything in `src/jarvis` outside the package; put a voice in a list of voices; send a recording anywhere.
 
 ### `phonemes.py`
 

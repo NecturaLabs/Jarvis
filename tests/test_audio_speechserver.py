@@ -570,3 +570,23 @@ def test_an_update_is_not_failed_by_a_server_that_is_off(
     checks, _ = doctor.essential_checks(config.Config(audio=_audio()))
 
     assert not any(URL in what for _, what, _ in checks)
+
+
+@pytest.mark.parametrize(("wanted", "given"), [(True, 7), (False, 0)])
+def test_noise_is_turned_down_before_transcribing_only_when_wanted(
+    monkeypatch: pytest.MonkeyPatch, voxtype: list[dict[str, object]], wanted: bool, given: int
+) -> None:
+    sounds: list[NDArray[np.int16]] = []
+    server = _with_server(monkeypatch, "hello")
+    answer = server.transcribe
+    monkeypatch.setattr(
+        server, "transcribe", lambda sound, *asked: sounds.append(sound) or answer(sound, *asked)
+    )
+    monkeypatch.setattr("jarvis.audio.clean.for_hearing", lambda _dir: lambda sound: sound + 7)
+
+    request, _ = transcribers(config.Config(audio=_audio(clean_speech=wanted)), str)
+
+    assert request(SAMPLES) == "hello"
+    assert not voxtype
+    np.testing.assert_array_equal(sounds[0], SAMPLES + given)
+    assert not SAMPLES.any()  # the recording itself is left as it was
