@@ -1915,7 +1915,10 @@ export function App() {
     try {
       await cur.mic.stop();
       const heard = (await cur.socket.finish()) ?? (await transcribeWhole(joined(cur.pieces)));
-      if (!heard) return;
+      if (!heard) {
+        sendWhenHeardRef.current = null;
+        return;
+      }
       if (!heard.text) throw new Error("Jarvis didn’t hear any words. Try again a little closer to the microphone.");
       setInputValue(dictatedText(cur.dictated, heard.text));
       clipRef.current = heard.clip || null;
@@ -2831,10 +2834,12 @@ export function App() {
     on: prefs.handsFree && !gateState && Boolean(profile?.hands_free),
     held: recording || finishing,
     onWoken: () => {
+      setErrorText("");
       stopAudio();
       setActiveView("chat");
     },
     onAsked: submitAsked,
+    onLost: () => setErrorText("Jarvis couldn’t hear your request: the connection failed. Say it again."),
   });
   const toggleHandsFree = () => {
     setErrorText("");

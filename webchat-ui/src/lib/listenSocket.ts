@@ -5,6 +5,7 @@ export interface Heard {
 }
 
 const FINISH_MS = 30_000;
+const BEHIND = 16_000 * 10; // samples, ten seconds: a connection this far behind won't catch up
 
 /**
  * The connection that turns speech into words while it is said (`/api/listen`).
@@ -15,6 +16,7 @@ const FINISH_MS = 30_000;
 export class ListenSocket {
   private readonly socket: WebSocket;
   private waiting: Int16Array<ArrayBuffer>[] = []; // said before the connection was ready
+  private waited = 0; // how many samples that is
   private ready = false;
   private gone = false;
   private heard: Heard | null = null;
@@ -24,8 +26,11 @@ export class ListenSocket {
     this.settle = resolve;
   });
 
-  /** With `request` the server ends it when the person stops talking. */
-  constructor(api: string, onWords: (text: string) => void, request = false) {
+  /**
+   * With `request` the server ends it when the person stops talking, and it gives up on a
+   * connection that does not open: nobody is there to press a button.
+   */
+  constructor(api: string, onWords: (text: string) => void, private readonly request = false) {
     const url = new URL(`/api/listen${request ? "?request=1" : ""}`, api || window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     this.socket = new WebSocket(url);
@@ -49,8 +54,14 @@ export class ListenSocket {
 
   send(piece: Int16Array<ArrayBuffer>): void {
     if (this.gone) return;
-    if (this.ready) this.socket.send(piece);
-    else this.waiting.push(piece);
+    if (this.ready) {
+      this.socket.send(piece);
+      if (this.socket.bufferedAmount > BEHIND * piece.BYTES_PER_ELEMENT) this.end();
+      return;
+    }
+    this.waiting.push(piece);
+    this.waited += piece.length;
+    if (this.request && this.waited > BEHIND) this.end();
   }
 
   /** Say that the person is done; the same as `done`. */

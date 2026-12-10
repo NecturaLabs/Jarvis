@@ -30,6 +30,8 @@ export interface Told {
   state(state: HandsFreeState): void;
   woken(): void;
   asked(heard: Heard): void;
+  /** The connection failed while a request was being said. */
+  lost(): void;
 }
 
 const RECENT = 16000; // samples kept while the detector works through them
@@ -48,6 +50,7 @@ export class HandsFree {
   private recent: { end: number; piece: Piece }[] = [];
   private fed = 0;
   private held = false;
+  private cancelled = false;
   private stopped = false;
 
   constructor(private readonly parts: Parts, private readonly told: Told) {}
@@ -90,6 +93,7 @@ export class HandsFree {
 
   /** Drop the request being said and listen for the wake word again. */
   cancel(): void {
+    this.cancelled = true;
     this.request?.close();
   }
 
@@ -125,6 +129,7 @@ export class HandsFree {
       if (this.request === request && !this.stopped) this.told.state({ kind: "hearing", words });
     });
     this.request = request;
+    this.cancelled = false;
     // The detector is a little behind the microphone: what was said since belongs to the request.
     for (const { end, piece } of this.recent) {
       if (end > at) request.send(piece.slice(Math.max(0, piece.length - (end - at))));
@@ -135,7 +140,9 @@ export class HandsFree {
     if (this.stopped) return;
     this.request = null;
     this.listen();
-    if (heard?.text && !this.held) this.told.asked(heard);
+    if (this.cancelled) return;
+    if (!heard) this.told.lost();
+    else if (heard.text) this.told.asked(heard);
   }
 
   private fail(error: string): void {

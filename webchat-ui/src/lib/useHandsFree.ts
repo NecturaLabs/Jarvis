@@ -53,20 +53,22 @@ function keepAwake(): () => void {
 
 /**
  * Listen for the wake word while `on`, in one tab of the browser: the one last turned to.
- * `onWoken` is told when it is heard and `onAsked` what was said after it.
+ * `onWoken` is told when it is heard, `onAsked` what was said after it and `onLost` that it could
+ * not be heard.
  */
-export function useHandsFree({ on, held, onWoken, onAsked }: {
+export function useHandsFree({ on, held, onWoken, onAsked, onLost }: {
   on: boolean;
   held: boolean;
   onWoken: () => void;
   onAsked: (heard: Heard) => void;
+  onLost: () => void;
 }) {
   const [view, setView] = React.useState<HandsFreeView>({ kind: "off" });
   const [phrases, setPhrases] = React.useState<string[]>([]);
   const [tries, setTries] = React.useState(0);
   const running = React.useRef<HandsFree | null>(null);
-  const told = React.useRef({ onWoken, onAsked });
-  told.current = { onWoken, onAsked };
+  const told = React.useRef({ onWoken, onAsked, onLost });
+  told.current = { onWoken, onAsked, onLost };
   const heldRef = React.useRef(held);
   heldRef.current = held;
 
@@ -96,6 +98,7 @@ export function useHandsFree({ on, held, onWoken, onAsked }: {
             told.current.onWoken();
           },
           asked: (heard) => told.current.onAsked(heard),
+          lost: () => told.current.onLost(),
         },
       );
       running.current = listening;

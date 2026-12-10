@@ -5,6 +5,7 @@ class FakeSocket {
   static last: FakeSocket;
   sent: unknown[] = [];
   closed = false;
+  bufferedAmount = 0;
   onmessage: (event: { data: string }) => void = () => {};
   onclose: () => void = () => {};
   constructor(readonly url: URL) {
@@ -81,4 +82,25 @@ test("a connection that never opened, broke or failed gives nothing", async () =
   const words = failed.socket.finish();
   failed.server.says({ type: "error", error: "no" });
   expect(await words).toBeNull();
+});
+
+test("a connection that takes no more sound is given up", async () => {
+  const { socket, server } = open();
+  server.says({ type: "ready" });
+  server.bufferedAmount = 16_000 * 2 * 11; // eleven seconds behind
+  socket.send(piece);
+  expect(await socket.done).toBeNull();
+  expect(server.closed).toBe(true);
+});
+
+test("a request whose connection does not open in time is given up", async () => {
+  const socket = new ListenSocket("https://api.example.com", () => {}, true);
+  for (let second = 0; second < 11; second++) socket.send(new Int16Array(16_000));
+  expect(await socket.done).toBeNull();
+});
+
+test("a dictation waits for a slow connection: its recording is kept anyway", () => {
+  const { socket, server } = open();
+  for (let second = 0; second < 11; second++) socket.send(new Int16Array(16_000));
+  expect(server.closed).toBe(false);
 });

@@ -9,7 +9,7 @@ const piece = (value: number, length = 100): Piece => new Int16Array(length).fil
 
 /** Hands-free listening over parts that do only what a test says. */
 function rig({ mic = null as Error | null, detector = null as Error | null } = {}) {
-  const log = { states: [] as HandsFreeState[], woken: 0, asked: [] as Heard[], fed: [] as Piece[], resets: 0, closed: [] as string[] };
+  const log = { states: [] as HandsFreeState[], woken: 0, lost: 0, asked: [] as Heard[], fed: [] as Piece[], resets: 0, closed: [] as string[] };
   const requests: { sent: Piece[]; words: (text: string) => void; end: (heard: Heard | null) => void }[] = [];
   let sound: (piece: Piece) => void = () => {};
   let lost = () => {};
@@ -43,6 +43,7 @@ function rig({ mic = null as Error | null, detector = null as Error | null } = {
       state: (state) => void log.states.push(state),
       woken: () => void log.woken++,
       asked: (heard) => void log.asked.push(heard),
+      lost: () => void log.lost++,
     },
   );
   return { listening, log, requests, say: (p: Piece) => sound(p), lose: () => lost(), wake: (at: number) => wake(at) };
@@ -167,4 +168,18 @@ test("a wake word model starts from warm silence and carries its state from step
   stream.reset();
   await stream.step(new Float32Array(STEP));
   expect(seen.slice(-3)).toEqual([25, 26, 25]);
+});
+
+test("a request whose connection failed is said to be lost, a cancelled one is not", async () => {
+  const { listening, log, requests, wake } = rig();
+  await listening.start();
+  wake(0);
+  listening.cancel();
+  await settle();
+  expect(log.lost).toBe(0);
+  wake(0);
+  requests[1].end(null);
+  await settle();
+  expect(log.lost).toBe(1);
+  expect(last(log.states)).toEqual({ kind: "listening" });
 });
