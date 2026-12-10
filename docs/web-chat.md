@@ -293,8 +293,9 @@ so the record stays on disk (as the terms of use say) without Jarvis indexing or
 page names the signed-in person as Owner or Tester under their name.
 
 The microphone button records up to a minute in the browser. The page sends the recording as
-16 kHz mono WAV, and Voxtype turns it into text using the voice's own settings
-(voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
+16 kHz mono WAV, and it is turned into text the way spoken requests are: by the owner's speech
+server when one is set ([speech-server.md](speech-server.md)), else by Voxtype with the voice's own
+settings (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
 before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
 a reply's language requires it). Each new reply is synthesized sentence by sentence while its
@@ -637,7 +638,7 @@ in the desktop Jarvis layout:
   transcripts (ADR 0036): each request, the model's steps, tool results and the reply;
 - transcripts/pictures/: each image attached to a message, once, for as long as its transcript
   is kept;
-- speech/<session>/: the chat's spoken requests (<time>-request.wav, with what Voxtype heard
+- speech/<session>/: the chat's spoken requests (<time>-request.wav, with what was heard
   in the transcript) and spoken replies (reply-<hash>.wav, one per reply and voice, kept as the
   reply streams or when it is first played in another voice);
 - speech/pending/: recordings turned into text but not sent yet, capped at 16 per profile and

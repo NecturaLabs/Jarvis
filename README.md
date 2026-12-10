@@ -23,7 +23,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Sandbox:** a second environment with its own config, memory and persona, for letting other people try
   Jarvis; switch with `jarvis profile` or by asking ([configuration](docs/configuration.md#the-sandbox-profile)).
 - **Speech to text:** Voxtype, run with Jarvis's own settings file. Your own Voxtype configuration is never
-  edited.
+  edited. A Whisper server on another machine of yours can do it instead, which leaves this PC's graphics card
+  to the model ([speech server](docs/speech-server.md)).
 - **Reasoning:** one agent on a local model served by Strata, whichever Strata's run config names
   (Qwen3.8-Flash-Next on the reference PC; [docs/models.md](docs/models.md) compares the models measured).
   Plain commands such as "pause", "next song" or "volume 40", when spoken to Jarvis, skip the model and answer in about 0.3 s; typed words always reach the model.
@@ -160,7 +161,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Listening to PC audio (off by default):** Jarvis can also take requests heard in what the PC plays, such as
   a Discord call. Jarvis keeps its source, and such a request changes nothing without your grant. Ask it what is being said there and it
   listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set (10 seconds by default) it can also tell you what was
-  just said. The audio is kept in memory and on disk only for the moment Voxtype transcribes it
+  just said. The audio is kept in memory and on disk only for the moment it is transcribed
   ([ADR 0015](docs/adr/0015-listen-to-pc-audio.md)).
   Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
   Your tool settings still apply to their requests, and a serious action (a power change, a scheduled

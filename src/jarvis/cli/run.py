@@ -1,6 +1,7 @@
 """`jarvis run`: the voice service, its parts wired together."""
 
 import fcntl
+import functools
 import logging
 import os
 import re
@@ -188,20 +189,15 @@ def _pc_listening(
     )
 
 
-def transcribers(
-    cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
-) -> tuple[Transcriber, Transcriber]:
-    """Return the request transcriber (with the vocabulary hint) and the plain one (without).
+type Heard = Callable[[NDArray[np.int16], str], str]  # (samples, the words to expect) to text
 
-    Both run Voxtype with Jarvis's own settings, written here to `settings_file` in Jarvis's
-    config folder; the owner's Voxtype config is never touched. Voxtype rereads the file for
-    each run, so a command trying another engine beside a running Jarvis writes its own.
-    """
+
+def _voxtype(audio: config.AudioConfig, settings: Path) -> Heard:
+    """Return what hears a recording with Voxtype on this PC, on settings written to `settings`."""
     from jarvis.audio import cardroom, foreign_language, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
-    audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
-    settings = paths.config_dir() / settings_file
+    whisper = engine in cardroom.WHISPER
     private_folder(settings.parent)
     languages = audio.transcribe_languages
     # With several languages the GGUF engine detects; one it gets wrong is heard again pinned.
@@ -234,17 +230,67 @@ def transcribers(
     def heard(samples: NDArray[np.int16], primed: str) -> str:
         card = cardroom.on_card(engine, model_file)
         every, first = with_card if card else on_cpu
-        hide = engine in cardroom.WHISPER and not card
+        hide = whisper and not card
+        # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
+        primed = primed if whisper else ""
         text = transcribe(samples, engine, model, primed, settings=every, hide_card=hide)
         if several and foreign_language(text, languages):
             text = transcribe(samples, engine, model, primed, settings=first, hide_card=hide)
-        if foreign_language(text, languages):
+        return text
+
+    return heard
+
+
+def _server_first(audio: config.AudioConfig, here: Heard) -> Heard:
+    """Return what hears a recording on the owner's speech server, or with `here` without it."""
+    from jarvis.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio.speechserver import SpeechServerError, speech_server  # ruff: ignore[import-outside-top-level] - as above
+
+    server = speech_server(audio.speech_server)
+    if server is None:
+        return here
+    languages = audio.transcribe_languages
+
+    def heard(samples: NDArray[np.int16], primed: str) -> str:
+        try:
+            text = server.transcribe(samples, languages, primed)
+            if len(languages) > 1 and foreign_language(text, languages):
+                text = server.transcribe(samples, languages[:1], primed)
+        except SpeechServerError as exc:
+            log.warning("%s; transcribing on this PC", exc)
+            return here(samples, primed)
+        return text
+
+    return heard
+
+
+def transcribers(
+    cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
+) -> tuple[Transcriber, Transcriber]:
+    """Return the request transcriber (with the vocabulary hint) and the plain one (without).
+
+    Both ask the owner's speech server first when one is set (`audio.speech_server`), and Voxtype
+    on this PC when there is none or it does not answer. Voxtype runs with Jarvis's own settings,
+    written here to `settings_file` in Jarvis's config folder; the owner's Voxtype config is never
+    touched. Voxtype rereads the file for each run, so a command trying another engine beside a
+    running Jarvis writes its own.
+    """
+    from jarvis.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    audio = cfg.audio
+    hear = _server_first(audio, _voxtype(audio, paths.config_dir() / settings_file))
+
+    def heard(samples: NDArray[np.int16], primed: str) -> str:
+        text = hear(samples, primed)
+        if foreign_language(text, audio.transcribe_languages):
             log.info("ignored a transcript in a language not configured")
             return ""
         return text
 
-    # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
-    hinted = audio.vocabulary_hint and engine in {"", "whisper"}
+    # The speech server runs Whisper too, whatever engine Voxtype is set to.
+    hinted = audio.vocabulary_hint and (
+        audio.transcribe_engine in {"", "whisper"} or bool(audio.speech_server)
+    )
 
     def request(samples: NDArray[np.int16]) -> str:
         primed = hint() if hinted else ""
@@ -591,6 +637,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         in_memory,
         screen_locked,
     )
+    from jarvis.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - as above
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
     start.phase("imports")
@@ -655,7 +702,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     if jarvis.ops is not None:
         jarvis.ops.start_refresh(refresh_stop)
     model_file = speech_model_file(cfg.audio)
-    speech_model = FileWarmer(model_file)
+    read_ahead = FileWarmer(model_file).start  # from the disk while the request is still being said
+    server = speech_server(cfg.audio.speech_server)
+    ready_speech = read_ahead if server is None else functools.partial(server.wake, read_ahead)
     mic.start()
     pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
     start.phase("audio")
@@ -666,7 +715,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         handler.after_sleep()  # made below, once the loop it controls exists
 
     def prewarm() -> None:
-        speech_model.start()  # read from the disk while the request is still being said
+        ready_speech()
         handler.prewarm()  # made below, as above
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
@@ -740,7 +789,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         notices,
         local=cfg.strata.mode == "local",
     )
-    speech_model.start()
+    ready_speech()
     jarvis.audit.record("service_started", **started_fields(cfg))
 
     def ready() -> None:

@@ -312,7 +312,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `addresses.py`
 
-**Owns.** Which web addresses the config may name: this PC (`local_url`), the owner's model server on another machine (`remote_url`), and whether a name leads only to private addresses when it is used (`private_endpoint`).
+**Owns.** Which web addresses the config may name: this PC (`local_url`), the owner's model server (`remote_url`) and speech server (`speech_server_url`), and whether a name leads only to private addresses when it is used (`private_endpoint`).
 
 **Must not.** Connect to anything, or look a name up when the config is read.
 

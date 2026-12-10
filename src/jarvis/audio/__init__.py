@@ -104,6 +104,7 @@ from jarvis.audio.stt import parse_transcript as parse_transcript
 from jarvis.audio.stt import parse_voxtype_status as parse_voxtype_status
 from jarvis.audio.stt import run_stoppable as run_stoppable
 from jarvis.audio.stt import screen_locked as screen_locked
+from jarvis.audio.stt import stop_asked as stop_asked
 from jarvis.audio.stt import stoppable as stoppable
 from jarvis.audio.stt import transcribe as transcribe
 from jarvis.audio.stt import voxtype_command as voxtype_command
@@ -145,5 +146,6 @@ from jarvis.audio.warm import FileWarmer as FileWarmer
 from jarvis.audio.warm import PinnedFile as PinnedFile
 from jarvis.audio.warm import PinOnThread as PinOnThread
 from jarvis.audio.warm import in_memory as in_memory
+from jarvis.audio.warm import model_file as model_file
 from jarvis.audio.warm import pin_into_memory as pin_into_memory
 from jarvis.audio.warm import read_into_memory as read_into_memory

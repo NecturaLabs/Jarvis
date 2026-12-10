@@ -2850,6 +2850,28 @@ def test_the_run_reads_the_speech_model_into_memory_at_start_and_on_each_wake(
     assert len(starts) == 2  # as the service starts, and at the wake word
 
 
+def test_with_a_speech_server_the_run_wakes_it_and_reads_no_model_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    woken: list[object] = []
+
+    def read_here() -> None:
+        pytest.fail("the speech model was read from the disk here")
+
+    server = SimpleNamespace(wake=woken.append)
+    monkeypatch.setattr("jarvis.audio.speechserver.speech_server", lambda _url: server)
+    monkeypatch.setattr(audio_module, "FileWarmer", lambda _path: SimpleNamespace(start=read_here))
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        prewarm = run.loops[0]["prewarm"]
+        assert callable(prewarm)
+        prewarm()
+
+    _cmd_run(monkeypatch, body)
+
+    assert len(woken) == 2  # as the service starts, and at the wake word
+
+
 def test_the_run_follows_voxtypes_status_off_the_voice_thread_and_stops_it_with_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3814,6 +3836,22 @@ def test_a_speech_test_score_can_try_another_engine_and_model(
         "base.en",
     )
     assert given[0].audio.vocabulary_hint == config.Config().audio.vocabulary_hint
+
+
+@pytest.mark.parametrize(
+    ("options", "asked"),
+    [([], True), (["--engine", "gguf"], False), (["--model", "base.en"], False)],
+)
+def test_a_speech_test_of_another_engine_or_model_is_not_heard_by_the_speech_server(
+    home: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], asked: bool
+) -> None:
+    given = _fake_jarvis(monkeypatch, "")
+    server = "http://127.0.0.1:8178"
+    config.save(config.Config(audio=config.AudioConfig(speech_server=server)))
+
+    assert main(["speech-test", "score", "--dir", str(home / "none"), *options]) == 0
+
+    assert given[0].audio.speech_server == (server if asked else "")
 
 
 def test_a_speech_test_score_leaves_the_settings_of_a_running_jarvis_alone(

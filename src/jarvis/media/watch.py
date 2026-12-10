@@ -13,10 +13,10 @@ be readable under `[files]` (`Boundary.readable`) and is opened once, following 
 to the sandbox open, so a file swapped in after the check is never the one read. Only the owner's
 own request starts one (not PC audio without their grant). FFmpeg and FFprobe, which parse whatever
 the file holds, run in a sandbox of their own: no network at all, the video read-only, only the
-private folder writable, memory, tasks and time capped. The speech is transcribed by Voxtype
-(`voxtype transcribe` with Jarvis's own config file) a minute at a time, cut at the quietest moment
-near each mark. A link YouTube's bot check refused is asked once more as players that need no
-proof-of-origin token (`OTHER_PLAYERS`).
+private folder writable, memory, tasks and time capped. The speech is transcribed by the owner's
+speech server, or by Voxtype here with Jarvis's own config file, a minute at a time, cut at the
+quietest moment near each mark. A link YouTube's bot check refused is asked once more as players
+that need no proof-of-origin token (`OTHER_PLAYERS`).
 
 Everything that comes back was made by anyone: the transcript and facts are outside text (web or
 file), the frames outside pictures. In the web chat, whose sandbox has no speech engine and no
@@ -838,32 +838,44 @@ def _sweep(work: Path) -> None:
                 shutil.rmtree(left, ignore_errors=True)
 
 
-def voxtype_transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
-    """Return what transcribes a video's sound: Voxtype, on Jarvis's own config for videos.
+def transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
+    """Return what transcribes a video's sound: the owner's speech server, else Voxtype here.
 
-    The config is the voice's, without the short window (a piece is minutes long) and with no
-    language list: a video may be in any language, so Whisper detects it.
+    A video may be in any language, so Whisper detects it. Voxtype runs on Jarvis's own config for
+    videos: the voice's, without the short window (a piece is a minute long) and with no language
+    list. It keeps off the graphics card when the model does not fit beside the local one
+    (`cardroom`).
     """
-    from jarvis.audio import transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
+    from jarvis.audio import cardroom, model_file, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
+    from jarvis.audio.speechserver import SpeechServerError, speech_server  # ruff: ignore[import-outside-top-level] - as above
 
     settings = paths.config_dir() / VOXTYPE_SETTINGS
+    server = speech_server(audio.speech_server)
+    engine, model = audio.transcribe_engine, audio.transcribe_model
+    file = model_file(engine, model)
 
     def heard(samples: NDArray[np.int16], timeout_s: float) -> str:
+        if server is not None:
+            try:
+                return server.transcribe(samples)
+            except SpeechServerError as exc:
+                log.warning("%s; a video's sound is transcribed on this PC", exc)
         text = voxtype_settings(
             audio.transcribe_threads,
             short_window=False,
-            engine=audio.transcribe_engine,
-            model=audio.transcribe_model,
+            engine=engine,
+            model=model,
             backend=audio.transcribe_backend,
         )
         settings.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_atomic(settings, text, 0o600)
         return transcribe(
             samples,
-            audio.transcribe_engine,
-            audio.transcribe_model,
+            engine,
+            model,
             timeout_s=timeout_s,
             settings=settings,
+            hide_card=engine in cardroom.WHISPER and not cardroom.on_card(engine, file),
         )
 
     return heard
@@ -872,5 +884,5 @@ def voxtype_transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], floa
 def operations(
     audio: AudioConfig, admit: Callable[[str], str], readable: Callable[[str], Path]
 ) -> list[Operation]:
-    """Return `watch_video`, over what `admit` and `readable` allow, heard by Voxtype."""
-    return Watcher(admit, readable, voxtype_transcriber(audio)).operations()
+    """Return `watch_video`, over what `admit` and `readable` allow."""
+    return Watcher(admit, readable, transcriber(audio)).operations()

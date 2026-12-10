@@ -35,6 +35,7 @@ source = "alsa_input.usb-mic"
 wake_words = ["hey_jarvis", "yo_jarvis"]
 wake_thresholds = {{ hey_jarvis = 0.7 }}
 wake_engine = "livekit"
+speech_server = "http://100.64.0.9:8178"
 transcribe_engine = "qwen"
 transcribe_model = "large"
 voice = "kokoro:am_michael"
@@ -88,6 +89,7 @@ def test_a_sandbox_with_no_config_gets_the_machine_settings_of_lives(tmp_path: P
         assert loaded.audio.source == "alsa_input.usb-mic"
         assert loaded.audio.wake_words == ["hey_jarvis", "yo_jarvis"]
         assert loaded.audio.wake_thresholds == {"hey_jarvis": 0.7}
+        assert loaded.audio.speech_server == "http://100.64.0.9:8178"
         assert loaded.audio.transcribe_engine == "qwen"
         assert loaded.audio.transcribe_model == "large"
         assert loaded.audio.voice == "kokoro:am_michael"

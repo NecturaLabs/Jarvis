@@ -113,21 +113,10 @@ def pinned_bytes(audio: config.AudioConfig) -> int:
 
 
 def speech_model_file(audio: config.AudioConfig) -> Path | None:
-    """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell.
+    """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell."""
+    from jarvis.audio import model_file  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
-    A Parakeet, Cohere or GGUF model is the file the config names. A Whisper model is that too, or
-    the file Voxtype downloaded for its name into its data folder, which Jarvis reads and never
-    writes. Other engines keep their models in their own forms.
-    """
-    from jarvis.audio import FILE_ENGINES  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-
-    engine, model = audio.transcribe_engine, audio.transcribe_model
-    whisper = engine in {"", "whisper"}
-    if not model or not (whisper or engine in FILE_ENGINES):
-        return None
-    if model.startswith("/"):
-        return Path(model)
-    return paths.xdg_data_home() / "voxtype" / "models" / f"ggml-{model}.bin" if whisper else None
+    return model_file(audio.transcribe_engine, audio.transcribe_model)
 
 
 def strata_client(cfg: config.Config) -> StrataModel:

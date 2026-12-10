@@ -626,6 +626,12 @@ def stoppable(stop: StopRun) -> Generator[None]:
         _STOP.reset(token)
 
 
+def stop_asked() -> bool:
+    """Whether the `stoppable` block around the caller was stopped."""
+    stop = _STOP.get()
+    return stop is not None and stop.stopped
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """Kill the process group `proc` leads (it was started in a session of its own)."""
     with suppress(ProcessLookupError, PermissionError):

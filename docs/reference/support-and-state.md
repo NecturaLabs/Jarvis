@@ -83,6 +83,7 @@ Threads in the `jarvis run` process:
 | `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `Agent.prime`), the unload after a pause, the check after a suspend. |
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
+| `jarvis-speech-server-wake` | `SpeechServer.wake`: with `audio.speech_server` set, a moment of silence sent to it at start and at each wake word; ends with the answer. When none comes it starts `jarvis-speech-warm` and ends. |
 | `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript, or at once when its speech goes on (its Voxtype run is stopped). |
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |

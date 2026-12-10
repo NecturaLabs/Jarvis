@@ -143,6 +143,7 @@ MACHINE_AUDIO = (
     "wake_thresholds",
     "wake_engine",
     "azure_python",
+    "speech_server",
     "transcribe_engine",
     "transcribe_model",
     "voice",

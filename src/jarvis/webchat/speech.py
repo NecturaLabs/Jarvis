@@ -1,13 +1,13 @@
 """Spoken requests and spoken replies for web profiles, each kept with its chat's transcript.
 
 A spoken request arrives as a 16 kHz mono WAV the page records. It is checked, written again
-from its samples, and transcribed by Voxtype with the same settings and command as the voice
-(`jarvis.cli.run.transcribers`, Jarvis's own Voxtype config file). Until its request is sent it
-waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next to the chat's
-transcript, which names it. A reply is spoken in the profile's own voice sentence by sentence
-while its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept in the
-same folder, so playing it later reads the kept file. A reply played after the voice changed is
-spoken again from the text saved in the chat (never from text the browser sends) and kept too.
+from its samples, and transcribed as the voice's requests are (`jarvis.cli.run.transcribers`: the
+owner's speech server when one is set, else Voxtype on Jarvis's own config file). Until its
+request is sent it waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next
+to the chat's transcript, which names it. A reply is spoken in the profile's own voice sentence by
+sentence while its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept
+in the same folder, so playing it later reads the kept file. A reply played after the voice changed
+is spoken again from the text saved in the chat (never from text the browser sends) and kept too.
 
 Each kind runs one at a time: Voxtype's model and Kokoro are loaded per run and per voice, and
 the PC runs the owner's own Jarvis and games beside them.

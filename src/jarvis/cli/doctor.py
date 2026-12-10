@@ -171,6 +171,17 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
+def speech_server_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
+    """Return the check that the owner's speech server answers, when one is set."""
+    from jarvis.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - loads numpy, which most commands never need
+
+    server = speech_server(cfg.audio.speech_server)
+    if server is None:
+        return []
+    fix = "start it there (docs/speech-server.md); until then Voxtype transcribes on this PC"
+    return [(server.answers(), f"speech server {cfg.audio.speech_server}", fix)]
+
+
 def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
     """Return the check that the speech model Jarvis asks Voxtype for is there.
 
@@ -668,6 +679,10 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
+    if cfg.strata.mode != "backend":
+        # Not among the essential ones: without the server Jarvis still hears, so an update that
+        # finds it off is a good one.
+        checks.extend(speech_server_check(cfg))
     notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
         return _backend_report(

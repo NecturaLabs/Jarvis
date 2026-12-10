@@ -58,7 +58,8 @@ the words, since Jarvis needs them. [Configuration](configuration.md#privacy-wha
 has both keys.
 
 Audio is held in memory. Each request is written to a private temporary file for Voxtype to transcribe and
-deleted straight after. Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
+deleted straight after, or sent to your own speech server ([What leaves your PC](#what-leaves-your-pc)).
+Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
 clears that queue.
 Wake clips are the exception you choose: `audio.keep_wake_clips` is off by default, and on, it saves what the
 microphone heard in about the 3 s before and the second after each wake, and about 2 s around each of up to three earlier tries that fell short of the score. That includes whatever your speakers
@@ -110,6 +111,11 @@ speaker. Export with Jarvis off for a snapshot between requests. The ZIP is a se
 it separately when you no longer need it.
 
 By default the model runs in the `jarvis-strata` service on `127.0.0.1` and model requests stay on this PC.
+With `audio.speech_server` set (off by default), every recording Jarvis transcribes goes to that machine of
+yours first: your requests, requests and listens in PC audio with other people's voices in them, the web
+chat's recordings and the sound of videos. The vocabulary hint, with your artist names, goes along. It travels
+inside Tailscale's encrypted link and nowhere else, and is transcribed here when the machine does not answer.
+The service Jarvis ships for it keeps no recording and no transcript ([speech-server.md](speech-server.md)).
 With the Azure wake word on, the audio Jarvis listens to goes to a helper process on the PC that runs
 Microsoft's Speech SDK in a namespace with no network, so neither the audio nor the SDK's telemetry can go
 out over the network. It still runs as you, so it can read your files and local sockets; it only cannot
@@ -127,7 +133,7 @@ of their Google account ID if they use Google, their sign-in names and avatar ad
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
 details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
 after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
-is transcribed and spoken on this PC. Web searches, pages Jarvis reads,
+is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Web searches, pages Jarvis reads,
 and Spotify requests for connected accounts also reach outside services.
 
 The chat database keeps a bounded list of recent search result links and hashes of links
@@ -244,7 +250,8 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 - **Watching a video** (`watch_video`): a link is fetched the same way as a download, at 720p, from an
   address you gave or a search listed, into a private folder that is removed when the call ends; a video
   file on the PC is read where it is, only within the folders Jarvis may read. FFmpeg reads it with no
-  network at all. Its sound is transcribed on this PC by Voxtype; nothing of it leaves the PC. A request
+  network at all. Its sound is transcribed on this PC by Voxtype, or on your own speech
+  server. A request
   heard only in PC audio cannot start one without your grant. In the web chat, a signed-in profile can
   have the PC watch a link or a video in its own workspace the same way.
 - **Pictures from the web** (`see_pictures`): the picture's site sees a request for it from your public IP

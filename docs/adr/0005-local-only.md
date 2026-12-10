@@ -1,6 +1,6 @@
 # ADR: Run entirely on this PC, with no hosted backend
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0057](0057-speech-server.md) (2026-12-10): speech-to-text may run on another machine of the owner's
 **Date:** 2026-11-21
 
 ## Context and problem statement

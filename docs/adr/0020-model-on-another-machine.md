@@ -1,6 +1,6 @@
 # ADR: Where the model can run
 
-**Status:** accepted (2026-11-26)
+**Status:** accepted (2026-11-26); amended by [ADR 0057](0057-speech-server.md) (2026-12-10): transcription may run on another machine too
 **Date:** 2026-11-26
 
 ## Context

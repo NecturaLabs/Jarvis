@@ -19,6 +19,7 @@ _PRIVATE_NETWORKS = tuple(
     ip_network(network)
     for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
 )
+TAILSCALE = ip_network("100.64.0.0/10")
 DNS_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 URL_PATH = re.compile(r"(?:/[a-zA-Z0-9_.~-]+)*/?")
 
@@ -144,3 +145,35 @@ def remote_url(url: str, *, allow_plain_http: bool) -> None:
     if parts.scheme == "http" and not loopback(host) and not allow_plain_http:
         msg = "strata.url needs HTTPS for LAN access unless strata.allow_plain_http is true"
         raise ValueError(msg)
+
+
+def speech_server_url(url: str) -> str:
+    """Return `url` when it may be sent the owner's voice: "" or `http://address:port`.
+
+    An address, not a name, on this PC or in Tailscale's range, whose link is encrypted. HTTPS is
+    not offered: no certificate authority signs a private address.
+
+    Raises:
+        ValueError: it is anything else.
+    """
+    if not url:
+        return url
+    try:
+        parts = urlsplit(url)
+        port, host = parts.port, parts.hostname or ""
+        address = ip_address(host)
+    except ValueError:
+        port, host, address = None, "", None
+    authority = f"[{host}]" if ":" in host else host
+    if (
+        address is None
+        or not port
+        or url.removesuffix("/") != f"http://{authority}:{port}"
+        or not (address.is_loopback or address in TAILSCALE)
+    ):
+        msg = (
+            "audio.speech_server must be an address and port on this PC or in Tailscale's range, "
+            "like http://127.0.0.1:8178"
+        )
+        raise ValueError(msg)
+    return url.removesuffix("/")

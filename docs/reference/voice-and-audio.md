@@ -154,13 +154,13 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 ### `audio/warm.py`
 
-**Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model on a thread of its own from the wake word on.
+**Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model (`model_file` says which file) on a thread of its own from the wake word on.
 
 **Must not.** Write to a file, or read one over `MAX_WARM_BYTES`.
 
 ### `audio/cardroom.py`
 
-**Owns.** `on_card`: whether a spoken request's Whisper run goes on the graphics card: Voxtype's GPU build is the one in use and the card's free memory holds the model, judged before each run from the model file's size. Without room the kernel moves the local model off the card and back, which takes seconds, so the run is kept off the card (`NO_CARD` in its environment) and takes about twice its usual time on the CPU. The answer also picks the window: the full one on the card, the one cut to the clip (`audio.transcribe_short_window`) on the CPU. The sound of a video is not judged: its pieces are minutes long, and quicker on the card even when it is full.
+**Owns.** `on_card`: whether a spoken request's Whisper run goes on the graphics card: Voxtype's GPU build is the one in use and the card's free memory holds the model, judged before each run from the model file's size. Without room the kernel moves the local model off the card and back, which takes seconds, so the run is kept off the card (`NO_CARD` in its environment) and takes about twice its usual time on the CPU. The answer also picks the window: the full one on the card, the one cut to the clip (`audio.transcribe_short_window`) on the CPU. A video's pieces are judged too, and always use the full window.
 
 **Must not.** Run a Voxtype command, or keep a run off a card whose memory cannot be read.
 
@@ -171,6 +171,12 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 
 Whether a transcript is in none of `audio.transcribe_languages` is `foreign_language`: by its script (`foreign_script`), or for Latin letters by its words (`textlang.py`). The voice service hears such a transcript again pinned to the first language when several are configured, and drops it when it is still foreign. A pinned language is only a hint to Qwen3-ASR: with `language = "en"` it still wrote French, Portuguese and Dutch speech in those languages (checked 2026-12-03, Voxtype 1.3.0, Kokoro-made speech), while pinning French changed what it wrote, so the pin does reach the model.
+
+### `audio/speechserver.py`
+
+**Owns.** `SpeechServer`: the client of the whisper.cpp server at `audio.speech_server`, one per address in a process (`speech_server`). `transcribe` sends a whole recording and returns its words, or raises `SpeechServerError` so the caller uses Voxtype; a server that failed is left alone for `REST_S`. `wake`, called at the wake word, sends it a moment of silence so its graphics card is awake by the end of the request, and reads the local model ahead when it does not answer.
+
+**Must not.** Follow a redirect, use a proxy from the environment, send to a Tailscale address outside Tailscale's link, or shorten Whisper's window (`audio_ctx`).
 
 ### `audio/textlang.py`
 
@@ -314,7 +320,7 @@ changes as one request moves through.
 | `IDLE` | `SPEAK` or `THINK` | A reminder came due (`SPEAK`, after the chime) or a scheduled request did (`THINK`, as your own request), and you are not dictating or in a meeting (`_run_due`). |
 | `CAPTURE` | `IDLE` | No speech within `no_speech_timeout_s`, or your Voxtype dictation started meanwhile (the request is dropped without a word, one `wake_ignored` audit event). |
 | `CAPTURE` | `TRANSCRIBE` | Trailing silence, or the length cap, ends the utterance. |
-| `TRANSCRIBE` | `THINK` | Voxtype returned text. |
+| `TRANSCRIBE` | `THINK` | The speech server or Voxtype returned text. |
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
 | `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |

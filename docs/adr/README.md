@@ -65,3 +65,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0054](0054-open-steam-games.md) | Open a Steam game by its name, read from Steam's own library files | accepted |
 | [0055](0055-webchat-queue-on-the-server.md) | The web chat's queue is the server's, kept per chat beside the run it waits on (amends 0052) | accepted |
 | [0056](0056-no-refusal-without-an-echo-check.md) | A microphone request is the owner's when no echo check can run: nothing is refused for other audio playing (amends 0008, 0033, 0041, 0042, 0043) | accepted |
+| [0057](0057-speech-server.md) | Speech to text may run on another machine of the owner's, so this PC's graphics card stays the model's (amends 0005, 0020) | accepted |

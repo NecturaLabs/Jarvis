@@ -237,6 +237,9 @@ azure_python = ""
 voice = "kokoro:af_heart"
 speech_speed = 1.0
 kokoro_phoneme_map = false
+# Whisper on another machine of yours (docs/speech-server.md), asked before Voxtype here:
+# "http://<its Tailscale address>:8178". Empty: Voxtype on this PC only.
+speech_server = ""
 transcribe_engine = "whisper"
 transcribe_model = "large-v3-turbo"
 transcribe_threads = 8

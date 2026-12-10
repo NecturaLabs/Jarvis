@@ -17,6 +17,7 @@
 /src/jarvis/schedule.py          @Nectura
 /src/jarvis/voice/               @Nectura
 /src/jarvis/echo.py              @Nectura
+/src/jarvis/audio/speechserver.py @Nectura
 /src/jarvis/operations.py        @Nectura
 /src/jarvis/agent/               @Nectura
 /src/jarvis/control.py           @Nectura

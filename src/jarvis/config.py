@@ -32,6 +32,7 @@ from jarvis.addresses import (
     no_control,
     private_address,
     remote_url,
+    speech_server_url,
 )
 from jarvis.config_merge import changed_since, merge_toml
 from jarvis.filedefaults import (
@@ -492,6 +493,8 @@ class AudioConfig(_Section):
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
     kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
+    # A whisper.cpp server on another machine of the owner's, asked first; empty: Voxtype here.
+    speech_server: Annotated[str, AfterValidator(speech_server_url)] = Field("", max_length=200)
     transcribe_engine: str = "whisper"
     transcribe_model: str = "large-v3-turbo"
     transcribe_threads: int = Field(default=8, ge=1, le=256)

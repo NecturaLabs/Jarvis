@@ -51,7 +51,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   checks never generate tokens. The local model is loaded when `jarvis run` starts and stays loaded (the owner's
   choice): it may hold RAM and VRAM, but must use no GPU or CPU while idle, and Jarvis runs beside games.
 - Jarvis runs locally and is free to use and maintain. Strata may run on the owner's own machine on
-  their network. No hosted model backend or paid API. Voice activation and speech-to-text stay local.
+  their network. No hosted model backend or paid API. Voice activation stays on this PC, and speech-to-text on the
+  owner's own machines: Voxtype here, or a speech server of theirs (ADR 0057).
 - Jarvis speaks its replies and announcements. Announcements (reminders, watch alerts) also go to open
   text front ends: the chat window, and T3 Code through `jarvis acp`. No desktop notifications.
 - Never hardcode spoken commands: the owner says whatever is on their mind, so the model decides what a

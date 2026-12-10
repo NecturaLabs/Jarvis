@@ -83,6 +83,8 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
                 ("transcribe_engine", args.engine),
                 ("transcribe_model", args.model),
                 ("vocabulary_hint", False if args.no_hint else None),
+                # Another engine or model is tried here, with Voxtype: the server has its own.
+                ("speech_server", "" if args.engine or args.model else None),
             )
             if value is not None
         }
@@ -99,6 +101,8 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
         print("jarvis: Jarvis is listening; `jarvis pause` it first, then record", file=sys.stderr)
         return 1
     heard_with = f"{audio.transcribe_engine or 'default'} {audio.transcribe_model}".strip()
+    if audio.speech_server:
+        heard_with = "the speech server"
     artists = jarvis.ops.artist_names() if jarvis.ops is not None else []
     if args.action == "record" and not artists:
         print("No artists from Spotify, so every card is an open request.")

@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
+  that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
+  web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on
+  this PC, and a request is transcribed in about 0.3 s. Voxtype still transcribes here when that machine does not
+  answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
+  `jarvis doctor` says whether it answers.
+
 - The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch (keys `m` and `a`).
   A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
   reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.
@@ -314,6 +321,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Watching a video no longer stops the local model: its sound was always transcribed on the graphics card, also
+  when the card was full, which pushed the model off it. It now keeps to the processor when there is no room, as
+  spoken requests do.
 - A spoken request no longer waits up to ten seconds to be made out while the graphics card is full.
   Whisper needs about 2 GB of the card for a moment; without that much free, the local model was moved
   off the card and back. Such a request is now transcribed on the CPU, in about a second and a half.

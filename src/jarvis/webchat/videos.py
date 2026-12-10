@@ -305,7 +305,7 @@ def _source(source: str, workspace: Path) -> tuple[str, Path | None]:
 
 
 def _host_watcher() -> watch.Watcher:
-    """Return the server's watcher: Voxtype hears the sound with the owner's speech settings."""
+    """Return the server's watcher, which hears the sound with the owner's speech settings."""
     from jarvis import config  # ruff: ignore[import-outside-top-level] - only a watch needs the settings
 
     def refused(_: str) -> Path:
@@ -318,7 +318,7 @@ def _host_watcher() -> watch.Watcher:
     return watch.Watcher(
         link_refused,
         refused,
-        watch.voxtype_transcriber(config.load().audio),
+        watch.transcriber(config.load().audio),
         single=lambda _path: True,  # a workspace file's other name may be anywhere
     )
 

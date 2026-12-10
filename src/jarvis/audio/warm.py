@@ -8,13 +8,16 @@ import stat
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
+from jarvis import paths
+from jarvis.audio.cardroom import WHISPER
+from jarvis.audio.stt import FILE_ENGINES
 from jarvis.clock import boot_clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 log = logging.getLogger(__name__)
@@ -234,6 +237,21 @@ class PinOnThread:
         if self._pinned is not None:
             self._pinned.release()
             self._pinned = None
+
+
+def model_file(engine: str, model: str) -> Path | None:
+    """Return the file Voxtype reads `engine`'s `model` from, or None when Jarvis cannot tell.
+
+    A Parakeet, Cohere or GGUF model is the file the config names. A Whisper model is that too, or
+    the file Voxtype downloaded for its name into its data folder, which Jarvis reads and never
+    writes. Other engines keep their models in their own forms.
+    """
+    whisper = engine in WHISPER
+    if not model or not (whisper or engine in FILE_ENGINES):
+        return None
+    if model.startswith("/"):
+        return Path(model)
+    return paths.xdg_data_home() / "voxtype" / "models" / f"ggml-{model}.bin" if whisper else None
 
 
 class FileWarmer:

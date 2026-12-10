@@ -25,15 +25,15 @@ owns the microphone. Strata serves the local model; typed operations pass throug
  └──────────────────────────────────────────┘
 ```
 
-In remote mode the HTTP arrow leads to the owner's Strata backend, often over an SSH
-tunnel. The client still owns wake, speech-to-text, the agent loop, policy, tools, audit and
-speech. It sends a bearer key and the model's whole input, tool results and pictures included. Backend-only setup installs the Strata unit under the user's `default.target`.
+In remote mode the HTTP arrow leads to the owner's Strata backend, often over an SSH tunnel. The client keeps
+wake, the agent loop, policy, tools, audit and speech, and sends a key and the model's whole input, tool
+results and pictures included. Backend-only setup installs the Strata unit under the user's `default.target`.
 The remote voice unit does not depend on Strata. See
 [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
-Paths are under `src/jarvis/`. Each row: what a module owns and must not do; sections link detail.
+Paths are under `src/jarvis/`. Sections link detail.
 
 ### Voice pipeline
 
@@ -42,7 +42,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/steer.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
-| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/cardroom.py`, `audio/stt.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, Voxtype, the speaker. | Edit Voxtype's config or drive its daemon. |
+| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/cardroom.py`, `audio/stt.py`, `audio/speechserver.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, speech-to-text, the speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
