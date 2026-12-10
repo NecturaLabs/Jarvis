@@ -443,6 +443,7 @@ def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, st
     assert report["speech"] == {
         "transcribe": True,
         "transcribe_model": "large-v3-turbo (whisper)",
+        "transcribe_fallback": "",
         "speak": True,
     }
     assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
@@ -2888,18 +2889,20 @@ def _server_speech(**audio: object) -> dict[str, object]:
 
 def test_diagnostics_name_the_speech_server_model_with_this_pcs_as_the_fallback() -> None:
     ready = _server_speech(speech_server_model="large-v3 q5_0")
-    assert ready["transcribe_model"] == "large-v3 q5_0 (fallback: large-v3-turbo (whisper))"
+    assert ready["transcribe_model"] == "large-v3 q5_0"
+    assert ready["transcribe_fallback"] == "large-v3-turbo (whisper)"
 
 
 def test_diagnostics_say_speech_server_when_its_model_is_not_named() -> None:
     ready = _server_speech()
-    assert ready["transcribe_model"] == "Speech server (fallback: large-v3-turbo (whisper))"
+    assert ready["transcribe_model"] == "Speech server"
+    assert ready["transcribe_fallback"] == "large-v3-turbo (whisper)"
 
 
 def test_diagnostics_speech_server_model_never_exposes_host_paths() -> None:
     ready = _server_speech(speech_server_model="/srv/models/ggml-large-v3-q5_0.bin")
-    assert ready["transcribe_model"] == "ggml-large-v3-q5_0 (fallback: large-v3-turbo (whisper))"
-    assert "/srv" not in str(ready["transcribe_model"])
+    assert ready["transcribe_model"] == "ggml-large-v3-q5_0"
+    assert "/srv" not in str(ready)
 
 
 def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, object]], list[str]]:

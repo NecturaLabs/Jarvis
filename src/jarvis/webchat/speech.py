@@ -607,11 +607,13 @@ class Speech:
 
     def ready(self) -> dict[str, object]:
         """Say whether each half can run here, without loading or running either."""
+        models = _transcribe_labels(self.cfg)
         return {
             "transcribe": self.transcribe is not None
             or bool(self.cfg.audio.speech_server)
             or shutil.which("voxtype") is not None,
-            "transcribe_model": _transcribe_model_label(self.cfg),
+            "transcribe_model": models[0],
+            "transcribe_fallback": models[1],
             "speak": self.can_speak(),
         }
 
@@ -628,18 +630,18 @@ def _model_name(raw: str) -> str:
     return name
 
 
-def _transcribe_model_label(cfg: config.Config) -> str:
-    """Return a safe display label for the speech-to-text model, never exposing host paths.
+def _transcribe_labels(cfg: config.Config) -> tuple[str, str]:
+    """Return the speech-to-text model and its fallback, as labels that never expose host paths.
 
-    With a speech server set, the label names its model first and this PC's own as the fallback.
+    With a speech server set the model is its own and this PC's is the fallback; otherwise this
+    PC's is the model and there is no fallback ("").
     """
     name = _model_name(cfg.audio.transcribe_model or "")
     engine = (cfg.audio.transcribe_engine or "").strip()
     local = f"{name} ({engine})" if engine and name else name
     if not cfg.audio.speech_server:
-        return local
-    main = _model_name(cfg.audio.speech_server_model) or "Speech server"
-    return f"{main} (fallback: {local})" if local else main
+        return local, ""
+    return _model_name(cfg.audio.speech_server_model) or "Speech server", local
 
 
 def _vad(cfg: config.Config) -> VadModel:

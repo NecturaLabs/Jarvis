@@ -228,9 +228,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- The web chat's diagnostics show the speech server's model as the speech-to-text model with this PC's own as the
-  fallback, such as `large-v3 q5_0 (fallback: large-v3-turbo (whisper))`, and name the spoken replies row Speech. The
-  server's model is named in the new `audio.speech_server_model`.
+- The web chat's diagnostics show the speech server's model as the speech-to-text model, with this PC's own on a
+  line beneath it as the fallback, and name the spoken replies row Speech. The server's model is named in the new
+  `audio.speech_server_model`.
 
 - Dependencies moved to their latest releases: `aioquic` 1.9.3, `livekit-wakeword` 2.1.4 (the version that trains wake
   models), `piper-tts` 1.9.0 (Jarvis imports it as `piper_tts` now, the package's new name), and `coverage` and

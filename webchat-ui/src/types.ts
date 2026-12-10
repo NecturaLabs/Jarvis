@@ -275,6 +275,7 @@ export interface DiagnosticsData {
   speech: {
     transcribe: boolean;
     transcribe_model?: string;
+    transcribe_fallback?: string;
     speak: boolean;
   };
   hardware?: {

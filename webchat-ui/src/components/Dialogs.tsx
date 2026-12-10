@@ -1722,6 +1722,11 @@ export function DiagnosticsDialog({
                     : "Unavailable"
                 }
                 tone={data.speech.transcribe ? "good" : "bad"}
+                sub={
+                  data.speech.transcribe && data.speech.transcribe_fallback
+                    ? `Fallback: ${data.speech.transcribe_fallback}`
+                    : undefined
+                }
               />
               <FactRow
                 label="Speech"
