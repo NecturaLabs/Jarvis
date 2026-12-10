@@ -52,8 +52,8 @@ jarvis = "jarvis.cli:main"
 [dependency-groups]
 dev = [
     "atheris==3.1.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'",
-    "coverage==7.17.5",
-    "hypothesis==6.170.23",
+    "coverage==7.18.0",
+    "hypothesis==6.170.40",
     "pip-audit==2.10.1",
     "pytest==9.2.0",
     "pytest-timeout==2.4.0",
