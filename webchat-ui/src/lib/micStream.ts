@@ -6,8 +6,8 @@ export interface Mic {
   stop(): Promise<void>;
 }
 
-// Inputs that carry what the computer plays, not what the person says.
-const PLAYBACK = /^monitor of|stereo mix|what u hear|loopback|blackhole|virtual (audio )?cable|vb-audio/i;
+/** Names of inputs that carry what the computer plays, not what the person says. */
+export const PLAYBACK = /^monitor of|stereo mix|what u hear|loopback|blackhole|virtual (audio )?cable|vb-audio/i;
 
 /**
  * Open the microphone and hand each piece of sound to `onSound`, at 16 kHz.

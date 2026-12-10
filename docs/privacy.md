@@ -135,7 +135,8 @@ details. Jarvis stores a hash of the browser’s sign-in token. New sessions exp
 after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
 is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Speech is sent
 while it is said, and kept only once it is finished and holds words. With hands-free listening on, the
-browser itself listens for the wake word: what is said before one is neither sent nor kept
+browser itself listens for the wake word, with the model files it fetches from Jarvis and keeps:
+what is said before one is neither sent nor kept
 ([ADR 0058](adr/0058-webchat-live-speech.md)). Web searches, pages Jarvis reads, and Spotify requests for
 connected accounts also reach outside services.
 

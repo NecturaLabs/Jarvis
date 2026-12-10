@@ -47,7 +47,8 @@ Passes over a WebSocket, and the wake word in the browser.
   word is heard no sound leaves the device and none is kept.
 - After the wake word the same socket ends by itself, by the voice service's own waits (`audio.end_silence_s`,
   `no_speech_timeout_s`, `max_utterance_s`). The words are sent as if typed: to the open chat, to a new one when
-  none is open, or steered or queued while a reply runs. What was already in the message box stays there. The reply is spoken, whatever **Speak replies** says.
+  none is open, or steered or queued while a reply runs. What was already in the
+  message box stays there. The reply is spoken, whatever **Speak replies** says.
 - The page asks the browser to take out everything the computer plays, and refuses an input that is the
   computer's own sound (a monitor or loopback device).
 - The page's security policy allows WebAssembly (`'wasm-unsafe-eval'`), which still allows no other code.

@@ -31,9 +31,10 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.voice.parts import VadModel
 from jarvis.webchat import listen
+from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.dictation import STEP_S, WINDOW_S, Dictation
-from jarvis.webchat.server import Handler, Server, Site
+from jarvis.webchat.server import Server, Site
 from jarvis.webchat.speech import (
     MAX_DICTATIONS,
     Speech,
@@ -278,6 +279,27 @@ def page(site: tuple[Server, str]) -> Iterator[_Page]:
     page.close()
 
 
+_PERSON = Identity("1200", "Tester", email="tester@example.com")
+
+
+@pytest.fixture
+def signed_in(site: tuple[Server, str], tmp_path: Path) -> tuple[Server, str, AuthStore, str]:
+    """A server people sign in to, its sign-ins, and the cookie of one who did."""
+    server, origin = site
+    store = AuthStore(tmp_path / "access.sqlite3")
+    store.allow_discord(_PERSON.principal, permitted=True)
+    token = store.grant(_PERSON)
+    assert token
+    auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
+    server.site = replace(server.site, auth=auth)
+    cookie = f"{SESSION_COOKIE}={token}"
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        headers = {"Origin": origin, "Cookie": cookie}
+        body = {"version": TERMS_VERSION}
+        assert client.post("/api/consent", json=body, headers=headers).status_code == 200
+    return server, origin, store, cookie
+
+
 def test_words_come_while_they_are_said_and_the_recording_is_kept(
     page: _Page, tmp_path: Path
 ) -> None:
@@ -350,14 +372,60 @@ def test_a_dictation_that_fails_says_so(
     assert page.message()["type"] == "error"
 
 
-def test_a_page_signed_out_meanwhile_is_cut_off(
-    page: _Page, monkeypatch: pytest.MonkeyPatch
+def test_a_person_whose_access_is_withdrawn_is_cut_off(
+    signed_in: tuple[Server, str, AuthStore, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    server, origin, store, cookie = signed_in
     monkeypatch.setattr(listen, "CHECK_S", 0.0)
-    page.message()
-    monkeypatch.setattr(Handler, "_identity", lambda _self: None)
+    page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
+    assert page.message() == {"type": "ready"}
+    store.allow_discord(_PERSON.principal, permitted=False)
     page.say(0.1)
     assert isinstance(page.next(), CloseConnection)
+    page.close()
+
+
+def test_listening_and_its_wake_words_need_a_sign_in(
+    signed_in: tuple[Server, str, AuthStore, str],
+) -> None:
+    server, origin, _, _ = signed_in
+    for cookie in ({}, {"Cookie": f"{SESSION_COOKIE}=made-up"}):
+        page = _Page(server.server_address[1], {"Origin": origin, **cookie})
+        assert page.status == 401
+        page.close()
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            for path in ("/api/wake", "/api/wake/model?id=x&part=0"):
+                assert client.get(path, headers=cookie).status_code == 401
+
+
+def test_the_page_hosted_apart_may_listen_and_no_other_site(
+    signed_in: tuple[Server, str, AuthStore, str],
+) -> None:
+    server, _, _, cookie = signed_in
+    server.site = replace(server.site, page="https://page.example")
+    for origin, status in (("https://page.example", 101), ("https://page.example.evil", 403)):
+        page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
+        assert page.status == status
+        page.close()
+
+
+def test_a_page_that_sends_next_to_nothing_is_let_go(
+    page: _Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(listen, "MAX_HEARD_S", 0.5)
+    monkeypatch.setattr(listen, "LATE_S", 0.5)
+    page.message()
+    page.sock.settimeout(0.05)
+    ends: list[dict[str, object]] = []
+
+    def ended() -> bool:
+        page.sock.sendall(page.ws.send(BytesMessage(data=b"x")))
+        with contextlib.suppress(TimeoutError):
+            ends.append(page.message())
+        return bool(ends)
+
+    _until(ended)
+    assert ends == [{"type": "final", "text": "", "clip": ""}]
 
 
 def test_a_page_that_stops_sending_is_let_go(
@@ -465,6 +533,16 @@ def test_no_live_words_while_a_whole_recording_is_heard() -> None:
 
 def test_without_a_speech_server_there_are_no_live_words() -> None:
     assert Speech(Config()).live(LOUD) is None
+
+
+def test_words_in_another_language_are_left_to_the_whole_recording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    says = ["Продолжение следует", "play jazz"]
+    monkeypatch.setattr("jarvis.cli.run.on_server", lambda _audio: lambda _s, _hint: says.pop(0))
+    speech = Speech(Config())
+    assert speech.live(LOUD) is None
+    assert speech.live(LOUD) == "play jazz"
 
 
 def test_a_missing_speech_detection_model_is_said(tmp_path: Path) -> None:
@@ -597,7 +675,7 @@ def test_a_retrained_wake_word_is_read_again(speech: Speech, models: dict[str, b
     assert after.data == b"retrained"
 
 
-def test_wake_words_are_for_people_signed_in(site: tuple[Server, str]) -> None:
+def test_wake_words_come_after_the_terms(site: tuple[Server, str]) -> None:
     with httpx.Client(base_url=site[1], timeout=10, trust_env=False) as client:
         assert client.get("/api/wake").status_code == 403
         assert client.get("/api/wake/model?id=x&part=0").status_code == 403

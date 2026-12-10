@@ -19,8 +19,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   minutes instead of one. An edit made meanwhile is kept, and sending finishes the dictation first (ADR 0058).
 
 - Hands-free listening in the web chat: the ear button has the page wait for your wake words, then sends what you
-  say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is sent or kept before it is
-  heard, and only the microphone is used. The terms of use say so, and ask everyone to accept them again.
+  say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is
+  sent or kept before it is heard, and only the microphone is used. Everyone must accept the updated terms of use.
 
 - The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch (keys `m` and `a`).
   A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,

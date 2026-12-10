@@ -71,11 +71,11 @@ import {
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
 import { draftRestorable, keepDraft, takeDraft, withDeadline } from "@/lib/updateDraft";
-import { dictatedText, editedText, type Dictated } from "@/lib/dictation";
+import { Dictation } from "@/lib/dictation";
 import { ListenSocket, type Heard } from "@/lib/listenSocket";
 import { MicrophoneError } from "@/lib/handsFree";
-import { openMic, type Mic } from "@/lib/micStream";
-import { joined, writeWav } from "@/lib/sound";
+import { openMic } from "@/lib/micStream";
+import { writeWav } from "@/lib/sound";
 import { useHandsFree } from "@/lib/useHandsFree";
 import type { Voice } from "@/components/VoiceLine";
 import { markSteersTaken, settleSteers } from "@/lib/followUps";
@@ -375,10 +375,11 @@ export function App() {
   const [loadingTurn, setLoadingTurn] = React.useState<number | null>(null);
   const [previewVoiceId, setPreviewVoiceId] = React.useState<string | null>(null);
   const [previewLoadingVoiceId, setPreviewLoadingVoiceId] = React.useState<string | null>(null);
-  const [recording, setRecording] = React.useState(false);
+  const [dictating, setDictating] = React.useState<"opening" | "recording" | "finishing" | null>(null);
+  const recording = dictating === "recording";
   const [recordedS, setRecordedS] = React.useState(0);
-  const [finishing, setFinishing] = React.useState(false);
-  const [micDisabled, setMicDisabled] = React.useState(false);
+  // A dictated message to send now that its last words are in the box.
+  const [dictatedSend, setDictatedSend] = React.useState<{ action?: BusySendMode } | null>(null);
 
   // Files tab state
   const [filesPath, setFilesPath] = React.useState("");
@@ -477,16 +478,8 @@ export function App() {
   const clipRef = React.useRef<string | null>(null);
   // Requests said hands-free whose replies are still to come: those are spoken.
   const askedAloudRef = React.useRef(new Set<string>());
-  const recordingRef = React.useRef<{
-    mic: Mic;
-    socket: ListenSocket;
-    pieces: Int16Array[]; // the whole recording, for when the connection fails
-    dictated: Dictated;
-    heard: string; // the words shown so far
-    timer: number;
-  } | null>(null);
-  // Set when a message is sent while it is still being dictated: it goes once its words are final.
-  const sendWhenHeardRef = React.useRef<{ action?: BusySendMode } | null>(null);
+  const dictationRef = React.useRef<Dictation<{ action?: BusySendMode }> | null>(null);
+  const listeningRef = React.useRef(false); // hands-free, in this tab
   const initialBuildRef = React.useRef<string | null>(null);
   const lastVersionCheckRef = React.useRef(0);
   const memoryOffsetRef = React.useRef(0);
@@ -554,6 +547,7 @@ export function App() {
   const restoreWords = React.useCallback((text: string) => {
     const typed = inputRef.current?.value ?? "";
     setInputValue(typed.trim() ? `${text}\n\n${typed}` : text);
+    askedAloudRef.current.delete(text);
   }, []);
 
   React.useEffect(() => {
@@ -1904,82 +1898,62 @@ export function App() {
     return { text: result.text ?? "", clip: result.clip ?? "" };
   }, [connect]);
 
-  const finishRecording = React.useCallback(async () => {
-    const cur = recordingRef.current;
-    if (!cur) return;
-    recordingRef.current = null;
-    window.clearInterval(cur.timer);
-    setRecording(false);
-    setMicDisabled(true);
-    setFinishing(true);
-    try {
-      await cur.mic.stop();
-      const heard = (await cur.socket.finish()) ?? (await transcribeWhole(joined(cur.pieces)));
-      if (!heard) {
-        sendWhenHeardRef.current = null;
-        return;
-      }
-      if (!heard.text) throw new Error("Jarvis didn’t hear any words. Try again a little closer to the microphone.");
-      setInputValue(dictatedText(cur.dictated, heard.text));
-      clipRef.current = heard.clip || null;
-      setStatusText("Check the text, then send it.");
-      inputRef.current?.focus();
-    } catch (err) {
-      sendWhenHeardRef.current = null;
-      setErrorText(failureText(err, "Could not transcribe audio."));
-    } finally {
-      setFinishing(false);
-      setMicDisabled(false);
-    }
-  }, [transcribeWhole]);
-
   const toggleMic = React.useCallback(async () => {
-    if (recordingRef.current) {
-      await finishRecording();
+    if (dictationRef.current) {
+      await dictationRef.current.finish();
       return;
     }
     setErrorText("");
-    setMicDisabled(true); // until it is open: a second press would open a second one
-    const socket = new ListenSocket(API, (words) => {
-      const cur = recordingRef.current;
-      if (cur?.socket !== socket) return;
-      cur.heard = words;
-      setInputValue(dictatedText(cur.dictated, words));
-    });
-    try {
-      const pieces: Int16Array[] = [];
-      const mic = await openMic(
-        (piece) => {
-          pieces.push(piece);
-          socket.send(piece);
+    const dictation = new Dictation<{ action?: BusySendMode }>(
+      {
+        microphone: openMic,
+        live: (onWords) => new ListenSocket(API, onWords),
+        whole: transcribeWhole,
+        box: () => inputRef.current?.value ?? "",
+      },
+      {
+        state: setDictating,
+        text: setInputValue,
+        over: ({ clip, error, send }) => {
+          dictationRef.current = null;
+          setDictating(null);
+          if (error) setErrorText(failureText(error, "Could not transcribe audio."));
+          else if (clip !== undefined) {
+            clipRef.current = clip || null;
+            if (send) setDictatedSend(send);
+            else setStatusText("Check the text, then send it.");
+            inputRef.current?.focus();
+          }
         },
-        () => void finishRecording(),
-      );
-      const began = Date.now();
-      const timer = window.setInterval(() => {
-        const elapsed = (Date.now() - began) / 1000;
-        setRecordedS(Math.floor(elapsed));
-        if (elapsed >= MAX_RECORDING_S) void finishRecording();
-      }, 250);
-      const dictated = { before: inputRef.current?.value ?? "", skip: 0 };
-      recordingRef.current = { mic, socket, pieces, dictated, heard: "", timer };
-      setRecordedS(0);
-      setRecording(true);
+      },
+    );
+    try {
+      await dictation.open();
+      dictationRef.current = dictation;
     } catch (err) {
-      socket.close();
+      setDictating(null);
       setErrorText(
         err instanceof Error && err.name === "NotAllowedError"
           ? "Allow microphone access in your browser to speak to Jarvis."
           : err instanceof MicrophoneError ? err.message : "Jarvis couldn’t open your microphone.",
       );
-    } finally {
-      setMicDisabled(false);
     }
-  }, [finishRecording]);
+  }, [transcribeWhole]);
+
+  React.useEffect(() => {
+    if (!recording) return;
+    const began = Date.now();
+    setRecordedS(0);
+    const timer = window.setInterval(() => {
+      const elapsed = (Date.now() - began) / 1000;
+      setRecordedS(Math.floor(elapsed));
+      if (elapsed >= MAX_RECORDING_S) void dictationRef.current?.finish();
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [recording]);
 
   const handleInputChange = React.useCallback((text: string) => {
-    const cur = recordingRef.current;
-    if (cur) cur.dictated = editedText(text, cur.heard);
+    dictationRef.current?.edit(text);
     setInputValue(text);
   }, []);
 
@@ -2178,7 +2152,10 @@ export function App() {
       restoreWords(text);
       return;
     }
-    if (answer.kind === "joined") return;
+    if (answer.kind === "joined") {
+      askedAloudRef.current.delete(text);
+      return;
+    }
     // The request may have ended meanwhile and settled this note already (`settleSteers`).
     if (liveSteersRef.current.includes(note)) {
       liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
@@ -2337,7 +2314,7 @@ export function App() {
     let streamedAudioChunks = 0;
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
     // What was said while the page listens is answered aloud, also with Speak replies off.
-    driver.aloud = askedAloudRef.current.delete(driver.words) || (!attach && prefs.handsFree && Boolean(clipRef.current));
+    driver.aloud = askedAloudRef.current.delete(driver.words) || (!attach && listeningRef.current && Boolean(clipRef.current));
     const wantStreamSpeak = Boolean(profile?.speech && (speakReplies || driver.aloud));
     let streamPlayer: StreamAudioPlayer | null = null;
     if (wantStreamSpeak) {
@@ -2785,7 +2762,6 @@ export function App() {
     prefs.busySendMode,
     effectiveReduceMotion,
     speakReplies,
-    prefs.handsFree,
     togglePlayTurn,
     steerReply,
     showSteers,
@@ -2807,19 +2783,14 @@ export function App() {
 
   /** Send what the box holds; while it is being dictated, once the last words are in it. */
   const submitComposer = (action?: BusySendMode) => {
-    if (!recordingRef.current) {
-      void handleSubmit(undefined, action);
-      return;
-    }
-    sendWhenHeardRef.current = { action };
-    void finishRecording();
+    if (dictationRef.current) dictationRef.current.send({ action });
+    else void handleSubmit(undefined, action);
   };
   React.useEffect(() => {
-    const waiting = sendWhenHeardRef.current;
-    if (!waiting || recording || micDisabled) return;
-    sendWhenHeardRef.current = null;
-    void handleSubmit(undefined, waiting.action);
-  }, [recording, micDisabled, handleSubmit]);
+    if (!dictatedSend) return;
+    setDictatedSend(null);
+    void handleSubmit(undefined, dictatedSend.action);
+  }, [dictatedSend, handleSubmit]);
 
   /** Send what was said after the wake word. The draft and its pictures stay in the box. */
   const submitAsked = React.useCallback((heard: Heard) => {
@@ -2832,7 +2803,7 @@ export function App() {
   }, []);
   const handsFree = useHandsFree({
     on: prefs.handsFree && !gateState && Boolean(profile?.hands_free),
-    held: recording || finishing,
+    held: recording || dictating === "finishing",
     onWoken: () => {
       setErrorText("");
       stopAudio();
@@ -2841,6 +2812,7 @@ export function App() {
     onAsked: submitAsked,
     onLost: () => setErrorText("Jarvis couldn’t hear your request: the connection failed. Say it again."),
   });
+  listeningRef.current = ["listening", "held", "hearing"].includes(handsFree.view.kind);
   const toggleHandsFree = () => {
     setErrorText("");
     updatePrefs({ ...prefs, handsFree: !prefs.handsFree });
@@ -2851,7 +2823,7 @@ export function App() {
     setErrorText(handsFreeError);
     updatePrefs({ ...prefs, handsFree: false });
   }, [handsFreeError]);
-  const voice: Voice = recording ? { kind: "dictating", seconds: recordedS } : finishing ? { kind: "finishing" } : handsFree.view;
+  const voice: Voice = recording ? { kind: "dictating", seconds: recordedS } : dictating === "finishing" ? { kind: "finishing" } : handsFree.view;
 
   /* --- A run that goes on while the page looks away ---------------------------------- */
 
@@ -3165,7 +3137,7 @@ export function App() {
               onStopOtherRun={() => void stopOtherRun()}
               pendingImages={pendingImages}
               recording={recording}
-              micDisabled={micDisabled}
+              micDisabled={dictating === "opening" || dictating === "finishing"}
               playingTurn={playingTurn}
               loadingTurn={loadingTurn}
               slashCommands={slashCommands}

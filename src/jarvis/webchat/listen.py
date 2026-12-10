@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 IDLE_S = 10.0  # a page that sends nothing for this long is gone
 POLL_S = 0.2
 WRITE_S = 10.0
+LATE_S = 60.0  # a dictation may stay open this much longer than its sound lasts
 CHECK_S = 1.0  # how often the person's sign-in is checked again
 MAX_TEXT = 1024
 KEY_BYTES = 16
@@ -68,14 +69,21 @@ def accept_token(headers: Headers) -> str:
 
 
 class Link:
-    """One WebSocket whose handshake was answered: messages in, events out."""
+    """One WebSocket: messages in, events out."""
 
-    def __init__(self, sock: socket.socket) -> None:
-        """Speak for the server's end of `sock`."""
+    def __init__(self, sock: socket.socket, token: str) -> None:
+        """Answer the page's handshake on `sock` with `token`.
+
+        A page that is gone raises `GoneError`, here as in every method.
+        """
         super().__init__()
         self._sock = sock
         self._frames = Connection(ConnectionType.SERVER)
         self._text = ""
+        self._write(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            b"Sec-WebSocket-Accept: " + token.encode() + b"\r\n\r\n"
+        )
 
     def receive(self) -> list[bytes | str]:
         """Return what arrived within `POLL_S`: pieces of sound, and whole text messages.
@@ -159,13 +167,8 @@ def serve(
     if not (token := accept_token(headers)):
         return HTTPStatus.BAD_REQUEST, "Speech is sent here over a WebSocket."
     try:
-        with listener.speech.dictation(listener.root) as dictation:
-            sock.sendall(
-                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                b"Sec-WebSocket-Accept: " + token.encode() + b"\r\n\r\n"
-            )
-            with contextlib.suppress(GoneError):
-                _converse(Link(sock), dictation, listener)
+        with listener.speech.dictation(listener.root) as dictation, contextlib.suppress(GoneError):
+            _converse(Link(sock, token), dictation, listener)
     except SpeechBusyError:
         return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
     except SpeechError:
@@ -203,8 +206,8 @@ def _until_stopped(link: Link, dictation: Dictation, alive: Callable[[], bool]) 
     Raises:
         GoneError: nothing came for `IDLE_S`, or the person was signed out.
     """
-    came = checked = time.monotonic()
-    while dictation.seconds < MAX_HEARD_S:
+    came = checked = began = time.monotonic()
+    while dictation.seconds < MAX_HEARD_S and time.monotonic() - began < MAX_HEARD_S + LATE_S:
         pieces = link.receive()
         now = time.monotonic()
         if pieces:

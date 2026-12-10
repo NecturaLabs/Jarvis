@@ -160,7 +160,7 @@ def _live_words(cfg: config.Config) -> Callable[[NDArray[np.int16]], str | None]
             text = hear(samples, "")
         except SpeechServerError:
             return None
-        return "" if foreign_language(text, cfg.audio.transcribe_languages) else text
+        return None if foreign_language(text, cfg.audio.transcribe_languages) else text
 
     return words
 

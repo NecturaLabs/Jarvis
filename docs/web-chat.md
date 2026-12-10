@@ -327,10 +327,11 @@ when it does not answer, the words appear once, when you finish, from Voxtype wi
 The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
 in that browser and off until you turn it on:
 
-- The page waits for the wake words of `audio.wake_words`, with their own thresholds. It listens by itself, in the
-  browser: before a wake word, no sound leaves the device. The models (about 7 MB each) are fetched the first time.
+- The page waits for the wake words of `audio.wake_words`, with their own thresholds. The browser
+  listens by itself: before a wake word, no sound leaves the device. The models (about 7 MB each) are fetched the
+  first time.
 - After the wake word, two short tones say it was heard and a reply being spoken stops. Say the request; it is
-  sent when you stop talking. **Cancel** or Esc drops it.
+  sent when you stop talking. **Cancel** or Esc drops it. If the connection fails meanwhile, the page says so.
 - Its reply is always spoken, also with **Speak replies** off, as is the reply to a message you dictate while the
   page listens.
 - It goes to the open chat, or starts a new one when none is open. While a reply runs, it is added to it or

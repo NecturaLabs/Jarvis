@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { HandsFree, MicrophoneError, type HandsFreeState } from "../src/lib/handsFree";
+import { PLAYBACK } from "../src/lib/micStream";
 import type { Heard } from "../src/lib/listenSocket";
 import { STEP, WakeStream, type Session } from "../src/lib/wakeModel";
 
@@ -182,4 +183,13 @@ test("a request whose connection failed is said to be lost, a cancelled one is n
   await settle();
   expect(log.lost).toBe(1);
   expect(last(log.states)).toEqual({ kind: "listening" });
+});
+
+test("an input that carries what the computer plays is not a microphone", () => {
+  for (const name of ["Monitor of Built-in Audio", "Stereo Mix (Realtek)", "BlackHole 2ch", "CABLE Output (VB-Audio Virtual Cable)"]) {
+    expect(PLAYBACK.test(name)).toBe(true);
+  }
+  for (const name of ["", "Built-in Microphone", "Webcam with a Monitor Mount", "Headset (Hands-Free)"]) {
+    expect(PLAYBACK.test(name)).toBe(false);
+  }
 });
