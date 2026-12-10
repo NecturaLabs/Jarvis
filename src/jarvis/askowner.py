@@ -156,7 +156,7 @@ class Questions:
         with self._lock:
             return self._current
 
-    def ask(  # ruff: ignore[too-many-arguments] - a question's parts, keyword-only
+    def ask(  # ruff: ignore[too-many-parameters] - a question's parts, keyword-only
         self,
         *,
         header: str,

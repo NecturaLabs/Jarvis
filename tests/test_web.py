@@ -2013,7 +2013,7 @@ def test_two_first_uses_at_once_make_one_web_client(service: str) -> None:
     def first_use() -> None:
         try:
             ended.append(use(client))
-        except Exception as exc:  # ruff: ignore[blind-except] - only the clients made count
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - only the clients made count
             ended.append(exc)
 
     one = threading.Thread(target=first_use)

@@ -72,7 +72,7 @@ def _no_switch(to: str) -> str:
     return ""
 
 
-def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
+def switch_model(  # ruff: ignore[too-many-parameters] - the switch and how the caller shows it
     cfg: config.Config,
     to: str,
     say: Callable[[str], None],

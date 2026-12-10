@@ -158,7 +158,7 @@ def act_summary(args: dict[str, Any]) -> str:
 class BrowserOps:
     """The browser operations over one `Browser`, opening only what `admit` allows."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - browser session options are keyword-only
+    def __init__(  # ruff: ignore[too-many-parameters] - browser session options are keyword-only
         self,
         browser: Browser,
         admit: Callable[[str], str],

@@ -678,7 +678,7 @@ def test_many_writers_at_once_all_keep_their_memories(tmp_path: Path) -> None:
         try:
             for number in range(each):
                 store.save(f"Shelf {writer} holds box {number} of screws.", separate=True)
-        except BaseException as exc:  # ruff: ignore[blind-except] - reported below, in the test
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported below, in the test
             failed.append(exc)
 
     threads = [threading.Thread(target=write, args=(writer,)) for writer in range(writers)]

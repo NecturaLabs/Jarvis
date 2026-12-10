@@ -296,7 +296,7 @@ class _Shared:
 class ScreenWatch:
     """Builds the watch operations and makes the checks the voice service asks for."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - wall time for expiry and awake time for frames
+    def __init__(  # ruff: ignore[too-many-parameters] - wall time for expiry and awake time for frames
         self,
         windows: WindowOps,
         shots: ScreenshotOps,
@@ -740,7 +740,7 @@ class ScreenWatch:
             self._checked(watch, stop, lines)
         except _AbandonedError:
             watch.next_at = due_at
-        except Exception as exc:  # ruff: ignore[blind-except] - a failed capture or model call is a failed check, never a crash of the voice loop
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a failed capture or model call is a failed check, never a crash of the voice loop
             if watch.freeze is not None:
                 watch.freeze.last_sample = None
             if (line := self._failed(watch, str(exc))) is not None:

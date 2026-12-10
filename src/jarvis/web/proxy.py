@@ -317,7 +317,7 @@ class EgressProxy:
     server Jarvis started over the owner's own project) and nothing else, not the internet either.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - fakes for tests, preview port/header, and unix socket
+    def __init__(  # ruff: ignore[too-many-parameters] - fakes for tests, preview port/header, and unix socket
         self,
         *,
         resolve: Resolver | None = None,

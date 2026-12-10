@@ -334,7 +334,7 @@ def _field(row: Mapping[str, Any], key: str) -> str:
 class Browser:
     """One headless browser session, started on first use and closed when idle."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the program, its folder, the idle time, and fakes for tests
+    def __init__(  # ruff: ignore[too-many-parameters] - the program, its folder, the idle time, and fakes for tests
         self,
         program: str,
         root: Path,

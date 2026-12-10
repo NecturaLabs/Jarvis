@@ -166,7 +166,7 @@ class ChatSlash(ChatPrompt):
                 work.began = True
             try:
                 folded = session.compact(everything=True)
-            except Exception as exc:  # ruff: ignore[blind-except] - shown in the window
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - shown in the window
                 self._from_worker(self._note, f"Couldn't compact: {type(exc).__name__}", "error")
             else:
                 note = (
@@ -264,7 +264,7 @@ class ChatSlash(ChatPrompt):
                     lambda said: self._from_worker(self._note, said),
                     lambda: not (self._closing or work is None or work.stop.is_set()),
                 )
-            except Exception as exc:  # ruff: ignore[blind-except] - shown in the window
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - shown in the window
                 self._from_worker(self._note, f"Couldn't switch: {type(exc).__name__}", "error")
             else:
                 stopped = not line and work is not None and work.stop.is_set()
@@ -489,7 +489,7 @@ class ChatSlash(ChatPrompt):
         grid.add_row("services", self._status or "checking…")
         try:
             details = self._services.details()
-        except Exception as exc:  # ruff: ignore[blind-except] - a status that fails says so
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a status that fails says so
             details = [("details", f"unknown: {type(exc).__name__}")]
         for key, value in details:
             grid.add_row(key, value)

@@ -369,7 +369,7 @@ def _coding_channel(channel: Channel, registry: Registry | None) -> str:
     return f"- You are talking by voice, so keep to small edits and questions here.{rest}\n"
 
 
-def system_prompt(  # ruff: ignore[too-many-arguments, too-many-locals] - front-end options are keyword-only
+def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front-end options are keyword-only
     config: Config,
     channel: Channel = "voice",
     *,
@@ -552,7 +552,7 @@ def voice_busy() -> bool:
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
-def web_ops(  # ruff: ignore[too-many-arguments] - the config; the rest are optional, three keyword-only
+def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, three keyword-only
     config: Config,
     shown: PictureCache | None = None,
     found: Found | None = None,
@@ -588,7 +588,7 @@ def web_operations(config: Config, shown: PictureCache | None = None) -> list[Op
     return web_ops(config, shown).operations()
 
 
-def browser_ops(  # ruff: ignore[too-many-arguments] - what the browser is made from; all but three keyword-only
+def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made from; all but three keyword-only
     config: Config,
     online: WebOps,
     channel: Channel,
@@ -699,7 +699,7 @@ def _playerctl(args: Sequence[str]) -> str:
         raise OperationError(str(exc)) from exc
 
 
-def pc_operations(  # ruff: ignore[too-many-arguments] - what each channel shares with them
+def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shares with them
     config: Config,
     limits: Limits,
     home: Path | None = None,
@@ -857,7 +857,7 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
-def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
+def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
     limits: Limits,
@@ -1238,7 +1238,7 @@ def mode_model(config: Config, key: str) -> StrataModel:
     )
 
 
-def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; the rest is keyword-only
+def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers; the rest is keyword-only
     config: Config,
     spotify: list[Operation],
     channel: Channel,
@@ -1394,7 +1394,7 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     return voice_note(voices.gender(voice, config.audio.rvc)) + persona.note()
 
 
-def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
+def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
     config: Config,
     *,
     via: str | None = None,
@@ -1487,7 +1487,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-stateme
     def setup(
         mode: mode_state.Mode,
         chat: ChatConfig | None = None,
-        browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-argument-default] - kept across calls on purpose: one browser for both modes
+        browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-parameter-default] - kept across calls on purpose: one browser for both modes
     ) -> Setup:
         coding = mode == "coding"
         base = config if chat is None else config.model_copy(update={"chat": chat})

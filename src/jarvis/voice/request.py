@@ -322,7 +322,7 @@ class VoiceRequest(VoiceAcknowledge):
         """When a request began: its wake word, or, for one heard without, its first sample."""
         return wake_at if wake_at is not None else self._clock() - samples.size / RATE
 
-    def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
+    def _answer(  # ruff: ignore[too-many-parameters] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
         origin: Origin,
@@ -378,7 +378,7 @@ class VoiceRequest(VoiceAcknowledge):
         if kept is not None:
             kept.text, kept.origin = text, (taken or Origin.PC_AUDIO).value
 
-    def _reply(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
+    def _reply(  # ruff: ignore[too-many-parameters] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
         origin: Origin,
@@ -486,7 +486,7 @@ class VoiceRequest(VoiceAcknowledge):
                 early=early is not None,
             )
 
-    def _record_timing(  # ruff: ignore[too-many-arguments] - the request's timings, each its own
+    def _record_timing(  # ruff: ignore[too-many-parameters] - the request's timings, each its own
         self,
         seconds: tuple[float, float, float],
         *,
@@ -530,7 +530,7 @@ class VoiceRequest(VoiceAcknowledge):
             timing["first_read_tokens"] = prompt - reused  # what the first call read anew
         self._audit.record("voice_timing", **timing)
 
-    def _think(  # ruff: ignore[too-many-arguments] - request text, provenance and recording
+    def _think(  # ruff: ignore[too-many-parameters] - request text, provenance and recording
         self,
         text: str,
         origin: Origin,

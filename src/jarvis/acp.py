@@ -227,7 +227,7 @@ class Pusher(Protocol):
         ...
 
 
-class _Rpc(Exception):  # ruff: ignore[error-suffix-on-exception-name] - the JSON-RPC error answer, not a failure
+class _Rpc(Exception):  # ruff: ignore[exception-class-without-error-suffix] - the JSON-RPC error answer, not a failure
     """A request answered with a JSON-RPC error."""
 
     def __init__(self, code: int, message: str) -> None:
@@ -236,7 +236,7 @@ class _Rpc(Exception):  # ruff: ignore[error-suffix-on-exception-name] - the JSO
         self.message = message
 
 
-class _Refused(Exception):  # ruff: ignore[error-suffix-on-exception-name] - what a prompt is refused for
+class _Refused(Exception):  # ruff: ignore[exception-class-without-error-suffix] - what a prompt is refused for
     """A prompt Jarvis will not answer; the message is what the owner is told."""
 
 
@@ -314,7 +314,7 @@ class _Session:
 class AcpServer:
     """One ACP connection: reads messages, answers them, writes them under one lock."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - a connection's collaborators and options
+    def __init__(  # ruff: ignore[too-many-parameters] - a connection's collaborators and options
         self,
         make_agent: Callable[[str, str], AgentSession],
         out: TextIO,
@@ -1058,7 +1058,7 @@ class AcpServer:
         finally:
             done.set()
 
-    def _prompt_later(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - what a prompt waited on
+    def _prompt_later(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - what a prompt waited on
         self,
         request_id: str | int,
         params: dict[str, Any],
@@ -1375,7 +1375,7 @@ def _picture(block: dict[str, Any], number: int) -> Picture:
         raise _Refused(msg) from exc
 
 
-def serve(  # ruff: ignore[too-many-arguments] - what one connection is given
+def serve(  # ruff: ignore[too-many-parameters] - what one connection is given
     source: TextIO,
     out: TextIO,
     make_agent: Callable[[str, str], AgentSession],

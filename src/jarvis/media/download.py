@@ -396,7 +396,7 @@ def _pump(source: socket.socket, sink: socket.socket) -> None:
                 end.shutdown(socket.SHUT_RDWR)
 
 
-def run_job(  # ruff: ignore[too-many-arguments] - the job, and where and how it runs
+def run_job(  # ruff: ignore[too-many-parameters] - the job, and where and how it runs
     url: str,
     argv: list[str],
     partial: Path,
@@ -445,7 +445,7 @@ class Job:
 class Downloads:
     """The `media_download` operation and the one job it may run."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - where it goes, who hears the end, and test seams
+    def __init__(  # ruff: ignore[too-many-parameters] - where it goes, who hears the end, and test seams
         self,
         folder: Callable[[], Path] = downloads_folder,
         *,

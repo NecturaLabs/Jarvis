@@ -205,7 +205,7 @@ def list_reply(root: Path, query: str) -> Answer:
     try:
         return Answer(listing(memory_store(root), words, offset, notes_store(root)))
     except StoreError:
-        LOG.error("Could not read a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
+        LOG.error("Could not read a profile's memories.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
         return Answer(
             status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't read its memories."
         )
@@ -220,7 +220,7 @@ def forget_reply(root: Path, body: dict[str, object]) -> Answer:
     try:
         return Answer(forget(memory_store(root), root, items))
     except StoreError:
-        LOG.error("Could not change a profile's memories.")  # ruff: ignore[error-instead-of-exception] - paths are private
+        LOG.error("Could not change a profile's memories.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
         return Answer(
             status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't forget those memories."
         )
@@ -235,7 +235,7 @@ def forget_notes_reply(root: Path, body: dict[str, object]) -> Answer:
     try:
         return Answer(forget_notes(notes_store(root), root, items))
     except OSError:
-        LOG.error("Could not change a profile's instructions.")  # ruff: ignore[error-instead-of-exception] - paths are private
+        LOG.error("Could not change a profile's instructions.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
         return Answer(
             status=HTTPStatus.INTERNAL_SERVER_ERROR,
             error="Jarvis couldn't forget those instructions.",

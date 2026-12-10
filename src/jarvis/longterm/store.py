@@ -589,7 +589,7 @@ class MemoryStore:
             MemoryStore._scratch(db, "memory_column")
         terms = "temp.memory_column" if column else "memory_vocab"
         rows = db.execute(
-            f"SELECT term, doc FROM {terms} WHERE term >= ? AND term < ?"  # ruff: ignore[hardcoded-sql-expression] - the table is one of two names
+            f"SELECT term, doc FROM {terms} WHERE term >= ? AND term < ?"  # ruff: ignore[suspicious-sql-string-construction] - the table is one of two names
             " AND length(term) BETWEEN ? AND ?" + (" AND col = ?" if column else ""),
             (stem, stem + "\U0010ffff", len(word) - _ENDING, len(word) + _ENDING)
             + ((column,) if column else ()),
@@ -670,7 +670,7 @@ class MemoryStore:
                 )
                 args += [ask.weights[at], share, cls._column(query, ask.column)]
         rows = db.execute(
-            f"SELECT n, sum(w), sum(s) FROM ({' UNION ALL '.join(parts)})"  # ruff: ignore[hardcoded-sql-expression] - only the number of parts varies
+            f"SELECT n, sum(w), sum(s) FROM ({' UNION ALL '.join(parts)})"  # ruff: ignore[suspicious-sql-string-construction] - only the number of parts varies
             " GROUP BY n ORDER BY sum(w) DESC, n DESC LIMIT ?",
             (*args, ask.depth),
         )
@@ -771,7 +771,7 @@ class MemoryStore:
 
     # --- keeping ----------------------------------------------------------------------------
 
-    def save(  # ruff: ignore[too-many-arguments] - one memory's own fields, keyword-only
+    def save(  # ruff: ignore[too-many-parameters] - one memory's own fields, keyword-only
         self,
         text: str,
         *,

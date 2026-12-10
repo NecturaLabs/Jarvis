@@ -423,7 +423,7 @@ def contained_call() -> Generator[None]:
 
 
 @contextmanager
-def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, keyword-only
+def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, keyword-only
     *,
     foreign: bool,
     words: str = "",

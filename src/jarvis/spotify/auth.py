@@ -164,7 +164,7 @@ class _Server(ThreadingHTTPServer):
     block_on_close = False
 
 
-def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test seams
+def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test seams
     client_id: str,
     port: int,
     token_path: Path,
@@ -221,7 +221,7 @@ def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test sea
     )
 
 
-def save_callback(  # ruff: ignore[too-many-arguments] - one authorization code exchange
+def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code exchange
     client_id: str,
     token_path: Path,
     callback: str,

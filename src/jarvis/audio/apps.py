@@ -59,7 +59,7 @@ class AppAudio:
     default output (everything the speakers play).
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - each a test seam, the graph keyword-only
+    def __init__(  # ruff: ignore[too-many-parameters] - each a test seam, the graph keyword-only
         self,
         apps: list[str],
         find: Callable[[list[str]], list[str]] = app_stream_serials,

@@ -138,7 +138,7 @@ def serve(converter: Converter, source: BinaryIO, out: BinaryIO, work: Path) -> 
             return
         try:
             converted_rate, converted = _convert(converter, wav, pcm, rate)
-        except Exception as exc:  # ruff: ignore[blind-except] - one sentence's failure is reported, not fatal
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - one sentence's failure is reported, not fatal
             _reply(out, FAILED, 0, str(exc)[:500].encode("utf-8", errors="replace"))
             continue
         _reply(out, OK, converted_rate, converted)

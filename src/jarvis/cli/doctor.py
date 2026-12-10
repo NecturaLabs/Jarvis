@@ -775,7 +775,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 FETCH_MODELS = "uv run tools/get_models.py (or see docs/models.md)"  # the fix for a missing model
 
 
-def launch_for_update(  # ruff: ignore[too-many-arguments] - the launcher's own keyword options
+def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own keyword options
     args: tuple[str, ...],
     *,
     cwd: Path,

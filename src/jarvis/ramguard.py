@@ -271,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     try:
         return _check(argv)
-    except SystemExit, Exception:  # ruff: ignore[blind-except] - nothing but a refusal may skip the start
+    except SystemExit, Exception:  # ruff: ignore[catch-exception-or-base-exception] - nothing but a refusal may skip the start
         print(
             "jarvis: the memory check could not run, so the model server starts without it",
             file=sys.stderr,

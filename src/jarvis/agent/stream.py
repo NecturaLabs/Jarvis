@@ -79,7 +79,7 @@ def both_listeners(
     return feed
 
 
-class StreamStopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
+class StreamStopped(Exception):  # ruff: ignore[exception-class-without-error-suffix] - control flow, not an error
     """Jarvis is stopping, or words were said over it: the answer being written is not wanted."""
 
 
@@ -96,7 +96,7 @@ class ReplyStream:
     that turns out not to be the answer, the speaker is hushed: what plays ends, the rest drops.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the stream's settings, keyword-only
+    def __init__(  # ruff: ignore[too-many-parameters] - the stream's settings, keyword-only
         self,
         speak: Callable[[str], None] | None,
         hooks: Hooks,

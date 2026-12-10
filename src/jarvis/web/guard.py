@@ -216,7 +216,7 @@ def _lookup_within(lookup: Resolver, host: str, port: int) -> list[tuple[Any, ..
     def work() -> None:
         try:
             answer.append(lookup(host, port, type=socket.SOCK_STREAM))
-        except BaseException as exc:  # ruff: ignore[blind-except] - re-raised on the caller's thread
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - re-raised on the caller's thread
             failure.append(exc)
 
     worker = threading.Thread(target=work, name="jarvis-dns", daemon=True)

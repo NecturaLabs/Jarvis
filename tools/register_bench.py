@@ -339,7 +339,7 @@ def variety(texts: Sequence[str]) -> tuple[int, int]:
     return len({first_word(text) for text in texts}), len(texts)
 
 
-def check_reply(  # ruff: ignore[too-many-arguments] - the reply, its channel's bounds and what the guard dropped
+def check_reply(  # ruff: ignore[too-many-parameters] - the reply, its channel's bounds and what the guard dropped
     text: str,
     bounds: Bounds,
     channel: Channel,
@@ -409,7 +409,7 @@ def _dropped(session: router_bench.Session, key: str) -> str:
     )
 
 
-def run_channel(  # ruff: ignore[too-many-arguments] - the cases, what they run on and how it is timed and shown
+def run_channel(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
     cases: Sequence[RegisterCase],
     base: config.Config,
     model: ChatModel,

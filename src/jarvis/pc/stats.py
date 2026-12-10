@@ -197,7 +197,7 @@ def _uptime(seconds: float) -> str:
 class StatsOps:
     """The `pc_stats` operation over one `Sampler`."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - all but `sampler` keyword-only, three for tests
+    def __init__(  # ruff: ignore[too-many-parameters] - all but `sampler` keyword-only, three for tests
         self,
         sampler: Sampler,
         *,

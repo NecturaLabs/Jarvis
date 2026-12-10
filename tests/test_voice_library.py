@@ -161,7 +161,7 @@ def test_a_microphone_activation_makes_a_wake_and_a_request_recording_sharing_on
     assert _frames(_wav(sidecar, about, "request")) == REQUEST
     when = datetime.fromisoformat(cast("str", about.pop("time")))
     assert when.utcoffset() == timedelta(0)
-    assert before <= when <= datetime.now(UTC)
+    assert before <= when.astimezone(UTC) <= datetime.now(UTC)
     assert sidecar.parent.name == when.date().isoformat()
     ident = about["id"]
     assert sidecar.name == f"{ident}.json"

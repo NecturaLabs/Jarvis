@@ -154,7 +154,7 @@ def _save(folder: Path, entry: dict[str, Any], samples: NDArray[np.int16]) -> No
         handle.write(line)
 
 
-def record(  # ruff: ignore[too-many-arguments] - the capture and the terminal are injected
+def record(  # ruff: ignore[too-many-parameters] - the capture and the terminal are injected
     folder: Path,
     to_say: Iterable[Card],
     listen: Callable[[], NDArray[np.int16] | None],
@@ -191,7 +191,7 @@ def record(  # ruff: ignore[too-many-arguments] - the capture and the terminal a
     return saved
 
 
-def _session(  # ruff: ignore[too-many-arguments] - the parts of one session
+def _session(  # ruff: ignore[too-many-parameters] - the parts of one session
     folder: Path,
     to_say: Iterable[Card],
     listen: Callable[[], NDArray[np.int16] | None],

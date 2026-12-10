@@ -215,7 +215,7 @@ def operation() -> Operation:
     )
 
 
-def _command_line(  # ruff: ignore[too-many-arguments] - each is a separate mount or descriptor
+def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mount or descriptor
     command: str,
     sock_path: Path,
     auth_path: Path,

@@ -177,7 +177,7 @@ def last_event(path: Path, event: str, **match: object) -> dict[str, Any] | None
 class AuditLog:
     """One JSON object per line; each line has a UTC timestamp and an event name."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the log's own limits, set by name
+    def __init__(  # ruff: ignore[too-many-parameters] - the log's own limits, set by name
         self,
         path: Path | None,
         max_bytes: int = MAX_BYTES,

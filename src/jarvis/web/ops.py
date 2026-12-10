@@ -270,7 +270,7 @@ class Clients:
 class WebOps:
     """The operations, with the clients they use and what recent searches returned."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the clients, and clocks for tests
+    def __init__(  # ruff: ignore[too-many-parameters] - the clients, and clocks for tests
         self,
         config: Config,
         clients: Clients,

@@ -69,7 +69,7 @@ class _OneMode:
 class AgentBase:
     """The agent's wiring, limits and settings, and what it offers the model."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators and keyword-only settings
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators and keyword-only settings
         self,
         model: ChatModel,
         registry: Registry,

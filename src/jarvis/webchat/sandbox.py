@@ -162,7 +162,7 @@ class Sandbox:
     videos: VideoHost | None = None  # watches a video a worker asks for (`watch_video`)
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
 
-    def reply(  # ruff: ignore[too-many-arguments, complex-structure] - one profile turn and its callbacks
+    def reply(  # ruff: ignore[too-many-parameters, complex-structure] - one profile turn and its callbacks
         self,
         profile: Path,
         model: StrataModel,
@@ -679,7 +679,7 @@ def _waited(events: WorkerEvents) -> float:
     )
 
 
-def read_reply(  # ruff: ignore[too-many-arguments] - the worker's pipe and what limits it
+def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and what limits it
     fd: int,
     cancelled: Callable[[], bool],
     events: WorkerEvents,

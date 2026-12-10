@@ -152,7 +152,7 @@ class Transcript(VerticalScroll):
 class ChatBase(App[None]):
     """The window's state and drawing; the layers above add what it does (see `ChatApp`)."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators and keyword-only settings
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators and keyword-only settings
         self,
         tail: Tail,
         session: Session | None,

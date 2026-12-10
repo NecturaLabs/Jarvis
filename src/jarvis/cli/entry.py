@@ -276,7 +276,7 @@ def answer_agent(args: argparse.Namespace) -> int:
             code = exc.code if isinstance(exc.code, int) else 1
             if isinstance(exc.code, str):
                 print(exc.code, file=sys.stderr)
-        except Exception:  # ruff: ignore[blind-except] - the agent still gets its one line, and the traceback
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - the agent still gets its one line, and the traceback
             code = 1
             traceback.print_exc()
     answer |= {"ok": code == 0, "exit": code}

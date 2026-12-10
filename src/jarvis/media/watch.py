@@ -507,7 +507,7 @@ class Watched:
 class Watcher:
     """The `watch_video` operation: one video watched at a time in this process."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - its two checks, the speech settings and test seams
+    def __init__(  # ruff: ignore[too-many-parameters] - its two checks, the speech settings and test seams
         self,
         admit: Callable[[str], str],
         readable: Callable[[str], Path],

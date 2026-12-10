@@ -37,7 +37,7 @@ def not_owner_because(
     return wording.SCHEDULED if request.scheduled else ""
 
 
-def refuse_unless_owner(  # ruff: ignore[too-many-arguments] - the request, the action and four keyword-only limits
+def refuse_unless_owner(  # ruff: ignore[too-many-parameters] - the request, the action and four keyword-only limits
     request: Request | None,
     action: str,
     *,

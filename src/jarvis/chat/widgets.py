@@ -717,7 +717,7 @@ def toolbar(
     return line
 
 
-def _toolbar(  # ruff: ignore[too-many-arguments] - what one line is made from, and its fit
+def _toolbar(  # ruff: ignore[too-many-parameters] - what one line is made from, and its fit
     status: str,
     stats: Stats | None,
     use: ContextUse | None,
@@ -1018,7 +1018,7 @@ class PointerList(OptionList):
     _pointed: int | None = None
     _marks: tuple[tuple[int, ...], ...] | None = None
 
-    def show(  # ruff: ignore[too-many-arguments] - the rows and how to draw them
+    def show(  # ruff: ignore[too-many-parameters] - the rows and how to draw them
         self,
         rows: Sequence[tuple[str, ...]],
         styles: tuple[str, ...],

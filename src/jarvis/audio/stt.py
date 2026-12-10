@@ -203,7 +203,7 @@ def model_in_settings(engine: str, model: str) -> bool:
     return engine in FILE_ENGINES and model.startswith("/")
 
 
-def voxtype_settings(  # ruff: ignore[too-many-arguments] - Voxtype's own settings, by name
+def voxtype_settings(  # ruff: ignore[too-many-parameters] - Voxtype's own settings, by name
     threads: int,
     *,
     short_window: bool,
@@ -677,7 +677,7 @@ def run_stoppable(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-def transcribe(  # ruff: ignore[too-many-arguments] - Voxtype's options plus a test seam
+def transcribe(  # ruff: ignore[too-many-parameters] - Voxtype's options plus a test seam
     samples: NDArray[np.int16],
     engine: str = "",
     model: str = "",

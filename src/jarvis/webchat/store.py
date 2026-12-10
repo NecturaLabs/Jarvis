@@ -433,7 +433,7 @@ class Chats:
             ).fetchone()
         return str(row[0]) if row is not None else ""
 
-    def add(  # ruff: ignore[too-many-arguments] - one turn and where its transcript is
+    def add(  # ruff: ignore[too-many-parameters] - one turn and where its transcript is
         self,
         key: str,
         title: str,

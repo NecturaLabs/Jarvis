@@ -193,7 +193,7 @@ def _build_synthesizer(
     return run
 
 
-def make_synthesizer(  # ruff: ignore[too-many-arguments] - the voice, its fallback and how it speaks
+def make_synthesizer(  # ruff: ignore[too-many-parameters] - the voice, its fallback and how it speaks
     data_dir: Path,
     voice: str,
     speed: float,
@@ -478,7 +478,7 @@ class Speaker:
     play, so what the owner heard of a reply spoken over is known.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the player's settings, keyword-only
+    def __init__(  # ruff: ignore[too-many-parameters] - the player's settings, keyword-only
         self,
         synthesize: Callable[[str], tuple[bytes, int]],
         *,

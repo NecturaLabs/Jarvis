@@ -60,7 +60,7 @@ class ChatStatus(ChatFeed):
     def _read_status(self) -> None:
         try:
             line = self._services.status()
-        except Exception as exc:  # ruff: ignore[blind-except] - a status that fails says so
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a status that fails says so
             line = f"status unknown: {type(exc).__name__}"
         self._from_worker(self._set_status, line)
 
@@ -145,7 +145,7 @@ class ChatStatus(ChatFeed):
             return
         try:
             stats = sample()
-        except Exception:  # ruff: ignore[blind-except] - the toolbar leaves the figures out
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - the toolbar leaves the figures out
             stats = None
         self._from_worker(self._set_stats, stats)
 

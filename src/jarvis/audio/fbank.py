@@ -31,7 +31,7 @@ def _bank(rate: int, fft: int, bins: int) -> NDArray[np.float64]:
     return np.pad(triangles, ((0, 0), (0, 1)))  # Kaldi leaves the highest frequency out
 
 
-def fbank(  # ruff: ignore[too-many-arguments] - Kaldi's own options, by name
+def fbank(  # ruff: ignore[too-many-parameters] - Kaldi's own options, by name
     samples: NDArray[np.float32],
     rate: int,
     *,

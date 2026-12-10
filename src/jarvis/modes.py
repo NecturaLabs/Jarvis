@@ -510,7 +510,7 @@ class Switcher:
     now ("" when it may): a restart that would load it is then not made.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators, each a test seam
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators, each a test seam
         self,
         config: Config,
         units: Units,
@@ -553,7 +553,7 @@ class Switcher:
             return True
         return json.dumps(profile, indent=1) + "\n" != _texts()[0]
 
-    def switch(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
+    def switch(  # ruff: ignore[too-many-parameters] - the switch and how the caller shows it
         self,
         to: Mode,
         by: By,

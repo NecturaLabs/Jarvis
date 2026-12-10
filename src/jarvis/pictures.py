@@ -117,7 +117,7 @@ def _encode(image: Image.Image, fmt: str) -> bytes:
     return buffer.getvalue()
 
 
-def prepare(  # ruff: ignore[too-many-arguments] - the limits are keyword-only options
+def prepare(  # ruff: ignore[too-many-parameters] - the limits are keyword-only options
     data: bytes,
     name: str,
     *,

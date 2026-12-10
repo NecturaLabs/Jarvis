@@ -857,7 +857,7 @@ class _Notices:
         return lines
 
 
-def _start_model_worker(  # ruff: ignore[too-many-arguments] - the voice service's parts
+def _start_model_worker(  # ruff: ignore[too-many-parameters] - the voice service's parts
     switcher: modes.Switcher | None,
     loop: VoiceLoop,
     stop: threading.Event,
@@ -883,7 +883,7 @@ def _start_model_worker(  # ruff: ignore[too-many-arguments] - the voice service
     ).start()
 
 
-def _back_when_idle(  # ruff: ignore[too-many-arguments] - the voice service's parts
+def _back_when_idle(  # ruff: ignore[too-many-parameters] - the voice service's parts
     switcher: modes.Switcher,
     loop: VoiceLoop,
     stop: threading.Event,
@@ -976,7 +976,7 @@ def _check_mode_idle(switcher: modes.Switcher) -> None:
         log.warning("could not check for an expired coding mode: %s", exc)
 
 
-def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice service's resources
+def _run_until_stopped(  # ruff: ignore[too-many-parameters] - the live voice service's resources
     loop: VoiceLoop,
     stop_requested: threading.Event,
     controls: control.ControlServer,

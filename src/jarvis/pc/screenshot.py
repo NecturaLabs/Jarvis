@@ -140,7 +140,7 @@ def _decoded(data: bytes) -> Image.Image:
 class ScreenshotOps:
     """Builds `pc_screenshot` over the window tools, grim and the clipboard."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the readers and writers, each replaceable in tests
+    def __init__(  # ruff: ignore[too-many-parameters] - the readers and writers, each replaceable in tests
         self,
         windows: WindowOps,
         folder: Path,

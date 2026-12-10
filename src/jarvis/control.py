@@ -183,7 +183,7 @@ class Controls:
     that changes something is audited.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators, each a test seam
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators, each a test seam
         self,
         loop: _Loop,
         mic: _Mic,
@@ -627,7 +627,7 @@ class _StatusWatch:
 class ControlServer:
     """Serves the control socket on a thread of its own until `close`."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators, each a test seam
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators, each a test seam
         self,
         handler: Handler,
         path: Path | None = None,

@@ -115,7 +115,7 @@ def _log_source(origin: Origin, *, scheduled: bool, spoken: bool, tags: Mapping[
 class Agent(AgentSteps):
     """Turns one owner request into tool calls and a short spoken reply."""
 
-    def handle(  # ruff: ignore[too-many-arguments] - a request's words and where each part came from
+    def handle(  # ruff: ignore[too-many-parameters] - a request's words and where each part came from
         self,
         text: str,
         hooks: Hooks,
@@ -303,7 +303,7 @@ class Agent(AgentSteps):
                     max_tokens=1,
                     thinking=None if thinking is None else Thinking(thinking.effort, 1),
                 )
-        except Exception as exc:  # ruff: ignore[blind-except] - the request reads it instead
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the request reads it instead
             self._primed = ""
             log.warning("the model did not read the conversation ahead of the request: %s", exc)
             return False
@@ -316,7 +316,7 @@ class Agent(AgentSteps):
         )
         return True
 
-    def _answer(  # ruff: ignore[too-many-arguments, too-many-positional-arguments, complex-structure] - one request's parts
+    def _answer(  # ruff: ignore[too-many-parameters, too-many-positional-parameters, complex-structure] - one request's parts
         self,
         text: str,
         hooks: Hooks,

@@ -176,7 +176,7 @@ class LogFiles(logging.Handler):
             if not self._failed:
                 self._failed = True
                 sys.stderr.write(f"jarvis: could not write the log files in {self._root}: {exc}\n")
-        except Exception:  # ruff: ignore[blind-except] - logging must never break the program
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
             self.handleError(record)
         else:
             self._failed = False
@@ -350,7 +350,7 @@ def _when(entry: dict[str, Any]) -> datetime:
         return datetime.fromtimestamp(0, UTC)
 
 
-def read(  # ruff: ignore[too-many-arguments] - the filters of `logs --files`, by name
+def read(  # ruff: ignore[too-many-parameters] - the filters of `logs --files`, by name
     root: Path,
     *,
     since: timedelta | None = None,

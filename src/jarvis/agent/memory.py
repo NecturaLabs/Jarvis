@@ -248,7 +248,7 @@ class AgentMemory(AgentBase):
                 )
         except ModelCancelledError:
             raise
-        except Exception as exc:  # ruff: ignore[blind-except] - a failed summary drops turns instead
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a failed summary drops turns instead
             self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
             log.warning("the conversation could not be summarized: %s", exc)
             return None
@@ -284,7 +284,7 @@ class AgentMemory(AgentBase):
                     max_tokens=1,
                     thinking=None if thinking is None else Thinking(thinking.effort, 1),
                 )
-        except Exception as exc:  # ruff: ignore[blind-except] - the first request reads it instead
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the first request reads it instead
             log.warning("the model did not read its prompt ahead of the first request: %s", exc)
             return False
         self._audit.record("prompt_primed", seconds=round(self._clock() - began, 2))

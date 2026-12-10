@@ -78,7 +78,7 @@ class Subscription:
 class Run:
     """One request's events, numbered, kept in memory and in a file, for any page to follow."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - what names a run and where its file is
+    def __init__(  # ruff: ignore[too-many-parameters] - what names a run and where its file is
         self,
         profile: str,
         chat: str,
@@ -111,7 +111,7 @@ class Run:
         self._cut = False
 
     @classmethod
-    def restore(  # ruff: ignore[too-many-arguments] - what names a run and where its file is
+    def restore(  # ruff: ignore[too-many-parameters] - what names a run and where its file is
         cls,
         file: Path,
         profile: str,

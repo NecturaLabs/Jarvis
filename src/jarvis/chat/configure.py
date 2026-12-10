@@ -154,7 +154,7 @@ class ChatConfigure(ChatStatus):
             return None
         try:
             return read()
-        except Exception as exc:  # ruff: ignore[blind-except] - the window stays open
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the window stays open
             if not quiet:
                 self.notify(f"Couldn't read the tools: {type(exc).__name__}", severity="warning")
             return None
@@ -165,7 +165,7 @@ class ChatConfigure(ChatStatus):
             return
         try:
             move(name, by)
-        except Exception as exc:  # ruff: ignore[blind-except] - the setting stays as it was
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the setting stays as it was
             self.notify(f"Couldn't change {name}: {exc}", severity="warning")
             return
         self._changed_jarvis = True
@@ -192,7 +192,7 @@ class ChatConfigure(ChatStatus):
             said = apply()
             if said:
                 self._from_worker(self._note, said)
-        except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - shown in the window, never raised
             self._from_worker(self._note, f"Settings saved, but {exc}", "warn")
 
     def _shared(self) -> list[SharedSetting]:
@@ -201,7 +201,7 @@ class ChatConfigure(ChatStatus):
             return []
         try:
             return read()
-        except Exception as exc:  # ruff: ignore[blind-except] - the window stays open
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the window stays open
             self.notify(
                 f"Couldn't read Jarvis's settings: {type(exc).__name__}", severity="warning"
             )
@@ -258,7 +258,7 @@ class ChatConfigure(ChatStatus):
             return ""
         try:
             change(key, value)
-        except Exception as exc:  # ruff: ignore[blind-except] - the setting stays as it was
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the setting stays as it was
             return str(exc) or type(exc).__name__
         self._changed_jarvis = True
         return ""
@@ -285,7 +285,7 @@ class ChatConfigure(ChatStatus):
         if save is not None:
             try:
                 save(self._settings)
-            except Exception as exc:  # ruff: ignore[blind-except] - the change still holds for now
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the change still holds for now
                 self.notify(f"Couldn't save the setting: {type(exc).__name__}", severity="warning")
         self._refresh_identity()  # an effort or project setting shows at once
 

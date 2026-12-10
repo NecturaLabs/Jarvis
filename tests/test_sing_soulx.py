@@ -235,7 +235,7 @@ class _Then(PsolaSinger):
         self._after = after
 
     @override
-    def sing(self, score: Score, budget: Budget = Budget()) -> tuple[np.ndarray, Score]:  # ruff: ignore[function-call-in-default-argument] - a frozen default, as in PsolaSinger
+    def sing(self, score: Score, budget: Budget = Budget()) -> tuple[np.ndarray, Score]:  # ruff: ignore[function-call-in-parameter-default] - a frozen default, as in PsolaSinger
         out = super().sing(score, budget)
         self._after()
         return out

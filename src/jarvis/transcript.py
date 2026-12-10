@@ -181,7 +181,7 @@ class Transcript:
     records: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def user(  # ruff: ignore[too-many-arguments] - a request's words and where each came from
+    def user(  # ruff: ignore[too-many-parameters] - a request's words and where each came from
         self,
         session: str,
         text: str,
@@ -212,7 +212,7 @@ class Transcript:
             record["steering"] = True
         self._write(session, record)
 
-    def assistant(  # ruff: ignore[too-many-arguments] - the answer and where it stands
+    def assistant(  # ruff: ignore[too-many-parameters] - the answer and where it stands
         self,
         session: str,
         message: Mapping[str, Any],
@@ -250,7 +250,7 @@ class Transcript:
             },
         )
 
-    def tool_result(  # ruff: ignore[too-many-arguments] - the result's own fields
+    def tool_result(  # ruff: ignore[too-many-parameters] - the result's own fields
         self, session: str, call_id: str, name: str, text: str, *, ok: bool, origin: str
     ) -> None:
         """Keep what a tool call gave back, whole, with whether it worked and where it came from.
@@ -642,7 +642,7 @@ def _words(text: str, at: int, width: int) -> str:
     return f"{head}{one_line(text[start:end])}{tail}"
 
 
-def search(  # ruff: ignore[too-many-arguments] - what to look for, and where and how much
+def search(  # ruff: ignore[too-many-parameters] - what to look for, and where and how much
     folder: Path,
     query: str,
     *,
@@ -812,7 +812,7 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
     return found
 
 
-def session_exchanges(  # ruff: ignore[too-many-arguments] - the session, what to look for, how much
+def session_exchanges(  # ruff: ignore[too-many-parameters] - the session, what to look for, how much
     folder: Path,
     short: str,
     query: str = "",

@@ -52,14 +52,14 @@ class ScriptedModel:
     def chat(
         self,
         messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],  # ruff: ignore[unused-method-argument] - the model's own signature
+        tools: list[dict[str, Any]],  # ruff: ignore[unused-method-parameter] - the model's own signature
         *,
-        require_tool: bool | str = False,  # ruff: ignore[unused-method-argument] - the model's own signature
-        timeout_s: float | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        on_delta: object = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        max_tokens: int | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        load_s: float = 0.0,  # ruff: ignore[unused-method-argument] - the model's own signature
-        thinking: Thinking | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
+        require_tool: bool | str = False,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        timeout_s: float | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        on_delta: object = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        max_tokens: int | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        load_s: float = 0.0,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        thinking: Thinking | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
     ) -> dict[str, Any]:
         self.calls += 1
         self.seen.append(messages)
@@ -463,15 +463,15 @@ class ForbiddenModel:
 
     def chat(
         self,
-        messages: list[dict[str, Any]],  # ruff: ignore[unused-method-argument] - the model's own signature
-        tools: list[dict[str, Any]],  # ruff: ignore[unused-method-argument] - the model's own signature
+        messages: list[dict[str, Any]],  # ruff: ignore[unused-method-parameter] - the model's own signature
+        tools: list[dict[str, Any]],  # ruff: ignore[unused-method-parameter] - the model's own signature
         *,
-        require_tool: bool | str = False,  # ruff: ignore[unused-method-argument] - the model's own signature
-        timeout_s: float | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        on_delta: object = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        max_tokens: int | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
-        load_s: float = 0.0,  # ruff: ignore[unused-method-argument] - the model's own signature
-        thinking: Thinking | None = None,  # ruff: ignore[unused-method-argument] - the model's own signature
+        require_tool: bool | str = False,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        timeout_s: float | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        on_delta: object = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        max_tokens: int | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        load_s: float = 0.0,  # ruff: ignore[unused-method-parameter] - the model's own signature
+        thinking: Thinking | None = None,  # ruff: ignore[unused-method-parameter] - the model's own signature
     ) -> dict[str, Any]:
         self.used.append("chat")
         pytest.fail("the model was called for a plain command")

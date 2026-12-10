@@ -146,7 +146,7 @@ def _text(value: object) -> str:
 class ArcticShift:
     """The archive's read-only API."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the clock, sleep and wall are test seams
+    def __init__(  # ruff: ignore[too-many-parameters] - the clock, sleep and wall are test seams
         self,
         http: httpx.Client | None = None,
         *,

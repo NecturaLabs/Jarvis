@@ -908,7 +908,7 @@ class _Said:
     def set_thinking(self, section: config.AgentConfig) -> None:
         self.thinking.append((section.thinking, section.thinking_max))
 
-    def handle(self, text: str, hooks: Hooks, *, pictures: object = ()) -> str:  # ruff: ignore[unused-method-argument] - the agent's call
+    def handle(self, text: str, hooks: Hooks, *, pictures: object = ()) -> str:  # ruff: ignore[unused-method-parameter] - the agent's call
         self.asked.append(text)
         return "answer"
 

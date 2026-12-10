@@ -229,7 +229,7 @@ class _Pause:
             self.call(np.concatenate(kept), speech_s)
 
 
-def capture_utterance(  # ruff: ignore[too-many-arguments] - the capture's settings and its pause hook
+def capture_utterance(  # ruff: ignore[too-many-parameters] - the capture's settings and its pause hook
     frames: Iterator[NDArray[np.int16]],
     vad: VadModel,
     cfg: AudioConfig,

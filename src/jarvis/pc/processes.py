@@ -341,7 +341,7 @@ def _printable(text: str, limit: int) -> str:
 class ProcessOps:
     """`find_processes` and `stop_process` over /proc and Hyprland's windows."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the readers, each replaceable in tests
+    def __init__(  # ruff: ignore[too-many-parameters] - the readers, each replaceable in tests
         self,
         *,
         proc: Path = Path("/proc"),
@@ -549,7 +549,7 @@ class ProcessOps:
     def _windows_by_pid(self) -> dict[int, Window]:
         try:
             windows = self._windows()
-        except Exception:  # ruff: ignore[blind-except] - window titles are a nicety; names stay
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - window titles are a nicety; names stay
             return {}
         by_pid: dict[int, Window] = {}
         for window in windows:

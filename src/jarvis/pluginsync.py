@@ -629,7 +629,7 @@ def _remote_head(git: Git, folder: Path, url: str) -> str:
     return named[0]
 
 
-def _await_ready(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one repository: what it is called, where, from where
+def _await_ready(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - one repository: what it is called, where, from where
     git: Git,
     name: str,
     url: str,
@@ -667,7 +667,7 @@ def _await_ready(  # ruff: ignore[too-many-arguments, too-many-positional-argume
     return Change(name, "held", before, head, until=until, repeat=repeat)
 
 
-def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one repository: what it is called, where, from where
+def _refresh(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - one repository: what it is called, where, from where
     git: Git,
     name: str,
     folder: Path,
@@ -790,7 +790,7 @@ def _locked() -> Generator[None]:
         os.close(fd)
 
 
-def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from where, whether to move it on
+def _bring(  # ruff: ignore[too-many-parameters] - one repository: where, from where, whether to move it on
     git: Git,
     name: str,
     folder: Path,
@@ -850,7 +850,7 @@ def _wanted(settings: config.PluginsConfig, root: Path) -> Iterable[Wanted]:
                 yield Wanted(ref, folder, entry.source.url, market=False, spec=spec)
 
 
-def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run Git, the log, whether to update
+def sync(  # ruff: ignore[too-many-parameters] - the settings, where, how to run Git, the log, whether to update
     settings: config.PluginsConfig,
     data_dir: Path,
     launch: Launch,
@@ -1109,7 +1109,7 @@ def _verdict(row: dict[str, Any], accept: str) -> str:
     return ""
 
 
-def _review_one(  # ruff: ignore[too-many-arguments] - one repository: what it is called, where, from where
+def _review_one(  # ruff: ignore[too-many-parameters] - one repository: what it is called, where, from where
     git: Git, name: str, folder: Path, url: str, follow: Follow, *, accept: str
 ) -> dict[str, Any]:
     """Return what one repository's waiting commit changes in the skill text.
@@ -1155,7 +1155,7 @@ def _review_one(  # ruff: ignore[too-many-arguments] - one repository: what it i
     return row
 
 
-def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, the log, which one, what to accept
+def review(  # ruff: ignore[too-many-parameters] - the settings, how to run Git, the log, which one, what to accept
     cfg: config.Config,
     launch: Launch,
     audit: AuditLog,

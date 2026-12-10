@@ -250,7 +250,7 @@ class GoodThenBad:
             thinking=thinking,
         )
 
-    def is_loaded(self) -> bool | None:  # ruff: ignore[no-self-use] - the ChatModel protocol
+    def is_loaded(self) -> bool | None:  # ruff: ignore[unused-self] - the ChatModel protocol
         return True
 
 

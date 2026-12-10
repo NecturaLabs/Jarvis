@@ -1162,7 +1162,7 @@ class Handler(BaseHTTPRequestHandler):
         except ChatStoppedError:  # Stop came first, over a slow link: nothing runs
             self._finished("stopped")
         except sqlite3.Error:
-            LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
             self._finished("error", error="Could not save this reply. Try again.")
         else:
             self._pump(followed[0] if followed else run.subscribe(0), profile)
@@ -1307,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             deleted = self._history(profile).delete(key)
         except sqlite3.Error:
-            LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete that chat.")
             return
         dropped = self._site.chat.queues.drop(self._history(profile).file.parent, key)
@@ -1332,7 +1332,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             deleted = self._history(profile).delete_many(keys)
         except sqlite3.Error:
-            LOG.error("Could not update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete those chats.")
             return
         for key in keys:  # a chat that only held a queue is gone with it

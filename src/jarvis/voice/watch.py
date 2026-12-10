@@ -308,7 +308,7 @@ class VoiceWatch(VoiceHearing):
         self._barged_request = (samples, capture_s)
         self._barged_at = wake_at
 
-    def _steer_with(  # ruff: ignore[no-self-use] - `VoiceSteer` overrides it
+    def _steer_with(  # ruff: ignore[unused-self] - `VoiceSteer` overrides it
         self, samples: NDArray[np.int16], wake_at: float, capture_s: float
     ) -> SteerEnd | None:
         """Take words said over the request in flight into it, as `VoiceSteer` decides.

@@ -38,7 +38,7 @@ class Tail(Protocol):
 class Session(Protocol):
     """What the window needs of its agent."""
 
-    def handle(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
+    def handle(  # ruff: ignore[too-many-parameters] - a request's words and where they came from
         self,
         text: str,
         hooks: Hooks,

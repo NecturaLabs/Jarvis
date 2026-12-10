@@ -105,7 +105,7 @@ class SpotifyLink:
         self.store.begin(state, f"{key}:{verifier}")
         return authorize_callback(self.client_id, callback, challenge, state), state
 
-    def finish(  # ruff: ignore[too-many-arguments] - bind a verified callback to the profile
+    def finish(  # ruff: ignore[too-many-parameters] - bind a verified callback to the profile
         self, root: Path, callback: str, session: str, *, browser: str, state: str, code: str
     ) -> None:
         """Consume the callback once and save its access grant only to this profile.

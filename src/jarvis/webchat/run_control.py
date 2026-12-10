@@ -173,7 +173,7 @@ def await_run(service: ChatService, chats: Chats, chat: str) -> Run | None:
     return run
 
 
-def go_on(  # ruff: ignore[too-many-arguments] - the run's end and how its words were to be sent
+def go_on(  # ruff: ignore[too-many-parameters] - the run's end and how its words were to be sent
     service: ChatService,
     ended: Ended,
     *,

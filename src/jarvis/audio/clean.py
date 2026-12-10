@@ -145,14 +145,14 @@ def for_hearing(data_dir: Path) -> Callable[[NDArray[np.int16]], NDArray[np.int1
     try:
         cleaner = Cleaner(model)
         cleaner(np.ones(RATE // 2, np.int16), RATE)  # the first run takes longest
-    except Exception as exc:  # ruff: ignore[blind-except] - ONNX Runtime's own errors share no base class
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - ONNX Runtime's own errors share no base class
         log.warning("recordings are not cleaned before transcribing: %s", exc)
         return None
 
     def ready(samples: NDArray[np.int16]) -> NDArray[np.int16]:
         try:
             return cleaner(samples, RATE, keep=HEARING_KEEP)
-        except Exception as exc:  # ruff: ignore[blind-except] - a request is heard as it is instead
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a request is heard as it is instead
             log.warning("a recording is transcribed as it is: cleaning it failed: %s", exc)
             return samples
 

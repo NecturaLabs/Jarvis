@@ -399,7 +399,7 @@ def web_facts(
     return "\n".join([*plain, _ASKED, "Details, only if asked:", *details])
 
 
-def facts(  # ruff: ignore[too-many-arguments] - report context is keyword-only
+def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
     config: Config,
     channel: str,
     limits: Limits,
@@ -540,7 +540,7 @@ def _read_regular(path: Path) -> bytes:
 class AboutOps:
     """`about_jarvis` and `read_jarvis_file`, for one channel."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - what it answers from, set by name
+    def __init__(  # ruff: ignore[too-many-parameters] - what it answers from, set by name
         self,
         config: Config | Callable[[], Config],
         channel: str,

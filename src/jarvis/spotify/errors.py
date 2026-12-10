@@ -39,7 +39,7 @@ class SpotifyAuthError(SpotifyError):
     """Login or token refresh failed."""
 
 
-class SpotifyLoginExpired(  # ruff: ignore[error-suffix-on-exception-name] - the name callers use
+class SpotifyLoginExpired(  # ruff: ignore[exception-class-without-error-suffix] - the name callers use
     SpotifyAuthError
 ):
     """Spotify no longer accepts the stored login; the owner must log in again."""

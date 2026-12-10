@@ -398,7 +398,7 @@ def download_file(
         os.close(parent_fd)
 
 
-def _walk_zip(  # ruff: ignore[too-many-arguments] - bounded recursive directory zip helper
+def _walk_zip(  # ruff: ignore[too-many-parameters] - bounded recursive directory zip helper
     archive: zipfile.ZipFile,
     dir_fd: int,
     prefix: str,

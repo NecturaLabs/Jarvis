@@ -126,7 +126,7 @@ os.execv("/bin/sh", ["/bin/sh", "-c", command])
 class CodingShell:
     """`run_command` over `[coding.shell]` and the file operations' boundary."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators and keyword-only settings
+    def __init__(  # ruff: ignore[too-many-parameters] - collaborators and keyword-only settings
         self,
         config: CodingShellConfig,
         boundary: Boundary,

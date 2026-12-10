@@ -621,7 +621,7 @@ class ChatService:
 
     # --- runs: a request the server owns, which a page follows and may leave -----------------
 
-    def start_run(  # ruff: ignore[too-many-arguments] - one request and its options
+    def start_run(  # ruff: ignore[too-many-parameters] - one request and its options
         self,
         chats: Chats,
         key: str | None,
@@ -675,7 +675,7 @@ class ChatService:
             raise
         return job.run
 
-    def _new_job(  # ruff: ignore[too-many-arguments] - what names a run and how it may be resumed
+    def _new_job(  # ruff: ignore[too-many-parameters] - what names a run and how it may be resumed
         self,
         chats: Chats,
         key: str | None,
@@ -758,7 +758,7 @@ class ChatService:
         except ChatStoppedError:
             job.run.emit("stopped")
         except sqlite3.Error:
-            LOG.error("Could not read or update a chat database.")  # ruff: ignore[error-instead-of-exception] - paths are private
+            LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
             job.run.emit("error", error="Could not save this reply. Try again.")
         except Exception:
             LOG.exception("A web chat run failed.")
@@ -957,7 +957,7 @@ class ChatService:
             return False
         return True
 
-    def reply(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-statements, complex-structure] - the request, its storage, and its stream
+    def reply(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements, complex-structure] - the request, its storage, and its stream
         self,
         chats: Chats,
         key: str | None,
@@ -1099,7 +1099,7 @@ class ChatService:
             _let_play(stream_speaker, speaking)
         return speaking
 
-    def _ended_stopped(  # ruff: ignore[too-many-arguments] - the turn's end and what to keep
+    def _ended_stopped(  # ruff: ignore[too-many-parameters] - the turn's end and what to keep
         self,
         reply: object,
         cancelled: Callable[[], bool],
@@ -1204,7 +1204,7 @@ class ChatService:
             return None
         return reply
 
-    def _run_turn(  # ruff: ignore[too-many-arguments] - executes one turn with timing capture
+    def _run_turn(  # ruff: ignore[too-many-parameters] - executes one turn with timing capture
         self,
         chats: Chats,
         history: list[Message],
@@ -1288,7 +1288,7 @@ class ChatService:
                     break
                 time.sleep(0.2)
 
-    def _generate(  # ruff: ignore[too-many-arguments] - one turn and its stream callbacks
+    def _generate(  # ruff: ignore[too-many-parameters] - one turn and its stream callbacks
         self,
         chats: Chats,
         history: list[Message],
@@ -1357,7 +1357,7 @@ class ChatService:
             raise ChatStoppedError
         return reply
 
-    def _sandbox_reply(  # ruff: ignore[too-many-arguments] - one turn and its stream callbacks
+    def _sandbox_reply(  # ruff: ignore[too-many-parameters] - one turn and its stream callbacks
         self,
         chats: Chats,
         history: list[Message],
@@ -1430,7 +1430,7 @@ class ChatService:
             window=self.model_status().context,
         )
 
-    def _preview(  # ruff: ignore[too-many-arguments] - preview generation with optional images
+    def _preview(  # ruff: ignore[too-many-parameters] - preview generation with optional images
         self,
         history: list[Message],
         words: str,

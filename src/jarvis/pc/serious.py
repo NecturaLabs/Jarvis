@@ -365,7 +365,7 @@ def _braced(bare: str) -> bool:
     return "," in inside or ".." in inside
 
 
-def _digits(text: list[str], in_word: bool) -> bool:  # ruff: ignore[boolean-type-hint-positional-argument] - a private helper
+def _digits(text: list[str], in_word: bool) -> bool:  # ruff: ignore[boolean-annotated-positional-parameter] - a private helper
     return in_word and "".join(text).isdigit()
 
 

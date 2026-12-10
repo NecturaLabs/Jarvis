@@ -219,7 +219,7 @@ def test_the_owner_can_add_to_what_is_never_read(home: Path) -> None:
     [
         "Documents/private",
         "~/Documents/private",
-        "{home}/Documents/private",  # ruff: ignore[missing-f-string-syntax] - formatted below
+        "{home}/Documents/private",  # ruff: ignore[possibly-missing-f-string-prefix] - formatted below
         "Documents/private/",
         "./Documents/private",
         "~/Documents/private/",

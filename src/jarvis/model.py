@@ -192,7 +192,7 @@ class Thinking:
 class ChatModel(Protocol):
     """What the agent needs from a model."""
 
-    def chat(  # ruff: ignore[too-many-arguments] - one call's settings, all keyword-only
+    def chat(  # ruff: ignore[too-many-parameters] - one call's settings, all keyword-only
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -705,7 +705,7 @@ class StrataModel:
             statusbell.ring()
         return response.is_success
 
-    def chat(  # ruff: ignore[too-many-arguments] - one call's settings, all keyword-only
+    def chat(  # ruff: ignore[too-many-parameters] - one call's settings, all keyword-only
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -837,7 +837,7 @@ class StrataModel:
                 answer = self._request(
                     body, deadline, piece if on_delta else None, passed_on, held.append
                 )
-            except BaseException as exc:  # ruff: ignore[blind-except] - raised on the caller's thread
+            except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised on the caller's thread
                 ended.set()
                 out.put(("error", exc))
             else:
@@ -996,7 +996,7 @@ class StrataModel:
             try:
                 for line in response.iter_lines():
                     lines.put(line)
-            except Exception as exc:  # ruff: ignore[blind-except] - raised on the caller's thread
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised on the caller's thread
                 lines.put(exc)
             else:
                 lines.put(None)

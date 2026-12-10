@@ -119,7 +119,7 @@ class _Inference(Protocol):
 class Kokoro:
     """One Kokoro model and voice pack; `synthesize` returns int16 PCM at 24 kHz."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the model, its voice and how it speaks
+    def __init__(  # ruff: ignore[too-many-parameters] - the model, its voice and how it speaks
         self,
         model_path: Path,
         voices_path: Path,

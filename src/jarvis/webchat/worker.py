@@ -415,7 +415,7 @@ def _sized(window: object) -> dict[str, int]:
     return {"context": served} if served is not None else {}
 
 
-def build_hooks(  # ruff: ignore[too-many-arguments] - what a request relays to the server
+def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to the server
     preview: Callable[[str], None],
     shown: ShownImages | None,
     on_step: Callable[[dict[str, object]], None] | None,
@@ -478,7 +478,7 @@ def _long_run_hooks(
     return given
 
 
-def answer(  # ruff: ignore[too-many-arguments] - one request and profile capabilities
+def answer(  # ruff: ignore[too-many-parameters] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
     words: str,

@@ -351,7 +351,7 @@ class AgentSteps(AgentCalls):
                 )
         except StreamStopped, ModelCancelledError:  # the request was stopped
             message = None
-        except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - any model failure becomes a spoken apology
             return self._failed(turn, exc)
         finally:
             turn.cues.settle()

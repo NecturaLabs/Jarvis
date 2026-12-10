@@ -525,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(  # ruff: ignore[too-many-arguments] - what it reads and waits on, keyword-only for tests
+def main(  # ruff: ignore[too-many-parameters] - what it reads and waits on, keyword-only for tests
     argv: Sequence[str] | None = None,
     *,
     proc: Path = PROC,

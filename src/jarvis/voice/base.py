@@ -125,7 +125,7 @@ class VoiceBase:
     # A request heard over Jarvis's held speech, and how long hearing it took.
     _barged_request: tuple[NDArray[np.int16], float] | None = None
 
-    def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments, too-many-statements] - collaborators, each a test seam
+    def __init__(  # ruff: ignore[too-many-parameters, too-many-positional-parameters, too-many-statements] - collaborators, each a test seam
         self,
         agent: _Responder,
         mic: _Mic,

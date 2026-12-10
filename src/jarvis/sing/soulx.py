@@ -300,7 +300,7 @@ class SoulxSinger:
 
     name = "soulx"
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the runner's settings, keyword-only
+    def __init__(  # ruff: ignore[too-many-parameters] - the runner's settings, keyword-only
         self,
         found: Files,
         speech: PsolaSinger,

@@ -352,7 +352,7 @@ class SettingsPanel(Vertical):
     class Redrawn(Message):
         """The panel drew again: its keys may have changed (a search, a picker, the tab row)."""
 
-    def __init__(self, *, id: str | None = None) -> None:  # ruff: ignore[builtin-argument-shadowing] - Textual's own name
+    def __init__(self, *, id: str | None = None) -> None:  # ruff: ignore[builtin-parameter-shadowing] - Textual's own name
         """An empty panel; `show` fills it."""
         super().__init__(id=id)
         self._sections: tuple[Section, ...] = ()

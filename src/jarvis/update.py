@@ -102,7 +102,7 @@ class Launch(Protocol):
     It raises `UpdateError` when the program runs past `timeout`.
     """
 
-    def __call__(  # ruff: ignore[too-many-arguments] - the launcher's own keyword options
+    def __call__(  # ruff: ignore[too-many-parameters] - the launcher's own keyword options
         self,
         args: tuple[str, ...],
         *,

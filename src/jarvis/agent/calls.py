@@ -89,7 +89,7 @@ def _caught(
     began = time.monotonic()
     try:
         outcome: Result | Exception = run(args)
-    except Exception as exc:  # ruff: ignore[blind-except] - raised again in the agent's thread
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised again in the agent's thread
         outcome = exc
     return _Caught(outcome, time.monotonic() - began)
 

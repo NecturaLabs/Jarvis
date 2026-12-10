@@ -163,7 +163,7 @@ class ChatRequests(ChatAsking):
         self._from_worker(self._idle)
         self._from_worker(self._next_queued)
 
-    def _request(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
+    def _request(  # ruff: ignore[too-many-parameters] - a request's words and where they came from
         self,
         text: str,
         pictures: Sequence[Picture] = (),
@@ -206,7 +206,7 @@ class ChatRequests(ChatAsking):
         )
         return True
 
-    def _handle(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
+    def _handle(  # ruff: ignore[too-many-parameters] - a request's words and where they came from
         self,
         text: str,
         work: Work,
@@ -249,7 +249,7 @@ class ChatRequests(ChatAsking):
                     steered_by=outside,
                 )
                 rate = session.last_rate()
-        except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - shown in the window, never raised
             failed = True
             self._from_worker(self._note, f"Something went wrong: {type(exc).__name__}", "error")
         finally:
@@ -328,7 +328,7 @@ class ChatRequests(ChatAsking):
         for draft in self.query(".reply.draft"):
             draft.remove()
 
-    async def _settle(  # ruff: ignore[too-many-arguments] - the request and how it ended
+    async def _settle(  # ruff: ignore[too-many-parameters] - the request and how it ended
         self,
         work: Work,
         reply: str,

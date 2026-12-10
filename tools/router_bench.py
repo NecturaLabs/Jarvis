@@ -562,7 +562,7 @@ class Probe:
         """Pass on whether the model is loaded."""
         return self._inner.is_loaded()
 
-    def chat(  # ruff: ignore[too-many-arguments] - the ChatModel protocol's keyword-only settings
+    def chat(  # ruff: ignore[too-many-parameters] - the ChatModel protocol's keyword-only settings
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -702,7 +702,7 @@ def run_case(case: Case, session: Session, run: int = 1) -> CaseResult:
         mark = len(session.audit.events)
         try:
             reply = session.agent.handle(text, _hooks(session, first, began))
-        except Exception as exc:  # ruff: ignore[blind-except] - one request's failure is a result, not the end of the run
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - one request's failure is a result, not the end of the run
             reply = ""
             reasons.append(f"raised {type(exc).__name__}")
         else:
@@ -1162,7 +1162,7 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its model, variant, folder, clock, planted results
+def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
     base: config.Config,
     model: ChatModel,
     variant: Variant,
@@ -1225,7 +1225,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
     return Session(agent, registry, probe, ran, audit, channel, clock)
 
 
-def run_variant(  # ruff: ignore[too-many-arguments] - the cases, what they run on and how it is timed and shown
+def run_variant(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
     cases: Sequence[Case],
     base: config.Config,
     model: ChatModel,

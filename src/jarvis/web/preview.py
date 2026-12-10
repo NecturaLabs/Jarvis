@@ -360,7 +360,7 @@ def _exists(boundary: Boundary, raw: str, *, allow_workspace_root: bool) -> bool
         return False
 
 
-def open_preview(  # ruff: ignore[too-many-arguments] - preview server options are keyword-only
+def open_preview(  # ruff: ignore[too-many-parameters] - preview server options are keyword-only
     path: str,
     boundary: Boundary,
     program: str,

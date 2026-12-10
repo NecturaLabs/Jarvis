@@ -334,7 +334,7 @@ class VoicePc(VoiceServe):
         self._audit.record("voice_state", state=state.value, origin=Origin.PC_AUDIO.value)
         return True
 
-    def _take_pc_request(  # ruff: ignore[too-many-arguments] - the capture and how it is taken
+    def _take_pc_request(  # ruff: ignore[too-many-parameters] - the capture and how it is taken
         self,
         pc: PcListener,
         frames: Iterator[NDArray[np.int16]],

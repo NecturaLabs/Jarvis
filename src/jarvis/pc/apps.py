@@ -200,7 +200,7 @@ def _spare_fullscreen(
         raise OperationRefusedError(msg, origin=Origin.PROCESS, note=note)
 
 
-def _already_open(  # ruff: ignore[too-many-arguments] - the program, where, and two flags
+def _already_open(  # ruff: ignore[too-many-parameters] - the program, where, and two flags
     name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool, named: bool
 ) -> Result:
     """Say where the open program is; offer to move it when it is not where the owner asked.
@@ -285,7 +285,7 @@ def _squeezed(text: str) -> str:
 class AppOps:
     """Builds `open_app` over the owner's `[apps]` list and the compositor."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - the readers, each replaceable in tests
+    def __init__(  # ruff: ignore[too-many-parameters] - the readers, each replaceable in tests
         self,
         apps: Mapping[str, AppConfig],
         compositor: Compositor | None = None,

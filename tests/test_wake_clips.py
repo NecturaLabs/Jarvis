@@ -245,7 +245,7 @@ def test_a_microphone_wake_keeps_a_private_wav_and_what_is_known_of_it(
     assert stat.S_IMODE(wav.with_suffix(".json").stat().st_mode) == 0o600
     heard_at = datetime.fromisoformat(cast("str", about.pop("time")))
     assert heard_at.utcoffset() == timedelta(0)
-    assert before <= heard_at <= datetime.now(UTC)
+    assert before <= heard_at.astimezone(UTC) <= datetime.now(UTC)
     assert about == {
         "wake_word": "hey_jarvis",
         "score": 0.9,
