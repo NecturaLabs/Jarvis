@@ -63,4 +63,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0052](0052-long-runs.md) | Long runs: time is the ceiling, the run compacts and goes on, and the model is shared per call (amends 0017, 0045, 0046) | proposed |
 | [0053](0053-any-web-address-may-be-read.md) | Any public web address may be read or opened, not only one a search returned or the owner wrote (amends 0007, 0016) | accepted; amended 2026-12-09 |
 | [0054](0054-open-steam-games.md) | Open a Steam game by its name, read from Steam's own library files | accepted |
-| [0055](0055-webchat-queue-on-the-server.md) | The web chat's queue is the server's, kept per chat beside the run it waits on (amends 0052) | proposed |
+| [0055](0055-webchat-queue-on-the-server.md) | The web chat's queue is the server's, kept per chat beside the run it waits on (amends 0052) | accepted |

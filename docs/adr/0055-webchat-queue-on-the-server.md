@@ -1,6 +1,6 @@
 # ADR: The web chat's queue is the server's, kept per chat beside the run it waits on
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-09
 **Amends:** [ADR 0052](0052-long-runs.md)
 
