@@ -516,6 +516,19 @@ def test_turning_pc_audio_on_lifts_the_mute_kept_from_before(
     assert at_restart == [mutes.Saved(mic=True, pc=True), mutes.Saved(mic=True, pc=False)]
 
 
+def test_a_pc_audio_mute_that_cannot_be_lifted_is_said(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def full(_saved: mutes.Saved) -> None:
+        raise OSError(28, "No space left on device")
+
+    mutes.save(mutes.Saved(pc=True))
+    monkeypatch.setattr(mutes, "save", full)
+
+    assert main(["pc-audio", "on"]) == 1
+    assert "could not lift PC audio's mute" in capsys.readouterr().err
+
+
 def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

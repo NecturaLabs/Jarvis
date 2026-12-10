@@ -172,7 +172,11 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     if update:
         config.save(config.Config.model_validate(new.model_dump()), base=cfg)
     if args.state == "on" and (kept := mutes.read()).pc:
-        mutes.save(mutes.Saved(mic=kept.mic))  # on means heard: a mute from before is lifted
+        try:
+            mutes.save(mutes.Saved(mic=kept.mic))  # on means heard: a mute from before is lifted
+        except OSError as exc:
+            print(f"jarvis: could not lift PC audio's mute: {exc}", file=sys.stderr)
+            return 1
     if args.authority is not None:
         granted = args.authority == "on"
         try:
