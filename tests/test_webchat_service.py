@@ -21,7 +21,7 @@ import httpx
 import numpy as np
 import pytest
 
-from jarvis.config import Config, ModelConfig
+from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
@@ -2877,6 +2877,29 @@ def test_diagnostics_speech_model_never_exposes_host_paths() -> None:
     ready = Speech(cfg, transcribe=lambda _s: "", speaker=lambda _v, _t: b"").ready()
     assert ready["transcribe_model"] == "Qwen3-ASR-1.7B-Q8_0 (gguf)"
     assert "/private/host" not in str(ready["transcribe_model"])
+
+
+def _server_speech(**audio: object) -> dict[str, object]:
+    cfg = Config()
+    base = {"speech_server": "http://100.64.0.1:8178", **audio}
+    cfg = cfg.model_copy(update={"audio": AudioConfig.model_validate(base)})
+    return Speech(cfg, transcribe=lambda _s: "", speaker=lambda _v, _t: b"").ready()
+
+
+def test_diagnostics_name_the_speech_server_model_with_this_pcs_as_the_fallback() -> None:
+    ready = _server_speech(speech_server_model="large-v3 q5_0")
+    assert ready["transcribe_model"] == "large-v3 q5_0 (fallback: large-v3-turbo (whisper))"
+
+
+def test_diagnostics_say_speech_server_when_its_model_is_not_named() -> None:
+    ready = _server_speech()
+    assert ready["transcribe_model"] == "Speech server (fallback: large-v3-turbo (whisper))"
+
+
+def test_diagnostics_speech_server_model_never_exposes_host_paths() -> None:
+    ready = _server_speech(speech_server_model="/srv/models/ggml-large-v3-q5_0.bin")
+    assert ready["transcribe_model"] == "ggml-large-v3-q5_0 (fallback: large-v3-turbo (whisper))"
+    assert "/srv" not in str(ready["transcribe_model"])
 
 
 def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, object]], list[str]]:

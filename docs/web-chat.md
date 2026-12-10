@@ -630,7 +630,7 @@ The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, V
 with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available (including the active speech-to-text model name without host paths), the PC's processor and graphics card by name with their load, workspace
+speech is available (the speech-to-text model without host paths, the speech server's with this PC's as the fallback, such as `large-v3 q5_0 (fallback: large-v3-turbo (whisper))`; and spoken replies as Speech), the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
 ## Rename or edit a workspace file

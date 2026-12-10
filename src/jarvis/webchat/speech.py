@@ -616,21 +616,30 @@ class Speech:
         }
 
 
+def _model_name(raw: str) -> str:
+    """Return a model's file or name without its folders or file ending."""
+    raw = raw.strip()
+    if "/" not in raw and "\\" not in raw:
+        return raw
+    name = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    for suffix in (".gguf", ".bin", ".onnx"):
+        if name.lower().endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
 def _transcribe_model_label(cfg: config.Config) -> str:
-    """Return a safe display label for the speech-to-text model, never exposing host paths."""
-    raw = (cfg.audio.transcribe_model or "").strip()
-    if not raw:
-        return ""
-    if "/" in raw or "\\" in raw:
-        name = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        for suffix in (".gguf", ".bin", ".onnx"):
-            if name.lower().endswith(suffix):
-                name = name[: -len(suffix)]
-                break
-    else:
-        name = raw
+    """Return a safe display label for the speech-to-text model, never exposing host paths.
+
+    With a speech server set, the label names its model first and this PC's own as the fallback.
+    """
+    name = _model_name(cfg.audio.transcribe_model or "")
     engine = (cfg.audio.transcribe_engine or "").strip()
-    return f"{name} ({engine})" if engine and name else name
+    local = f"{name} ({engine})" if engine and name else name
+    if not cfg.audio.speech_server:
+        return local
+    main = _model_name(cfg.audio.speech_server_model) or "Speech server"
+    return f"{main} (fallback: {local})" if local else main
 
 
 def _vad(cfg: config.Config) -> VadModel:
