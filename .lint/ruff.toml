@@ -1,7 +1,7 @@
 # Managed by lint-standards python. Do not edit; project changes go in the project's ruff.toml (which extends this file). Update with: lint.py sync.
 #
 # Every ruff rule is selected, the preview rules included; each ignore below says why. Tested with ruff
-# 0.17.3. Sources:
+# 0.17.3, then run clean on a real project with 0.17.7. Sources:
 # rule list https://docs.astral.sh/ruff/rules/, settings https://docs.astral.sh/ruff/settings/,
 # formatter conflicts https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules.
 
