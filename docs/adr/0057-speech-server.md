@@ -1,6 +1,6 @@
 # ADR: Speech to text may run on another machine of the owner's
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-10 (below): `large-v3` with beam search, long recordings in parts
 **Date:** 2026-12-10
 **Amends:** [ADR 0005](0005-local-only.md), [ADR 0020](0020-model-on-another-machine.md)
 
@@ -65,6 +65,28 @@ well ([measurements](../speech-server.md#measured)).
 - **Bad:** a second machine to keep running. While it is off, requests cost the model what they did before.
 - **Bad:** the owner's voice crosses their private network, encrypted by Tailscale.
 - **Bad:** one recording at a time: a request can wait up to about two seconds behind a minute of a video's sound.
+
+## Amendment (2026-12-10): `large-v3` with beam search, and long recordings in parts
+
+The server ran `large-v3-turbo`, the model Voxtype uses here, without beam search. It now runs `large-v3`
+compressed to `q5_0` with `--beam-size 5`, and Jarvis sends a recording of more than half a minute in parts. The
+[measurements](../speech-server.md#which-model) are in the server's document.
+
+- **The model.** Over 770 synthetic requests for 385 artists it got 475 names right against turbo's 444 (both with
+  beam search; 95 % interval of the difference 14 to 49). On ordinary speech the two are level. It holds
+  0.2 GiB more graphics memory, and a short request takes 0.2 s longer, most of it while the request's end is
+  still waited for.
+- **The parts.** `whisper-server` without timestamps loses the words at the end of each 30-second window: 10 %
+  (turbo) to 15 % of the words of one-minute recordings. Sent in parts, 3.3 % of the words are wrong instead of
+  17.1 %, and a spoken request waits behind one part, not a whole minute.
+- **Not chosen.** Turbo with beam search is quicker and hears names worse. faster-whisper hears as well as
+  whisper.cpp with beam search and is no faster, and it has no server: Jarvis would have to write, secure and
+  maintain one, with NVIDIA's CUDA libraries beside it. The uncompressed model and `q8_0` are no better and take
+  memory from a media server on the same card. Timestamps instead of parts make Whisper repeat itself.
+- **What it costs.** While someone dictates in the web chat the words are renewed every 0.87 s instead of 0.65 s. After
+  the wake word, noise with nothing said becomes words more often than with turbo.
+
+Voxtype on this PC keeps turbo as the fallback.
 
 ## Related
 

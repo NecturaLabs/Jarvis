@@ -342,8 +342,9 @@ in that browser and off until you turn it on:
   page keeps the phone's screen on.
 - Leave it off on a PC where the desktop Jarvis listens too: both would answer.
 
-Measured 2026-12-10 with recordings of real conversation sent at speaking pace: the first words came after 0.8 to
-1 s, new ones every 0.65 s, and the final text 0.26 s after the end (0.30 s at p90).
+Measured 2026-12-10 with ten one-minute readings sent at speaking pace to the [speech server](speech-server.md) as
+set up there: new words came every 0.87 s (1.4 s at p90). A second after the last word, the final text took 0.06 s
+more (0.76 s at p90). Stopped in the middle of speech, it took 1.4 s (2.1 s at p90).
 
 ## Images
 

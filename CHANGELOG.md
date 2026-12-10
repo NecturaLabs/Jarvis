@@ -11,9 +11,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
   that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
   web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on
-  this PC, and a request is transcribed in about 0.3 s. Voxtype still transcribes here when that machine does not
+  this PC, and a short request is transcribed in about 0.4 s. Voxtype still transcribes here when that machine does not
   answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
-  `jarvis doctor` says whether it answers.
+  `jarvis doctor` says whether it answers. It runs Whisper `large-v3`, compressed and with beam search, which
+  hears artist names better than turbo (475 of 770 against 444), and takes about 2 GiB of graphics memory. A
+  recording of more than half a minute, such as a video's sound, is sent in parts, so the words at each
+  half minute are no longer lost.
 
 - The web chat shows your words in the message box while you dictate, with a speech server set, for up to five
   minutes instead of one. An edit made meanwhile is kept, and sending finishes the dictation first (ADR 0058).

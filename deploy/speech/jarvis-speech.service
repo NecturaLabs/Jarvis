@@ -10,7 +10,7 @@ After=network-online.target tailscaled.service
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/whisper-server --host @LISTEN@ --port 8178 --model /var/lib/jarvis-speech/ggml-large-v3-turbo.bin --threads 4 --language en --public /nonexistent
+ExecStart=/usr/bin/whisper-server --host @LISTEN@ --port 8178 --model /var/lib/jarvis-speech/ggml-large-v3-q5_0.bin --beam-size 5 --threads 4 --language en --public /nonexistent
 # What it would print of a transcript, if told to, goes nowhere; its log of the model and card is kept.
 StandardOutput=null
 StandardError=journal
