@@ -13,7 +13,7 @@ The plugin runs in its own Quickshell inside a headless sway, so nothing opens o
 the running Omarchy shell and Jarvis are untouched. A fake control socket in a private runtime
 folder plays the scenario's status and announcements (the lines `src/jarvis/control.py` streams),
 and a fake `jarvis` on the PATH answers `--agent voice` and `--agent speed`, so the panel reads
-nothing of the owner's setup but the Omarchy theme.
+nothing of the owner's setup but the Omarchy theme and how far the desktop rounds its corners.
 
 The runtime folder holds Unix sockets, whose paths are short (108 bytes): it is made under
 `$JARVIS_PREVIEW_TMP` when set, else the system's temporary folder. Needs `sway`, `grim` and
@@ -133,6 +133,21 @@ SCENARIOS = {
         _status("idle", mic_muted=True, hears_pc=True),
         _SAID,
         {"cursorActive": True, "keyboardCursor": True, "cursorRow": "mic"},
+    ),
+    "pc-keyboard": Scenario(
+        _status("idle"),
+        _SAID,
+        {"cursorActive": True, "keyboardCursor": True, "cursorRow": "pc"},
+    ),
+    "pc-turned-on": Scenario(
+        _status("idle", pc_muted=True),
+        _SAID,
+        {
+            "cursorActive": True,
+            "keyboardCursor": True,
+            "cursorRow": "pc",
+            "__call": "listenToPc",
+        },
     ),
     "hostile": Scenario(_status("idle"), _HOSTILE),
     "keyboard": Scenario(
@@ -282,9 +297,23 @@ class FakeJarvis:
         self.sock.close()
 
 
+def _corners() -> str:
+    """Return the desktop's corner rounding as Hyprland says it, or "{}" where none runs.
+
+    The shell draws its controls by it; sway in the preview has none to tell.
+    """
+    asked = ["hyprctl", "-j", "getoption", "decoration:rounding"]
+    try:
+        said = subprocess.run(asked, capture_output=True, text=True, timeout=5, check=True).stdout
+        return json.dumps(json.loads(said))
+    except OSError, ValueError, subprocess.SubprocessError:
+        return "{}"
+
+
 def _fake_cli(folder: Path, units: list[Line]) -> Path:
-    """Write a `jarvis` and a `systemctl` that answer what the panel asks; return their folder."""
+    """Write the programs the panel and the shell ask, with their answers; return their folder."""
     folder.mkdir()
+    (folder / "corners.json").write_text(_corners(), encoding="utf-8")
     answers = {"voice": _VOICES, "speed": _SPEED, "doctor": _DOCTOR, "units": units}
     for name, answer in answers.items():
         (folder / f"{name}.json").write_text(json.dumps(answer), encoding="utf-8")
@@ -295,6 +324,7 @@ def _fake_cli(folder: Path, units: list[Line]) -> Path:
         f'  "--agent doctor"*) cat "{folder}/doctor.json" ;;\n'
         "esac\n",
         "systemctl": f'#!/bin/sh\ncat "{folder}/units.json"\n',
+        "hyprctl": f'#!/bin/sh\ncat "{folder}/corners.json"\n',
     }
     for name, text in scripts.items():
         (folder / name).write_text(text, encoding="utf-8")

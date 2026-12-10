@@ -22,7 +22,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is
   sent or kept before it is heard, and only the microphone is used. Everyone must accept the updated terms of use.
 
-- The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch (keys `m` and `a`).
+- The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch at the bottom of Setup
+  (keys `m` and `a`). PC audio's switch also turns listening to it on when it was never on, which restarts Jarvis.
   A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
   reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.
   The mutes outlast a restart, and the control socket takes them as `mute_mic`, `unmute_mic`, `mute_pc` and

@@ -96,9 +96,9 @@ Panel {
   readonly property bool listeningOn: running && !status.paused
   readonly property bool canToggle: running && status.state !== "unreadable"
   // The owner's mutes: each input on its own, with the model and the rest left as they are.
-  readonly property bool micHeard: running && !status.micMuted
-  readonly property bool pcHeard: running && !status.pcMuted
-  readonly property bool showsPc: laidOut && status !== null && status.hearsPc
+  // A restart keeps showing them as they were.
+  readonly property bool micHeard: laidOut && !status.micMuted
+  readonly property bool pcHeard: laidOut && status.hearsPc && !status.pcMuted
   readonly property bool coding: running && status.mode === "coding"
   readonly property bool sandbox: running && status.profile === "sandbox"
   readonly property color faceColor: face.tone === "active" ? accent
@@ -354,7 +354,8 @@ Panel {
 
   // `input` is "mic" or "pc": its mute shows at once, as a pause does.
   function toggleMute(input) {
-    if (!canToggle || (input === "pc" && !status.hearsPc)) return
+    if (!canToggle || pending === "pcAudio") return
+    if (input === "pc" && !status.hearsPc) { listenToPc(); return }
     var key = input === "mic" ? "micMuted" : "pcMuted"
     var muting = !status[key]
     var change = {}
@@ -363,6 +364,14 @@ Panel {
     optimistic = Object.assign({}, status, change)
     Store.update({ status: optimistic })
     control((muting ? "mute_" : "unmute_") + input)
+  }
+
+  // PC audio was never listened to: the setting goes on, which restarts Jarvis. A mute kept
+  // from before is lifted first, or Jarvis would start deaf to it.
+  function listenToPc() {
+    if (status.pcMuted) control("unmute_pc")
+    Store.update({ status: Object.assign({}, status, { hearsPc: true, pcMuted: false }) })
+    jarvis("pcAudio", ["pc-audio", "on"], true)
   }
 
   // Hush ends what the request in flight would still say, so it helps while Jarvis thinks too.
@@ -433,6 +442,7 @@ Panel {
       if (timedOut || exitCode !== 0) {
         Store.update({ failure: timedOut ? "failed.slow" : (root.failureKeys[kind] || "failed.restart"), starting: false })
         failureTimeout.restart()
+        if (kind === "pcAudio" && root.status) Store.update({ status: Object.assign({}, root.status, { hearsPc: false }) })
       }
       root.refreshAfter(kind)
       root.nextAction()
@@ -441,7 +451,7 @@ Panel {
 
   readonly property var failureKeys: ({
     start: "failed.start", restart: "failed.restart", stop: "failed.stop",
-    mode: "failed.mode", voice: "failed.voice", speed: "failed.speed"
+    mode: "failed.mode", voice: "failed.voice", speed: "failed.speed", pcAudio: "failed.pcAudio"
   })
 
   // A failure stays in view long enough to read, then goes.
@@ -740,10 +750,9 @@ Panel {
 
   // The rows the cursor walks are the rows the panel shows.
   readonly property bool showsStart: !running && !refused
-  readonly property var cursorRows: (laidOut ? ["listen", "mic"].concat(showsPc ? ["pc"] : [])
-    : showsStart ? ["start"] : [])
+  readonly property var cursorRows: (laidOut ? ["listen"] : showsStart ? ["start"] : [])
     .concat(["actions"], laidOut ? shownAnnouncements.map(function(a, i) { return "said" + i }) : [],
-      ["service"], laidOut ? ["mode"] : [], ["voice", "speed"])
+      ["service"], laidOut ? ["mode"] : [], ["voice", "speed"], laidOut ? ["mic", "pc"] : [])
   readonly property var shownAnnouncements: announcements.slice(0, 4)
   onCursorRowsChanged: {
     if (cursorRows.indexOf(cursorRow) < 0) cursorRow = cursorRows[0]
@@ -886,7 +895,9 @@ Panel {
     property string label: ""
     property string hint: ""
     property int controlWidth: root.controlColumn
+    property bool pressable: false // the whole row is the control, as for a switch
     default property alias control: slot.data
+    signal pressed()
 
     width: parent ? parent.width : 0
     implicitHeight: root.rowHeight
@@ -915,10 +926,20 @@ Panel {
 
     HoverHandler {
       id: rowHover
+      cursorShape: row.pressable ? Qt.PointingHandCursor : Qt.ArrowCursor
       onHoveredChanged: if (hovered) root.setCursor(row.rowKey)
     }
 
-    CursorRing { shown: row.hasCursor && row.rowKey !== "mode" }
+    TapHandler {
+      enabled: row.pressable
+      onTapped: row.pressed()
+    }
+
+    // Inside the row: outside it, the panel's edges cut the ring off.
+    CursorRing {
+      anchors.margins: 0
+      shown: row.hasCursor && row.rowKey !== "mode"
+    }
 
     PanelToolTip {
       visible: row.hint !== "" && (rowHover.hovered || (row.hasCursor && root.keyboardCursor))
@@ -1186,6 +1207,7 @@ Panel {
               }
               ToggleSwitch {
                 id: listenSwitch
+                rounded: true // a pill on every desktop, square corners or not
                 checked: root.listeningOn
                 interactive: root.canToggle
                 hasCursor: root.showCursor && root.cursorRow === "listen"
@@ -1232,46 +1254,6 @@ Panel {
               text: said
               color: root.dim
               font.pixelSize: Style.font.bodySmall
-            }
-          }
-
-          // ---- The owner's mutes: what Jarvis hears, each on its own ---------------
-          Column {
-            visible: root.laidOut
-            opacity: root.running ? 1 : 0.5
-            width: parent.width
-            spacing: Style.space(2)
-
-            Repeater {
-              model: [
-                { input: "mic", label: strings.t("mute.mic"), on: "mute.micOn", off: "mute.micOff" },
-                { input: "pc", label: strings.t("mute.pc"), on: "mute.pcOn", off: "mute.pcOff" }
-              ]
-              delegate: SettingRow {
-                id: muteRow
-                required property var modelData
-                readonly property bool heard: modelData.input === "mic" ? root.micHeard : root.pcHeard
-                visible: modelData.input === "mic" || root.showsPc
-                rowKey: modelData.input
-                label: modelData.label
-                hint: strings.t(heard ? modelData.on : modelData.off)
-
-                ToggleSwitch {
-                  id: muteSwitch
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  checked: muteRow.heard
-                  interactive: root.canToggle
-                  hasCursor: false // the row draws the cursor
-                  foreground: root.foreground
-                  accent: root.accent
-                  onToggled: root.toggleMute(muteRow.modelData.input)
-                  Accessible.role: Accessible.CheckBox
-                  Accessible.name: muteRow.label
-                  Accessible.checked: checked
-                  Accessible.onToggleAction: root.toggleMute(muteRow.modelData.input)
-                }
-              }
             }
           }
 
@@ -1560,7 +1542,7 @@ Panel {
 
           PanelSeparator { foreground: root.foreground }
 
-          // ---- Model and voice -----------------------------------------------------
+          // ---- Mode, voice and what Jarvis hears -----------------------------------
           Column {
             width: parent.width
             spacing: Style.space(2)
@@ -1603,6 +1585,7 @@ Panel {
                     required property var modelData
                     required property int index
                     width: index === 1 ? modeChips.width - modeChips.chipWidth - modeChips.spacing : modeChips.chipWidth
+                    height: Style.space(26) // the same with and without its check
                     readonly property bool going: root.pendingMode === modelData.value
                     text: modelData.label
                     // The mode in force carries a check: hovered, the other chip looks much the same.
@@ -1735,6 +1718,53 @@ Panel {
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.features: { "tnum": 1 }
+              }
+            }
+
+            // The owner's mutes: what Jarvis hears, each input on its own.
+            Repeater {
+              model: [
+                { input: "mic", label: strings.t("mute.mic"), on: "mute.micOn", off: "mute.micOff" },
+                { input: "pc", label: strings.t("mute.pc"), on: "mute.pcOn", off: "mute.pcOff" }
+              ]
+              delegate: SettingRow {
+                id: muteRow
+                required property var modelData
+                readonly property bool heard: modelData.input === "mic" ? root.micHeard : root.pcHeard
+                readonly property bool neverHeard: modelData.input === "pc" && root.laidOut && !root.status.hearsPc
+                visible: root.laidOut
+                opacity: root.running ? 1 : 0.5
+                rowKey: modelData.input
+                label: modelData.label
+                hint: strings.t(neverHeard ? "mute.pcNever" : heard ? modelData.on : modelData.off)
+                pressable: root.canToggle && root.pending !== "pcAudio"
+                onPressed: root.toggleMute(modelData.input)
+
+                Txt {
+                  visible: muteRow.neverHeard
+                  anchors.right: muteSwitch.left
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("mute.pcRestarts")
+                  color: root.dim
+                  font.pixelSize: Style.font.caption
+                }
+
+                ToggleSwitch {
+                  id: muteSwitch
+                  rounded: true
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  checked: muteRow.heard
+                  interactive: false // the row takes the press and draws the cursor
+                  foreground: root.foreground
+                  accent: root.accent
+                  Accessible.role: Accessible.CheckBox
+                  Accessible.name: muteRow.label
+                  Accessible.description: muteRow.hint
+                  Accessible.checked: checked
+                  Accessible.onToggleAction: root.toggleMute(muteRow.modelData.input)
+                }
               }
             }
           }

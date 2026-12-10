@@ -1730,12 +1730,12 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 | Part | What it shows and does |
 |---|---|
 | Header | The state in words, `Sandbox` or `Coding` when either applies, and the switch that pauses (lets go of the microphone and frees the model) and resumes. |
-| Microphone, PC audio | One switch each: off mutes that input alone. The model stays loaded, and the other input, reminders, announcements and the chat go on. A muted microphone is closed; PC audio's switch shows only with `listen_to_pc` on. The mutes outlast a restart (`~/.local/state/jarvis/mutes.json`). |
 | Steps | Wake word, listening, thinking, speaking, the current one lit and pulsing while a request runs. Under them, what to do when something is wrong (a model server not answering, a missing model file, a lost microphone). |
 | Chat, Log, Hush | Open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open), whether Jarvis runs or not; stop the speech now, while Jarvis thinks or speaks. |
 | Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
 | Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; the checks `jarvis doctor` makes, run every minute, list what failed with its fix, and **Check** runs them in full. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
 | Setup | Normal or coding mode, the voice (searchable) and the speaking speed. A new voice or speed restarts the voice service, as `jarvis voice` and `jarvis speed` do; the panel keeps its layout, dimmed, meanwhile. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
+| Setup: Microphone, PC audio | One switch each, at the bottom: off mutes that input alone. The model stays loaded, and the other input, reminders, announcements and the chat go on. A muted microphone is closed. Turning PC audio on when `listen_to_pc` is off turns that setting on, as `jarvis pc-audio on` does, and restarts the voice service. The mutes outlast a restart (`~/.local/state/jarvis/mutes.json`). |
 
 With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
 settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
