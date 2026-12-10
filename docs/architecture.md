@@ -42,7 +42,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/steer.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
-| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, Voxtype runs, status, the speaker, its queue. | Edit Voxtype's config or drive its daemon. |
+| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/cardroom.py`, `audio/stt.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, Voxtype, the speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
@@ -112,7 +112,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `web/zones.py` | A country's clocks from the PC's zone files. | Send anything off the PC. |
+| `web/zones.py`, `web/zonetimes.py` | Clocks, and web times on yours. | Send anything off the PC. |
 | `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
 | `web/ops.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
@@ -203,7 +203,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
 | `pc/desktopapps.py`, `pc/steamgames.py` | Desktop entries, Steam games. | Run an `Exec` line. |
 | `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
-| `pc/windows.py` | `pc_windows` and the window actions. | Act on an unlisted window or a fullscreen game. |
+| `pc/windows.py`, `pc/crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
 | `pc/processes.py` | `find_processes` and `stop_process`. | Stop by name or pattern. |

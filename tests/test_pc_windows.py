@@ -13,6 +13,7 @@ from jarvis.audit import AuditLog
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     Registry,
     Result,
@@ -959,3 +960,77 @@ def test_a_window_at_the_listed_address_and_class_with_another_identity_is_not_l
         desktop.open = [replace(desktop.open[0], **other)]
         with pytest.raises(OperationError, match="no longer open"):
             ops.now(listed)
+
+
+@pytest.fixture
+def known_editor(desktop: FakeDesktop, monkeypatch: pytest.MonkeyPatch) -> FakeDesktop:
+    """Put a fullscreen editor, known to be no game, beside a terminal on workspace 4."""
+    monkeypatch.setattr(windows_module, "may_be_game", lambda window: window.klass != "editor")
+    desktop.open = [
+        make_window("0xc1", "editor", "4", fullscreen=True),
+        make_window("0xc2", "kitty", "4", x=800),
+        make_window("0xc3", "discord", "special:jarvis"),
+        make_window("0xc4", "firefox", "7"),
+    ]
+    desktop.showing = "4"
+    return desktop
+
+
+@pytest.mark.parametrize(
+    ("address", "action", "target"),
+    [
+        ("0xc1", "float_on", None),
+        ("0xc2", "float_on", None),
+        ("0xc3", "focus", None),
+        ("0xc4", "move", "4"),
+    ],
+)
+def test_a_fullscreen_program_that_is_no_game_is_changed_like_any_other(
+    known_editor: FakeDesktop, address: str, action: str, target: str | None
+) -> None:
+    ops = _ops(known_editor)
+    with request_scope(foreign=False):
+        listed = seen(ops).text.splitlines()[1:]
+        klass = next(w.klass for w in known_editor.open if w.address == address)
+        number = next(int(line.split(".")[0]) for line in listed if f". {klass}:" in line)
+        more = {"workspace": target} if target else {}
+
+        assert _act(ops, window=number, action=action, **more).ok
+
+
+def test_a_schedule_may_move_a_fullscreen_program_that_is_no_game(
+    known_editor: FakeDesktop,
+) -> None:
+    ops = _ops(known_editor)
+    with request_scope(foreign=False, scheduled=True):
+        seen(ops)
+
+        assert _act(ops, window=1, action="move", workspace="5").ok
+
+    assert next(w for w in known_editor.open if w.address == "0xc1").workspace == "5"
+
+
+def test_a_fullscreen_program_that_is_no_game_is_closed(known_editor: FakeDesktop) -> None:
+    ops = _ops(known_editor)
+    close = next(op for op in ops.operations() if op.name == "pc_window_close")
+    with request_scope(foreign=False):
+        seen(ops)
+        assert close.prepare is not None
+        result = close.run(close.prepare({"window": 1}))
+
+    assert result.ok, result.text
+    assert all(w.address != "0xc1" for w in known_editor.open)
+
+
+def test_a_game_is_not_taken_out_of_fullscreen_to_make_room(desktop: FakeDesktop) -> None:
+    # 2026-12-09: refused an app beside a fullscreen window, Jarvis took that window out of it.
+    ops = _ops(desktop)
+    with request_scope(foreign=False) as request:
+        seen(ops)
+        request.note_action()
+        with pytest.raises(OperationNudgeError, match="left fullscreen"):
+            _act(ops, window=3, action="fullscreen_off")
+        assert desktop.ran == []
+        request.next_message()
+
+        assert _act(ops, window=3, action="fullscreen_off").ok  # the owner did ask for it

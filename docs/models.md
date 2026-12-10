@@ -1029,6 +1029,15 @@ daemon and never your Voxtype config or recordings. Each run is
   whole sentence on 2 of 6 `bluetts:adam` clean clips under `short_window = true`. Resource usage measured on a
   4.4 s clip with `whisper-large-v3-turbo` on Vulkan: `+2,001 MiB` (~2.0 GB) active VRAM delta (0 idle), `215 MiB`
   peak RSS, `0.43 s` CPU time over `0.90 s` wall time.
+- **Short or full window, 2026-12-10:** the same 39 real requests, Voxtype on Vulkan, `large-v3-turbo`:
+  cut to the clip, the window made Whisper say 7 of them twice or more ("What time is it? What time is it?")
+  and misspell more names; the full window did not, at a mean 0.88 s against 0.81 s for the short one. On the CPU it is 1.5 s
+  short against 6 to 12 s full. So a run on the card uses the full window (`voxtype-card.toml`) and one on the
+  CPU the short window (`voxtype.toml`).
+- **A full card, 2026-12-10:** `large-v3-turbo` takes 2.0 GiB of the card for each run. Five runs at once, more
+  than the card had free beside the local model, took 1.5 to 2.9 s each and put the local model off the card
+  for 1.6 s; alone, a run takes 0.78 s. On 2026-12-09 two requests took 9.6 and 7.4 s that way. A request whose
+  model does not fit now runs on the CPU (`audio/cardroom.py`).
 - **Hint:** when `audio.vocabulary_hint` is on, `--initial-prompt` carries Jarvis's name and up to
   `audio.hint_names` of your artist names, shortened, `Jarvis. Glass Harbor, Night Circuit.` Tool names are
   not in it: words such as "list dir" are not said, and priming for them only invites them.

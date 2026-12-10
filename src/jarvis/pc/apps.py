@@ -10,12 +10,12 @@ through its socket), so it opens there without taking focus. Jarvis then reads t
 until a new window of the program's (known by its class) shows, moves it if it landed elsewhere,
 looks again a moment later (some programs replace a first window) and says where it is only once
 it saw it there. A window that was open before is never moved, and nothing opens on a workspace
-that has a fullscreen window: a game there can crash when a window joins it.
+that has a fullscreen game, which can crash when a window joins it (`crashrisk`).
 
 `open_url` hands one web address to the owner's default browser (`xdg-open`, started the same
 way). It runs only in the owner's own request, opens only an address the web tools
 would read (`WebOps.address`: an address, or a search result by its number), and opens nothing while
-a workspace in sight has a fullscreen window, as the browser's window could open there.
+a workspace in sight has a fullscreen game, as the browser's window could open there.
 """
 
 import difflib
@@ -31,19 +31,23 @@ from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     Result,
     current_request,
 )
 from jarvis.pc import hyprland
+from jarvis.pc.crashrisk import marked_game, may_be_game
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
+from jarvis.pc.steamgames import GAME_LINK
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from jarvis.config import AppConfig
+    from jarvis.operations import Request
 
 WORKSPACES = tuple(str(number) for number in range(1, 11))
 BACKGROUND = "background"
@@ -55,6 +59,17 @@ POLL_S = 0.25
 SURE_MATCH = 0.85  # a lone close name this alike is the one meant ("firefx" is Firefox)
 UNREADABLE = f"the window list could not be read, so nothing was opened. {wording.TELL_OWNER}"
 MAX_CLASS = 40
+SOUNDS_LIKE = 0.8  # how alike a stretch of the owner's words and a game's name must be
+MAX_SAID = 400  # characters of the owner's words compared, the newest: each costs time per game
+MIN_NAME = 5  # letters: a shorter name is in too many words to be told by its sound
+STEAM_ONLY = (
+    "This is the Steam client, and no game is running from it. If the owner asked for a game, "
+    "here or just before, open it by its name now."
+)
+ALL_REFUSED = (
+    "No workspace or background avoids this while that window is fullscreen on a screen, so don't "
+    "try another, and leave that window as it is: tell the owner why."
+)
 MAX_URL = 2000
 MAX_HOST = 80  # characters of a site's name, which the question to the owner says
 PAGE_LAUNCHER = ("uwsm-app", "--", "xdg-open")
@@ -70,6 +85,7 @@ class Placed:
     klass: str
     title: str
     fullscreen: bool = False
+    game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
     pid: int = 0
     stable: str = ""  # Hyprland's stable id, "" when it gave none
 
@@ -121,6 +137,7 @@ class HyprlandCompositor:
                     klass if isinstance(klass, str) else "",
                     title if isinstance(title, str) else "",
                     fullscreen=any(isinstance(f, int) and f > 0 for f in full),
+                    game=marked_game(client),
                     pid=pid if isinstance(pid := client.get("pid"), int) else 0,
                     stable=stable
                     if isinstance(stable, str) and hyprland.STABLE_ID.fullmatch(stable)
@@ -153,23 +170,34 @@ class HyprlandCompositor:
         return hyprland.run_lua(lua)
 
 
-def _spare_fullscreen(windows: list[Placed], workspace: str, outcome: str) -> None:
-    """Refuse to put a window on a workspace with a fullscreen one (a game there can crash).
+def _game_on(windows: list[Placed], workspace: str) -> Placed | None:
+    """Return the fullscreen window on `workspace` that may be a game's, if any."""
+    return next(
+        (w for w in windows if w.workspace == workspace and w.fullscreen and may_be_game(w)),
+        None,
+    )
+
+
+def _spare_fullscreen(
+    windows: list[Placed], workspace: str, outcome: str, *, in_sight: bool = False
+) -> None:
+    """Refuse to put a window on a workspace with a fullscreen game, which can crash.
+
+    With `in_sight` the window could land there wherever it is sent, so no other workspace helps.
 
     Raises:
-        OperationRefusedError: `workspace` has a fullscreen window.
+        OperationRefusedError: `workspace` has one.
     """
-    game = next((w for w in windows if w.workspace == workspace and w.fullscreen), None)
+    game = _game_on(windows, workspace)
     if game is not None:
         klass = " ".join(game.klass.split())[:MAX_CLASS] or "program"
         msg = (
-            f"{_where(_place_named(workspace)).capitalize()} has the fullscreen {klass}, "
-            f"which can crash when a window opens beside it, so {outcome}."
+            f"The fullscreen {klass} {_where(_place_named(workspace))} can crash when a window "
+            f"opens beside it, so {outcome}."
         )
         # The program's class is its own word: it comes as process data, the step beside it.
-        raise OperationRefusedError(
-            msg, origin=Origin.PROCESS, note="Ask the owner for another workspace."
-        )
+        note = ALL_REFUSED if in_sight else "Ask the owner for another workspace."
+        raise OperationRefusedError(msg, origin=Origin.PROCESS, note=note)
 
 
 def _already_open(  # ruff: ignore[too-many-arguments] - the program, where, and two flags
@@ -209,6 +237,49 @@ def _where(place: str) -> str:
 def _place_named(workspace: str) -> str:
     """Return how the owner names a Hyprland workspace: its number, or the background."""
     return BACKGROUND if workspace == SPECIAL else workspace
+
+
+def _is_steam(app: AppConfig) -> bool:
+    """Whether `app` is the Steam client itself."""
+    return app.command[-1].removesuffix(".desktop") in {"steam", "com.valvesoftware.Steam"}
+
+
+def _is_game(app: AppConfig) -> bool:
+    return app.command[-1].startswith(GAME_LINK)
+
+
+def said_name(words: str, names: Iterable[str]) -> str | None:
+    """Return the one of `names` that a stretch of `words` sounds most like, or None.
+
+    Both are compared as letters and digits alone, run together. The name with the most letters
+    heard, less those that were not, wins: "Portal 2" over "Portal" when the 2 was said.
+    """
+    heard = _squeezed(words[-MAX_SAID:])
+    best = (0, "")
+    for name in names:
+        wanted = _squeezed(name)
+        if len(wanted) < MIN_NAME:
+            continue
+        matcher = difflib.SequenceMatcher(None, b=wanted, autojunk=False)
+        for start in range(max(1, len(heard) - len(wanted) + 1)):
+            matcher.set_seq1(heard[start : start + len(wanted)])
+            if matcher.quick_ratio() < SOUNDS_LIKE or matcher.ratio() < SOUNDS_LIKE:
+                continue
+            same = sum(block.size for block in matcher.get_matching_blocks())
+            best = max(best, (2 * same - len(wanted), name))
+    return best[1] or None
+
+
+def _plain(name: str) -> bool:
+    """Whether `name` holds no markup and no hidden character, so Jarvis's own text may hold it.
+
+    `said_name` compares letters and digits alone, so the rest of a game's name is its maker's.
+    """
+    return name.isprintable() and not set(name) & set("<>[]{}`\\")
+
+
+def _squeezed(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
 class AppOps:
@@ -256,15 +327,14 @@ class AppOps:
         key = " ".join(said.split()).lower()
         if key in self._apps:
             return key, self._apps[key], False
-        if self._found is None:
-            self._found = dict(self._installed()) if self._installed is not None else {}
-        if key in self._found:
-            return key, self._found[key], False
-        names = sorted({*self._apps, *self._found})
+        installed = self._installed_apps()
+        if key in installed:
+            return key, installed[key], False
+        names = sorted({*self._apps, *installed})
         close = difflib.get_close_matches(key, names, n=4, cutoff=0.6)
         if len(close) == 1 and difflib.SequenceMatcher(None, key, close[0]).ratio() >= SURE_MATCH:
             name = close[0]
-            return name, self._apps.get(name) or self._found[name], name not in self._apps
+            return name, self._apps.get(name) or installed[name], name not in self._apps
         msg = f'no installed program is called "{key}", so nothing was opened.'
         if not close:
             raise OperationError(f"{msg} {wording.TELL_OWNER}")
@@ -275,16 +345,63 @@ class AppOps:
             note=wording.ASK_WHICH,
         )
 
+    def _spare_steam(self, app: AppConfig, request: Request) -> None:
+        """Have the model open the game the owner named, not the Steam client it is played from.
+
+        The names are compared with the owner's words as sounds run together ("OpenMapperStory"),
+        since speech-to-text joins and misspells a game's name.
+
+        Raises:
+            OperationNudgeError: once in a request, when their words hold an installed game's name.
+        """
+        if not _is_steam(app):
+            return
+        games = [
+            name
+            for name, found in self._installed_apps().items()
+            if _is_game(found) and _plain(name)
+        ]
+        named = said_name(request.words, games)
+        if named is None or not request.refuse_once("open_app:steam"):
+            return
+        msg = f"Steam was not opened: the owner's words sound like the installed game {named}."
+        # Not outside text: the name is given only as it sounds like what the owner said, and as a
+        # program's own words it would have the very call asked for here refused (ADR 0042).
+        raise OperationNudgeError(
+            msg,
+            note="Call open_app again now with that game's name; do not offer it or ask first. If "
+            "they meant the Steam client itself, make the same call again.",
+        )
+
+    def _installed_apps(self) -> dict[str, AppConfig]:
+        if self._found is None:
+            self._found = dict(self._installed()) if self._installed is not None else {}
+        return self._found
+
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return `args` as they are, once the program is known and is what the owner named.
+
+        Before the run, so that a nudge (`_spare_steam`) leaves the same call free to be made again.
+        """
+        request = self._allowed()
+        _, app, _ = self._resolve(str(args["app"]))
+        self._spare_steam(app, request)
+        return args
+
+    @staticmethod
+    def _allowed() -> Request:
+        return refuse_unless_owner(
+            current_request(), "open a program", allow_delegated=True, allow_scheduled=True
+        )
+
     def open_app(self, args: dict[str, Any]) -> Result:
         """Open the program on the place the owner chose, and say where it is once seen there.
 
         Raises:
-            OperationError: the program is unknown, a workspace has a fullscreen window, or the
+            OperationError: the program is unknown, a workspace has a fullscreen game, or the
                 desktop did not take the command.
         """
-        request = refuse_unless_owner(
-            current_request(), "open a program", allow_delegated=True, allow_scheduled=True
-        )
+        request = self._allowed()
         name, app, outside = self._resolve(str(args["app"]))
         origin = Origin.PROCESS if outside else Origin.TOOL_STATUS
         place = str(args.get("where", DEFAULT_WORKSPACE))
@@ -296,10 +413,7 @@ class AppOps:
             return _already_open(
                 name, place, already, origin, foreign=request.foreign, named="where" in args
             )
-        _spare_fullscreen(windows, workspace, f"{name} was not opened")
-        # A program can ignore where it was sent and open where the owner is looking.
-        for shown in sorted(self._compositor.showing()):
-            _spare_fullscreen(windows, shown, f"{name} was not opened, as it could open there")
+        self._spare_games(windows, workspace, name)
         launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
         since = self._spawns.moment()  # a program running before this is not the call's
         if not self._compositor.run(f"hl.exec_cmd({launch})"):
@@ -327,7 +441,15 @@ class AppOps:
         if request.foreign:
             self._note_spawned(mine, since)
         text = f"Opened {name} {_where(place)}."
-        return Result(text, origin, spoken=text)
+        return Result(text, origin, spoken=text, note=STEAM_ONLY if _is_steam(app) else "")
+
+    def _spare_games(self, windows: list[Placed], workspace: str, name: str) -> None:
+        """Refuse to open `name` where, or in sight of where, a fullscreen game could crash."""
+        _spare_fullscreen(windows, workspace, f"{name} was not opened")
+        # A program can ignore where it was sent and open where the owner is looking.
+        for shown in sorted(self._compositor.showing()):
+            outcome = f"{name} was not opened, as it could open there"
+            _spare_fullscreen(windows, shown, outcome, in_sight=True)
 
     def _note_spawned(self, mine: Callable[[Placed], bool], since: int) -> None:
         """Note the program's windows as opened from PC audio, which may then change them.
@@ -362,12 +484,12 @@ class AppOps:
     def _gather(self, mine: Callable[[Placed], bool], workspace: str) -> list[Placed] | None:
         """Move the program's windows that are elsewhere to `workspace`; return those still out.
 
-        A fullscreen window, and any window on a workspace that has one, is never moved, and
-        nothing is moved onto a workspace that has one now. None: Hyprland did not answer.
+        A fullscreen window, and any window beside a fullscreen game, is never moved, and nothing
+        is moved onto a workspace that has such a game now. None: Hyprland did not answer.
         """
         target = hyprland.lua_string(workspace) if workspace == SPECIAL else workspace
         windows = self._read()
-        held = {w.workspace for w in windows if w.fullscreen}
+        held = {w.workspace for w in windows if w.fullscreen and may_be_game(w)}
         for window in [w for w in windows if mine(w)]:
             moving = window.workspace != workspace and not window.fullscreen
             if moving and window.workspace not in held and workspace not in held:
@@ -414,6 +536,7 @@ class AppOps:
                     "additionalProperties": False,
                 },
                 self.open_app,
+                prepare=self.bind,
                 spoken_summary=lambda a: (
                     f"open {a.get('app', 'a program')} "
                     f"{_where(str(a.get('where', DEFAULT_WORKSPACE)))}"
@@ -489,10 +612,10 @@ class PageOps:
         return {"url": url}
 
     def open_url(self, args: dict[str, Any]) -> Result:
-        """Hand the address to the default browser, unless a fullscreen window is in sight.
+        """Hand the address to the default browser, unless a fullscreen game is in sight.
 
         A request that is not the owner's own, an address that may not be opened and a
-        workspace in sight with a fullscreen window refuse it; so does a window list Hyprland
+        workspace in sight with a fullscreen game refuse it; so does a window list Hyprland
         does not give.
 
         Raises:
@@ -507,7 +630,8 @@ class PageOps:
             raise OperationError(UNREADABLE.replace("nothing", "the page"))
         # The browser picks where its window opens: often where the owner is looking.
         for shown in sorted(showing):
-            _spare_fullscreen(windows, shown, "the page was not opened, as it could open there")
+            outcome = "the page was not opened, as it could open there"
+            _spare_fullscreen(windows, shown, outcome, in_sight=True)
         launch = hyprland.lua_string(shlex.join([*PAGE_LAUNCHER, url]))
         if not self._compositor.run(f"hl.exec_cmd({launch})"):
             msg = "the desktop did not take the command, so the page was not opened."

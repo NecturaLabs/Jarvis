@@ -64,6 +64,7 @@ from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
 from jarvis.web.seeing import MAX_LISTED_PICTURES, MAX_SEEN_PICTURES, Seeing, page_pictures
 from jarvis.web.zones import Zone, clocks, find_country
+from jarvis.web.zonetimes import zone_times_note
 
 if TYPE_CHECKING:
     from collections import deque
@@ -738,7 +739,8 @@ class WebOps:
         answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
         if not hits:
             if answers:
-                return Result(f"Results for {query!r}:{answers}", Origin.WEB)
+                text = f"Results for {query!r}:{answers}"
+                return Result(text, Origin.WEB, note=self._with_times("", text))
             return Result("The search found nothing.")
         with self._found.lock:
             first = self._found.listed.add([hit.url for hit in hits])
@@ -753,9 +755,18 @@ class WebOps:
         self._read_ahead(hits[: self._research.read_ahead])
         listing = f"Results for {query!r}:{answers}\n" + "\n".join(lines)
         if not reading:
-            return Result(listing, Origin.WEB)
+            return Result(listing, Origin.WEB, note=self._with_times("", listing))
         read, cut = self._read_first(hits, first, query, reading, len(listing))
-        return Result(f"{listing}\n{read}", Origin.WEB, note=PASSAGES_NOTE if cut else "")
+        text = f"{listing}\n{read}"
+        note = self._with_times(PASSAGES_NOTE if cut else "", text)
+        return Result(text, Origin.WEB, note=note)
+
+    def _with_times(self, note: str, text: str) -> str:
+        """Return `note` with what the zone times in `text` are on the owner's clock, if any."""
+        now = self._clock()
+        here = now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
+        times = zone_times_note(text, here, twelve_hour=self._clock_config.twelve_hour)
+        return " ".join(part for part in (note, times) if part)
 
     def _read_first(
         self, hits: list[Hit], first: int, query: str, count: int, listed: int
@@ -876,9 +887,8 @@ class WebOps:
         with self._found.lock:
             own = self._listing_of(url, args.get("result"))
         text, note = self._passages(page.text, str(args.get("find") or "").strip(), own)
-        return Result(
-            f"{head}\n{cut_inert(text, self._research.page_chars)}", Origin.WEB, note=note
-        )
+        shown = cut_inert(text, self._research.page_chars)
+        return Result(f"{head}\n{shown}", Origin.WEB, note=self._with_times(note, shown))
 
     def _passages(self, text: str, find: str, own: Listing | None) -> tuple[str, str]:
         """Return the parts of a page's text a read gives, and the note to say they are parts.

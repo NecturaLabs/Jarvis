@@ -22,6 +22,7 @@ from jarvis.agent import (
     own_words,
     partial_reply,
 )
+from jarvis.agent.claims import streamed_words
 from jarvis.agent.constants import LOOPED
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
@@ -1214,3 +1215,22 @@ def test_a_window_keeps_showing_a_reply_past_a_sentence_speech_holds_back() -> N
 
     assert shown[-1] == text
     assert "added" not in " ".join(said)  # speech still waits for the checked reply
+
+
+@pytest.mark.parametrize(
+    ("written", "words"),
+    [("No_act", None), ("No_action: Fine", "Fine"), ("No, it is", "No, it is"), ("Nice", "Nice")],
+)
+def test_the_reply_tools_name_written_as_a_label_is_never_spoken(
+    written: str, words: str | None
+) -> None:
+    assert streamed_words(written) == words
+
+
+def test_a_labelled_reply_is_streamed_without_its_label() -> None:
+    heard: list[str] = []
+    model = ScriptedModel([_say("No_action: It is four. Two and two.")])
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("two and two", Hooks(speak=heard.append)) == "It is four. Two and two."
+    assert "".join(heard).startswith("It is four.")

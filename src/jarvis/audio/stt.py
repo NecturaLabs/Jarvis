@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
 from jarvis.audio.base import RATE, AudioError, AudioProgramStoppedError
+from jarvis.audio.cardroom import NO_CARD
 from jarvis.audio.textlang import other_language
 from jarvis.jsonutil import obj, objs
 
@@ -632,7 +633,12 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
 
 
 def run_stoppable(
-    cmd: list[str], *, timeout: float, capture_output: bool = True, check: bool = False
+    cmd: list[str],
+    *,
+    timeout: float,
+    capture_output: bool = True,
+    check: bool = False,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """`subprocess.run` for a transcription, in a process group of its own that can be stopped.
 
@@ -646,7 +652,7 @@ def run_stoppable(
     del capture_output, check  # always captured, never checked: `transcribe` reads both
     stop = _STOP.get()
     with subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env
     ) as proc:
         if stop is not None and not stop.adopt(proc):
             _kill_group(proc)
@@ -673,13 +679,15 @@ def transcribe(  # ruff: ignore[too-many-arguments] - Voxtype's options plus a t
     timeout_s: float = 60.0,
     *,
     settings: Path | None = None,
+    hide_card: bool = False,
     run: Callable[..., subprocess.CompletedProcess[bytes]] = run_stoppable,
 ) -> str:
     """Transcribe an utterance with `voxtype transcribe` on a private temporary WAV.
 
     `prompt` hints Whisper with words it should expect (the owner's artist names); `settings` is
     Jarvis's own Voxtype config file. Inside a `stoppable` block the run can be ended from
-    another thread (`StopRun`), and raises `AudioProgramStoppedError` then. `run` replaces
+    another thread (`StopRun`), and raises `AudioProgramStoppedError` then. With
+    `hide_card` the run finds no graphics card and uses the CPU (`cardroom`). `run` replaces
     `run_stoppable` in tests.
 
     Raises:
@@ -695,6 +703,7 @@ def transcribe(  # ruff: ignore[too-many-arguments] - Voxtype's options plus a t
                 capture_output=True,
                 timeout=timeout_s,
                 check=False,
+                env={**os.environ, **(NO_CARD if hide_card else {})},
             )
         except subprocess.TimeoutExpired as exc:
             msg = "transcription timed out"

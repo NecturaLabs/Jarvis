@@ -17,13 +17,14 @@ from typing import TYPE_CHECKING, override
 from jarvis.config import AppConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 log = logging.getLogger(__name__)
 
 MAX_ENTRIES = 2000
 MAX_ENTRY_BYTES = 64 * 1024
 _SECTION = "Desktop Entry"
+_GAME_RUNNER = re.compile(r"\bwine\b|\bproton\b|steam://rungameid/")
 
 
 def application_dirs(environ: Mapping[str, str] = os.environ) -> list[Path]:
@@ -101,3 +102,37 @@ def _entry(path: Path, entry_id: str) -> tuple[str, AppConfig] | None:
         log.debug("desktop entry %s left out: %s", path, exc)
         return None
     return name[:80].lower(), app
+
+
+def program_is_game(klass: str, dirs: Iterable[Path]) -> bool | None:
+    """Return whether the installed program whose windows have class `klass` is a game.
+
+    The program is the one whose entry has that `StartupWMClass` or entry id, entries no menu
+    shows included. None: no entry is, so it is not known. A game is one in the `Game` category, or
+    one Wine or Steam starts.
+    """
+    wanted = klass.casefold()
+    found: bool | None = None
+    for count, path in enumerate(_entry_paths(dirs)):
+        if count >= MAX_ENTRIES:
+            break
+        named = wanted in {path.stem.casefold(), path.stem.rsplit(".", 1)[-1].casefold()}
+        entry = _section(path)
+        if entry is None or not (
+            named or entry.get("StartupWMClass", "").strip().casefold() == wanted
+        ):
+            continue
+        command = entry.get("Exec", "").casefold()
+        if "Game" in entry.get("Categories", "").split(";") or _GAME_RUNNER.search(command):
+            return True
+        found = False
+    return found
+
+
+def _entry_paths(dirs: Iterable[Path]) -> Iterator[Path]:
+    """Yield every desktop entry in `dirs`; a folder that cannot be read has none."""
+    for folder in dirs:
+        try:
+            yield from sorted(folder.rglob("*.desktop"))
+        except OSError:
+            continue

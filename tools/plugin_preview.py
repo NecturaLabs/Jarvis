@@ -292,7 +292,7 @@ def _fake_cli(folder: Path, units: list[Line]) -> Path:
         "jarvis": '#!/bin/sh\ncase "$*" in\n'
         f'  "--agent voice") cat "{folder}/voice.json" ;;\n'
         f'  "--agent speed") cat "{folder}/speed.json" ;;\n'
-        f'  "--agent doctor") cat "{folder}/doctor.json" ;;\n'
+        f'  "--agent doctor"*) cat "{folder}/doctor.json" ;;\n'
         "esac\n",
         "systemctl": f'#!/bin/sh\ncat "{folder}/units.json"\n',
     }

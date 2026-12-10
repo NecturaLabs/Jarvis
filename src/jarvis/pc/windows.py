@@ -12,9 +12,9 @@ no program is started. A window list Hyprland does not give is an error, never "
 Hyprland answers `ok` to some dispatches aimed at a window that is gone, so every action is
 read back, and said as done only once the window shows the change.
 
-A fullscreen window is left alone: a program such as a game can crash when it is moved,
-resized, closed or covered, or when a window is moved onto, laid out beside or focused over it.
-So nothing but focusing the fullscreen window itself, taking it out of fullscreen, or moving it
+A fullscreen window that may be a game's (`crashrisk`) is left alone: a game can crash when it is
+moved, resized, closed or covered, or when a window is moved onto, laid out beside or focused over
+it. So nothing but focusing the fullscreen window itself, taking it out of fullscreen, or moving it
 on the owner's own words just now (out of fullscreen, moved, fullscreen again) is done to it;
 nothing is done to another window on its workspace, no window is moved there, and no special
 workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
@@ -32,6 +32,7 @@ from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     Request,
     Result,
@@ -40,6 +41,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis.pc.crashrisk import marked_game, may_be_game
 from jarvis.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
 from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis.policy import Origin
@@ -78,6 +80,7 @@ class Win:
     fullscreen: bool = False
     floating: bool = False
     pid: int = 0
+    game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
 
     @property
     def app(self) -> str:
@@ -170,6 +173,7 @@ def _win(client: dict[str, object]) -> Win | None:
         or _above_zero(client.get("fullscreenClient")),
         floating=client.get("floating") is True,
         pid=pid if isinstance(pid, int) else 0,
+        game=marked_game(client),
     )
 
 
@@ -272,11 +276,16 @@ def shown(window: Win, monitors: list[Monitor]) -> bool:
 
 
 def fullscreen_on(workspace: str, windows: list[Win], *, but: str = "") -> Win | None:
-    """Return the fullscreen window on `workspace` other than the one at `but`, if any."""
+    """Return the fullscreen game on `workspace` other than the one at `but`, if any."""
     return next(
-        (w for w in windows if w.workspace == workspace and w.fullscreen and w.address != but),
+        (w for w in windows if w.workspace == workspace and w.address != but and _spared_game(w)),
         None,
     )
+
+
+def _spared_game(window: Win) -> bool:
+    """Whether `window` is fullscreen and may be a game's, which a change around it can crash."""
+    return window.fullscreen and may_be_game(window)
 
 
 def printable(text: str, limit: int) -> str:
@@ -448,7 +457,7 @@ class WindowOps:
 
         The owner's own words may move the fullscreen window itself (`_carried`).
         """
-        if window.fullscreen and action not in FULLSCREEN_SAFE and not _carried(action):
+        if _spared_game(window) and action not in FULLSCREEN_SAFE and not _carried(action):
             _deny(
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
                 "can crash when it is changed. Only showing it or taking it out of fullscreen "
@@ -474,7 +483,7 @@ class WindowOps:
             )
         if action == "focus" and window.workspace.startswith("special:"):
             showing = {m.workspace for m in self.desktop.monitors()}
-            covered = next((w for w in windows if w.fullscreen and w.workspace in showing), None)
+            covered = next((w for w in windows if w.workspace in showing and _spared_game(w)), None)
             if covered is not None:
                 _deny(
                     f"Showing the {window.app} window would cover the fullscreen {covered.app}, "
@@ -535,7 +544,7 @@ class WindowOps:
         target = self._target(action, workspace)
         window, windows = self.now(self.named(args))
         self._callers_own(request, window, "change")
-        if window.fullscreen and _carried(action) and not _own_words(request):
+        if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
                 f"The {window.app} window is fullscreen, and only the owner's own words just now "
                 "move a fullscreen window.",
@@ -543,6 +552,8 @@ class WindowOps:
                 refused=True,
             )
         self._spared(window, windows, action, target)
+        if action == "fullscreen_off" and window.fullscreen and _spared_game(window):
+            self._asked_for(request, window)
         return {
             **_naming(args),
             "action": action,
@@ -551,6 +562,25 @@ class WindowOps:
             "app": window.app,
             "title": printable(window.title, MAX_TITLE),
         }
+
+    @staticmethod
+    def _asked_for(request: Request, window: Win) -> None:
+        """Have the model read once that a game leaves fullscreen only when the owner asked.
+
+        Another tool refused for a fullscreen game is no reason to change that window: a step of
+        Jarvis's own choosing, and one that can crash the game.
+
+        Raises:
+            OperationNudgeError: the first time in a request once an action was tried in it.
+        """
+        if request.acted and request.refuse_once(f"fullscreen_off:{window.address}"):
+            msg = (
+                f"The {window.app} window was left fullscreen. Take it out only if the owner asked "
+                "for that window to leave fullscreen, never to make room for something else."
+            )
+            raise OperationNudgeError(
+                msg, origin=Origin.PROCESS, note="If they did ask, make the same call again."
+            )
 
     @staticmethod
     def _lua(action: str, address: str, target: str) -> str:
@@ -614,7 +644,7 @@ class WindowOps:
             raise OperationError(msg)
         request = self._owner_request()
         self._callers_own(request, window, "change")
-        if window.fullscreen and _carried(action) and not _own_words(request):
+        if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
                 f"The {window.app} window became fullscreen, and only the owner's own words just "
                 "now move a fullscreen window.",
@@ -697,7 +727,7 @@ class WindowOps:
             )
         window, windows = self.now(self.named(args))
         self._callers_own(request, window, "close")
-        if window.fullscreen:
+        if _spared_game(window):
             _deny(
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
                 "must not be interrupted.",

@@ -93,11 +93,11 @@ Jarvis is pre-1.0 software; see [Status](#status).
   another media player (`playerctl` needed), leaving Spotify to its own tools unless you mean everything.
   It can list your open windows, show one, move it to another workspace, make it fullscreen or float,
   and close it the way its close button does. The window tools never move, resize, close or open
-  anything beside a fullscreen window, and leave the fullscreen window itself alone apart from focusing it
-  or taking it out of fullscreen, since a fullscreen game can crash when that happens. Stopping a
-  fullscreen program (a frozen game) is a different request: it is still yours to make, but a program with a window beside a fullscreen one is not stopped. A screenshot of the
-  screen, a workspace or one window is saved where Omarchy keeps screenshots and copied to the
-  clipboard, and Jarvis looks at it too when its model can see pictures. A workspace or window that is
+  anything beside a fullscreen game, and leave the game itself alone apart from focusing it or taking
+  it out of fullscreen, since a game can crash when that happens. Stopping a frozen fullscreen game
+  is still yours to ask for, but a program with a window beside a fullscreen game is not stopped. A
+  screenshot of the screen, a workspace or one window is saved where Omarchy keeps screenshots and
+  copied to the clipboard, and Jarvis looks at it too when its model can see pictures. A workspace or window that is
   not on screen is captured without switching to it (`grim` needed). Ask it to tell you when
   something shows up in a window or on the screen, and while `jarvis run` is up it checks now and
   then (every 20 seconds by default, for two hours by default, two watches at most) and says so;

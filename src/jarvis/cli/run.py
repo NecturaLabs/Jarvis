@@ -197,39 +197,47 @@ def transcribers(
     config folder; the owner's Voxtype config is never touched. Voxtype rereads the file for
     each run, so a command trying another engine beside a running Jarvis writes its own.
     """
-    from jarvis.audio import foreign_language, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio import cardroom, foreign_language, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
     settings = paths.config_dir() / settings_file
     private_folder(settings.parent)
     languages = audio.transcribe_languages
-
-    def written(path: Path, spoken: list[str]) -> Path:
-        text = voxtype_settings(
-            audio.transcribe_threads,
-            short_window=audio.transcribe_short_window,
-            engine=engine,
-            model=model,
-            backend=audio.transcribe_backend,
-            languages=spoken,
-        )
-        write_atomic(path, text, 0o600)
-        return path
-
-    written(settings, languages)
     # With several languages the GGUF engine detects; one it gets wrong is heard again pinned.
     several = len(languages) > 1
-    first = (
-        written(settings.with_name(f"{settings.stem}-first.toml"), languages[:1])
-        if several
-        else settings
-    )
+
+    def written(suffix: str, *, short_window: bool) -> tuple[Path, Path]:
+        """Write the settings for every language and for the first alone; return the two files."""
+
+        def file(name: str, spoken: list[str]) -> Path:
+            path = settings.with_name(f"{settings.stem}{suffix}{name}.toml")
+            text = voxtype_settings(
+                audio.transcribe_threads,
+                short_window=short_window,
+                engine=engine,
+                model=model,
+                backend=audio.transcribe_backend,
+                languages=spoken,
+            )
+            write_atomic(path, text, 0o600)
+            return path
+
+        every = file("", languages)
+        return every, file("-first", languages[:1]) if several else every
+
+    on_cpu = written("", short_window=audio.transcribe_short_window)
+    # On the graphics card the full window costs next to nothing, and hears better (`cardroom`).
+    with_card = written("-card", short_window=False) if audio.transcribe_short_window else on_cpu
+    model_file = speech_model_file(audio)
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
-        text = transcribe(samples, engine, model, primed, settings=settings)
+        card = cardroom.on_card(engine, model_file)
+        every, first = with_card if card else on_cpu
+        hide = engine in cardroom.WHISPER and not card
+        text = transcribe(samples, engine, model, primed, settings=every, hide_card=hide)
         if several and foreign_language(text, languages):
-            text = transcribe(samples, engine, model, primed, settings=first)
+            text = transcribe(samples, engine, model, primed, settings=first, hide_card=hide)
         if foreign_language(text, languages):
             log.info("ignored a transcript in a language not configured")
             return ""

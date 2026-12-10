@@ -39,6 +39,7 @@ from jarvis.operations import (
     inert,
 )
 from jarvis.pc import hyprland
+from jarvis.pc.crashrisk import marked_game, may_be_game
 from jarvis.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns
@@ -151,6 +152,7 @@ class Window:
     klass: str
     workspace: str = ""
     fullscreen: bool = False
+    game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +293,7 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
                 klass if isinstance(klass, str) else "",
                 name if isinstance(name, str) else "",
                 any(isinstance(f, int) and f > 0 for f in full),
+                marked_game(client),
             )
         )
     return windows
@@ -762,9 +765,7 @@ class ProcessOps:
             )
         elif not found:
             lines.append(f'No program of the owner\'s matches "{name}".')
-            steps.append(
-                "Tell the owner; do not search again with a wider name or guess another program."
-            )
+            steps.append(self._open_instead(lines))
         else:
             lines.append(f'The owner\'s programs matching "{name}":')
             lines.extend(self._line(item) for item in shown)
@@ -785,6 +786,40 @@ class ProcessOps:
             delivered=self._reached(request, rows),
             note=" ".join(steps),
         )
+
+    def _open_instead(self, lines: list[str]) -> str:
+        """List the programs with a window open beside a name none matches; return the next step.
+
+        Speech-to-text may have misheard the name, so the one the owner said may be among them.
+        """
+        opened = self._window_programs()
+        if not opened:
+            return "Tell the owner; do not search again with a wider name or guess another program."
+        lines.append(f"Programs with a window open: {', '.join(opened)}.")
+        return (
+            "The name may be misheard: if it sounds like one of these, or the conversation was "
+            "just about one, call find_processes with that name. Otherwise tell the owner none "
+            "matches; never stop one they did not mean."
+        )
+
+    def _window_programs(self) -> list[str]:
+        """Return the programs with a window open, each once by what its first window is called."""
+        try:
+            windows = self._windows()
+        except Exception:
+            log.exception("could not list the windows beside a name no program matches")
+            return []
+        named = {
+            _printable(w.klass, MAX_PROGRAM): _printable(w.title, MAX_TITLE)
+            for w in reversed(windows)
+            if w.klass
+        }
+        return [
+            f'{_printable(klass, MAX_PROGRAM)} ("{title}")'
+            if title
+            else _printable(klass, MAX_PROGRAM)
+            for klass, title in sorted(named.items())
+        ][:MAX_SHOWN]
 
     def _reached(self, request: Request | None, rows: dict[int, str]) -> Callable[[str], None]:
         """Return what keeps only the PIDs whose whole row reached the model.
@@ -881,7 +916,7 @@ class ProcessOps:
         for child in sorted(table):
             if pid in self._chain(child, table):
                 tree.add(child)
-        games = [w for w in windows if w.fullscreen and w.pid not in tree]
+        games = [w for w in windows if w.fullscreen and w.pid not in tree and may_be_game(w)]
         for window in windows:
             if window.pid not in tree:
                 continue

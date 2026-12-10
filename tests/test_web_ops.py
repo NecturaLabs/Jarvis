@@ -3186,3 +3186,23 @@ def test_a_picture_size_written_in_other_digits_does_not_break_the_page() -> Non
     page = _run(ops, "web_read", url=KETTLES)
 
     assert "Steel kettle" in page.text
+
+
+def test_a_page_and_a_search_tell_zone_times_on_the_owners_clock() -> None:
+    # 2026-12-09: a page said maintenance ended at 11 AM PST; the model worked the time out wrong.
+    net = Net()
+    net.bodies["kettles.example"] = (
+        b"<html><body><article><h1>Kettles</h1><p>The kettle shop is closed for maintenance "
+        b"from 7:00 AM PST until 11:00 AM PST on the first day of the year.</p></article>"
+        b"</body></html>"
+    )
+    ops = _ops(net)
+
+    found = _run(ops, "web_search", query="kettle maintenance", read=1)
+    page = _run(ops, "web_read", result=1)
+    plain = _run(_ops(Net()), "web_search", query="kettle")
+
+    for result in (found, page):
+        assert "11:00 AM PST is 8:00 PM" in result.note
+        assert "It is now 3:05 PM" in result.note
+    assert "owner's clock" not in plain.note

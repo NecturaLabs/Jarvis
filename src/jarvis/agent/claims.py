@@ -91,6 +91,17 @@ _DESCRIBED = re.compile(
     r"(?:[A-Z0-9]|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|"
     r"midnight)\b))|\b(?:1\d|20)\d\d\b"
 )
+# The timetable of something in the world, which Jarvis can only have looked up: "The maintenance
+# is scheduled to end at eleven." What Jarvis schedules is set for a time or to do something
+# ("Your reminder is scheduled for five."), and still reports; so does a start of something of the
+# owner's ("Your backup is scheduled to start at nine."), which Jarvis could have scheduled.
+_TIMETABLE = re.compile(
+    r"^(?!.*\byour\b).*\bscheduled (?:until|till|from|between|"
+    r"to (?:run (?:from|until|till|through)|begin|start|open|close|resume|launch))\b|"
+    r"\bscheduled to (?:last|end|finish|conclude|wrap up|return|come back|arrive|depart|land|"
+    r"air|premiere)\b",
+    re.IGNORECASE,
+)
 _FIRST_PERSON = re.compile(r"\b(?:I|I've|I'm|I'll|[Ww]e|[Ww]e've)\b")
 # Each further deed a claiming clause joins on: "I paused it and muted it" reports two.
 _MORE_DEEDS = re.compile(
@@ -159,7 +170,11 @@ _NOTE_OPEN = re.compile(r"\[(?:actions taken|looked up):", re.IGNORECASE)
 # the request and before the reply: a model may copy either mark into a reply, in any case.
 _HISTORY_MARKS = tuple(f"({how})" for how in (*ANSWERED.values(), *HOW.values()))
 _HISTORY_MARK = re.compile("|".join(map(re.escape, _HISTORY_MARKS)), re.IGNORECASE)
-_NOTE_STARTS = ("[actions taken:", "[looked up:", *_HISTORY_MARKS)
+# The reply tool's own name written as a label before the words it should have held.
+_TOOL_LABEL = re.compile(r"no_action\s*:", re.IGNORECASE)
+# What a reply's words can begin with while such a mark may still be arriving.
+MARK_STARTS = ("<", "[", "(", "&", "n")
+_NOTE_STARTS = ("[actions taken:", "[looked up:", "no_action:", *_HISTORY_MARKS)
 # A wrapper opens as a tag, or as the same tag made inert (`memory._inert`) when an earlier copy
 # of one was kept inside a remembered reply's own data.
 _WRAPPER_OPEN = re.compile(r'(?:<|&lt;)data origin="[a-z_]*"(?:>|&gt;)', re.IGNORECASE)
@@ -182,6 +197,27 @@ _REPLY_KEY = '{"reply":"'
 _REPLY_START = re.compile(r'\s*\{\s*"reply"\s*:\s*"')
 WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
 _HIGH_SURROGATE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
+
+
+# A program said to be open or running now, as only a look at the PC can tell: "It's already
+# running on workspace 1.", "Steam is open in the background." A shop "open until nine" is not one.
+_PROGRAM_STATE = re.compile(
+    r"\b(?:is|are|'s|'re)(?: still| now| currently)? "
+    r"(?:already (?:open|running)\b(?! (?:for|to)\b)|"
+    r"(?:already )?(?:open|running) (?:on workspace|in the background)\b)",
+    re.IGNORECASE,
+)
+_ASKED_MEANT = re.compile(r"\b(?:did|do) you mean\b", re.IGNORECASE)
+
+
+def tells_program_state(reply: str) -> bool:
+    """Return True when a reply says a program is open or running now."""
+    return bool(_PROGRAM_STATE.search(reply.replace("\u2019", "'")))
+
+
+def asks_what_was_meant(reply: str) -> bool:
+    """Return True when a reply asks the owner what they meant by their words."""
+    return bool(_ASKED_MEANT.search(reply))
 
 
 def call_markup(text: str) -> int | None:
@@ -278,7 +314,11 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
                 claim = bool(_CLAIM_AFTER_DASH.match(words)) or (
                     bare and bool(_BARE_DEED.match(words))
                 )
-            if claim and _DESCRIBED.search(words) and not _FIRST_PERSON.search(words):
+            if (
+                claim
+                and (_DESCRIBED.search(words) or _TIMETABLE.search(words))
+                and not _FIRST_PERSON.search(words)
+            ):
                 claim = False  # "Created by Valve.", "Opened in 2015.": a fact, not a report
             if claim and _EARLIER_DEED.match(words):
                 claim = False  # "I saved it earlier": an earlier request's, which memory holds
@@ -331,7 +371,7 @@ def copied_head(text: str, *, whole: bool) -> tuple[int, Counter[bool], bool]:
         elif wrapper := _WRAPPER_OPEN.match(text, pos):
             wrappers[wrapper.group().startswith("&")] += 1
             end = wrapper.end()
-        elif mark := _HISTORY_MARK.match(text, pos):
+        elif mark := _HISTORY_MARK.match(text, pos) or _TOOL_LABEL.match(text, pos):
             end = mark.end()
         else:
             rest = text[pos:]

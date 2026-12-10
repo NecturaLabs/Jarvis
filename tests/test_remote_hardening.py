@@ -390,7 +390,9 @@ def test_the_doctor_says_when_the_name_resolves_to_a_public_address(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    report = cli.doctor_report(argparse.Namespace(essential=False, wait=False, no_service=False))
+    report = cli.doctor_report(
+        argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
+    )
     refused = [check for check in report.checks if "private network" in check[1]]
     assert len(refused) == 1
     assert not refused[0][0]
@@ -541,7 +543,7 @@ def test_the_backend_doctor_warns_when_it_listens_beyond_loopback(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    args = argparse.Namespace(essential=False, wait=False, no_service=False)
+    args = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
     config.save(_backend(home, "192.168.1.20"))
     notes = " ".join(cli.doctor_report(args).notes)
@@ -757,7 +759,7 @@ def test_the_doctor_says_when_a_local_strata_still_runs_on_a_remote_client(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    args = argparse.Namespace(essential=False, wait=False, no_service=False)
+    args = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
     monkeypatch.setattr(cli_doctor, "unit_state", _only_strata_active)
     notes = " ".join(cli.doctor_report(args).notes)

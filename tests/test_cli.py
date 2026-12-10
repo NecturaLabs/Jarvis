@@ -37,8 +37,10 @@ from jarvis import (
     models,
     modes,
     paths,
+    pluginsync,
     privacy,
     services,
+    update,
     voices,
 )
 from jarvis import audio as audio_module
@@ -1358,6 +1360,44 @@ def test_doctor_names_the_release_of_a_model_file_it_recognises(
     assert out[-1].startswith(f"{total} checks, ")
 
 
+def test_a_quick_doctor_hashes_no_model_and_looks_for_no_update(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The Omarchy plugin runs it every minute: the same checks, without gigabytes read each time.
+    data = home / "models"
+    (data / "wake").mkdir(parents=True)
+    (data / "wake" / "hey_jarvis.onnx").write_bytes(b"wake bytes")
+    _doctor_config(data)
+
+    def slow(*_args: object) -> list[str]:
+        pytest.fail("a quick doctor did slow work")
+
+    cli.main(["doctor"])
+    full = [line for line in _doctor_output(capsys) if line[:5] in {"ok   ", "FAIL "}]
+    monkeypatch.setattr(models, "sha256_file", slow)
+    monkeypatch.setattr(update, "doctor_notes", slow)
+    monkeypatch.setattr(pluginsync, "doctor_notes", slow)
+    cli.main(["doctor", "--quick"])
+    quick = [line for line in _doctor_output(capsys) if line[:5] in {"ok   ", "FAIL "}]
+
+    assert quick == full
+
+
+def test_a_quick_doctor_of_a_backend_looks_for_no_update(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _doctor_config(home / "models")
+    cfg = config.load()
+    backend = cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"mode": "backend"})})
+    monkeypatch.setattr(cli_doctor, "load_config", lambda: backend)
+    monkeypatch.setattr(update, "strata_notes", lambda *_a: ["note an update is out"])
+
+    cli.main(["doctor", "--no-service"])
+    assert any("an update is out" in line for line in _doctor_output(capsys))
+    cli.main(["doctor", "--no-service", "--quick"])
+    assert not any("an update is out" in line for line in _doctor_output(capsys))
+
+
 def test_doctor_notes_an_unknown_digest_without_failing_the_file(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2103,8 +2143,15 @@ def _transcribed(monkeypatch: pytest.MonkeyPatch, text: str) -> list[tuple[str, 
     heard: list[tuple[str, Path | None]] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, hint: str, *, settings: Path | None = None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        hint: str,
+        *,
+        settings: Path | None = None,
+        hide_card: bool = False,
     ) -> str:
+        del hide_card
         heard.append((hint, settings))
         return text
 
@@ -2130,6 +2177,51 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     assert settings.read_text() == audio_module.voxtype_settings(
         8, short_window=True, languages=["en"]
     )
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_a_request_is_heard_in_the_full_window_on_the_card_and_the_short_one_off_it(
+    monkeypatch: pytest.MonkeyPatch, card: bool
+) -> None:
+    # 2026-12-09: "What time is it? What time is it?" was heard where it was said once: the window
+    # cut to the clip makes Whisper repeat itself, and saves nothing on the card.
+    asked: list[object] = []
+    used: list[tuple[bool, bool]] = []
+
+    def on_card(*about: object) -> bool:
+        asked.append(about)
+        return card
+
+    def transcribe(*_args: object, settings: Path, hide_card: bool) -> str:
+        whisper = tomllib.loads(settings.read_text(encoding="utf-8"))["whisper"]
+        used.append((whisper["context_window_optimization"], hide_card))
+        return "pause"
+
+    monkeypatch.setattr("jarvis.audio.cardroom.on_card", on_card)
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    cfg = config.Config()
+    request, _ = cli_run.transcribers(cfg, lambda: "")
+
+    request(SAMPLES)
+
+    assert asked == [("whisper", cli_common.speech_model_file(cfg.audio))]
+    assert used == [(not card, not card)]
+
+
+def test_another_engine_is_never_kept_from_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    hidden: list[object] = []
+
+    def transcribe(*_args: object, **options: object) -> str:
+        hidden.append(options["hide_card"])
+        return "pause"
+
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    audio = config.AudioConfig(transcribe_engine="gguf", transcribe_model="/m/q.gguf")
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "")
+
+    request(SAMPLES)
+
+    assert hidden == [False]
 
 
 def test_a_transcript_in_a_language_not_configured_is_not_accepted(
@@ -2189,7 +2281,13 @@ def test_with_several_languages_another_latin_language_is_heard_again_in_the_fir
     used: list[Path | None] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        _hint: str,
+        *,
+        settings: Path | None,
+        **_: object,
     ) -> str:
         used.append(settings)
         return next(said)
@@ -2212,7 +2310,13 @@ def test_with_several_languages_a_foreign_transcript_is_heard_again_in_the_first
     used: list[Path | None] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        _hint: str,
+        *,
+        settings: Path | None,
+        **_: object,
     ) -> str:
         used.append(settings)
         return next(said)

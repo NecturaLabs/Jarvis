@@ -11,7 +11,7 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 | The profile in use: `live` or `sandbox` | `~/.local/state/jarvis/profile`, one word; default `live` | `jarvis profile`, or ask Jarvis |
 | The sandbox's own config and state | `~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/`, both mode 0700 ([ADR 0043](adr/0043-sandbox-environment.md)) | made when the sandbox is first chosen |
 | Strata profile (generated) | `~/.config/jarvis/strata-profile.json` | `jarvis setup` |
-| Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
+| Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, `voxtype-card.toml` for Whisper on the graphics card, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
 | Your own skills | `~/.config/jarvis/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvis restart` or chat window |
 | User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service`; `jarvis-update.timer` and `jarvis-update.service` while automatic updates are on | `jarvis setup`, `jarvis update` |
 | Install record | `~/.local/state/jarvis/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvis` link the installer made, model folders Jarvis made | `jarvis setup`, the installer, `jarvis update --auto`; `jarvis uninstall` removes what it lists |
@@ -165,7 +165,8 @@ were running and rewrites the Strata profile. It then removes the engines and Co
 uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
 reported and audited and does not stop Jarvis's own update. None of this runs with
 `strata.mode = "remote"`.
-`jarvis doctor --no-service` checks the installation before the services are enabled.
+`jarvis doctor --no-service` checks the installation before the services are enabled. `jarvis doctor --quick` leaves
+out hashing the model files and looking for updates, which only add notes and take seconds.
 Use `--essential` to report any Spotify login problems as notes.
 See [ADR 0019](adr/0019-install-and-update.md) for the release trust and rollback boundaries.
 
@@ -947,11 +948,11 @@ account's app settings, then run `jarvis spotify-login` again.
 | `speech_speed` | `1.0` | 0.5 to 3.0 | Speaking speed, for Kokoro and Piper voices: 2.0 says the same words in half the time. `jarvis speed` shows it, and `jarvis speed 1.5` sets it and restarts the voice service. Past about 2.0 words start to blur. |
 | `kokoro_phoneme_map` | `false` | true or false | Kokoro voices only. Rewrite espeak's phonemes into the symbols Kokoro was trained on (`eɪ` to `A`, `aɪ` to `I`, `tʃ` to `ʧ`, `r` to `ɹ`, and the rest of the table in `src/jarvis/phonemes.py`) before they are spoken. Off, Kokoro gets espeak's raw output, as the kokoro-onnx package does. It is off until you have heard it help: set it, run `jarvis restart` and compare a few sentences. |
 | `transcribe_engine` | `whisper` | text | Voxtype `--engine`. Empty means Voxtype's own. Jarvis supports `whisper`, `parakeet`, `cohere` and `gguf` (Qwen3-ASR and other checkpoints Voxtype runs natively). |
-| `transcribe_model` | `large-v3-turbo` | text | Voxtype `--model`: a model name or a full path to a model file. Empty means Voxtype's own. For `parakeet`, `cohere` and `gguf`, a full path to a `.gguf` file goes in Jarvis's own Voxtype config instead, in the section Voxtype reads it from; the `gguf` engine is also told the architecture the file names. The vocabulary hint goes only to Whisper, the one engine that reads it. The model must already be downloaded; `jarvis doctor` checks Whisper models and model files. Voxtype's CPU build runs every engine on the CPU; its GPU build is chosen system-wide (`voxtype setup gpu`). |
+| `transcribe_model` | `large-v3-turbo` | text | Voxtype `--model`: a model name or a full path to a model file. Empty means Voxtype's own. For `parakeet`, `cohere` and `gguf`, a full path to a `.gguf` file goes in Jarvis's own Voxtype config instead, in the section Voxtype reads it from; the `gguf` engine is also told the architecture the file names. The vocabulary hint goes only to Whisper, the one engine that reads it. The model must already be downloaded; `jarvis doctor` checks Whisper models and model files. Voxtype's CPU build runs every engine on the CPU; its GPU build is chosen system-wide (`voxtype setup gpu`). With Voxtype's GPU build, a spoken request whose Whisper model does not fit in the graphics card's free memory is transcribed on the CPU, which beats waiting for the local model or a game to be moved off the card. |
 | `transcribe_threads` | `8` | 1 to 256 | CPU threads for speech-to-text, written to Jarvis's own Voxtype settings file for Whisper and for the GGUF engine (`transcribe_engine = "gguf"`). Fewer threads leave more of the CPU to a game but transcribe more slowly; Voxtype's GPU build needs few either way. |
 | `transcribe_backend` | `""` | `""`, `auto`, `cpu`, `cpu_accel`, `vulkan` | Where the GGUF engine runs, written as its `gguf_backend`; empty leaves it to Voxtype (its GPU build uses the graphics card). `cpu` keeps speech-to-text off the card on the GPU build, for a game that fills it: measured on the reference machine, no VRAM instead of about 3 GB for each request, but 7 to 8 CPU-seconds instead of 0.35 and about a second longer, with the same transcript. Other engines ignore it. |
 | `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvis language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred; see [which engine hears which language](#which-engine-hears-which-language). One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows. A pinned language is only a hint to Qwen3-ASR (the GGUF engine): speech that sounds French still comes out in French words. So Jarvis checks each transcript: one in a script none of the languages is written in (English heard as Chinese), or clearly in English, French, Spanish, Portuguese, Italian, German or Dutch when that language is not listed (two or more of that language's most common small words, and not one word of a listed language), is transcribed again in the first language when several are listed. One still foreign is dropped, as if nothing was said. English that names a song, a place or a person in another language keeps its English words and is heard; a reply that is only a title in another language can be dropped. With a Latin-letter language listed that this check does not know (Polish, say), Latin text is not judged. |
-| `transcribe_short_window` | `true` | true or false | Size Whisper's window to the clip (`context_window_optimization`); much faster for short commands. |
+| `transcribe_short_window` | `true` | true or false | On the CPU, size Whisper's window to the clip (`context_window_optimization`): a short command takes 1.5 s instead of 6 to 12 s, but Whisper repeats itself or misspells a name more often. On the graphics card (Voxtype's GPU build) the full window is always used, as it costs almost nothing there. |
 | `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, other audio plays or PC audio held speech, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvis setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. Only for a model Jarvis can find as a file (the same ones `jarvis doctor` checks). |
 | `vocabulary_hint` | `true` | true or false | Prime speech-to-text with Jarvis's name and your artist names. |
@@ -1307,7 +1308,7 @@ forgotten, so it uses nothing between requests; ask again and Jarvis opens the p
 Your own browser is separate. Ask Jarvis to open a page there and `open_url` hands the address to your default
 browser (`xdg-open`): a result of a search Jarvis ran, or an address you wrote, http or https only. It runs
 without a question. It runs only in your own request (never one heard in PC audio or run by a
-reminder) and opens nothing while a fullscreen window is on screen. Jarvis does not know your own window
+reminder) and opens nothing while a fullscreen game is on screen. Jarvis does not know your own window
 rules: one that sends the browser to another workspace is not checked. An address with a `$`, a sign-in or a
 site name that is not plain letters, digits, dots and hyphens is refused. Unlike `web_read`, an address you
 wrote may be on this PC or your network: it is your browser that opens it. It is offered whether or not `[browser]` is on, and
@@ -1468,7 +1469,11 @@ Steam's tools such as Proton left out) and starts one as Steam's links do
 name. A name no program has opens nothing, and Jarvis hears the closest names. It opens on the
 workspace you say, from 1 to 10, or in the background (Hyprland's special workspace `jarvis`:
 running, out of sight until you show it); when you say none, on workspace 1. A game that takes
-longer than 15 seconds to show a window, or that opens fullscreen, is left where it opens. Nothing else opens a program: with Spotify closed, a request to play says so and
+longer than 15 seconds to show a window, or that opens fullscreen, is left where it opens. Name a game
+and Jarvis opens the game, not Steam, even when speech-to-text ran its name together. Nothing opens on
+a workspace with a fullscreen game, or while one is on screen, since a game can crash when a window
+opens beside it. A fullscreen window counts as a game unless it belongs to an installed program whose
+desktop entry says otherwise, so a fullscreen editor or browser stops nothing. Nothing else opens a program: with Spotify closed, a request to play says so and
 asks whether to open it.
 
 Hyprland itself starts the program, with a `[workspace N silent]` rule so it does not take focus.
@@ -1538,9 +1543,9 @@ In code, whatever the model says:
   shell command's output, or such text remembered from earlier) stops nothing: ask again in a request of its own.
 - A program matched only by one window's title (a browser tab's, say) is marked so, and Jarvis names that
   title and says all its windows close.
-- A program with a window on the same workspace as another program's fullscreen window is not stopped
-  (a fullscreen game can crash when the windows around it change), and neither is any program while Hyprland
-  does not answer, since a fullscreen window cannot then be ruled out. The fullscreen program itself can
+- A program with a window on the same workspace as another program's fullscreen game is not stopped
+  (a game can crash when the windows around it change; what counts as one is told under `[apps]`), and neither is any program while Hyprland
+  does not answer, since a fullscreen game cannot then be ruled out. The fullscreen program itself can
   still be stopped: a frozen game is a reason to.
 - Only your own processes are listed. Never matched by name or stopped (and marked when every program is
   listed): PID 1, kernel threads, other users'
@@ -1728,7 +1733,7 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 | Steps | Wake word, listening, thinking, speaking, the current one lit and pulsing while a request runs. Under them, what to do when something is wrong (a model server not answering, a missing model file, a lost microphone). |
 | Chat, Log, Hush | Open `jarvis chat` or follow `jarvis logs` in a terminal (focusing the one already open), whether Jarvis runs or not; stop the speech now, while Jarvis thinks or speaks. |
 | Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
-| Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; **Check** runs `jarvis doctor` and lists what failed with its fix. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
+| Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; the checks `jarvis doctor` makes, run every minute, list what failed with its fix, and **Check** runs them in full. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
 | Setup | Normal or coding mode, the voice (searchable) and the speaking speed. A new voice or speed restarts the voice service, as `jarvis voice` and `jarvis speed` do; the panel keeps its layout, dimmed, meanwhile. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
 
 With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
@@ -1750,8 +1755,10 @@ loads), each read one `GET /models` to Strata that generates nothing. With Jarvi
 the socket again after 2 seconds, then every 5: a missing socket costs nothing to try. One stream serves every monitor's bar. The
 voice list and the speed are read with `jarvis --agent voice` and `jarvis --agent speed` when the panel opens, at
 most once a minute, and after the panel changes them; the service states with one `systemctl --user list-units` when
-it opens and every 10 seconds while it is open. A command that hangs is ended after 5 minutes, a check after 2; `jarvis doctor`
-runs only when you press **Check**, since it takes seconds.
+it opens and every 10 seconds while it is open. A command that hangs is ended after 5 minutes, a check after 2. The
+checks run every minute, the panel open or not, as `jarvis doctor --quick` at the lowest priority: about a second of
+CPU time, with nothing generated, hashed or downloaded. The full `jarvis doctor`, which takes seconds, runs only
+when you press **Check**.
 
 Everything it reads is checked against what Jarvis can send and shown as plain text: an announcement holding
 markup shows the markup, and loads nothing.

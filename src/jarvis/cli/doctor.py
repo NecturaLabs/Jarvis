@@ -655,6 +655,14 @@ def _migration_notes() -> list[str]:
     ]
 
 
+def _update_notes(cfg: config.Config) -> list[str]:
+    """Say what is newer online, of Jarvis and Strata and of the enabled plugins."""
+    return [
+        *update.doctor_notes(cfg, launch_for_update),
+        *pluginsync.doctor_notes(cfg, launch_for_update),
+    ]
+
+
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvis doctor` runs; print nothing."""
     cfg = load_config()
@@ -662,7 +670,9 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     checks.append(privacy.doctor_check())
     notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
-        return _backend_report(cfg, checks, wait=args.wait, no_service=args.no_service)
+        return _backend_report(
+            cfg, checks, wait=args.wait, no_service=args.no_service, quick=args.quick
+        )
     if cfg.spotify.client_id:
         login = spotify_login(cfg)
         if not login[0] and args.essential:
@@ -688,7 +698,8 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
                     "jarvis start (it clears a start limit first)",
                 )
             )
-    release_lines, unreadable = _release_lines(cfg)
+    # Gigabytes read and a look online: too much for a check that runs every minute.
+    release_lines, unreadable = ([], []) if args.quick else _release_lines(cfg)
     checks.extend(unreadable)
     if cfg.strata.mode == "local":
         ram_checks, ram_notes = _ram_report(cfg, essential=args.essential)
@@ -704,9 +715,8 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         )
     else:
         notes.extend(_remote_notes(cfg, no_service=args.no_service))
-    notes.extend([*_t3_notes(cfg), *update.doctor_notes(cfg, launch_for_update)])
-    notes.extend(skills.doctor_notes())
-    notes.extend(pluginsync.doctor_notes(cfg, launch_for_update))
+    notes.extend([*_t3_notes(cfg), *skills.doctor_notes()])
+    notes.extend([] if args.quick else _update_notes(cfg))
     notes.extend(persona_notes(cfg.persona))
     verified = [line.removeprefix("ok").strip() for line in release_lines if line.startswith("ok ")]
     notes.extend(line for line in release_lines if not line.startswith("ok "))
@@ -714,7 +724,12 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
 
 
 def _backend_report(
-    cfg: config.Config, checks: list[tuple[bool, str, str]], *, wait: bool, no_service: bool
+    cfg: config.Config,
+    checks: list[tuple[bool, str, str]],
+    *,
+    wait: bool,
+    no_service: bool,
+    quick: bool,
 ) -> DoctorReport:
     """The doctor on a backend-only machine: its unit, key, model files, server and update."""
     if not no_service:
@@ -723,7 +738,8 @@ def _backend_report(
         checks.append(_split_model_check(cfg))
     notes = [PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
-    update_notes = update.strata_notes(cfg, launch_for_update)  # `jarvis update --apply` updates it
+    # `jarvis update --apply` updates it
+    update_notes = [] if quick else update.strata_notes(cfg, launch_for_update)
     return DoctorReport(
         [*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg), *update_notes], []
     )

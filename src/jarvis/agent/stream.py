@@ -4,6 +4,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from jarvis.agent.claims import (
+    MARK_STARTS,
     call_markup,
     claimed_deeds,
     claims_action,
@@ -106,8 +107,11 @@ class ReplyStream:
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
         carried: tuple[str, str] = ("", ""),
+        unlooked: Callable[[str], bool] = lambda _piece: False,
     ) -> None:
         """Speak through `speak`; `claims_allowed` successful actions may be claimed early.
+
+        A sentence `unlooked` is true of has nothing behind it, so the whole reply is checked first.
 
         `carried` is a reply the length cap ended that this answer carries on, and the part of
         it already spoken: the answer's words follow it, so a window shows one growing text and
@@ -119,6 +123,7 @@ class ReplyStream:
         self._speak = speak
         self._hooks = hooks
         self._claims_allowed = claims_allowed
+        self._unlooked = unlooked
         self._worked = worked  # a call worked: "Done -" before an answer claims nothing
         self._reply_allowed = reply_allowed
         self._before_first = before_first
@@ -209,8 +214,9 @@ class ReplyStream:
     def _holds_back(self, said: str, piece: str) -> bool:
         """Whether `piece`, ending `said`, waits for the whole answer instead of being spoken now.
 
-        It does past the stream's cap, when it claims an action that may not have been done, and
-        when it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
+        It does past the stream's cap, when it claims an action that may not have been done, when
+        no call stands behind what it says (`unlooked`), and when it only offers more help: `_final`
+        drops that if it ends the reply (`replyguard`).
         A piece that makes a run of copies (`looped_at`) only waits while the words written so far
         still end in that run: a song's hook goes on once its next line comes, and a model that
         loops writes none, so `_final` cuts its reply where speech stopped.
@@ -220,7 +226,7 @@ class ReplyStream:
         claimed = claimed_deeds(said, worked=self._worked)
         if len(said) > self._max_chars or claimed > self._claims_allowed:
             return True
-        return is_offer(piece)
+        return is_offer(piece) or self._unlooked(piece)
 
     def _next_end(self, words: str) -> int | None:
         """Return where the next piece to speak ends in `words`, or None when it is not whole.
@@ -242,7 +248,7 @@ class ReplyStream:
         What memory's marks put round a reply is not spoken, and neither is a stock interjection
         before the answer: the same cut `_final` makes, so what is said starts the final reply.
         """
-        answer = streamed_words(words) if words.startswith(("<", "[", "(", "&")) else words
+        answer = streamed_words(words) if words.lower().startswith(MARK_STARTS) else words
         if answer is None:
             return None  # it may yet turn out to be a note or a wrapper: wait for more
         if not self.spoken and may_lead(answer):
@@ -262,7 +268,7 @@ class ReplyStream:
         words = self._words()
         if words is None:
             return
-        if words.startswith(("<", "[", "(", "&")):
+        if words.lower().startswith(MARK_STARTS):
             words = streamed_words(words)  # memory's marks round a reply are never shown
         if not words or (not self.spoken and may_open_with_lead(words)):
             return  # a stock interjection the final reply drops may still be on its way

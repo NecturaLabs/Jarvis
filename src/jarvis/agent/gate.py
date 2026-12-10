@@ -597,7 +597,8 @@ class AgentGate(AgentWords):
         if not op.side_effect:
             turn.reads.add(asked_for)
         else:
-            turn.acted_by[asked_for] = turn.acted + 1
+            turn.acted_by[asked_for] = turn.acted  # one more once it ran (`_note_tried`)
+            turn.asked[id(call)] = asked_for
         if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD

@@ -4,13 +4,16 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import (
+    asks_what_was_meant,
     claimed_deeds,
     claims_action,
     own_words,
     partial_reply,
     report_of,
+    tells_program_state,
 )
 from jarvis.agent.constants import (
+    ASKED_FIRST_REMINDER,
     CUT_SHORT,
     FAILED_REMINDER,
     LOOKED_REMINDER,
@@ -22,12 +25,14 @@ from jarvis.agent.constants import (
     NO_ACTION,
     NO_ACTION_REMINDER,
     NOT_ALL,
+    OPEN_APP,
     OPEN_TASKS_REMINDER,
     PART_FAILED_REMINDER,
     QUIET_OVERRULED,
     STOPPED,
     UNCERTAIN_REMINDER,
     UNDONE,
+    UNLOOKED_REMINDER,
     WHOLE_SHARE,
     WORDS_REMINDER,
 )
@@ -46,6 +51,8 @@ from jarvis.sentences import looped_at
 from jarvis.speechlang import STATUS_LINES
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from jarvis.agent.stream import ReplyStream
     from jarvis.agent.turn import TurnState
     from jarvis.operations import Result
@@ -275,6 +282,14 @@ class AgentWords(AgentLongRun):
         # The claim checks read English: a reply in another language passes them and gets
         # Jarvis's own word on what did not go through in that language instead (A-05).
         lines = STATUS_LINES.get(self._language())
+        if self._sent_to_look(turn, reply):
+            return None
+        return self._claim_checked(turn, reply, lines)
+
+    def _claim_checked(
+        self, turn: TurnState, reply: str, lines: Mapping[str, str] | None
+    ) -> str | None:
+        """Return the reply once its claims of deeds are checked, or None after challenging one."""
         if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
         if not claims_action(report_of(reply), worked=turn.worked):
@@ -297,6 +312,34 @@ class AgentWords(AgentLongRun):
         turn.messages.extend(
             ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
         )
+        return None
+
+    def _sent_to_look(self, turn: TurnState, reply: str) -> bool:
+        """Challenge a reply nothing stands behind (`_unlooked`); True when it was."""
+        reminder = self._unlooked(turn, reply)
+        if reminder is None:
+            return False
+        turn.unlooked = True
+        self._audit.record("reply_unlooked", text=reply[:MAX_AUDIT_TEXT])
+        turn.messages.extend(
+            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+        )
+        return True
+
+    def _unlooked(self, turn: TurnState, reply: str) -> str | None:
+        """Return what to tell the model of a reply no call of this request stands behind.
+
+        That is a program said to be open or running, which an earlier turn cannot tell, when no
+        tool was tried, or a question what the owner meant, when no action was. Once for the
+        owner's words, and only where programs can be opened; said again, the reply stands.
+        """
+        if turn.unlooked or turn.last or turn.foreign or self._registry.get(OPEN_APP) is None:
+            return None
+        looked = any(not action.startswith(NO_ACTION) for action in turn.actions)
+        if not looked and tells_program_state(reply):
+            return UNLOOKED_REMINDER
+        if not turn.tried and self._said() == "voice" and asks_what_was_meant(reply):
+            return ASKED_FIRST_REMINDER
         return None
 
     def _partial(self, turn: TurnState, reply: str) -> str | None:

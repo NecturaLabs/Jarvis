@@ -511,6 +511,9 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "Reminder set for five.",
         "I've set a reminder for five.",
         "I scheduled it for five.",
+        "Your reminder is scheduled for five.",
+        "I've scheduled it to start at nine.",
+        "Your backup is scheduled to start at nine.",
         "Scheduled.",
         "Cancelled the reminder.",
         "I cancelled it.",
@@ -607,6 +610,11 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Liked songs are in your library.",
         # a short factual answer: a deed made by someone, or dated, describes; it reports nothing
         "Created by Valve.",
+        # an event's timetable (2026-12-10: "That was not done." in its place)
+        "The maintenance is scheduled to end at 11 AM Pacific time.",
+        "Not yet. It's scheduled to run until eleven, another hour from now.",
+        "The final is scheduled from seven.",
+        "Your flight is scheduled to depart at nine.",
         "Written by Frank Herbert.",
         "Muted by default.",
         "Closed at nine.",
@@ -3413,6 +3421,7 @@ def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
         ("(Answered aloud) Fine.", "Fine."),
         ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
         ("(said aloud) Fine.", "Fine."),
+        ("No_action: (answered in the chat) Fine.", "Fine."),  # spoken whole
         ("(Typed in the chat) Fine.", "Fine."),
         ("(a scheduled request ran) Fine.", "Fine."),
         ("[actions taken: none] (Said aloud) (answered aloud) Fine.", "Fine."),
@@ -4392,6 +4401,18 @@ def test_a_serious_call_is_refused_when_pc_audio_just_played() -> None:
         e["event"] == "tool_rejected" and e["reason"] == "serious, PC audio just played"
         for e in audit.events
     )
+
+
+def test_a_refused_serious_call_made_again_after_an_action_is_refused_again() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _call("pause"), _call("press"), _say("I can't.")])
+    agent, audit = _agent(model, [_serious_op(counter), counter.op("pause")])
+
+    agent.handle("press it", Hooks(pc_overlap=True))
+
+    assert counter.runs == [{"op": "pause"}]
+    rejected = [e["reason"] for e in audit.events if e["event"] == "tool_rejected"]
+    assert rejected == ["serious, PC audio just played"] * 2
 
 
 def test_the_request_event_says_a_mute_kept_it_from_an_echo_check_and_nothing_is_refused() -> None:

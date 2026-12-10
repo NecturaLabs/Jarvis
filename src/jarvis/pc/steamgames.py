@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_GAMES = 2000
+GAME_LINK = "steam://rungameid/"
 INSTALLED = 4  # the `StateFlags` bit Steam sets once an app is fully installed
 _PAIR = re.compile(r'^\s*"([^"\n]+)"\s+"([^"\n]*)"\s*$', re.MULTILINE)
 _TOOLS = re.compile(r"^(?:Proton\b|Steam Linux Runtime\b|Steamworks Common Redistributables$)")
@@ -90,7 +91,7 @@ def _game(path: Path) -> tuple[str, AppConfig] | None:
         return None
     try:
         app = AppConfig(
-            command=["uwsm-app", "--", "steam", f"steam://rungameid/{appid}"],
+            command=["uwsm-app", "--", "steam", f"{GAME_LINK}{appid}"],
             window=f"^steam_app_{appid}$",
         )
     except ValueError as exc:

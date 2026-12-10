@@ -113,7 +113,10 @@ Panel {
   // falls silent for longer has stopped answering with its socket still open.
   property bool heartbeats: false
 
-  function lead() { retryNow() }
+  function lead() {
+    retryNow()
+    checkQuietly()
+  }
 
   function retryNow() {
     if (!Store.isLeader(root)) return
@@ -555,8 +558,42 @@ Panel {
 
   onLinkChanged: if (opened) refreshUnits()
 
-  // `jarvis doctor` checks every part without loading the model; it takes
-  // seconds, so it runs only when asked.
+  // The same checks every minute in the background, by the leading widget only
+  // and at the lowest priority. The last result stays on show meanwhile, and a
+  // check the owner asked for goes first.
+  function checkQuietly() {
+    if (!Store.isLeader(root) || Store.state.checking || quietProc.running) return
+    quietProc.running = true
+    quietWatchdog.restart()
+  }
+
+  Process {
+    id: quietProc
+    command: ["nice", "-n", "19", "jarvis", "--agent", "doctor", "--quick"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var read = Model.doctorSummary(text) // null when ended early: the last result stays
+        if (read !== null && !Store.state.checking) Store.update({ doctor: read, doctorAt: Date.now() / 1000 })
+      }
+    }
+    onExited: quietWatchdog.stop()
+  }
+
+  Timer {
+    interval: 60000
+    repeat: true
+    running: true
+    onTriggered: root.checkQuietly()
+  }
+
+  Timer {
+    id: quietWatchdog
+    interval: 50000
+    onTriggered: if (quietProc.running) quietProc.running = false
+  }
+
+  // `jarvis doctor` checks every part without loading the model; in full, with
+  // the model files hashed, it takes seconds, so that runs only when asked.
   Process {
     id: doctorProc
     command: ["jarvis", "--agent", "doctor"]

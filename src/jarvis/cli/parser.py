@@ -603,6 +603,13 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     made["doctor"].add_argument(
         "--essential", action="store_true", help="report Spotify login problems as notes"
     )
+    made["doctor"].usage = "jarvis doctor [options]"  # every option named, it takes two lines
+    made["doctor"].add_argument(
+        "--quick",
+        action="store_true",
+        help="leave out what only adds notes and takes seconds: hashing the model files and "
+        "looking for updates",
+    )
     made["doctor"].add_argument(
         "--wait", action="store_true", help="wait for the model server to start"
     )

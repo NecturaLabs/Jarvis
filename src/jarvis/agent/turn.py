@@ -135,6 +135,7 @@ class TurnState:
     outside: str = ""  # where the first outside text this request read came from
     private: bool = False  # the owner's own data (a file, a command's output) is in it
     nudged: bool = False
+    unlooked: bool = False  # a reply told or asked what no call had looked at, and was challenged
     wordless: bool = False  # the model answered without words once, and was asked again
     # The reply so far, when the length cap ended it and the model carries it on (`GO_ON`), and
     # how many times it has.
@@ -180,9 +181,12 @@ class TurnState:
     # made again (`_note_tried`).
     reads: set[str] = field(default_factory=set[str])
     acted: int = 0  # how many actions ran so far in the request
-    # Each action call by its hash: how many actions will have run once it has. A repeat of it is
-    # an action like any other once another one ran since (run the tests, edit, run them again).
+    # Each action call by its hash: how many actions had run once it was made, itself counted only
+    # if it ran. A repeat of it is an action like any other once another one ran since (run the
+    # tests, edit, run them again; a program refused for a window that has changed by now).
     acted_by: dict[str, int] = field(default_factory=dict[str, int])
+    # An action call's id(), with its hash.
+    asked: dict[int, str] = field(default_factory=dict[int, str])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
 

@@ -318,6 +318,7 @@ def _simple(entry: dict[str, object]) -> _Line | None:
         "claimed_without_action": ("detail", "the model claimed an action; asked again", True, ""),
         "claim_replaced": ("warn", "the model claimed an action that was not done", True, ""),
         "reply_trimmed": ("detail", "dropped a stock opener or offer from the reply", True, ""),
+        "reply_unlooked": ("detail", "the reply had nothing behind it; asked again", True, ""),
         "quiet_overruled": ("detail", "stay_quiet not run beside a failed action", True, ""),
         "memory_summarized": (
             "note",

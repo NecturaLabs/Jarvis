@@ -158,9 +158,15 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 **Must not.** Write to a file, or read one over `MAX_WARM_BYTES`.
 
+### `audio/cardroom.py`
+
+**Owns.** `on_card`: whether a spoken request's Whisper run goes on the graphics card: Voxtype's GPU build is the one in use and the card's free memory holds the model, judged before each run from the model file's size. Without room the kernel moves the local model off the card and back, which takes seconds, so the run is kept off the card (`NO_CARD` in its environment) and takes about twice its usual time on the CPU. The answer also picks the window: the full one on the card, the one cut to the clip (`audio.transcribe_short_window`) on the CPU. The sound of a video is not judged: its pieces are minutes long, and quicker on the card even when it is full.
+
+**Must not.** Run a Voxtype command, or keep a run off a card whose memory cannot be read.
+
 ### `audio/stt.py`
 
-**Owns.** `transcribe`: `voxtype transcribe` with Jarvis's own settings file (`voxtype_settings`) on a WAV `write_wav` made; whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread); the models Voxtype has (`installed_models`); whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`).
+**Owns.** `transcribe`: `voxtype transcribe` (on the CPU with `hide_card`) with Jarvis's own settings file (`voxtype_settings`) on a WAV `write_wav` made; whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread); the models Voxtype has (`installed_models`); whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`).
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 

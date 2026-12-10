@@ -53,6 +53,18 @@ leave out a handful of tools whose names Valve does not change.
   open nothing. None of this has been run against a real game launch: the tests read invented library
   files, and the PC's own libraries were only read.
 
+## Amendment (2026-12-10): Steam is not opened for a game
+
+Asked for a game whose name speech-to-text had run together, Jarvis opened the Steam client. When the
+owner's words sound like an installed game (letters and digits only, run together, at least 80% alike,
+names of five letters or more), `open_app` now refuses Steam once and gives that name, so the model
+opens the game; asked again, Steam opens. The name is given as Jarvis's own text, not as a program's: it
+is close to what the owner said, and [ADR 0042](0042-outside-text-steers-no-side-effect.md) would otherwise refuse
+the very call asked for. This reads the installed games' own names, never a list of
+phrases ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). Opening the client also says that no game is running
+yet. The refusal on a workspace with a fullscreen window now covers games only
+([ADR 0031](0031-pc-audio-authority.md), amended the same day).
+
 ## Related
 
 - [ADR 0031](0031-pc-audio-authority.md): what PC audio may open.

@@ -170,7 +170,7 @@ class AgentCalls(AgentGate):
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
-    def _note_tried(turn: TurnState, *, ran: bool) -> None:
+    def _note_tried(turn: TurnState, call: dict[str, Any], *, ran: bool) -> None:
         """Note that a call that could change something was tried, in the turn and the request.
 
         When it `ran`, what a look-up read may have changed, so it may be made again: reading,
@@ -179,6 +179,8 @@ class AgentCalls(AgentGate):
         turn.tried = True
         if ran:
             turn.acted += 1
+            if (asked_for := turn.asked.get(id(call))) is not None:
+                turn.acted_by[asked_for] = turn.acted
             turn.seen -= turn.reads
             turn.reads.clear()
         if turn.request is not None:
@@ -240,12 +242,12 @@ class AgentCalls(AgentGate):
                 turn.looked.append(f"{name} {asked}")
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
         if tried and not going_on and (op is None or op.side_effect):
-            self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
+            self._note_tried(turn, call, ran=result.ok or result.acted or result.uncertain)
             turn.uncertain = turn.uncertain or result.uncertain
             # A call refused as a repeat ran nothing: what the first one did stands. A failure
-            # stands for the rest of the request (decided 2026-12-01): the exact call cannot run
-            # again (`REPEATED`), and one with other arguments that worked does not show that
-            # what failed got done, so a wordless answer is not called "Done." over it.
+            # stands for the rest of the request (decided 2026-12-01): a later call that worked
+            # does not show that what failed got done, so a wordless answer is not called "Done."
+            # over it.
             turn.spoiled = turn.spoiled or (
                 op is not None and not result.ok and result is not REPEATED
             )

@@ -735,7 +735,7 @@ def test_setup_rejects_an_unusable_tls_ca(
     assert not paths.remote_strata_key_file().exists()
 
 
-_DOCTOR_ARGS = argparse.Namespace(essential=False, wait=False, no_service=False)
+_DOCTOR_ARGS = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
 
 def _no_models(_engine: str) -> None:

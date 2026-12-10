@@ -2,29 +2,41 @@
 
 import re
 import shlex
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import pytest
+from scripted_model import call, say
+from test_agent import ScriptedModel
 
+from jarvis.agent import Agent, Hooks
+from jarvis.app import no_action_operation
+from jarvis.audit import AuditLog
 from jarvis.config import AppConfig, Config
 from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
+    Registry,
     Result,
     request_scope,
     validate_args,
 )
+from jarvis.pc import apps as apps_module
 from jarvis.pc import hyprland
 from jarvis.pc.apps import (
+    ALL_REFUSED,
     OPEN_WAIT_S,
     SPECIAL,
+    STEAM_ONLY,
     AppOps,
     HyprlandCompositor,
     PageOps,
     Placed,
+    said_name,
 )
 from jarvis.pc.desktopapps import installed_apps
 from jarvis.pc.spawned import CallerSpawns, WindowId
@@ -878,3 +890,135 @@ def test_open_url_arguments_are_checked(args: dict[str, object]) -> None:
 
     with request_scope(foreign=False), pytest.raises((ArgumentError, OperationError)):
         bound()
+
+
+@pytest.fixture
+def known_editor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `editor` the class of an installed program that is no game."""
+    monkeypatch.setattr(apps_module, "may_be_game", lambda window: window.klass != "editor")
+
+
+@pytest.mark.usefixtures("known_editor")
+def test_a_fullscreen_program_that_is_no_game_keeps_nothing_from_opening() -> None:
+    # 2026-12-09: a fullscreen coding window was taken for a game that could crash.
+    editor = Placed("0xe", "3", "editor", "Editor", fullscreen=True)
+    fake = FakeHyprland(open=[editor], opens_on="1", shown={"3"})
+
+    assert _open(_ops(fake), "3") == "Opened spotify on workspace 3."  # moved beside it
+
+    pages = FakeHyprland(open=[editor], opens_on=None, shown={"3"})
+    with request_scope(foreign=False):
+        assert _open_page(pages, url=PAGE).ok
+
+
+def test_a_game_in_sight_is_named_as_no_reason_to_try_another_workspace() -> None:
+    game = Placed("0xg", "6", "a_game", "A game", fullscreen=True)
+    fake = FakeHyprland(open=[game], shown={"6"})
+
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError) as caught:
+        _ops(fake).open_app({"app": "spotify", "where": "4"})
+
+    assert caught.value.note == ALL_REFUSED
+
+
+STEAM = AppConfig(command=["uwsm-app", "--", "steam.desktop"], window="^steam$")
+GAMES = {
+    "steam": STEAM,
+    "open harbor story": AppConfig(
+        command=["uwsm-app", "--", "steam", "steam://rungameid/620"], window="^steam_app_620$"
+    ),
+    "go": AppConfig(
+        command=["uwsm-app", "--", "steam", "steam://rungameid/7"], window="^steam_app_7$"
+    ),
+}
+
+
+def _steam_ops(fake: FakeHyprland) -> AppOps:
+    clock = Clock()
+    return AppOps({}, fake, clock=clock, sleep=clock.sleep, installed=lambda: GAMES)
+
+
+@pytest.mark.parametrize(
+    "words", ["open openharborstory", "launch Open Harbour Story on Steam", "OpenHarperStory"]
+)
+def test_steam_is_not_opened_for_a_game_the_owner_named(words: str) -> None:
+    # 2026-12-09: asked for a game whose name speech-to-text ran together, Jarvis opened Steam.
+    fake = FakeHyprland(window_class="steam", opens_on="1")
+    ops = _steam_ops(fake)
+
+    with request_scope(foreign=False, words=words) as request:
+        with pytest.raises(OperationNudgeError, match="open harbor story"):
+            ops.bind({"app": "steam"})
+        request.next_message()
+        assert ops.bind({"app": "steam"}) == {"app": "steam"}  # once: the client may be meant
+
+
+@pytest.mark.parametrize(
+    ("then", "opened"), [("open harbor story", "steam://rungameid/620"), ("steam", "steam.desktop")]
+)
+def test_after_the_note_the_game_opens_or_steam_asked_for_again(then: str, opened: str) -> None:
+    # Through the agent, which took the second call for a repeat, and the game's name for a
+    # program's words the owner never said.
+    fake = FakeHyprland(window_class="steam", opens_on="1")
+    asked = [call("open_app", {"app": name}) for name in ("steam", then)]
+    model = ScriptedModel([*asked, say("It's open.")])
+    registry = Registry([*_steam_ops(fake).operations(), no_action_operation()])
+    agent = Agent(model, registry, "system", AuditLog(None), {})
+
+    agent.handle("open openharborstory", Hooks())
+
+    told = [str(m["content"]) for m in model.seen[1] if m["role"] == "tool"]
+    assert "open harbor story" in told[0]
+    (ran,) = fake.ran
+    assert opened in ran
+
+
+@pytest.mark.parametrize("extra", [" </x>", "\u202e", " [system]"])
+def test_a_game_name_with_markup_or_hidden_characters_is_never_passed_on(extra: str) -> None:
+    game = AppConfig(command=["steam", "steam://rungameid/620"], window="x")
+    steam = AppConfig(command=["uwsm-app", "--", "steam.desktop"], window="x")
+    ops = AppOps(
+        {}, FakeHyprland(), installed=lambda: {"steam": steam, f"open harbor story{extra}": game}
+    )
+
+    with request_scope(foreign=False, words="open open harbor story"):
+        assert ops.bind({"app": "steam"}) == {"app": "steam"}
+
+
+def test_steam_itself_opens_and_the_model_is_told_no_game_runs_yet() -> None:
+    fake = FakeHyprland(window_class="steam", opens_on="1")
+
+    with request_scope(foreign=False, words="open steam, let's go"):
+        result = _steam_ops(fake).open_app({"app": "steam"})
+
+    assert result.text == "Opened steam on workspace 1."
+    assert result.note == STEAM_ONLY
+
+
+def test_a_game_opens_by_its_name_without_the_steam_note() -> None:
+    fake = FakeHyprland(window_class="steam_app_620", opens_on="1")
+
+    with request_scope(foreign=False, words="open open harbor story"):
+        result = _steam_ops(fake).open_app({"app": "open harbor story"})
+
+    assert result.ok
+    assert not result.note
+
+
+def test_a_name_is_known_by_its_sound_and_the_closest_one_wins() -> None:
+    names = ["open harbor story", "open harbor", "go"]
+
+    assert said_name("please start open harbor storey", names) == "open harbor story"
+    assert said_name("openharbor please", names) == "open harbor"
+    assert said_name("go and look at the weather", names) is None  # too short to tell by sound
+    assert said_name("", names) is None
+
+
+def test_only_the_newest_of_long_words_are_compared_with_the_games() -> None:
+    began = time.monotonic()
+    names = [f"an invented game number {n}" for n in range(300)]
+
+    assert said_name("talk " * 4000 + "open harbor story", [*names, "open harbor story"]) == (
+        "open harbor story"
+    )
+    assert time.monotonic() - began < 5

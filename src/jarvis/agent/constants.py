@@ -239,6 +239,7 @@ BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
 # not refused by that listing's own text (the path has to come from it). Every listing is kept as
 # outside text, since a file's line, a window title or a process name is for anyone to write.
 PRINTS_PATHS = frozenset({"list_dir", "search_files"})
+OPEN_APP = "open_app"  # offered where Jarvis can see and open the owner's programs
 READ_FILE = "read_file"  # its heading names the file it read (`grounding.read_path`)
 PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)
 
@@ -317,6 +318,17 @@ MORE_THAN_DONE_REMINDER = (
     "System check: only these actions succeeded in this request: {done}. Your reply says more "
     "was done. If the owner asked for more, call the tools for it now; otherwise say only what "
     "was done. The owner has not seen your last reply, so give your answer in full."
+)
+UNLOOKED_REMINDER = (
+    "System check: your reply says whether a program is open or running, but nothing in this "
+    "request looked. Do now what the owner asked for, or look with a tool before you say it. "
+    "The owner has not seen your last reply, so give your answer in full."
+)
+ASKED_FIRST_REMINDER = (
+    "System check: you asked what the owner meant without doing anything. Their words may be "
+    "misheard: if this conversation makes one meaning likely, do that now with its tool, without "
+    "quoting what you heard. Ask only if none is likely, or if it would stop, close or delete "
+    "something. The owner has not seen your last reply."
 )
 LOOKED_REMINDER = (
     "System check: the tools you called in this request only look things up, so nothing has "

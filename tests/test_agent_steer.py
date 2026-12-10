@@ -12,7 +12,7 @@ from scripted_model import call as _call
 from scripted_model import say as _say
 from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
-from jarvis.agent import Agent, Hooks, Steer
+from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, Registry, Result, current_request
@@ -415,3 +415,71 @@ def test_a_spoken_steer_still_sets_a_reply_call_aside_and_the_model_answers_agai
 
     assert agent.handle("tell me a story", voice.hooks()) == "Short."
     assert voice.taken == 1
+
+
+def test_a_steer_after_the_last_look_up_may_look_and_act_again() -> None:
+    # 2026-12-09: five look-ups into a request the owner said to start a program instead, and the
+    # model, held to answering, could not.
+    voice = Voice([Steer("never mind, pause the music", Origin.OWNER_SPEECH)])
+    counter = Counter()
+    search = counter.op(
+        "search",
+        side_effect=False,
+        origin=Origin.WEB,
+        then=lambda: voice.when.__setitem__(0, len(counter.runs) >= 2),
+    )
+    model = ScriptedModel(
+        [
+            _call("search", {"q": "a"}),
+            _call("search", {"q": "b"}),
+            _call("search", {"q": "c"}),
+            _call("pause"),
+            _say("Paused."),
+        ]
+    )
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    audit = AuditLog(None)
+    limits = Limits(max_lookups=2)
+    agent = Agent(model, registry, "system", audit, {}, clock=Clock(), limits=limits)
+
+    assert agent.handle("look that up", voice.hooks()) == "Paused."
+
+    assert [run["op"] for run in counter.runs] == ["search", "search", "search", "pause"]
+
+
+def test_a_steer_after_the_model_was_told_only_to_answer_lifts_that() -> None:
+    voice = Voice([Steer("pause the music", Origin.OWNER_SPEECH)])
+    counter = Counter()
+    search = counter.op("search", side_effect=False, origin=Origin.WEB)
+    model = ScriptedModel([_call("search"), _say("It is."), _call("pause"), _say("Paused.")])
+    # Said while the model writes the answer it was held to.
+    model.after_piece = lambda _n: voice.when.__setitem__(0, len(model.seen) == 2)
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    audit = AuditLog(None)
+    limits = Limits(max_lookups=1)
+    agent = Agent(model, registry, "system", audit, {}, clock=Clock(), limits=limits)
+
+    assert agent.handle("is it open", voice.hooks()) == "Paused."
+
+    assert "lookups_capped" in [e["event"] for e in audit.events]
+    assert [run["op"] for run in counter.runs] == ["search", "pause"]
+
+
+def test_a_pc_audio_steer_gives_look_ups_back_but_no_right_to_act() -> None:
+    voice = Voice([Steer("now pause the music", Origin.PC_AUDIO)])
+    counter = Counter()
+    search = counter.op(
+        "search",
+        side_effect=False,
+        origin=Origin.WEB,
+        then=lambda: voice.when.__setitem__(0, len(counter.runs) >= 2),
+    )
+    asked = [_call("search", {"q": q}) for q in ("a", "b", "c")]
+    model = ScriptedModel([*asked, _call("pause"), _say("I can't.")])
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    limits = Limits(max_lookups=2)
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), limits=limits)
+
+    agent.handle("look that up", voice.hooks(), Origin.PC_AUDIO)
+
+    assert [run["op"] for run in counter.runs] == ["search", "search", "search"]

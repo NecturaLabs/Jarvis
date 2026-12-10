@@ -10,6 +10,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Send anything off the PC.
 
+### `web/zonetimes.py`
+
+**Owns.** `zone_times_note`: the times a search result or a page gives with a zone beside them ("11 AM PST", "19:00 UTC"), at most `MAX_TIMES`, each on the owner's clock and said as ahead or past, with the time now. `web_search` and `web_read` add it as Jarvis's own note under the outside text, so the model works out no offset itself. Each is read as today's in its own zone; a date the page names is not read. "PT", "MT", "CT" and "ET" follow summer time.
+
+**Must not.** Guess at a zone name that stands for several zones (IST, BST), or change the text it read.
+
 ### `web/regions.py`
 
 **Owns.** US states, Canadian provinces and territories and Australian states and territories (`find_region`), each with its main city's point and time zone, so the time and weather in one are that city's: the geocoder finds places, not regions. Plain "Georgia" is left to the country, plain "Washington", "Quebec" and "Victoria" to the geocoder, with the region as the other reading (`also_meant`) that `time_now` adds when its clock differs; the configured home never comes here.

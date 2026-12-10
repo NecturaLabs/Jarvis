@@ -14,6 +14,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The mutes outlast a restart, and the control socket takes them as `mute_mic`, `unmute_mic`, `mute_pc` and
   `unmute_pc`, with `mic_muted`, `pc_muted` and `hears_pc` in its status.
 
+- The Omarchy plugin runs Jarvis's checks every minute in the background, at the lowest priority, so the
+  panel shows a recent result when it opens. They are the new `jarvis doctor --quick`: the same checks,
+  without hashing the model files or looking for updates. The button still runs them in full.
+
 - `open_app` opens games installed through Steam by their name ("launch Hades"), started as
   Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
   are left out, and a launcher shortcut of the same name still wins (ADR 0054).
@@ -309,6 +313,41 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- A spoken request no longer waits up to ten seconds to be made out while the graphics card is full.
+  Whisper needs about 2 GB of the card for a moment; without that much free, the local model was moved
+  off the card and back. Such a request is now transcribed on the CPU, in about a second and a half.
+
+- Speech-to-text on the graphics card no longer hears a request twice ("What time is it? What time is
+  it?") and gets more names right: Whisper uses its full window there. The window cut to the clip, which
+  `audio.transcribe_short_window` sets, is now only for the CPU, where it is several times faster.
+
+- "The maintenance is scheduled to end at eleven" is no longer taken for something Jarvis says it did and
+  answered with "That was not done."
+
+- A time with a zone in a search result or a page ("11 AM PST") now reaches the model on your own clock,
+  with how long ago it was or how long is left. The model used to work the offset out itself and could say
+  that something had ended when it had not.
+
+- A fullscreen window counts as a game that could crash only when it may be one. A fullscreen editor or
+  browser no longer keeps programs and pages from opening, or windows beside it from being changed. A
+  window whose program is not known still counts as a game.
+
+- Jarvis opens the game you name, not the Steam client, when speech-to-text ran the name together or
+  misspelled it, and no longer says nothing after opening only Steam.
+
+- Words you say over a request that has used up its look-ups can now be acted on. Before, Jarvis could only
+  answer them.
+
+- An action refused once can be made again after another action ran. It was taken for a repeat.
+
+- Jarvis no longer says that a program is already open or running without looking, and tries what a
+  misheard request most likely meant before asking what you meant.
+
+- Jarvis takes a game out of fullscreen only when you ask for that, not to make room for something else.
+
+- Asked to stop a program whose name was misheard, Jarvis sees which programs have a window open and can
+  pick the one you meant.
 
 - The web chat's queue is kept by the server, per chat, and sends itself when a reply ends, whoever
   is watching (ADR 0055). It lived in the open page: a message queued in a chat you then left, or

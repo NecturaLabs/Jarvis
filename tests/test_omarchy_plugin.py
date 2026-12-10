@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import announce, config, control
+from jarvis.cli import parser
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -95,3 +96,18 @@ def test_every_text_the_plugin_draws_is_plain_text() -> None:
     assert blocks
     for block in blocks:
         assert "textFormat: Text.PlainText" in block.split("\n\n")[0], block[:200]
+
+
+def test_the_panel_runs_the_quick_checks_every_minute_out_of_the_way() -> None:
+    # The owner, 2026-12-10: the checks run every minute in the background.
+    command = 'command: ["nice", "-n", "19", "jarvis", "--agent", "doctor", "--quick"]'
+    assert command in PANEL
+    timer = re.search(r"Timer \{([^}]*)onTriggered: root\.checkQuietly\(\)", PANEL)
+    assert timer
+    assert "interval: 60000" in timer.group(1)
+    assert "running: true" in timer.group(1)  # with the panel closed too
+    quiet = PANEL[PANEL.index("function checkQuietly") : PANEL.index("id: quietWatchdog")]
+    assert "Store.isLeader(root)" in quiet  # one bar of several
+    assert "checking: true" not in quiet  # the last result stays on show
+    assert "read !== null" in quiet  # also when a check is ended before it answers
+    assert parser.build_parser().parse_args(["doctor", "--quick"]).quick

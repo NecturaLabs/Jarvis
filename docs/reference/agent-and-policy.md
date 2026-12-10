@@ -42,7 +42,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/stream.py`
 
-**Owns.** `Meter`, which times `Progress` for the working line, and `ReplyStream`, which speaks an answer's finished sentences while the model still writes and holds a sentence that claims more than was done. For a window it also passes the answer as far as it is written to `Hooks.preview`, with every piece and from the first word that cannot be a stock interjection (`may_open_with_lead`), before the sentence checks: never words from a `<` the checks have not passed, and nothing once speaking holds back. The window puts the final reply in the preview's place.
+**Owns.** `Meter`, which times `Progress` for the working line, and `ReplyStream`, which speaks an answer's finished sentences while the model still writes and holds a sentence that claims more than was done or that `AgentWords` would send back (`_unlooked`). For a window it also passes the answer as far as it is written to `Hooks.preview`, with every piece and from the first word that cannot be a stock interjection (`may_open_with_lead`), before the sentence checks: never words from a `<` the checks have not passed, and nothing once speaking holds back. The window puts the final reply in the preview's place.
 
 **Must not.** Speak a claim before the claim check passed it, or anything after a tool call follows.
 
@@ -78,7 +78,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/words.py`
 
-**Owns.** `AgentWords`: cutting a reply or a tool call that is too long, keeping the part that arrived whole, and the words a request ends on. A reply the reply cap ended says so, or, when it repeats one sentence or group of sentences more than `MAX_SAME_RUN` times in a row right up to the cap, is cut where it starts to and says it was repeating itself (`reply_repeated`, `sentences.looped_at`). A reply the model ended itself is never cut as a loop, however often its lines come back (a song's hook and chorus, a list); speech holds back such a run only while the words written so far still end in it.
+**Owns.** `AgentWords`: cutting a reply or a tool call that is too long, keeping the part that arrived whole, and the words a request ends on. A reply the reply cap ended says so, or, when it repeats one sentence or group of sentences more than `MAX_SAME_RUN` times in a row right up to the cap, is cut where it starts to and says it was repeating itself (`reply_repeated`, `sentences.looped_at`). A reply the model ended itself is never cut as a loop, however often its lines come back (a song's hook and chorus, a list); speech holds back such a run only while the words written so far still end in it. A reply no call stands behind is sent back once (`_unlooked`, audited `reply_unlooked`), where `open_app` is offered and never for PC audio: one that says a program is open or running when nothing in the request looked, and, to a spoken request, a "did you mean" before any action was tried, as the words may be misheard. Said again, it stands.
 
 **Must not.** Run a tool call.
 
@@ -93,7 +93,7 @@ Calls that differ only in `progress` or `depth` count as duplicates within a ste
 
 ### `agent/calls.py`
 
-**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, refusing a call already made (the model is told to use its result and the request goes on; only after `MAX_REPEATED_MESSAGES` messages in a row of nothing but repeats may it only answer), loading tool groups, thinking harder, making a request thorough when a search that ran asked for it (`depth`; never one heard in PC audio, audited `research_deepened`), and switching model.
+**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, refusing a call already made, unless it is an action and another action ran since (the model is told to use its result and the request goes on; only after `MAX_REPEATED_MESSAGES` messages in a row of nothing but repeats may it only answer), loading tool groups, thinking harder, making a request thorough when a search that ran asked for it (`depth`; never one heard in PC audio, audited `research_deepened`), and switching model.
 
 Each parallel batch fits within the remaining look-ups. Jarvis counts the web results before
 admitting another batch, so several calls in one message still respect the request's limit.
@@ -102,7 +102,7 @@ admitting another batch, so several calls in one message still respect the reque
 
 ### `agent/steps.py`
 
-**Owns.** `AgentSteps` runs the model loop, streams the answer, and takes the owner's steering. For an owner request, it hands a look-up's `progress` line to `Hooks.narrate` before the calls run. Pending steering suppresses the old line along with the calls. The `narrated` event records the origin of any outside text the request held. The `narration_dropped` event records why an invalid line was dropped.
+**Owns.** `AgentSteps` runs the model loop, streams the answer, and takes the owner's steering, which gives the request its look-ups back and lets a model held to answering act again. For an owner request, it hands a look-up's `progress` line to `Hooks.narrate` before the calls run. Pending steering suppresses the old line along with the calls. The `narrated` event records the origin of any outside text the request held. The `narration_dropped` event records why an invalid line was dropped.
 
 **Must not.** End a request without its reply; talk to the owner except through `Hooks`.
 

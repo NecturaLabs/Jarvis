@@ -110,6 +110,7 @@ class AgentSteps(AgentCalls):
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
             carried=(turn.went_on, turn.went_on_spoken) if turn.went_on else ("", ""),
+            unlooked=lambda piece: self._unlooked(turn, piece) is not None,
         )
 
     def _listener(
@@ -257,8 +258,9 @@ class AgentSteps(AgentCalls):
             turn.overheard.append(line)
             turn.pc_words.append(words)
         turn.messages.append({"role": "user", "content": line})
-        turn.stuck = False  # new words: the model may act on them, not only answer
-        turn.repeated = turn.idle = 0
+        # New words: the model may act on them, not only answer, with look-ups of their own.
+        turn.last = turn.stuck = turn.stalled = turn.unlooked = False
+        turn.repeated = turn.idle = turn.lookups = 0
 
     def _take_over(self, turn: TurnState, steer: Steer) -> None:
         """Make a request PC audio began the owner's, from their words on (ADR 0008, 0042).
