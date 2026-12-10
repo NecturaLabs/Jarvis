@@ -2753,7 +2753,10 @@ def test_the_window_does_not_even_open_while_the_owner_is_dictating() -> None:
     states: list[State] = []
     agent = Agent()
     mic = Mic(*EXACT_REQUEST, SILENCE, lambda: states.append(loop.state), SILENCE)
-    loop = _follow_loop(agent, mic, Speaker(), dictating=lambda: bool(agent.calls))
+    # No barge-in watcher: its thread reads the microphone while the agent works and can take the
+    # probe's frame first, which would show THINK on a slow machine.
+    cfg = FOLLOW_UP.model_copy(update={"barge_in": False})
+    loop = _follow_loop(agent, mic, Speaker(), cfg=cfg, dictating=lambda: bool(agent.calls))
 
     _run(loop)
 
