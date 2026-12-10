@@ -26,6 +26,26 @@ export function clickCloses(openAtPress: boolean | null): boolean {
   return openAtPress === true;
 }
 
+/**
+ * Whether a pointer leaving the trigger forgets the press (`buttons`: the pointer's buttons still
+ * down as it leaves). Only one still down has been dragged off, so the click will not come. A
+ * pointer that cannot hover, a finger above all, fires `pointerleave` right after `pointerup` with
+ * nothing down, before the click the tap makes; forgetting the press there left that click to the
+ * browser's toggle, which re-opened a panel the press had just dismissed.
+ */
+export function forgetsPressOnLeave(buttons: number): boolean {
+  return buttons !== 0;
+}
+
+/**
+ * Whether a pointer lifted at (`x`, `y`) missed the trigger, so no click will follow. A finger
+ * keeps its press's target however far it moves, so it can lift off the button with no
+ * `pointerleave` or `pointercancel` to say so.
+ */
+export function liftedOff(box: Pick<DOMRect, "left" | "right" | "top" | "bottom">, x: number, y: number): boolean {
+  return x < box.left || x > box.right || y < box.top || y > box.bottom;
+}
+
 /** Three rising bars, as many lit as the level is high: none for Off, all three for High. */
 export function EffortGlyph({ level, className }: { level: EffortLevel; className?: string }) {
   const lit = Math.max(0, EFFORT_LEVELS.indexOf(level));
@@ -214,9 +234,12 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
           openAtPressRef.current = openRef.current;
         }}
         // A press dragged off the trigger ends in no click: forget it, or it would decide a later
-        // keyboard click.
-        onPointerLeave={() => {
-          openAtPressRef.current = null;
+        // keyboard click. A tap's own `pointerleave` comes before its click: see `forgetsPressOnLeave`.
+        onPointerLeave={(e) => {
+          if (forgetsPressOnLeave(e.buttons)) openAtPressRef.current = null;
+        }}
+        onPointerUp={(e) => {
+          if (liftedOff(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)) openAtPressRef.current = null;
         }}
         onPointerCancel={() => {
           openAtPressRef.current = null;
