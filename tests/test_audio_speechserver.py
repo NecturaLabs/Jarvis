@@ -31,6 +31,8 @@ from jarvis.media import watch
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from numpy.typing import NDArray
+
 URL = "http://100.64.0.9:8178"
 SOUND = (np.sin(np.arange(16_000) / 9) * 9_000).astype(np.int16)
 
@@ -78,6 +80,81 @@ def test_it_sends_the_whole_recording_the_language_and_the_hint() -> None:
     assert b'name="language"\r\n\r\nhe\r\n' in body
     assert b"Jarvis. Glass Harbor." in body
     assert b"audio_ctx" not in body  # a shorter window makes Whisper repeat itself
+
+
+def _loud(seconds: float) -> NDArray[np.int16]:
+    return np.full(int(seconds * 16_000), 9_000, np.int16)
+
+
+def _sent_samples(body: bytes) -> NDArray[np.int16]:
+    with wave.open(io.BytesIO(body[body.index(b"RIFF") :])) as wav:
+        return np.frombuffer(wav.readframes(wav.getnframes()), np.int16)
+
+
+def test_a_long_recording_is_sent_in_parts_cut_at_quiet_moments() -> None:
+    # whisper-server without timestamps cuts at every 30 s, in the middle of a word or not, and the
+    # words around the cut are lost (2026-12-10: 2 points more of the words wrong).
+    sound = _loud(62)
+    for quiet_s in (18.0, 43.0):
+        sound[int(quiet_s * 16_000) : int((quiet_s + 0.2) * 16_000)] = 0
+    client, server = _client(httpx.Response(200, json={"text": " words\n"}))
+
+    assert client.transcribe(sound, ["en"]) == "words words words"
+
+    sent = [_sent_samples(body) for body in server.sent]
+    assert [round(part.size / 16_000) for part in sent] == [18, 25, 19]
+    assert np.array_equal(np.concatenate(sent), sound)  # nothing left out, nothing sent twice
+
+
+@pytest.mark.parametrize("seconds", [30.1, 59, 65, 127, 300])
+def test_no_part_is_longer_than_whisper_hears_at_once(seconds: float) -> None:
+    noise = np.random.default_rng(0).integers(-9_000, 9_000, int(seconds * 16_000), np.int16)
+    client, server = _client(httpx.Response(200, json={"text": "words"}))
+
+    client.transcribe(noise, ["en"])
+
+    sizes = [_sent_samples(body).size for body in server.sent]
+    assert sum(sizes) == noise.size
+    assert min(sizes) >= 10 * 16_000
+    assert max(sizes) <= 30 * 16_000
+
+
+def test_up_to_half_a_minute_is_sent_whole() -> None:
+    client, server = _client(httpx.Response(200, json={"text": "words"}))
+    client.transcribe(_loud(30), ["en"])
+    assert len(server.sent) == 1
+
+
+def test_a_part_of_a_long_recording_with_nothing_said_adds_no_words() -> None:
+    # Whisper writes "Thank you." for a stretch of quiet.
+    answers = iter([" Play jazz.", " Thank you.\n", " ."])
+    client = SpeechServer(
+        URL,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"text": next(answers)})),
+    )
+    assert client.transcribe(_loud(62), ["en"]) == "Play jazz."
+
+
+def test_a_long_recording_is_heard_here_when_one_part_gets_no_answer() -> None:
+    answers = iter([httpx.Response(200, json={"text": "Play jazz."}), httpx.Response(500)])
+    client = SpeechServer(URL, transport=httpx.MockTransport(lambda _: next(answers)))
+    with pytest.raises(SpeechServerError):
+        client.transcribe(_loud(62), ["en"])
+
+
+def test_a_long_recording_stopped_between_parts_sends_no_more() -> None:
+    stop = StopRun()
+    sent: list[None] = []
+
+    def serve(_request: httpx.Request) -> httpx.Response:
+        sent.append(None)
+        stop.stop()
+        return httpx.Response(200, json={"text": "too late"})
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(serve))
+    with stoppable(stop), pytest.raises(AudioProgramStoppedError):
+        client.transcribe(_loud(62), ["en"])
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize(

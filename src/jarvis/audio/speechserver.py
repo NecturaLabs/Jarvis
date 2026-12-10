@@ -10,6 +10,7 @@ own link or not at all. When it does not answer, Voxtype transcribes here instea
 import functools
 import io
 import logging
+import math
 import socket
 import threading
 import time
@@ -20,7 +21,7 @@ import numpy as np
 
 from jarvis.addresses import loopback
 from jarvis.audio.base import RATE, AudioError, AudioProgramStoppedError
-from jarvis.audio.stt import stop_asked, write_wav
+from jarvis.audio.stt import is_phantom, stop_asked, write_wav
 from jarvis.jsonutil import obj
 
 if TYPE_CHECKING:
@@ -31,13 +32,34 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CONNECT_S = 0.5  # a machine that is off costs a request this long, once in `REST_S`
-READ_S = 5.0  # an answer takes under a second; one this late is better made here
-READ_PER_S = 0.1  # more time for each second of sound (a video's piece is a minute long)
+READ_S = 5.0  # an answer takes under two seconds; one this late is better made here
+READ_PER_S = 0.1  # more time for each second of sound
 REST_S = 30.0  # how long a server that failed is not asked again
+WINDOW_S = 30  # what Whisper hears at once; a longer recording is sent in parts
+PART_S = 25  # a part's length before its end moves to a quiet moment, at most
+CUT_S = 5  # how far it may move
 # With Tailscale down its addresses would go out on the ordinary network, unencrypted (some
 # providers use the same range). httpcore ties the connection to Tailscale's link once it is open
 # and before anything is written to it, so another machine may see a connection but no sound.
 TAILSCALE_LINK = (socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tailscale0")
+
+
+def parts(samples: NDArray[np.int16]) -> list[NDArray[np.int16]]:
+    """Return a recording as parts Whisper hears at once, cut at quiet moments.
+
+    Asked for no timestamps, whisper-server cuts a longer one at every 30 seconds itself, in the
+    middle of a word or not, and loses the words there.
+    """
+    found, tenth = [], RATE // 10
+    while len(samples) > WINDOW_S * RATE:
+        mark = len(samples) // math.ceil(len(samples) / (PART_S * RATE))
+        low = mark - CUT_S * RATE
+        near = samples[low : mark + CUT_S * RATE].astype(np.float32)
+        energy = (near[: len(near) // tenth * tenth].reshape(-1, tenth) ** 2).mean(axis=1)
+        end = low + int(np.argmin(energy)) * tenth + tenth // 2
+        found.append(samples[:end])
+        samples = samples[end:]
+    return [*found, samples]
 
 
 class SpeechServerError(AudioError):
@@ -76,10 +98,11 @@ class SpeechServer:
     ) -> str:
         """Return what `samples` say, in one of `languages` (none: any, as Whisper detects it).
 
-        Speech that Whisper takes for another language is heard again in the first of them.
+        More than half a minute is sent in `parts`, so another recording can go between them.
+        Speech that Whisper takes for another language is heard again in the first of `languages`.
         `prompt` hints Whisper with words to expect. Whisper's full window is always used: a
         shorter one makes it repeat itself. Inside a `stoppable` block that was stopped the words
-        are dropped; the request itself is too short to be worth cutting.
+        are dropped and no further part is sent; a part itself is too short to be worth cutting.
 
         Raises:
             SpeechServerError: no transcript came back, or the server failed a moment ago.
@@ -88,21 +111,31 @@ class SpeechServer:
         if self._clock() < self._rests_until:
             msg = "the speech server did not answer a moment ago"
             raise SpeechServerError(msg)
-        try:
-            pinned = languages[0] if len(languages) == 1 else "auto"
-            several = len(languages) > 1
-            text, spoken = self._ask(samples, pinned, prompt, tell_language=several)
-            if several and spoken and spoken not in languages:
-                text, _ = self._ask(samples, languages[0], prompt)
-        except (httpx.HTTPError, ValueError) as exc:
-            self._rests_until = self._clock() + REST_S
-            msg = f"the speech server gave no transcript: {type(exc).__name__}"
-            raise SpeechServerError(msg) from exc
-        if stop_asked():
-            msg = "the transcription was stopped: its speech went on"
-            raise AudioProgramStoppedError(msg)
-        # Whisper writes a lone full stop for noise: that is nothing heard.
-        return " ".join(text.split()) if any(map(str.isalnum, text)) else ""
+        heard: list[str] = []
+        sound = parts(samples)
+        for part in sound:
+            try:
+                text = self._words(part, languages, prompt)
+            except (httpx.HTTPError, ValueError) as exc:
+                self._rests_until = self._clock() + REST_S
+                msg = f"the speech server gave no transcript: {type(exc).__name__}"
+                raise SpeechServerError(msg) from exc
+            if stop_asked():
+                msg = "the transcription was stopped: its speech went on"
+                raise AudioProgramStoppedError(msg)
+            # For a stretch of quiet Whisper writes a full stop, or a phrase such as "Thank you.".
+            if any(map(str.isalnum, text)) and not (len(sound) > 1 and is_phantom(text)):
+                heard += text.split()
+        return " ".join(heard)
+
+    def _words(self, samples: NDArray[np.int16], languages: Sequence[str], prompt: str) -> str:
+        """Return what one part says, heard again in the first language if taken for another."""
+        pinned = languages[0] if len(languages) == 1 else "auto"
+        several = len(languages) > 1
+        text, spoken = self._ask(samples, pinned, prompt, tell_language=several)
+        if several and spoken and spoken not in languages:
+            text, _ = self._ask(samples, languages[0], prompt)
+        return text
 
     def wake(self, otherwise: Callable[[], object]) -> threading.Thread:
         """Have the server ready for a request being said; run `otherwise` if it does not answer.

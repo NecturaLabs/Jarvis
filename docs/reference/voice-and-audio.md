@@ -174,7 +174,7 @@ Whether a transcript is in none of `audio.transcribe_languages` is `foreign_lang
 
 ### `audio/speechserver.py`
 
-**Owns.** `SpeechServer`: the client of the whisper.cpp server at `audio.speech_server`, one per address in a process (`speech_server`). `transcribe` sends a whole recording and returns its words, or raises `SpeechServerError` so the caller uses Voxtype; a server that failed is left alone for `REST_S`. `wake`, called at the wake word, sends it a moment of silence so its graphics card is awake by the end of the request, and reads the local model ahead when it does not answer.
+**Owns.** `SpeechServer`: the client of the whisper.cpp server at `audio.speech_server`, one per address in a process (`speech_server`). `transcribe` sends a recording, one of more than half a minute in `parts` cut at quiet moments, and returns its words, or raises `SpeechServerError` so the caller uses Voxtype; a server that failed is left alone for `REST_S`. `wake`, called at the wake word, sends it a moment of silence so its graphics card is awake by the end of the request, and reads the local model ahead when it does not answer.
 
 **Must not.** Follow a redirect, use a proxy from the environment, send to a Tailscale address outside Tailscale's link, or shorten Whisper's window (`audio_ctx`).
 
