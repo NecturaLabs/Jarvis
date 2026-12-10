@@ -133,8 +133,11 @@ of their Google account ID if they use Google, their sign-in names and avatar ad
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
 details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
 after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
-is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Web searches, pages Jarvis reads,
-and Spotify requests for connected accounts also reach outside services.
+is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Speech is sent
+while it is said, and kept only once it is finished and holds words. With hands-free listening on, the
+browser itself listens for the wake word: what is said before one is neither sent nor kept
+([ADR 0058](adr/0058-webchat-live-speech.md)). Web searches, pages Jarvis reads, and Spotify requests for
+connected accounts also reach outside services.
 
 The chat database keeps a bounded list of recent search result links and hashes of links
 admitted from the tester's own request so follow-up turns can read them. These records stay

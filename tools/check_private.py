@@ -55,9 +55,11 @@ ALLOWED_EMAIL: Final = re.compile(
     """
 )
 HOME_PATH: Final = re.compile(r"/(?:home|Users)/([A-Za-z0-9._-]+)")
-PLACEHOLDER_USERS: Final = frozenset(
-    {"a", "alice", "b", "bob", "example", "me", "name", "owner", "someone", "user", "you"}
-)
+# `web_user` is the home folder every Emscripten program is born with (the wake word's engine).
+PLACEHOLDER_USERS: Final = frozenset({
+    "a", "alice", "b", "bob", "example", "me", "name", "owner", "someone", "user", "web_user",
+    "you",
+})  # fmt: skip
 ZERO_SHA: Final = re.compile(r"^0+$")
 SHORTEST_TERM: Final = 3  # a shorter host name or git identity would match ordinary words
 ROOT_DEPTH: Final = 2  # a home folder at least two levels down, never `/` itself

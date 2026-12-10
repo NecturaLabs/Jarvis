@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 import socket
 import sqlite3
 import threading
@@ -242,7 +243,7 @@ def test_recordings_must_be_short_16_khz_mono_wav() -> None:
     assert len(read_wav(_recording())) == 16_000
     for bad in (
         _recording(0.1),
-        _recording(61),
+        _recording(301),
         _recording(1, 8_000),
         wav_bytes(np.zeros((16_000, 2), np.int16), 16_000)[:44] + b"\0" * 10,
         b"RIFF not a wave",
@@ -525,6 +526,15 @@ def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
     assert "fixture-model" not in body.decode()
 
 
+def test_the_static_site_names_the_wake_word_files_by_their_hash(tmp_path: Path) -> None:
+    tool = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "webchat_site.py"))
+    tool["build"]("https://chat-api.example.com", tmp_path)
+    script = next(tmp_path.glob("chat.*.js")).read_text()
+    files = [file.name for file in tmp_path.glob("*wake*")]
+    assert len(files) == 2
+    assert all(f'"/{name}"' in script for name in files)
+
+
 def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     import importlib.util  # ruff: ignore[import-outside-top-level] - the tool is a script
     import re  # ruff: ignore[import-outside-top-level] - local regex check
@@ -545,7 +555,8 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
     assert re.fullmatch(r"[0-9a-f]{8}", build_id)
     assert f'<meta name="jarvis-build" content="{build_id}">' in html
     headers = (tmp_path / "_headers").read_text()
-    assert "connect-src 'self' https://chat-api.example.com;" in headers
+    assert "connect-src 'self' https://chat-api.example.com wss://chat-api.example.com;" in headers
+    assert "script-src 'self' 'wasm-unsafe-eval';" in headers
     assert "https://lh3.googleusercontent.com" in headers
     assert "microphone=(self)" in headers
     assert "Cache-Control: no-cache" in headers

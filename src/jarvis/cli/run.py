@@ -241,25 +241,42 @@ def _voxtype(audio: config.AudioConfig, settings: Path) -> Heard:
     return heard
 
 
-def _server_first(audio: config.AudioConfig, here: Heard) -> Heard:
-    """Return what hears a recording on the owner's speech server, or with `here` without it."""
+def on_server(audio: config.AudioConfig) -> Heard | None:
+    """Return what hears a recording on the owner's speech server, or None when none is set.
+
+    It raises `SpeechServerError` when the server does not answer.
+    """
     from jarvis.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-    from jarvis.audio.speechserver import SpeechServerError, speech_server  # ruff: ignore[import-outside-top-level] - as above
+    from jarvis.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - as above
 
     server = speech_server(audio.speech_server)
     if server is None:
-        return here
+        return None
     languages = audio.transcribe_languages
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
+        text = server.transcribe(samples, languages, primed)
+        if len(languages) > 1 and foreign_language(text, languages):
+            text = server.transcribe(samples, languages[:1], primed)
+        return text
+
+    return heard
+
+
+def _server_first(audio: config.AudioConfig, here: Heard) -> Heard:
+    """Return what hears a recording on the owner's speech server, or with `here` without it."""
+    from jarvis.audio.speechserver import SpeechServerError  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    there = on_server(audio)
+    if there is None:
+        return here
+
+    def heard(samples: NDArray[np.int16], primed: str) -> str:
         try:
-            text = server.transcribe(samples, languages, primed)
-            if len(languages) > 1 and foreign_language(text, languages):
-                text = server.transcribe(samples, languages[:1], primed)
+            return there(samples, primed)
         except SpeechServerError as exc:
             log.warning("%s; transcribing on this PC", exc)
             return here(samples, primed)
-        return text
 
     return heard
 

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -41,8 +42,24 @@ function katexWoff2OnlyPlugin(): Plugin {
   };
 }
 
+/** The wake word's engine, gzipped: 15 MB as it is, 4 MB this way wherever the page is hosted. */
+function wakeEnginePlugin(): Plugin {
+  const engine = path.resolve(__dirname, "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm");
+  return {
+    name: "jarvis-wake-engine",
+    closeBundle() {
+      fs.rmSync(path.join(OUT_DIR, "assets"), { recursive: true, force: true }); // the same, not gzipped
+      fs.writeFileSync(path.join(OUT_DIR, "wake-engine.wasm.gz"), gzipSync(fs.readFileSync(engine), { level: 9 }));
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), normalizeOutputPlugin()],
+  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), wakeEnginePlugin(), normalizeOutputPlugin()],
+  worker: {
+    format: "es",
+    rollupOptions: { output: { entryFileNames: "chat-wake.js" } },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

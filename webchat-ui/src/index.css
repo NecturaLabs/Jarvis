@@ -533,6 +533,7 @@
 :root[data-motion="reduce"] .animate-dot-3,
 :root[data-motion="reduce"] .animate-stream-cursor,
 :root[data-motion="reduce"] .animate-live-dot,
+:root[data-motion="reduce"] .animate-pulse,
 :root[data-motion="reduce"] .animate-word-reveal,
 :root[data-motion="reduce"] .animate-block-reveal,
 :root[data-motion="reduce"] .animate-popover-enter,
@@ -870,6 +871,21 @@
     animation: skeleton-shimmer 1.6s ease-in-out 6;
   }
 }
+
+/* How much of the wake word is here. */
+.voice-progress {
+  appearance: none;
+  border: 0 solid;
+  border-radius: 1e5px;
+  overflow: clip;
+  background: var(--rule);
+}
+.voice-progress::-webkit-progress-bar { background: transparent; }
+.voice-progress::-webkit-progress-value {
+  background: var(--accent);
+  transition: inline-size 0.3s;
+}
+.voice-progress::-moz-progress-bar { background: var(--accent); }
 
 /* Invisible hit-area expansion so compact controls stay visually sharp on phones while keeping >=44px touch targets */
 :where(.hit-expand, .hit-expand-sm):not(.absolute, .fixed, .sticky) {

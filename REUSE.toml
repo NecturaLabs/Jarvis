@@ -34,6 +34,12 @@ SPDX-FileCopyrightText = "2018 Khan Academy"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
+path = ["src/jarvis/webchat/ui/chat-wake.js", "src/jarvis/webchat/ui/wake-engine.wasm.gz"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
 path = [
   "src/jarvis/webchat/ui/ibm-plex-*.woff2",
   "webchat-ui/public/ibm-plex-*.woff2",

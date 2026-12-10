@@ -37,7 +37,9 @@ from jarvis import config, voices
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis.webchat.chat import state_folder, transcript_folder
 from jarvis.webchat.coldstore import opus_from_wav, restore_recording
+from jarvis.webchat.dictation import Dictation
 from jarvis.webchat.profile import settings_path
+from jarvis.webchat.wake_models import WakeModels
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -47,17 +49,19 @@ if TYPE_CHECKING:
 
     from jarvis.bluetts import BlueTTS
     from jarvis.kokoro import Kokoro
+    from jarvis.voice.parts import VadModel
 
 log = logging.getLogger(__name__)
 
 RATE = 16_000  # what Voxtype reads and the page records
-MAX_HEARD_S = 60
+MAX_HEARD_S = 300
 MAX_AUDIO_BYTES = 44 + MAX_HEARD_S * RATE * 2
 MIN_HEARD_S = 0.3
 MAX_SPOKEN_CHARS = 4000
 PENDING = "pending"
 PENDING_AGE_S = 86_400
 MAX_PENDING_CLIPS = 16
+MAX_DICTATIONS = 8  # at once, over all profiles
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
 MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already shared process-wide
 # How long playing a reply waits for the same chat's reply still being spoken as it streamed: a
@@ -101,7 +105,7 @@ def speech_folder(root: Path) -> Path:
 
 
 def read_wav(data: bytes) -> NDArray[np.int16]:
-    """Return the samples of a page recording: 16 kHz, mono, 16-bit, 0.3 to 60 seconds.
+    """Return the samples of a page recording: 16 kHz, mono, 16-bit, 0.3 seconds to 5 minutes.
 
     Raises:
         ValueError: the data is not such a recording.
@@ -141,6 +145,26 @@ def _voxtype(cfg: config.Config) -> Callable[[NDArray[np.int16]], str]:
     return plain
 
 
+def _live_words(cfg: config.Config) -> Callable[[NDArray[np.int16]], str | None]:
+    """Return what hears speech while it is said: the speech server alone, None without it."""
+    from jarvis.audio import foreign_language  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
+    from jarvis.audio.speechserver import SpeechServerError  # ruff: ignore[import-outside-top-level] - as above
+    from jarvis.cli.run import on_server  # ruff: ignore[import-outside-top-level] - as above
+
+    hear = on_server(cfg.audio)
+    if hear is None:
+        return lambda _samples: None
+
+    def words(samples: NDArray[np.int16]) -> str | None:
+        try:
+            text = hear(samples, "")
+        except SpeechServerError:
+            return None
+        return "" if foreign_language(text, cfg.audio.transcribe_languages) else text
+
+    return words
+
+
 @dataclass(slots=True)
 class Speech:
     """Turn recordings into words and replies into speech, keeping both per profile."""
@@ -148,11 +172,15 @@ class Speech:
     cfg: config.Config
     transcribe: Callable[[NDArray[np.int16]], str] | None = None
     speaker: Callable[[str, str], bytes] | None = None  # (voice setting, text) to WAV; tests
+    live_words: Callable[[NDArray[np.int16]], str | None] | None = None
+    vad: Callable[[], VadModel] | None = None  # tests
+    wake: WakeModels = field(init=False)  # what a page listens for hands-free
     _hearing: threading.Lock = field(default_factory=threading.Lock)
     _speaking: threading.Lock = field(default_factory=threading.Lock)
     _guard: threading.Lock = field(default_factory=threading.Lock)
     _hearing_profiles: set[str] = field(default_factory=set[str])
     _speaking_profiles: set[str] = field(default_factory=set[str])
+    _listening_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
     _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
     _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
@@ -160,6 +188,10 @@ class Speech:
     _live: dict[tuple[str, str], StreamSpeaker] = field(
         default_factory=dict[tuple[str, str], "StreamSpeaker"]
     )
+
+    def __post_init__(self) -> None:
+        """Read the wake word models the same config names."""
+        self.wake = WakeModels(self.cfg)
 
     def stream_began(self, root: Path, session: str, speaker: StreamSpeaker | None = None) -> None:
         """Note a reply of this chat being spoken as it streams, until `stream_ended`."""
@@ -208,34 +240,77 @@ class Speech:
     def hear(self, root: Path, data: bytes) -> tuple[str, str]:
         """Transcribe a recording and keep it until its request is sent; return words and clip.
 
-        A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError.
-        A concurrent recording for the same profile raises `SpeechBusyError`.
-
-        Raises:
-            SpeechError: Voxtype could not transcribe it.
+        A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError, one that
+        can't be transcribed `hear_all`'s SpeechError, and a second one of the same profile
+        `SpeechBusyError`.
         """
         samples = read_wav(data)
+        with self._claim(self._hearing_profiles, root.name):
+            words = self.hear_all(samples)
+            return words, self.keep_pending(root, samples, words)
+
+    def hear_all(self, samples: NDArray[np.int16]) -> str:
+        """Transcribe a recording, after the one before it.
+
+        Raises:
+            SpeechError: it could not be transcribed.
+        """
         from jarvis.audio import AudioError  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
 
-        with self._claim(self._hearing_profiles, root.name):
-            with self._hearing:
-                if self.transcribe is None:
-                    self.transcribe = _voxtype(self.cfg)
-                try:
-                    words = self.transcribe(samples).strip()
-                except AudioError as exc:
-                    log.warning("a web recording could not be transcribed: %s", exc)
-                    raise SpeechError from exc
-            clip = uuid4().hex
-            pending = _speech_dir(root, PENDING)
+        with self._hearing:
+            if self.transcribe is None:
+                self.transcribe = _voxtype(self.cfg)
             try:
-                _expire(pending)
-                _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
-                _write_new(pending, f"{clip}.txt", words.encode())
-                _trim_pending(pending)
-            finally:
-                os.close(pending)
-            return words, clip
+                return self.transcribe(samples).strip()
+            except AudioError as exc:
+                log.warning("a web recording could not be transcribed: %s", exc)
+                raise SpeechError from exc
+
+    def live(self, samples: NDArray[np.int16]) -> str | None:
+        """Transcribe speech still being said on the speech server, or None when it can't be now.
+
+        It never waits: whole recordings go first, and the next pass hears this sound again.
+        """
+        if not self._hearing.acquire(blocking=False):
+            return None
+        try:
+            if self.live_words is None:
+                self.live_words = _live_words(self.cfg)
+            return self.live_words(samples)
+        finally:
+            self._hearing.release()
+
+    @contextlib.contextmanager
+    def dictation(self, root: Path) -> Generator[Dictation]:
+        """Give a profile its one dictation, for as long as the block lasts.
+
+        Raises:
+            SpeechBusyError: the profile has one already, or `MAX_DICTATIONS` others do.
+            SpeechError: the speech detection model can't be loaded.
+        """
+        with self._claim(self._listening_profiles, root.name):
+            if len(self._listening_profiles) > MAX_DICTATIONS:
+                raise SpeechBusyError
+            try:
+                vad = self.vad() if self.vad is not None else _vad(self.cfg)
+            except (OSError, RuntimeError, ValueError) as exc:
+                log.warning("speech detection can't be loaded: %s", type(exc).__name__)
+                raise SpeechError from exc
+            yield Dictation(self, vad, self.cfg.audio.vad_threshold)
+
+    @staticmethod
+    def keep_pending(root: Path, samples: NDArray[np.int16], words: str) -> str:
+        """Keep a recording and its words until its request is sent; return its clip."""
+        clip = uuid4().hex
+        pending = _speech_dir(root, PENDING)
+        try:
+            _expire(pending)
+            _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
+            _write_new(pending, f"{clip}.txt", words.encode())
+            _trim_pending(pending)
+        finally:
+            os.close(pending)
+        return clip
 
     @staticmethod
     def keep_heard(root: Path, session: str, clip: str) -> None:
@@ -533,7 +608,9 @@ class Speech:
     def ready(self) -> dict[str, object]:
         """Say whether each half can run here, without loading or running either."""
         return {
-            "transcribe": self.transcribe is not None or shutil.which("voxtype") is not None,
+            "transcribe": self.transcribe is not None
+            or bool(self.cfg.audio.speech_server)
+            or shutil.which("voxtype") is not None,
             "transcribe_model": _transcribe_model_label(self.cfg),
             "speak": self.can_speak(),
         }
@@ -554,6 +631,16 @@ def _transcribe_model_label(cfg: config.Config) -> str:
         name = raw
     engine = (cfg.audio.transcribe_engine or "").strip()
     return f"{name} ({engine})" if engine and name else name
+
+
+def _vad(cfg: config.Config) -> VadModel:
+    from jarvis.audio import Vad  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
+    from jarvis.cli.common import VAD_MODEL  # ruff: ignore[import-outside-top-level] - as above
+
+    path = cfg.data_dir / VAD_MODEL
+    if not path.is_file():
+        raise FileNotFoundError
+    return Vad(path)
 
 
 def _voice_files(cfg: config.Config) -> bool:

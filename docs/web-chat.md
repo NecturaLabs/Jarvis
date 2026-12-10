@@ -292,11 +292,7 @@ no reply runs. The chat can't be opened again; its transcript moves under `trans
 so the record stays on disk (as the terms of use say) without Jarvis indexing or recalling it. The
 page names the signed-in person as Owner or Tester under their name.
 
-The microphone button records up to a minute in the browser. The page sends the recording as
-16 kHz mono WAV, and it is turned into text the way spoken requests are: by the owner's speech
-server when one is set ([speech-server.md](speech-server.md)), else by Voxtype with the voice's own
-settings (voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
-before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
+**Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
 a reply's language requires it). Each new reply is synthesized sentence by sentence while its
 text streams and kept with its chat. **Play** starts at once either way: a kept reply plays whole
@@ -318,6 +314,35 @@ at startup so the first spoken reply avoids cold ONNX load delays. Each kind of 
 request at a time. A reply played after the profile's voice changed is spoken anew in the new
 voice and kept too, beside the earlier voice's recording. While Jarvis works before replying, live tool steps and progress appear inline above
 the reply and collapse into a step summary once the answer begins.
+
+## Speak
+
+The microphone button dictates into the message box for up to five minutes. With a speech server set
+([speech-server.md](speech-server.md)) the words appear while you speak, after what the box already held, and a
+later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
+the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
+when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
+(voxtype-web.toml in Jarvis's config folder). If the connection breaks, the page uploads the recording it holds.
+
+The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
+in that browser and off until you turn it on:
+
+- The page waits for the wake words of `audio.wake_words`, with their own thresholds. It listens by itself, in the
+  browser: before a wake word, no sound leaves the device. The models (about 7 MB each) are fetched the first time.
+- After the wake word, two short tones say it was heard and a reply being spoken stops. Say the request; it is
+  sent when you stop talking. **Cancel** or Esc drops it.
+- Its reply is always spoken, also with **Speak replies** off, as is the reply to a message you dictate while the
+  page listens.
+- It goes to the open chat, or starts a new one when none is open. While a reply runs, it is added to it or
+  queued, as your setting for sending during a reply says. What is in the message box stays there.
+- Only the microphone is used. The page asks the browser to remove the computer's own sound, and refuses an input
+  that is nothing else.
+- One tab of a browser listens: the one you last turned to. A page must be open and, on a phone, visible; the
+  page keeps the phone's screen on.
+- Leave it off on a PC where the desktop Jarvis listens too: both would answer.
+
+Measured 2026-12-10 with recordings of real conversation sent at speaking pace: the first words came after 0.8 to
+1 s, new ones every 0.65 s, and the final text 0.26 s after the end (0.30 s at p90).
 
 ## Images
 

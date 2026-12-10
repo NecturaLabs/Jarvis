@@ -1,0 +1,604 @@
+"""Live dictation: words while they are said, over the web chat's WebSocket."""
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import socket
+import threading
+import time
+from dataclasses import replace
+from typing import TYPE_CHECKING, override
+
+import httpx
+import numpy as np
+import pytest
+from wsproto import ConnectionType, WSConnection
+from wsproto.events import (
+    AcceptConnection,
+    BytesMessage,
+    CloseConnection,
+    Ping,
+    Pong,
+    RejectConnection,
+    Request,
+    TextMessage,
+)
+
+from jarvis.audio.base import FRAME, RATE
+from jarvis.config import Config, ModelConfig
+from jarvis.model import StrataModel
+from jarvis.voice.parts import VadModel
+from jarvis.webchat import listen
+from jarvis.webchat.chat import ChatService
+from jarvis.webchat.dictation import STEP_S, WINDOW_S, Dictation
+from jarvis.webchat.server import Handler, Server, Site
+from jarvis.webchat.speech import (
+    MAX_DICTATIONS,
+    Speech,
+    SpeechBusyError,
+    SpeechError,
+    speech_folder,
+)
+from jarvis.webchat.terms import TERMS_VERSION
+from jarvis.webchat.wake_models import PART_BYTES
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+_NO_MODEL = StrataModel(
+    ModelConfig(base_url="http://127.0.0.1:9/v1", model="none"),
+    "none",
+    transport=httpx.MockTransport(lambda _request: httpx.Response(503)),
+)
+LOUD = np.full(FRAME, 9_000, np.int16)
+QUIET = np.zeros(FRAME, np.int16)
+
+
+class _Vad(VadModel):
+    """Speech is any frame with sound in it."""
+
+    @override
+    def speech_probability(self, frame: NDArray[np.int16]) -> float:
+        return float(np.abs(frame).max() > 100)
+
+    @override
+    def reset(self) -> None:
+        """Nothing is remembered."""
+
+
+class _Ears:
+    """Counts seconds of sound instead of hearing words."""
+
+    def __init__(self) -> None:
+        self.live_calls: list[float] = []
+        self.whole_calls: list[float] = []
+        self.down = False
+
+    def live(self, samples: NDArray[np.int16]) -> str | None:
+        if self.down:
+            return None
+        self.live_calls.append(len(samples) / RATE)
+        return f"live{len(self.live_calls)}"
+
+    def hear_all(self, samples: NDArray[np.int16]) -> str:
+        self.whole_calls.append(len(samples) / RATE)
+        return f"whole{len(self.whole_calls)}"
+
+
+def _dictation() -> tuple[Dictation, _Ears]:
+    ears = _Ears()
+    return Dictation(ears, _Vad(), 0.5), ears
+
+
+def _say(dictation: Dictation, seconds: float, frame: NDArray[np.int16] = LOUD) -> None:
+    for _ in range(round(seconds * RATE / FRAME)):
+        dictation.add(frame.astype("<i2").tobytes())
+
+
+def test_silence_is_never_transcribed() -> None:
+    dictation, ears = _dictation()
+    _say(dictation, 30, QUIET)
+    assert not dictation.due
+    assert not dictation.finish()
+    assert ears.live_calls == ears.whole_calls == []
+
+
+def test_a_pass_is_due_after_enough_new_speech() -> None:
+    dictation, _ = _dictation()
+    _say(dictation, STEP_S / 2)
+    assert not dictation.due
+    _say(dictation, STEP_S)
+    assert dictation.due
+    assert dictation.listen() == "live1"
+    _say(dictation, 0.16, QUIET)
+    assert not dictation.due
+    _say(dictation, 0.16, QUIET)
+    assert dictation.due  # the phrase is over: one pass with its soft ending
+    dictation.listen()
+    _say(dictation, STEP_S * 2, QUIET)
+    assert not dictation.due
+
+
+def test_the_silence_before_the_first_word_is_left_out() -> None:
+    dictation, ears = _dictation()
+    _say(dictation, 8, QUIET)
+    _say(dictation, 2)
+    dictation.listen()
+    assert ears.live_calls[0] == pytest.approx(2.5, abs=0.2)
+
+
+def test_words_heard_to_the_end_are_not_transcribed_again() -> None:
+    dictation, ears = _dictation()
+    _say(dictation, 2)
+    _say(dictation, 0.4, QUIET)
+    dictation.listen()
+    assert dictation.finish() == "live1"
+    assert ears.whole_calls == []
+
+
+def test_words_said_after_the_last_pass_are_heard_at_the_end() -> None:
+    dictation, ears = _dictation()
+    _say(dictation, 2)
+    dictation.listen()  # ends on the last word itself: its soft ending may be missing
+    assert dictation.finish() == "whole1"
+    assert ears.whole_calls == [pytest.approx(2, abs=0.1)]
+
+
+def test_a_long_dictation_is_cut_at_a_pause_and_never_heard_twice() -> None:
+    dictation, ears = _dictation()
+    _say(dictation, 14)
+    _say(dictation, 0.4, QUIET)
+    _say(dictation, WINDOW_S - 14)
+    assert dictation.listen() == "live1 live2"
+    assert ears.live_calls[0] == pytest.approx(14.2, abs=0.25)  # the pause
+    assert ears.live_calls[1] == pytest.approx(6.2, abs=0.25)
+    _say(dictation, 2)
+    assert dictation.listen() == "live1 live3"
+    assert dictation.finish() == "live1 whole1"
+
+
+def test_pieces_the_server_could_not_hear_are_heard_at_the_end() -> None:
+    dictation, ears = _dictation()
+    ears.down = True
+    _say(dictation, 25)
+    assert dictation.listen() is None
+    assert dictation.finish() == "whole1 whole2"
+    assert sum(ears.whole_calls) == pytest.approx(25, abs=0.2)
+
+
+def test_a_piece_missed_once_is_heard_by_the_next_pass() -> None:
+    dictation, ears = _dictation()
+    ears.down = True
+    _say(dictation, 25)
+    dictation.listen()
+    ears.down = False
+    _say(dictation, 1)
+    words = dictation.listen()
+    assert words is not None
+    assert len(words.split()) == 2
+
+
+def test_half_a_sample_at_the_end_of_a_message_is_kept_for_the_next() -> None:
+    dictation, _ = _dictation()
+    sound = LOUD.astype("<i2").tobytes()
+    dictation.add(sound[:101])
+    dictation.add(sound[101:])
+    assert (dictation.samples() == LOUD).all()
+
+
+# --- over the WebSocket -------------------------------------------------------------------------
+
+
+class _Page:
+    """The page's end of the socket."""
+
+    def __init__(self, port: int, headers: dict[str, str], path: str = "/api/listen") -> None:
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.ws = WSConnection(ConnectionType.CLIENT)
+        asked = Request(host=f"127.0.0.1:{port}", target=path, extra_headers=[
+            (name.encode(), value.encode()) for name, value in headers.items()
+        ])  # fmt: skip
+        self.sock.sendall(self.ws.send(asked))
+        self.events: list[object] = []
+        self.status = self._status()
+
+    def _status(self) -> int:
+        event = self.next()
+        if isinstance(event, AcceptConnection):
+            return 101
+        assert isinstance(event, RejectConnection)
+        return event.status_code
+
+    def next(self) -> object:
+        while not self.events:
+            data = self.sock.recv(65_536)
+            self.ws.receive_data(data or None)
+            self.events += list(self.ws.events())
+        return self.events.pop(0)
+
+    def message(self) -> dict[str, object]:
+        text = ""
+        while True:
+            event = self.next()
+            assert isinstance(event, TextMessage), event
+            text += event.data
+            if event.message_finished:
+                return json.loads(text)
+
+    def say(self, seconds: float, frame: NDArray[np.int16] = LOUD) -> None:
+        sound = np.tile(frame, round(seconds * RATE / FRAME)).astype("<i2").tobytes()
+        self.sock.sendall(self.ws.send(BytesMessage(data=sound)))
+
+    def text(self, **message: object) -> None:
+        self.sock.sendall(self.ws.send(TextMessage(data=json.dumps(message))))
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def _speech(words: Callable[[NDArray[np.int16]], str | None] = lambda _s: "play jazz") -> Speech:
+    return Speech(Config(), transcribe=lambda _s: "play some jazz", live_words=words, vad=_Vad)
+
+
+@pytest.fixture
+def speech() -> Speech:
+    return _speech()
+
+
+@pytest.fixture
+def site(tmp_path: Path, speech: Speech) -> Iterator[tuple[Server, str]]:
+    server = Server(0, Site("", tmp_path, ChatService(_NO_MODEL, speech=speech)))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server, origin
+    server.shutdown()
+    server.server_close()
+
+
+def _accept_terms(origin: str) -> None:
+    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+        body = {"version": TERMS_VERSION}
+        answer = client.post("/api/consent", json=body, headers={"Origin": origin})
+    assert answer.status_code == 200
+
+
+@pytest.fixture
+def page(site: tuple[Server, str]) -> Iterator[_Page]:
+    server, origin = site
+    _accept_terms(origin)
+    page = _Page(server.server_address[1], {"Origin": origin})
+    assert page.status == 101
+    yield page
+    page.close()
+
+
+def test_words_come_while_they_are_said_and_the_recording_is_kept(
+    page: _Page, tmp_path: Path
+) -> None:
+    assert page.message() == {"type": "ready"}
+    page.say(1)
+    assert page.message() == {"type": "words", "text": "play jazz"}
+    page.say(1)
+    page.text(type="stop")
+    final = page.message()
+    assert (final["type"], final["text"]) == ("final", "play some jazz")
+    assert isinstance(page.next(), CloseConnection)
+    (pending,) = tmp_path.glob("profiles/*/state/jarvis/speech/pending/*.wav")
+    assert pending.stem == final["clip"]
+    assert pending.with_suffix(".txt").read_text() == "play some jazz"
+
+
+def test_a_dictation_with_no_words_keeps_nothing(page: _Page, tmp_path: Path) -> None:
+    page.message()
+    page.say(2, QUIET)
+    page.text(type="stop")
+    assert page.message() == {"type": "final", "text": "", "clip": ""}
+    assert not list(tmp_path.glob("profiles/*/state/jarvis/speech/pending/*"))
+
+
+def test_closing_the_socket_drops_what_was_said(
+    page: _Page, site: tuple[Server, str], tmp_path: Path
+) -> None:
+    page.message()
+    page.say(1)
+    page.message()
+    page.close()
+    _until(lambda: _listens_again(site))
+    assert not list(tmp_path.glob("profiles/*/state/jarvis/speech/pending/*"))
+
+
+def _until(done: Callable[[], bool]) -> None:
+    end = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def _listens_again(site: tuple[Server, str]) -> bool:
+    """Whether the person's last dictation is over: only then is another let in."""
+    page = _Page(site[0].server_address[1], {"Origin": site[1]})
+    page.close()
+    return page.status == 101
+
+
+def test_a_second_dictation_of_the_same_person_is_refused(
+    page: _Page, site: tuple[Server, str]
+) -> None:
+    page.message()
+    second = _Page(site[0].server_address[1], {"Origin": site[1]})
+    assert second.status == 429
+    second.close()
+
+
+def test_a_dictation_that_fails_says_so(
+    page: _Page, speech: Speech, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_self: Speech, _samples: NDArray[np.int16]) -> str:
+        raise SpeechError
+
+    monkeypatch.setattr(Speech, "hear_all", broken)
+    speech.live_words = lambda _s: None
+    page.message()
+    page.say(1)
+    page.text(type="stop")
+    assert page.message()["type"] == "error"
+
+
+def test_a_page_signed_out_meanwhile_is_cut_off(
+    page: _Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(listen, "CHECK_S", 0.0)
+    page.message()
+    monkeypatch.setattr(Handler, "_identity", lambda _self: None)
+    page.say(0.1)
+    assert isinstance(page.next(), CloseConnection)
+
+
+def test_a_page_that_stops_sending_is_let_go(
+    page: _Page, site: tuple[Server, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page.message()
+    monkeypatch.setattr(listen, "IDLE_S", 0.1)
+    _until(lambda: _listens_again(site))
+
+
+def test_a_dictation_ends_by_itself_at_its_limit(
+    page: _Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(listen, "MAX_HEARD_S", 1)
+    page.message()
+    page.say(2)
+    while (message := page.message())["type"] == "words":
+        pass
+    assert message["type"] == "final"
+
+
+def test_an_endless_text_message_is_cut_off(page: _Page, site: tuple[Server, str]) -> None:
+    page.message()
+    page.text(type="x" * 5_000)
+    _until(lambda: _listens_again(site))
+
+
+def test_a_ping_is_answered(page: _Page) -> None:
+    page.message()
+    page.sock.sendall(page.ws.send(Ping(payload=b"hi")))
+    event = page.next()
+    assert isinstance(event, Pong)
+    assert bytes(event.payload) == b"hi"
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}], ids=str
+)
+def test_another_site_can_not_listen(site: tuple[Server, str], headers: dict[str, str]) -> None:
+    _accept_terms(site[1])
+    page = _Page(site[0].server_address[1], headers)
+    assert page.status == 403
+    page.close()
+
+
+def test_the_terms_come_first(site: tuple[Server, str]) -> None:
+    page = _Page(site[0].server_address[1], {"Origin": site[1]})
+    assert page.status == 403
+    page.close()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"Upgrade": "h2c"},
+        {"Connection": "close"},
+        {"Sec-WebSocket-Version": "8"},
+        {"Sec-WebSocket-Key": "short"},
+        {"Sec-WebSocket-Key": "not base64!"},
+    ],
+    ids=str,
+)
+def test_anything_but_a_websocket_is_refused(
+    site: tuple[Server, str], broken: dict[str, str]
+) -> None:
+    _accept_terms(site[1])
+    headers = {
+        "Origin": site[1],
+        "Upgrade": "websocket",
+        "Connection": "keep-alive, Upgrade",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),
+    }
+    with httpx.Client(base_url=site[1], timeout=10, trust_env=False) as client:
+        assert client.get("/api/listen", headers=headers | broken).status_code == 400
+
+
+def test_only_so_many_people_dictate_at_once(tmp_path: Path, speech: Speech) -> None:
+    with contextlib.ExitStack() as others:
+        for number in range(MAX_DICTATIONS):
+            others.enter_context(speech.dictation(tmp_path / str(number)))
+        with pytest.raises(SpeechBusyError), speech.dictation(tmp_path / "one more"):
+            pass
+    with speech.dictation(tmp_path / "one more"):
+        pass
+
+
+def test_no_live_words_while_a_whole_recording_is_heard() -> None:
+    hearing, heard = threading.Event(), threading.Event()
+
+    def slowly(_samples: NDArray[np.int16]) -> str:
+        hearing.set()
+        assert heard.wait(5)
+        return "a whole recording"
+
+    speech = replace(_speech(), transcribe=slowly)
+    whole = threading.Thread(target=speech.hear_all, args=(LOUD,))
+    whole.start()
+    assert hearing.wait(5)
+    assert speech.live(LOUD) is None
+    heard.set()
+    whole.join()
+    assert speech.live(LOUD) == "play jazz"
+
+
+def test_without_a_speech_server_there_are_no_live_words() -> None:
+    assert Speech(Config()).live(LOUD) is None
+
+
+def test_a_missing_speech_detection_model_is_said(tmp_path: Path) -> None:
+    speech = Speech(Config(data_dir=tmp_path))
+    with pytest.raises(SpeechError), speech.dictation(tmp_path / "local"):
+        pass
+    assert not speech_folder(tmp_path / "local").exists()
+
+
+# --- hands-free: a request after the wake word --------------------------------------------------
+
+
+@pytest.fixture
+def request_page(site: tuple[Server, str]) -> Iterator[_Page]:
+    _accept_terms(site[1])
+    page = _Page(site[0].server_address[1], {"Origin": site[1]}, "/api/listen?request=1")
+    assert page.message() == {"type": "ready"}
+    yield page
+    page.close()
+
+
+def _final(page: _Page) -> dict[str, object]:
+    while (message := page.message())["type"] == "words":
+        pass
+    return message
+
+
+def test_a_request_ends_by_itself_when_the_person_stops_talking(request_page: _Page) -> None:
+    request_page.say(2)
+    request_page.say(Config().audio.end_silence_s + 0.2, QUIET)
+    final = _final(request_page)
+    assert final["type"] == "final"
+    assert final["text"] in {"play jazz", "play some jazz"}
+    assert final["clip"]
+
+
+def test_a_wake_word_with_nothing_after_it_is_no_request(request_page: _Page) -> None:
+    request_page.say(2 * FRAME / RATE)  # the wake word's own end
+    request_page.say(Config().audio.no_speech_timeout_s, QUIET)
+    assert _final(request_page) == {"type": "final", "text": "", "clip": ""}
+
+
+def test_a_request_has_the_voice_services_length_limit() -> None:
+    dictation, _ = _dictation()
+    audio = Config().audio
+    _say(dictation, audio.max_utterance_s - 1)
+    assert not dictation.ended(audio)
+    _say(dictation, 1.1)
+    assert dictation.ended(audio)
+
+
+def test_a_short_pause_does_not_end_a_request() -> None:
+    dictation, _ = _dictation()
+    audio = Config().audio
+    _say(dictation, 2)
+    _say(dictation, audio.end_silence_s / 2, QUIET)
+    assert not dictation.ended(audio)
+    _say(dictation, audio.end_silence_s / 2 + 0.1, QUIET)
+    assert dictation.ended(audio)
+
+
+def test_words_whisper_hears_in_noise_are_no_request(tmp_path: Path) -> None:
+    speech = _speech(lambda _s: "Thank you for watching.")
+    server = Server(0, Site("", tmp_path, ChatService(_NO_MODEL, speech=speech)))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        _accept_terms(origin)
+        page = _Page(server.server_address[1], {"Origin": origin}, "/api/listen?request=1")
+        page.message()
+        page.say(1)
+        page.say(Config().audio.end_silence_s + 0.2, QUIET)
+        assert not _final(page)["text"]
+        page.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# --- the wake word models the page listens with -------------------------------------------------
+
+
+@pytest.fixture
+def models(speech: Speech, tmp_path: Path) -> dict[str, bytes]:
+    folder = tmp_path / "data" / "wake"
+    folder.mkdir(parents=True)
+    files = {"hey_there_v2": os.urandom(PART_BYTES + 7), "other": b"not configured"}
+    for name, data in files.items():
+        (folder / f"{name}.onnx").write_bytes(data)
+    cfg = Config.model_validate({
+        "data_dir": tmp_path / "data",
+        "audio": {"wake_words": ["hey_there_v2", "gone"], "wake_thresholds": {"hey_there_v2": 0.6}},
+    })  # fmt: skip
+    speech.wake.cfg = cfg
+    return files
+
+
+def test_the_page_gets_the_configured_wake_words_in_parts(
+    site: tuple[Server, str], models: dict[str, bytes]
+) -> None:
+    _accept_terms(site[1])
+    data = models["hey_there_v2"]
+    digest = hashlib.sha256(data).hexdigest()
+    with httpx.Client(base_url=site[1], timeout=10, trust_env=False) as client:
+        assert client.get("/api/me").json()["hands_free"] is True
+        assert client.get("/api/wake").json()["models"] == [
+            {
+                "phrase": "Hey There",
+                "threshold": 0.6,
+                "sha256": digest,
+                "bytes": len(data),
+                "parts": 2,
+            }
+        ]
+        url = f"/api/wake/model?id={digest}&part="
+        parts = [client.get(f"{url}{number}").content for number in (0, 1)]
+        assert b"".join(parts) == data
+        other = hashlib.sha256(models["other"]).hexdigest()
+        for wrong in (f"{url}2", f"{url}-1", f"{url}x", "/api/wake/model", "/api/wake/model?id=.."):
+            assert client.get(wrong).status_code == 404
+        assert client.get(f"/api/wake/model?id={other}&part=0").status_code == 404
+
+
+def test_a_retrained_wake_word_is_read_again(speech: Speech, models: dict[str, bytes]) -> None:
+    (before,) = speech.wake.models()
+    assert before.data == models["hey_there_v2"]
+    (speech.wake.paths()["hey_there_v2"]).write_bytes(b"retrained")
+    (after,) = speech.wake.models()
+    assert after.data == b"retrained"
+
+
+def test_wake_words_are_for_people_signed_in(site: tuple[Server, str]) -> None:
+    with httpx.Client(base_url=site[1], timeout=10, trust_env=False) as client:
+        assert client.get("/api/wake").status_code == 403
+        assert client.get("/api/wake/model?id=x&part=0").status_code == 403
+        assert client.get("/api/me").json()["hands_free"] is False

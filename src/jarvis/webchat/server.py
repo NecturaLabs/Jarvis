@@ -10,17 +10,15 @@ import time
 from dataclasses import dataclass, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__, voices
+from jarvis import __version__
 from jarvis.config import EFFORTS, ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import run_control
+from jarvis.webchat import listen, run_control
 from jarvis.webchat.auth import (
     FLOW_AGE,
-    GOOGLE_AVATAR_ORIGIN,
     SESSION_AGE,
     SESSION_COOKIE,
     AuthError,
@@ -47,12 +45,14 @@ from jarvis.webchat.images import (
     image_id,
 )
 from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
+from jarvis.webchat.pagefiles import ASSET_DIR, ASSETS, CSP, UI_BUILD
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.run_control import Sender
 from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import (
     MAX_AUDIO_BYTES,
+    MAX_DICTATIONS,
     SpeechBusyError,
     SpeechError,
     audio_format,
@@ -80,75 +80,19 @@ from jarvis.webchat.writes import write_in_pieces
 if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterable, Iterator
+    from pathlib import Path
 
     from jarvis.webchat.auth import AuthStore, OAuthProvider
     from jarvis.webchat.chat import ChatService
     from jarvis.webchat.runs import Run, Subscription
+    from jarvis.webchat.wake_models import WakeModel
 
 LOG = logging.getLogger(__name__)
-ASSET_DIR = Path(__file__).parent / "ui"
-ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/chat.css": ("chat.css", "text/css; charset=utf-8"),
-    "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
-    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
-    "/mark.svg": ("mark.svg", "image/svg+xml"),
-    "/mark-busy.svg": ("mark-busy.svg", "image/svg+xml"),
-    "/mark-ready.svg": ("mark-ready.svg", "image/svg+xml"),
-    "/google-signin.png": ("google-signin.png", "image/png"),
-    "/recorder.js": ("recorder.js", "text/javascript; charset=utf-8"),
-    "/schibsted-grotesk-latin.woff2": ("schibsted-grotesk-latin.woff2", "font/woff2"),
-    "/schibsted-grotesk-latin-ext.woff2": ("schibsted-grotesk-latin-ext.woff2", "font/woff2"),
-    "/ibm-plex-sans-latin.woff2": ("ibm-plex-sans-latin.woff2", "font/woff2"),
-    "/ibm-plex-sans-latin-ext.woff2": ("ibm-plex-sans-latin-ext.woff2", "font/woff2"),
-    "/ibm-plex-sans-hebrew-400.woff2": ("ibm-plex-sans-hebrew-400.woff2", "font/woff2"),
-    "/ibm-plex-sans-hebrew-600.woff2": ("ibm-plex-sans-hebrew-600.woff2", "font/woff2"),
-    "/ibm-plex-mono-400-latin.woff2": ("ibm-plex-mono-400-latin.woff2", "font/woff2"),
-    "/ibm-plex-mono-500-latin.woff2": ("ibm-plex-mono-500-latin.woff2", "font/woff2"),
-    "/terms": ("terms.html", "text/html; charset=utf-8"),
-    # Math typesetting: the script loads when a reply first holds math, each font when it is used.
-    "/chat-katex.js": ("chat-katex.js", "text/javascript; charset=utf-8"),
-    **{
-        f"/{font.name}": (font.name, "font/woff2")
-        for font in sorted(ASSET_DIR.glob("KaTeX_*.woff2"))
-    },
-    **{
-        f"/voice-demos/{voice.id}.mp3": (f"voice-demos/{voice.id}.mp3", "audio/mpeg")
-        for voice in voices.VOICES
-        if voice.prefix == voices.KOKORO
-    },
-    **{
-        f"/voice-demos/bluetts_{voice.id}.mp3": (
-            f"voice-demos/bluetts_{voice.id}.mp3",
-            "audio/mpeg",
-        )
-        for voice in voices.BLUETTS_VOICES
-    },
-}
-AVATARS = f"https://cdn.discordapp.com {GOOGLE_AVATAR_ORIGIN}"
-CSP = (
-    f"default-src 'self'; img-src 'self' blob: {AVATARS}; media-src 'self' blob:; "
-    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-)
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
-
-
-def _ui_build() -> str:
-    """Fingerprint the shipped UI files so open tabs notice a newly deployed backend."""
-    digest = hashlib.sha256()
-    for name in sorted({asset[0] for asset in ASSETS.values()}):
-        path = ASSET_DIR / name
-        if path.is_file():
-            digest.update(name.encode())
-            digest.update(path.read_bytes())
-    return digest.hexdigest()[:8]
-
-
-UI_BUILD = _ui_build()
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +137,7 @@ class Server(ThreadingHTTPServer):
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
         self.alt_svc: str | None = None
-        self._connections = threading.BoundedSemaphore(32)
+        self._connections = threading.BoundedSemaphore(32 + MAX_DICTATIONS)
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
         if not bind:
             self.socket.close()
@@ -497,6 +441,8 @@ class Handler(BaseHTTPRequestHandler):
             self._spotify(url.path, url.query)
         elif url.path == "/api/status":
             self._json(self._status())
+        elif url.path == "/api/listen":
+            self._listen(request=url.query == "request=1")
         elif url.path in {
             "/api/me",
             "/api/chat",
@@ -509,6 +455,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/reply-image",
             "/api/memories",
             "/api/access",
+            "/api/wake",
+            "/api/wake/model",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -546,6 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             },
             "sandbox": self._site.chat.sandbox is not None,
             "speech": self._site.chat.speech is not None,
+            "hands_free": bool(self._site.chat.speech and self._site.chat.speech.wake.paths()),
             "vision": self._site.chat.vision_enabled(),
             "terms": TERMS_VERSION,
             "consented": consented,
@@ -585,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
             "/api/access": lambda: self._read_access(user),
+            "/api/wake": lambda: self._json({"models": [m.about() for m in self._wake_models()]}),
+            "/api/wake/model": lambda: self._wake_model(query),
         }
         if handler := simple.get(path):
             handler()
@@ -617,6 +568,24 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
         else:
             self._json(found)
+
+    def _wake_model(self, query: str) -> None:
+        """Send one part of a wake word model, for the page to listen with."""
+        try:
+            values = parse_qs(query, max_num_fields=2)
+            (sha256,), (number,) = values.get("id", []), values.get("part", [])
+            part = int(number)
+        except ValueError:
+            sha256, part = "", 0
+        for model in self._wake_models():
+            if model.sha256 == sha256 and (data := model.part(part)):
+                self._send(HTTPStatus.OK, "application/octet-stream", data)
+                return
+        self._error(HTTPStatus.NOT_FOUND, "This wake word could not be found.")
+
+    def _wake_models(self) -> list[WakeModel]:
+        speech = self._site.chat.speech
+        return speech.wake.models() if speech is not None else []
 
     def _reply_image(self, history: Chats, query: str) -> None:
         try:
@@ -1288,7 +1257,7 @@ class Handler(BaseHTTPRequestHandler):
         except TimeoutError:
             self._error(HTTPStatus.REQUEST_TIMEOUT, "The recording took too long to arrive.")
         except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and a minute.")
+            self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and five minutes.")
         except OSError as exc:  # the disk, or the connection: the error names no path
             LOG.warning("A web recording could not be received or kept (%s).", type(exc).__name__)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
@@ -1301,6 +1270,29 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
         else:
             self._json({"text": words, "clip": clip})
+
+    def _listen(self, *, request: bool) -> None:
+        """Turn a person's speech into words while they say it, over a WebSocket.
+
+        A WebSocket is not held to CORS: the origin is checked here, before the session.
+        """
+        speech = self._site.chat.speech
+        if not self._from_page() and self.headers.get_all("Origin") != [self._origin()]:
+            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+        elif (user := self._admitted()) and speech is None:
+            self._error(HTTPStatus.NOT_FOUND, "Speech is not available here.")
+        elif user and speech is not None:
+            profile = self._profile(user)
+            root = self._history(profile).file.parent
+
+            def alive() -> bool:
+                now = self._identity()
+                return now is not None and self._profile(now) == profile
+
+            self.close_connection = True
+            listener = listen.Listener(speech, root, alive, request=request)
+            if refused := listen.serve(self.connection, self.headers, listener):
+                self._error(*refused)
 
     def _delete_chat(self, profile: str, body: dict[str, object]) -> None:
         """Remove one of the profile's chats from its list while none of its requests runs."""

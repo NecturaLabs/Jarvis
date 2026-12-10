@@ -15,6 +15,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
   `jarvis doctor` says whether it answers.
 
+- The web chat shows your words in the message box while you dictate, with a speech server set, for up to five
+  minutes instead of one. An edit made meanwhile is kept, and sending finishes the dictation first (ADR 0058).
+
+- Hands-free listening in the web chat: the ear button has the page wait for your wake words, then sends what you
+  say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is sent or kept before it is
+  heard, and only the microphone is used. The terms of use say so, and ask everyone to accept them again.
+
 - The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch (keys `m` and `a`).
   A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
   reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.

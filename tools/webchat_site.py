@@ -32,6 +32,8 @@ KATEX_ASSETS = (*sorted(font.name for font in UI.glob("KaTeX_*.woff2")), "chat-k
 LEAF_ASSETS = (
     *FONT_ASSETS,
     *KATEX_ASSETS,
+    "chat-wake.js",
+    "wake-engine.wasm.gz",
     "theme.js",
     "recorder.js",
     "mark.svg",
@@ -147,7 +149,9 @@ def build(api: str, out: Path) -> None:
     (out / "version.json").write_text(json.dumps({"build": build_id}) + "\n", encoding="utf-8")
 
     csp = (
-        f"default-src 'self'; connect-src 'self' {api}; img-src 'self' blob: {AVATARS}; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+        f"connect-src 'self' {api} {api.replace('https:', 'wss:')}; "
+        f"img-src 'self' blob: {AVATARS}; "
         "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "form-action 'self'"
     )

@@ -53,6 +53,8 @@ export interface AccessibilityPrefs {
   underlineLinks: boolean;
   notifications: boolean;
   timeFormat: TimeFormat;
+  /** Listen for the wake word while the page is open. */
+  handsFree: boolean;
 }
 
 export interface ServiceStatus {
@@ -215,6 +217,7 @@ export interface Profile {
   linked_signins?: string[];
   sandbox?: boolean;
   speech?: boolean;
+  hands_free?: boolean;
   vision?: boolean;
   spotify?: boolean;
   file_rename?: boolean;

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   CornerDownRight,
+  Ear,
   ImagePlus,
   Lightbulb,
   ListChecks,
@@ -40,6 +41,7 @@ import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
 import { escStopsReply, modalOpen } from "@/lib/escStop";
+import { VoiceLine, type Voice } from "@/components/VoiceLine";
 import { useNow } from "@/lib/useNow";
 import type {
   BusySendMode,
@@ -112,6 +114,11 @@ interface ChatViewProps {
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
   onToggleMic: () => void;
+  voice: Voice;
+  wakePhrases: string[];
+  handsFree: boolean;
+  onToggleHandsFree: () => void;
+  onCancelRequest: () => void;
   onTogglePlayTurn: (turn: number) => void;
   onDismissSystemNote: (id: string) => void;
   onRunSlashCommand: (raw: string) => void;
@@ -439,6 +446,11 @@ export function ChatView({
   onAttachFiles,
   onRemoveImage,
   onToggleMic,
+  voice,
+  wakePhrases,
+  handsFree,
+  onToggleHandsFree,
+  onCancelRequest,
   onTogglePlayTurn,
   onDismissSystemNote,
   onRunSlashCommand,
@@ -518,6 +530,20 @@ export function ChatView({
       window.removeEventListener("keydown", onKey);
     };
   }, [ctxOpen, closeCtxPopover]);
+
+  // While a request is being said, Esc drops it, whatever has the focus; a reply goes on.
+  const hearing = voice.kind === "hearing";
+  React.useEffect(() => {
+    if (!hearing) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || modalOpen(document)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onCancelRequest();
+    };
+    window.addEventListener("keydown", onEsc, { capture: true });
+    return () => window.removeEventListener("keydown", onEsc, { capture: true });
+  }, [hearing, onCancelRequest]);
 
   // Esc stops a running reply from anywhere on the page; text fields, dialogs and menus keep their own.
   const stopRef = React.useRef(onStop);
@@ -610,7 +636,15 @@ export function ChatView({
   React.useLayoutEffect(() => {
     const box = inputRef.current;
     if (!box || typedRef.current.rendered(inputValue)) return;
-    if (box.value !== inputValue) box.value = inputValue;
+    if (box.value === inputValue) return;
+    const { selectionStart, selectionEnd, value } = box;
+    box.value = inputValue;
+    // Dictated words are added at the end: a caret inside the text stays where it was.
+    if (document.activeElement === box && selectionEnd < value.length && inputValue.startsWith(value.slice(0, selectionEnd))) {
+      box.setSelectionRange(selectionStart, selectionEnd);
+    } else {
+      box.scrollTop = box.scrollHeight;
+    }
   }, [inputValue, inputRef]);
 
   React.useEffect(() => {
@@ -784,6 +818,7 @@ export function ChatView({
 
       {/* Always on the page, so a screen reader hears the line when it appears. */}
       <NoticeLine notice={notice} hidden={Boolean(errorText)} onHold={onNoticeHold} />
+      <VoiceLine voice={voice} phrases={wakePhrases} onCancel={onCancelRequest} />
 
       <div className="relative">
         {slashItems.length > 0 ? (
@@ -993,19 +1028,38 @@ export function ChatView({
                     {canMic ? (
                       <button
                         type="button"
-                        disabled={busy || micDisabled}
+                        disabled={(busy && !recording) || micDisabled}
                         title={recording ? "Finish speaking" : "Speak your message"}
                         aria-label={recording ? "Finish speaking" : "Speak your message"}
                         onClick={onToggleMic}
                         className={cn(
                           "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
-                          busy && "max-sm:hidden",
+                          busy && !recording && "max-sm:hidden",
                           recording
                             ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
                             : "composer-control",
                         )}
                       >
                         <Mic className="size-4" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    {canMic && profile.hands_free ? (
+                      <button
+                        type="button"
+                        aria-pressed={handsFree}
+                        title={handsFree ? "Stop listening for the wake word" : "Listen for the wake word"}
+                        aria-label="Hands-free listening"
+                        onClick={onToggleHandsFree}
+                        className={cn(
+                          "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          busy && "max-sm:hidden",
+                          handsFree
+                            ? "border-accent-border bg-primary text-primary-foreground hover:bg-primary-hover"
+                            : "composer-control",
+                        )}
+                      >
+                        <Ear className="size-4" aria-hidden="true" />
                       </button>
                     ) : null}
 

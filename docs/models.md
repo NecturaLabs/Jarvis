@@ -1347,6 +1347,7 @@ alone never scored above 0.052. The full table and the choice are in
 | textual-image (pictures in the chat window) | 0.14.4 | LGPL-3.0-or-later |
 | tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.2 | MIT |
 | trafilatura (the main text of a web page) | 2.3.1 | Apache-2.0 |
+| wsproto (WebSocket framing for the web chat's live speech; needs h11, already in the lock) | 1.3.2 | MIT |
 
 What textual pulls in: rich 15.0.0, markdown-it-py 4.3.0, mdit-py-plugins 0.7.0, mdurl 0.1.2 and platformdirs
 4.14.8, all MIT (package metadata; the three markdown packages give it as a licence classifier).

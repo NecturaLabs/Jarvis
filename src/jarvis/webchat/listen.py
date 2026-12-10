@@ -1,0 +1,232 @@
+"""Speech turned into words while it is said: the web chat's microphone over a WebSocket.
+
+The page sends its microphone as 16 kHz mono 16-bit samples in binary messages and
+`{"type": "stop"}` when the person is done; closing the socket drops what was said. It is sent
+`ready`, `words` (all that is heard so far, which a later one may correct) and last `final`, with
+the recording's clip. One thread serves a socket: while a pass runs, the sound waits in the
+socket's own buffer.
+"""
+
+import base64
+import binascii
+import contextlib
+import json
+import logging
+import time
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from wsproto.connection import Connection, ConnectionType
+from wsproto.events import BytesMessage, CloseConnection, Message, Ping, TextMessage
+from wsproto.frame_protocol import CloseReason
+from wsproto.utilities import ProtocolError, generate_accept_token
+
+from jarvis.audio.stt import is_phantom
+from jarvis.voice.constants import TAIL_GAP_FRAMES
+from jarvis.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError
+
+if TYPE_CHECKING:
+    import socket
+    from collections.abc import Callable, Iterator
+    from email.message import Message as Headers
+    from pathlib import Path
+
+    from jarvis.webchat.dictation import Dictation
+    from jarvis.webchat.speech import Speech
+
+log = logging.getLogger(__name__)
+
+IDLE_S = 10.0  # a page that sends nothing for this long is gone
+POLL_S = 0.2
+WRITE_S = 10.0
+CHECK_S = 1.0  # how often the person's sign-in is checked again
+MAX_TEXT = 1024
+KEY_BYTES = 16
+
+
+class GoneError(Exception):
+    """The page closed the socket, broke the protocol or stopped sending."""
+
+
+def accept_token(headers: Headers) -> str:
+    """Return the answer to a WebSocket handshake, or "" when `headers` are not one."""
+    key = headers.get("Sec-WebSocket-Key", "")
+    upgrades = headers.get("Connection", "").lower().replace(" ", "").split(",")
+    try:
+        whole = len(base64.b64decode(key, validate=True)) == KEY_BYTES
+    except binascii.Error, ValueError:
+        whole = False
+    if (
+        not whole
+        or headers.get("Upgrade", "").lower() != "websocket"
+        or "upgrade" not in upgrades
+        or headers.get("Sec-WebSocket-Version") != "13"
+    ):
+        return ""
+    return generate_accept_token(key.encode()).decode()
+
+
+class Link:
+    """One WebSocket whose handshake was answered: messages in, events out."""
+
+    def __init__(self, sock: socket.socket) -> None:
+        """Speak for the server's end of `sock`."""
+        super().__init__()
+        self._sock = sock
+        self._frames = Connection(ConnectionType.SERVER)
+        self._text = ""
+
+    def receive(self) -> list[bytes | str]:
+        """Return what arrived within `POLL_S`: pieces of sound, and whole text messages.
+
+        Raises:
+            GoneError: the page is gone.
+        """
+        self._sock.settimeout(POLL_S)
+        try:
+            data = self._sock.recv(65_536)
+        except TimeoutError:
+            return []
+        except OSError as exc:
+            raise GoneError from exc
+        if not data:
+            raise GoneError
+        try:
+            self._frames.receive_data(data)
+            return [piece for event in self._frames.events() if (piece := self._take(event))]
+        except ProtocolError as exc:
+            raise GoneError from exc
+
+    def _take(self, event: object) -> bytes | str | None:
+        if isinstance(event, BytesMessage):
+            return bytes(event.data)
+        if isinstance(event, TextMessage):
+            self._text += event.data
+            if len(self._text) > MAX_TEXT:
+                raise GoneError
+            if not event.message_finished:
+                return None
+            text, self._text = self._text, ""
+            return text
+        if isinstance(event, Ping):
+            self._write(self._frames.send(event.response()))
+        elif isinstance(event, CloseConnection):
+            with contextlib.suppress(GoneError, ProtocolError):
+                self._write(self._frames.send(event.response()))
+            raise GoneError
+        return None
+
+    def send(self, kind: str, /, **values: object) -> None:
+        """Send one event.
+
+        A page that is gone raises `GoneError`.
+        """
+        self._write(self._frames.send(Message(data=json.dumps({"type": kind, **values}))))
+
+    def close(self, why: str = "") -> None:
+        """End the conversation, telling the page why."""
+        with contextlib.suppress(GoneError, ProtocolError):
+            self._write(self._frames.send(CloseConnection(CloseReason.NORMAL_CLOSURE, why)))
+
+    def _write(self, data: bytes) -> None:
+        self._sock.settimeout(WRITE_S)
+        try:
+            self._sock.sendall(data)
+        except OSError as exc:
+            raise GoneError from exc
+
+
+@dataclass(frozen=True, slots=True)
+class Listener:
+    """Who is listened to, and how."""
+
+    speech: Speech
+    root: Path  # the person's profile folder
+    alive: Callable[[], bool]  # whether they are still signed in
+    # One request said after the wake word: it ends by itself when the person stops talking, as
+    # the voice service's do.
+    request: bool = False
+
+
+def serve(
+    sock: socket.socket, headers: Headers, listener: Listener
+) -> tuple[HTTPStatus, str] | None:
+    """Turn what a page says on `sock` into words; return why not when it was never begun.
+
+    `headers` are the page's handshake.
+    """
+    if not (token := accept_token(headers)):
+        return HTTPStatus.BAD_REQUEST, "Speech is sent here over a WebSocket."
+    try:
+        with listener.speech.dictation(listener.root) as dictation:
+            sock.sendall(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                b"Sec-WebSocket-Accept: " + token.encode() + b"\r\n\r\n"
+            )
+            with contextlib.suppress(GoneError):
+                _converse(Link(sock), dictation, listener)
+    except SpeechBusyError:
+        return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
+    except SpeechError:
+        return HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis can't listen live here."
+    return None
+
+
+def _converse(link: Link, dictation: Dictation, listener: Listener) -> None:
+    speech, request = listener.speech, listener.request
+    dictation.skip = TAIL_GAP_FRAMES if request else 0
+    link.send("ready")
+    shown = ""
+    for _ in _until_stopped(link, dictation, listener.alive):
+        if dictation.due and (words := dictation.listen()) and words != shown:
+            shown = words
+            link.send("words", text=words)
+        if request and dictation.ended(speech.cfg.audio):
+            break
+    try:
+        words = dictation.finish()
+        if request and (not dictation.requested or is_phantom(words)):
+            words = ""
+        clip = speech.keep_pending(listener.root, dictation.samples(), words) if words else ""
+    except (SpeechError, OSError) as exc:
+        log.warning("a dictation could not be finished: %s", type(exc).__name__)
+        link.send("error", error="Jarvis couldn't make out that recording.")
+    else:
+        link.send("final", text=words, clip=clip)
+    link.close()
+
+
+def _until_stopped(link: Link, dictation: Dictation, alive: Callable[[], bool]) -> Iterator[None]:
+    """Yield after each piece of the conversation until the page stops or has said enough.
+
+    Raises:
+        GoneError: nothing came for `IDLE_S`, or the person was signed out.
+    """
+    came = checked = time.monotonic()
+    while dictation.seconds < MAX_HEARD_S:
+        pieces = link.receive()
+        now = time.monotonic()
+        if pieces:
+            came = now
+        elif now - came > IDLE_S:
+            raise GoneError
+        if now - checked >= CHECK_S:
+            checked = now
+            if not alive():
+                link.close("signed out")
+                raise GoneError
+        for piece in pieces:
+            if isinstance(piece, bytes):
+                dictation.add(piece)
+            elif _asks_to_stop(piece):
+                return
+        yield
+
+
+def _asks_to_stop(text: str) -> bool:
+    try:
+        said = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(said, dict) and said.get("type") == "stop"
