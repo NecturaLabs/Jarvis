@@ -44,6 +44,20 @@ eq("the mutes and whether PC audio is heard are read",
 eq("a mute only when it is true",
   M.normalizeStatus({ state: "idle", mic_muted: "yes", pc_muted: 1, hears_pc: "true" }),
   { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false, pcMuted: false, hearsPc: false });
+const on = M.normalizeStatus({ state: "idle", hears_pc: true });
+const old = M.normalizeStatus({ state: "thinking", pc_muted: true });
+eq("a Jarvis about to restart ends neither the restart nor PC audio's new setting",
+  M.statusUpdate({ starting: true, startingFrom: 3, connection: 3, status: on }, old),
+  { link: "up", status: { ...old, hearsPc: true, pcMuted: false }, starting: true });
+eq("the Jarvis that comes back ends the restart",
+  M.statusUpdate({ starting: true, startingFrom: 3, connection: 4, status: on }, old),
+  { link: "up", status: old, starting: false });
+eq("a started Jarvis ends the start",
+  M.statusUpdate({ starting: true, startingFrom: -1, connection: 1, status: null }, old),
+  { link: "up", status: old, starting: false });
+eq("a status is taken as it is when nothing restarts",
+  M.statusUpdate({ starting: false, startingFrom: 3, connection: 3, status: on }, old),
+  { link: "up", status: old, starting: false });
 eq("an idle Jarvis with the microphone muted shows muted",
   M.liveState(M.normalizeStatus({ state: "idle", mic_muted: true })), "muted");
 eq("a muted microphone does not hide a reminder being said",

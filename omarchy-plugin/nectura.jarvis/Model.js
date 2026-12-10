@@ -108,6 +108,16 @@ function normalizeStatus(value) {
   }
 }
 
+// What a status line changes in `state` (Store.js). A Jarvis asked to restart still answers on
+// the connection it was asked on until it goes: what it says there neither ends the restart nor
+// takes back that PC audio was just turned on.
+function statusUpdate(state, status) {
+  var going = state.starting && state.startingFrom === state.connection
+  var shown = going && state.status
+    ? Object.assign({}, status, { hearsPc: state.status.hearsPc, pcMuted: state.status.pcMuted }) : status
+  return { link: "up", status: shown, starting: going }
+}
+
 // What a running Jarvis is shown doing: its state, or "muted" while the
 // microphone is muted and nothing else goes on.
 function liveState(status) {
@@ -438,7 +448,7 @@ function dimColor(fg, bg) {
 if (typeof module !== "undefined") {
   module.exports = {
     STATES: STATES, STEPS: STEPS, FACES: FACES, GLYPH: GLYPH, KEEP: KEEP, MAX_LINE: MAX_LINE,
-    face: face, stepIndex: stepIndex, normalizeStatus: normalizeStatus, liveState: liveState,
+    face: face, stepIndex: stepIndex, normalizeStatus: normalizeStatus, statusUpdate: statusUpdate, liveState: liveState,
     normalizeAnnouncement: normalizeAnnouncement, plainLine: plainLine, parseLine: parseLine, statusReply: statusReply,
     withAnnouncement: withAnnouncement, subscribeRequest: subscribeRequest,
     reconnectDelay: reconnectDelay, ago: ago, voiceOptions: voiceOptions, voiceTitle: voiceTitle,

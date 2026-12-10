@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, config, languages, paths, voices
+from jarvis import cliout, config, languages, mutes, paths, voices
 from jarvis.app import spotify_operations
 from jarvis.audit import AuditLog
 from jarvis.cli.common import WAKE_DIR, WAKE_SUFFIX, load_config
@@ -171,6 +171,8 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
     if update:
         config.save(config.Config.model_validate(new.model_dump()), base=cfg)
+    if args.state == "on" and (kept := mutes.read()).pc:
+        mutes.save(mutes.Saved(mic=kept.mic))  # on means heard: a mute from before is lifted
     if args.authority is not None:
         granted = args.authority == "on"
         try:

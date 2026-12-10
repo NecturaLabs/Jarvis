@@ -156,7 +156,7 @@ Panel {
     case "status":
       statusWait.stop()
       polling = false
-      Store.update({ link: "up", status: read.status, starting: false })
+      Store.update(Model.statusUpdate(Store.state, read.status))
       break
     case "announcement":
       Store.update({ announcements: Model.withAnnouncement(Store.state.announcements, read.item) })
@@ -174,6 +174,7 @@ Panel {
     parser: SplitParser { onRead: function(line) { root.streamLine(line) } }
     onConnectionStateChanged: {
       if (connected) {
+        Store.update({ connection: Store.state.connection + 1 })
         // All Jarvis remembers, every time: a restarted Jarvis numbers from 1 again,
         // and what came before is kept once (Model.withAnnouncement).
         write(Model.subscribeRequest(0))
@@ -215,7 +216,7 @@ Panel {
       onRead: function(line) {
         pollSocket.connected = false
         var status = Model.statusReply(line)
-        if (status !== null && root.polling) Store.update({ link: "up", status: status, starting: false })
+        if (status !== null && root.polling) Store.update(Model.statusUpdate(Store.state, status))
       }
     }
     onConnectionStateChanged: {
@@ -352,9 +353,14 @@ Panel {
     Store.update({ status: Object.assign({}, now, { micMuted: reply.mic_muted, pcMuted: reply.pc_muted }) })
   }
 
+  // Turning PC audio on is a command like a voice's, so it waits for the one under way.
+  function canPress(input) {
+    return canToggle && pending !== "pcAudio" && (input === "mic" || status.hearsPc || !busy)
+  }
+
   // `input` is "mic" or "pc": its mute shows at once, as a pause does.
   function toggleMute(input) {
-    if (!canToggle || pending === "pcAudio") return
+    if (!canPress(input)) return
     if (input === "pc" && !status.hearsPc) { listenToPc(); return }
     var key = input === "mic" ? "micMuted" : "pcMuted"
     var muting = !status[key]
@@ -366,10 +372,8 @@ Panel {
     control((muting ? "mute_" : "unmute_") + input)
   }
 
-  // PC audio was never listened to: the setting goes on, which restarts Jarvis. A mute kept
-  // from before is lifted first, or Jarvis would start deaf to it.
+  // PC audio is not listened to: the setting goes on, which lifts its mute and restarts Jarvis.
   function listenToPc() {
-    if (status.pcMuted) control("unmute_pc")
     Store.update({ status: Object.assign({}, status, { hearsPc: true, pcMuted: false }) })
     jarvis("pcAudio", ["pc-audio", "on"], true)
   }
@@ -415,6 +419,7 @@ Panel {
     var patch = { pending: next.kind, failure: "" }
     if (next.restarts) {
       patch.starting = true
+      patch.startingFrom = Store.state.link === "up" ? Store.state.connection : -1
       startingTimeout.restart()
     }
     Store.update(patch)
@@ -442,7 +447,7 @@ Panel {
       if (timedOut || exitCode !== 0) {
         Store.update({ failure: timedOut ? "failed.slow" : (root.failureKeys[kind] || "failed.restart"), starting: false })
         failureTimeout.restart()
-        if (kind === "pcAudio" && root.status) Store.update({ status: Object.assign({}, root.status, { hearsPc: false }) })
+        if (kind === "pcAudio" && !timedOut && root.status) Store.update({ status: Object.assign({}, root.status, { hearsPc: false }) })
       }
       root.refreshAfter(kind)
       root.nextAction()
@@ -903,8 +908,10 @@ Panel {
     implicitHeight: root.rowHeight
     foreground: root.foreground
     accent: root.accent
-    hasCursor: root.showCursor && root.cursorRow === rowKey
-    onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(row)
+    // A row that takes the press lights under the pointer, as the kit's own switch rows do.
+    hasCursor: keyed || (pressable && rowHover.hovered && !root.keyboardCursor)
+    readonly property bool keyed: root.showCursor && root.cursorRow === rowKey
+    onKeyedChanged: if (keyed) root.ensureCursorVisible(row)
 
     Txt {
       anchors.left: parent.left
@@ -938,7 +945,7 @@ Panel {
     // Inside the row: outside it, the panel's edges cut the ring off.
     CursorRing {
       anchors.margins: 0
-      shown: row.hasCursor && row.rowKey !== "mode"
+      shown: row.keyed && row.rowKey !== "mode"
     }
 
     PanelToolTip {
@@ -1737,7 +1744,7 @@ Panel {
                 rowKey: modelData.input
                 label: modelData.label
                 hint: strings.t(neverHeard ? "mute.pcNever" : heard ? modelData.on : modelData.off)
-                pressable: root.canToggle && root.pending !== "pcAudio"
+                pressable: root.canPress(modelData.input)
                 onPressed: root.toggleMute(modelData.input)
 
                 Txt {
@@ -1761,7 +1768,8 @@ Panel {
                   accent: root.accent
                   Accessible.role: Accessible.CheckBox
                   Accessible.name: muteRow.label
-                  Accessible.description: muteRow.hint
+                  Accessible.description: muteRow.neverHeard
+                    ? muteRow.hint + ". " + strings.t("mute.pcRestarts") : muteRow.hint
                   Accessible.checked: checked
                   Accessible.onToggleAction: root.toggleMute(muteRow.modelData.input)
                 }

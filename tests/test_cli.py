@@ -36,6 +36,7 @@ from jarvis import (
     config,
     models,
     modes,
+    mutes,
     paths,
     pluginsync,
     privacy,
@@ -498,6 +499,21 @@ def test_pc_audio_toggle_saves_the_setting(
     assert not config.load().audio.listen_to_pc
     assert len(restarts) == 3
     assert "off" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_turning_pc_audio_on_lifts_the_mute_kept_from_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at_restart: list[mutes.Saved] = []
+    monkeypatch.setattr(
+        cli_settings, "restart_if_running", lambda: at_restart.append(mutes.read()) or True
+    )
+    mutes.save(mutes.Saved(mic=True, pc=True))
+
+    assert main(["pc-audio", "--apps", "discord"]) == 0
+    assert main(["pc-audio", "on"]) == 0
+
+    assert at_restart == [mutes.Saved(mic=True, pc=True), mutes.Saved(mic=True, pc=False)]
 
 
 def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
