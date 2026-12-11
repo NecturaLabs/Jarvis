@@ -15,7 +15,7 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
@@ -43,7 +43,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.audit import AuditLog
-    from jarvis.config import AudioConfig
+    from jarvis.config import AudioConfig, Config
+    from jarvis.operations import Registry
 
     type Frame = NDArray[np.int16]
 
@@ -226,6 +227,37 @@ class PcAudioAuthority:
             spoken_summary=self._summary,
             serious=self._serious,
         )
+
+
+def audio_permission(
+    authority: PcAudioAuthority | None, enabled: Callable[[], bool] | None
+) -> Callable[[float | None], bool]:
+    """Check the grant while the input is available."""
+
+    def allows(at: float | None) -> bool:
+        return authority is not None and (enabled is None or enabled()) and authority.allows(at)
+
+    return allows
+
+
+def voice_config(config: Config, *, pc_on: bool | None) -> Config:
+    """Overlay the PC input's running state when the voice service supplies it."""
+    if pc_on is None:
+        return config
+    return config.model_copy(
+        update={"audio": config.audio.model_copy(update={"listen_to_pc": pc_on})}
+    )
+
+
+def gate_pc_tools(registry: Registry, enabled: Callable[[], bool] | None) -> Registry:
+    """Keep the PC tools gated while a request is in flight during disable."""
+    if enabled is None:
+        return registry
+    return registry.with_replaced(
+        replace(op, offered=enabled)
+        for name in ("pc_audio_listen", AUDIO_AUTHORITY)
+        if (op := registry.get(name)) is not None
+    )
 
 
 class PcHearing:

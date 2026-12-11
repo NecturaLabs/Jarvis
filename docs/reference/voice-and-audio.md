@@ -96,6 +96,11 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 **Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts; `_pc_capture_ended` tells a microphone request taken as PC audio when a capture still going is over), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply: over a request PC audio began they hold it and steer it (`VoiceSteer`), never the owner's.
 
+The control socket reloads the saved listening switch. The voice service attaches or releases the PC
+listener and its detectors and graph watcher. The microphone and speaker continue running. Disabling
+PC audio drops its recall and ends its hearing interval. A queued request from that interval is refused
+even if PC audio has since been enabled again.
+
 **Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
 
 ### `voice/due.py`

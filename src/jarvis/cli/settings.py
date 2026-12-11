@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, config, languages, mutes, paths, voices
+from jarvis import cliout, config, control, languages, mutes, paths, voices
 from jarvis.app import spotify_operations
 from jarvis.audit import AuditLog
 from jarvis.cli.common import WAKE_DIR, WAKE_SUFFIX, load_config
@@ -35,21 +35,20 @@ def pc_audio_summary(audio: config.AudioConfig) -> str:
 
 
 def cmd_speed(args: argparse.Namespace) -> int:
-    """Show or set how fast Jarvis speaks; a change restarts the voice service."""
+    """Show or set how fast Jarvis speaks."""
     cfg = load_config()
     if args.value is not None:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
         before, cfg = cfg, cfg.model_copy(update={"audio": audio})
         config.save(cfg, base=before)
-        restarted = restart_if_running()  # it says why on its own when it could not
         print(f"speech speed: {cfg.audio.speech_speed:g}")
-        return 0 if restarted else 1
+        return _applied_speech()
     print(f"speech speed: {cfg.audio.speech_speed:g}")
     return 0
 
 
 def cmd_voice(args: argparse.Namespace) -> int:
-    """List the voices with what each sounds like, or switch to one and restart the voice."""
+    """List the voices with what each sounds like, or switch to one."""
     cfg = load_config()
     if args.name is not None:
         chosen = voices.find(args.name, cfg.audio.rvc)
@@ -60,9 +59,8 @@ def cmd_voice(args: argparse.Namespace) -> int:
             )
             return 2
         config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
-        restarted = restart_if_running()
         print(f"voice: {chosen.choice} ({chosen.summary})")
-        return 0 if restarted else 1
+        return _applied_speech()
     current = cfg.audio.voice
     print(f"voice: {current.removeprefix(voices.KOKORO)}")
     for v in voices.VOICES:
@@ -79,6 +77,32 @@ def cmd_voice(args: argparse.Namespace) -> int:
         about = f"{v.about}; " if v.about else ""
         print(f"{mark} {v.choice:<12} {'RVC':<8} {'':<6} {'':<3} {about}converts {base}")
     print("Grades are Kokoro's own; `jarvis voice <name>`, `female` or `male` switches.")
+    return 0
+
+
+def _apply_saved(command: str, setting: str, *, timeout: float = 10.0) -> None:
+    """Ask the voice service to take a saved setting, retaining it on failure.
+
+    Raises:
+        ConfigError: The running voice service did not accept the change.
+    """
+    reply = control.send(command, timeout=timeout)
+    if reply is not None and reply.get("ok") is not True:
+        msg = f"{setting} saved, but the voice service could not apply it: {reply.get('error')}"
+        raise config.ConfigError(msg)
+
+
+def apply_speech() -> None:
+    """Apply the saved voice and speech speed, allowing for a cold voice model load."""
+    _apply_saved(control.RELOAD_SPEECH, "Speech setting", timeout=180.0)
+
+
+def _applied_speech() -> int:
+    try:
+        apply_speech()
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -155,6 +179,37 @@ def cmd_tools(args: argparse.Namespace) -> int:
     return 0
 
 
+def apply_pc_audio() -> None:
+    """Ask the voice service to take the saved listening switch."""
+    _apply_saved(control.RELOAD_PC_AUDIO, "PC audio setting")
+
+
+def _unmute_pc() -> None:
+    """Lift a PC mute in the running service, or in its saved state while stopped.
+
+    Raises:
+        OSError: The mute could not be lifted.
+    """
+    reply = control.send("unmute_pc")
+    if reply is None:
+        kept = mutes.read()
+        if kept.pc:
+            mutes.save(mutes.Saved(mic=kept.mic))
+    elif reply.get("ok") is not True:
+        msg = str(reply.get("error") or "voice service refused the unmute")
+        raise OSError(msg)
+
+
+def _lift_pc_mute() -> bool:
+    """Lift any PC mute when explicitly turning PC audio on."""
+    try:
+        _unmute_pc()
+    except OSError as exc:
+        print(f"jarvis: could not lift PC audio's mute: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def cmd_pc_audio(args: argparse.Namespace) -> int:
     """Show or set whether Jarvis takes requests heard in PC audio, and from which apps."""
     cfg = load_config()
@@ -171,24 +226,33 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
     if update:
         config.save(config.Config.model_validate(new.model_dump()), base=cfg)
-    if args.state == "on" and (kept := mutes.read()).pc:
-        try:
-            mutes.save(mutes.Saved(mic=kept.mic))  # on means heard: a mute from before is lifted
-        except OSError as exc:
-            print(f"jarvis: could not lift PC audio's mute: {exc}", file=sys.stderr)
-            return 1
-    if args.authority is not None:
-        granted = args.authority == "on"
-        try:
-            save_authority(new.audio, paths.audio_authority_file(), granted=granted)
-        except OSError as exc:
-            print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
-            return 1
-        AuditLog(paths.audit_file(), privacy=new.privacy).record(
-            "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
-        )
+    if args.state == "on" and not _lift_pc_mute():
+        return 1
+    if args.authority is not None and not _set_authority(new, args.authority):
+        return 1
     print(f"pc audio: {pc_audio_summary(new.audio)}")
-    return 0 if restart_if_running() else 1
+    if args.apps is not None or args.all_output or args.authority is not None:
+        return 0 if restart_if_running() else 1
+    try:
+        apply_pc_audio()
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _set_authority(new: config.Config, authority: str) -> bool:
+    """Keep and audit the requested PC-audio authority setting."""
+    granted = authority == "on"
+    try:
+        save_authority(new.audio, paths.audio_authority_file(), granted=granted)
+    except OSError as exc:
+        print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
+        return False
+    AuditLog(paths.audit_file(), privacy=new.privacy).record(
+        "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
+    )
+    return True
 
 
 def cmd_wake(args: argparse.Namespace) -> int:

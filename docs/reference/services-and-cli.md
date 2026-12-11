@@ -60,7 +60,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/settings.py`
 
-**Owns.** `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake`: save, then restart.
+**Owns.** `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake`. The PC-audio listening switch applies
+over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
+`reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
 
 **Must not.** Write a value the config refuses.
 

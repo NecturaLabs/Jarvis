@@ -1293,6 +1293,40 @@ def test_pc_audio_listen_is_offered_by_voice_only_while_pc_audio_is_on() -> None
         assert (registry.get("pc_audio_listen") is not None) is offered, (channel, offered)
 
 
+def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schemas: list[set[str]] = []
+
+    class Model(ScriptedModel):
+        @override
+        def chat(
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+        ) -> dict[str, Any]:
+            schemas.append({tool["function"]["name"] for tool in tools})
+            return super().chat(messages, tools, **kwargs)
+
+    model = Model([say("Ready."), say("Listening."), say("Done.")])
+
+    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
+        return cfg, "", model
+
+    monkeypatch.setattr(app_module, "_agent_model", test_model)
+    monkeypatch.setattr(app_module, "strata_model", lambda _cfg, _key: model)
+    enabled = False
+    listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
+    jarvis = build(Config(), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA)
+    agent = jarvis.agent
+    memory = agent.memory
+
+    for enabled in (False, True, False):
+        agent.handle("Ready?", Hooks())
+        assert ("pc_audio_listen" in schemas[-1]) is enabled
+        assert ("pc_audio_authority" in schemas[-1]) is enabled
+        assert ("You also hear" in model.seen[-1][0]["content"]) is enabled
+        assert agent.memory is memory
+
+
 def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
     # Set while PC audio was on, it must not stop Jarvis from starting once it is off.
     config = Config.model_validate({"boundaries": {"classes": {"pc_audio_listen": "deny"}}})

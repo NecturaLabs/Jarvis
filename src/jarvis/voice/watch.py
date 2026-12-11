@@ -464,8 +464,9 @@ class VoiceWatch(VoiceHearing):
                 # owner's request follows the wake word, so nothing is dropped then.
                 self._mic.drain()
                 self._wake.reset()
-                if self._pc is not None and not self._cfg.pc_audio_apps:
-                    self._pc.audio.drain()
+                pc = self._pc
+                if pc is not None and not self._cfg.pc_audio_apps:
+                    pc.audio.drain()
 
     def _cancelled_once_heard(self) -> bool:
         """Say whether the request must stop, once a request said over the speech is heard out.

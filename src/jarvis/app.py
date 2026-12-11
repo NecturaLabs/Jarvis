@@ -30,7 +30,7 @@ from jarvis import (
 from jarvis import modes as mode_state
 from jarvis.about import AboutOps
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
-from jarvis.agentmodes import AgentModes, ConversationModes
+from jarvis.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
@@ -53,6 +53,7 @@ from jarvis.operations import (
 from jarvis.owner import OwnerDetails
 from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
+from jarvis.pc import hearing
 from jarvis.pc.apps import AppOps, PageOps
 from jarvis.pc.coding_shell import CodingShell
 from jarvis.pc.desktopapps import application_dirs, installed_apps
@@ -1401,6 +1402,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     session: str = "",
     units: mode_state.Units | None = None,
     listening: Listening | None = None,
+    pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     mode: mode_state.Mode | None = None,
@@ -1426,7 +1428,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     starting there (the web chat's, kept with each chat): `switch_model` moves it without a
     model server, and `mode_changed` hears each switch (`ConversationModes`). `coding_only` are
     offered in coding mode alone, `additional` in both. `listening` provides the PC audio for
-    `pc_audio_listen`.
+    `pc_audio_listen`. In the live voice service, `pc_enabled` selects the matching setup.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1475,7 +1477,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     audio_authority = (
         PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
         if listening is not None
-        and config.audio.listen_to_pc
+        and (config.audio.listen_to_pc or pc_enabled is not None)
         and AUDIO_AUTHORITY not in switched_off(config)
         else None
     )
@@ -1487,6 +1489,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     def setup(
         mode: mode_state.Mode,
         chat: ChatConfig | None = None,
+        *,
+        pc_on: bool | None = None,
         browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-parameter-default] - kept across calls on purpose: one browser for both modes
     ) -> Setup:
         coding = mode == "coding"
@@ -1494,6 +1498,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         cfg = mode_state.effective(base, mode)
         if shared_profile:
             cfg = cfg.model_copy(update={"strata": base.strata})
+        cfg = hearing.voice_config(cfg, pc_on=pc_on)
         limits = channel_limits(cfg, channel)
         registry = offered_registry(
             cfg,
@@ -1504,7 +1509,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             can_switch=units is not None or own_mode,
             voice_running=voice_service_running if elsewhere else lambda: True,
             listening=listening,
-            audio_authority=audio_authority,
+            audio_authority=audio_authority if cfg.audio.listen_to_pc else None,
             recording=recording,
             voice_control=voice_control,
             forgetter=forgetter,
@@ -1522,6 +1527,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             reported_model=reported_model,
             reloads=not own_mode,
         )
+        registry = hearing.gate_pc_tools(registry, pc_enabled)
         prompt = system_prompt(
             cfg,
             channel,
@@ -1563,12 +1569,16 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         agent_modes = ConversationModes(
             setup, start=conversation_mode or "normal", changed=mode_changed
         )
-    elif switcher is not None or mode is not None:
-        agent_modes = AgentModes(switcher, setup, fixed=mode)
     else:
-        agent_modes = None
+        agent_modes = voice_modes(
+            switcher,
+            setup,
+            fixed=mode,
+            pc_enabled=pc_enabled,
+            with_pc=lambda name, on: setup(name, pc_on=on),
+        )
     start = mode or conversation_mode
-    normal = agent_modes.setup(start) if start is not None and agent_modes else setup("normal")
+    normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
     agent = Agent(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
@@ -1577,7 +1587,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         audit,
         config.boundaries.classes,
         pc_audio_source=config.audio.pc_audio_source,
-        audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
+        audio_authorized=hearing.audio_permission(audio_authority, pc_enabled),
+        live_setup=pc_enabled is not None,
         names=(config.persona.name,),
         style=lambda: self_note(config, persona, voice_control),
         notes=lambda: owner.note() + notes.note(),

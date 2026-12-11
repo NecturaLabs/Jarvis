@@ -85,6 +85,7 @@ class AppAudio:
         self._feeds = feeds if graph is None else functools.partial(_fed_in, graph)
         self._stopping = threading.Event()
         self._mics: list[Microphone] = []
+        self._mic_lock = threading.Lock()
 
     def _targets(self) -> list[str] | None:
         """Return what to record now: the streams' serials, [""] for all PC output, or None."""
@@ -124,8 +125,11 @@ class AppAudio:
         ]
         try:
             for mic in mics:
-                mic.start()
-                self._mics.append(mic)
+                with self._mic_lock:
+                    if self._stopping.is_set():
+                        return
+                    mic.start()
+                    self._mics.append(mic)
             frames = mics[0].frames() if len(mics) == 1 else _mixed(mics)
             started = checked = time.monotonic()
             verified = False
@@ -142,9 +146,10 @@ class AppAudio:
                     verified = True
                 yield frame
         finally:
-            self._mics = []
-            for mic in mics:
-                mic.stop()
+            with self._mic_lock:
+                for mic in self._mics:
+                    mic.stop()
+                self._mics.clear()
 
     def _session(self, targets: list[str]) -> Generator[NDArray[np.int16]]:
         try:
@@ -183,8 +188,9 @@ class AppAudio:
         self._stopping.set()
         if self._graph is not None:
             self._graph.stop()  # the follower is this listener's own
-        for mic in list(self._mics):
-            mic.stop()
+        with self._mic_lock:
+            for mic in self._mics:
+                mic.stop()
 
 
 _ACTIVE_S = 0.5  # a recorder that sent nothing for this long is not waited for in the mix

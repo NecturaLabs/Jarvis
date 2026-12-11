@@ -342,6 +342,7 @@ class VoiceRequest(VoiceAcknowledge):
         PC-audio one, kept here once answered, or the microphone's, which its activation's end
         keeps. One the owner muted the microphone during is dropped, not acted on.
         """
+        self._reply_at = wake_at
         self._reply_origin = origin
         kept = recording
         if kept is None and origin is Origin.OWNER_SPEECH and wake_at is not None:

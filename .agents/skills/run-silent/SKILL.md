@@ -18,8 +18,9 @@ maintainer's PC").
     systemd, even without `--enable`;
   - `plugins install`, `uninstall` and `update` rewrite the config or download from GitHub into the data folder
     (`plugins` with no argument only reads it);
-  - `wake` and `pc-audio` with any argument, and `language add` and `remove`, rewrite the config and restart a
-    running voice service;
+  - `pc-audio on|off`, `voice NAME` and `speed VALUE` save settings and apply them to the running
+    voice service. `wake` with arguments, `pc-audio --apps|--all-output|--authority`, and
+    `language add|remove` save settings and restart a running voice service;
   - `start`, `stop`, `restart` and `unload` act on the services and the loaded model; `pause`, `resume` and `hush`
     act on the running Jarvis;
   - `run`, `ask`, `chat` and `speech-test` run requests or record the microphone; `spotify-login` opens a browser.

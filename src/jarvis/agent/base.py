@@ -80,6 +80,7 @@ class AgentBase:
         clock: Callable[[], float] = boot_clock,
         pc_audio_source: str = PC_SPEAKERS,
         audio_authorized: Callable[[float | None], bool] = lambda _at: False,
+        live_setup: bool = False,
         names: Sequence[str] = (),
         style: Callable[[], str] = lambda: "",
         notes: Callable[[], str] = lambda: "",
@@ -185,6 +186,7 @@ class AgentBase:
         self._written = [0, 0.0]  # tokens the model wrote this request, and the milliseconds
         self._actions = actions or ActionRate(None)
         self._modes: Modes = modes or _OneMode()
+        self._live_setup = live_setup
         self._mode: str = "normal"
         self._switched = False  # this request already moved to another mode
         self._spoken = False  # the request in flight was handed over from speech
@@ -202,13 +204,17 @@ class AgentBase:
         self._follow_mode()
 
     def _follow_mode(self) -> None:
-        """Work as the mode Jarvis is in now asks, when it is not the one this agent was in."""
+        """Use the current mode and refresh its setup when live settings changed."""
         mode = self._modes.current()
-        if mode == self._mode:
+        same_mode = mode == self._mode
+        if same_mode and not self._live_setup:
             return
         setup = self._modes.setup(mode)
+        if same_mode and setup.registry is self._registry:
+            return
+        if not same_mode:
+            self._registry.leave()  # what the mode left kept running (a dev server) ends with it
         self._mode = mode
-        self._registry.leave()  # what the mode left kept running (a dev server) ends with it
         self._registry = setup.registry
         self._system = setup.system_prompt
         self._limits = setup.limits

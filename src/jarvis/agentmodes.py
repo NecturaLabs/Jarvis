@@ -1,6 +1,7 @@
 """How an agent keeps its mode: Jarvis's shared one, or a conversation's own (`agent.Modes`)."""
 
 import contextlib
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from jarvis import modes as mode_state
@@ -22,15 +23,18 @@ class AgentModes:
         make: Callable[[mode_state.Mode, ChatConfig | None], Setup],
         *,
         fixed: mode_state.Mode | None = None,
+        live_setup: bool = False,
     ) -> None:
         """Follow the shared mode through `switcher` or keep the agent in `fixed` mode.
 
-        `make` builds and caches each mode's setup with any settings changed through `restyle`.
+        `make` builds each mode's setup with the settings changed through `restyle`. With
+        `live_setup`, it also selects and caches its own variants for that mode.
         """
         super().__init__()
         self._switcher = switcher
         self._fixed = fixed
         self._make = make
+        self._live_setup = live_setup
         self._made: dict[str, Setup] = {}
         self._chat: ChatConfig | None = None
         self._answering = mode_state.Answering()
@@ -61,6 +65,8 @@ class AgentModes:
     def setup(self, mode: str) -> Setup:
         """Return what the agent works with in `mode` (the normal mode's for an unknown one)."""
         known: mode_state.Mode = "coding" if mode == "coding" else "normal"
+        if self._live_setup:
+            return self._make(known, self._chat)
         if known not in self._made:
             self._made[known] = self._make(known, self._chat)
         return self._made[known]
@@ -143,3 +149,33 @@ class ConversationModes:
     def answering() -> AbstractContextManager[object]:
         """Return no mark: no other process switches this conversation's mode."""
         return contextlib.nullcontext()
+
+
+def _pick_live_setup(
+    enabled: Callable[[], bool], make: Callable[[mode_state.Mode, bool], Setup]
+) -> Callable[[mode_state.Mode, ChatConfig | None], Setup]:
+    """Cache each voice mode's setup with and without the PC listener."""
+
+    @lru_cache(maxsize=4)
+    def variant(mode: mode_state.Mode, *, pc_on: bool) -> Setup:
+        return make(mode, pc_on)
+
+    return lambda mode, _chat: variant(mode, pc_on=enabled())
+
+
+def voice_modes(
+    switcher: mode_state.Switcher | None,
+    setup: Callable[[mode_state.Mode, ChatConfig | None], Setup],
+    *,
+    fixed: mode_state.Mode | None,
+    pc_enabled: Callable[[], bool] | None,
+    with_pc: Callable[[mode_state.Mode, bool], Setup],
+) -> AgentModes | None:
+    """Select the setup for each mode and the running voice service's PC input state."""
+    if pc_enabled is not None:
+        if switcher is None and fixed is None:
+            fixed = "normal"
+        return AgentModes(
+            switcher, _pick_live_setup(pc_enabled, with_pc), fixed=fixed, live_setup=True
+        )
+    return AgentModes(switcher, setup, fixed=fixed) if switcher is not None or fixed else None

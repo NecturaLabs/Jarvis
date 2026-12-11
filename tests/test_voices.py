@@ -89,7 +89,7 @@ def test_voice_lists_the_voices_and_marks_the_current_one(
     assert any("af_heart" in line and "American" in line for line in out)
 
 
-def test_voice_switches_and_restarts_the_voice_service(
+def test_voice_switches_without_restarting_the_voice_service(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
@@ -100,7 +100,7 @@ def test_voice_switches_and_restarts_the_voice_service(
 
     assert config.load().audio.voice == "kokoro:af_heart"
     assert capsys.readouterr().out.startswith("voice: af_heart (American female, ")
-    assert restarts == [True]
+    assert restarts == []
 
 
 def test_voice_refuses_a_name_it_does_not_list(

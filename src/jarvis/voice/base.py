@@ -116,6 +116,7 @@ class VoiceBase:
 
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
 
+    _reply_at: float | None = None
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
 
     _state = State.IDLE
@@ -149,6 +150,7 @@ class VoiceBase:
         until_resumed: Callable[[], None] = lambda: None,
         mic_muted: Callable[[], bool] = lambda: False,
         pc_mute: PcMute | None = None,
+        live_pc: bool = False,
         reopen: Callable[[], bool] | None = None,
         locked: Callable[[], bool] = lambda: False,
         asleep_s: Callable[[], float] = time_asleep,
@@ -248,6 +250,9 @@ class VoiceBase:
         # What the transcription of the request in flight had to work with, for `voice_timing`.
         self._transcription: Transcription | None = None
         self._pc = pc
+        self._live_pc = live_pc
+        self._pc_changed = threading.Event()
+        self._pc_frames = threading.Lock()
         self._clock = clock
         self._pc_retry_s = pc_retry_s
         self._dictating = dictating
@@ -285,7 +290,7 @@ class VoiceBase:
         self._pc_capture_ended = threading.Event()  # set while no PC capture is going on (#115)
         self._pc_capture_ended.set()
         # The PC audio kept to compare microphone requests with (#86).
-        self._pc_echo = None if pc is None else PcEcho(clock)
+        self._pc_echo = PcEcho(clock) if pc is not None or live_pc else None
         self._mic_wake: MicWake | None = None
         self._pc_speech: int = 0  # PC speech frames heard while waiting for a follow-up
         self._chiming: threading.Thread | None = None
@@ -431,11 +436,11 @@ class VoiceBase:
     @property
     def pc_echo(self) -> PcEcho | None:
         """The PC audio kept to compare microphone requests with; None without PC audio (#86)."""
-        return self._pc_echo
+        return self._pc_echo if self._pc is not None else None
 
     def _pc_off(self) -> bool:
         """Whether PC audio is not listened to now: Jarvis is paused, or the owner muted it."""
-        return self._paused() or self._pc_mute.on
+        return self._paused() or not self._pc_mute.heard_since(None)
 
     def _echo(self, since: float | None) -> PcEcho | None:
         """The PC audio kept for the echo check of speech since `since` (None: now).
@@ -443,7 +448,7 @@ class VoiceBase:
         None without PC audio, and when PC audio was muted at any time since then: what it kept
         misses that time, so no echo check runs on the speech (ADR 0056).
         """
-        if self._pc_echo is None or not self._pc_mute.heard_since(since):
+        if not self._pc_mute.heard_since(since):
             return None
         return self._pc_echo
 
@@ -452,7 +457,10 @@ class VoiceBase:
             self._should_stop()
             or self._paused()
             or self._barged_at is not None
-            or (self._reply_origin is Origin.PC_AUDIO and self._pc_mute.on)  # muted meanwhile
+            or (
+                self._reply_origin is Origin.PC_AUDIO
+                and not self._pc_mute.heard_since(self._reply_at)
+            )
         )
 
     def _heard_on_pc(self, wake_at: float) -> bool:

@@ -350,6 +350,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The Omarchy panel can enable PC audio while Jarvis runs. The microphone, speaker, and model stay
+  running. The listening switch in chat settings and `jarvis pc-audio on` or `off` also apply live.
+- Changing voice or speaking speed in the Omarchy panel or on the command line updates the speaker
+  while Jarvis runs.
+
 - Tapping the web chat's thinking-effort button on a phone while its panel is open closes the panel again. The
   button's second tap re-opened the panel the press had just dismissed, because a touchscreen reports the finger
   leaving the button before the tap's click, and the button took that as a press that would not click.

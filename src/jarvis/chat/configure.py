@@ -21,6 +21,7 @@ from jarvis.chat.settings import (
 )
 from jarvis.chat.status import ChatStatus
 from jarvis.chat.widgets import Chain, Entry
+from jarvis.cli.shared import PC_AUDIO_SETTING
 from jarvis.config import ChatConfig
 
 if TYPE_CHECKING:
@@ -126,7 +127,11 @@ class ChatConfigure(ChatStatus):
                     item.about,
                     item.values,
                     item.value,
-                    NEXT_CHAT_AND_ON_CLOSE if item.text else ON_CLOSE,
+                    NOW
+                    if item.key == PC_AUDIO_SETTING
+                    else NEXT_CHAT_AND_ON_CLOSE
+                    if item.text
+                    else ON_CLOSE,
                     risky=item.risky,
                     unit=item.unit,
                     zero=item.zero,
@@ -260,7 +265,8 @@ class ChatConfigure(ChatStatus):
             change(key, value)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the setting stays as it was
             return str(exc) or type(exc).__name__
-        self._changed_jarvis = True
+        if key != PC_AUDIO_SETTING:
+            self._changed_jarvis = True
         return ""
 
     def _change_setting(self, key: str, value: object) -> None:

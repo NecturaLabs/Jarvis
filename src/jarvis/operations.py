@@ -6,6 +6,7 @@ import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from itertools import starmap
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.grounding import MAX_KEPT
@@ -887,6 +888,15 @@ class Registry:
         dropped = set(names)
         kept = [op for name, op in self._ops.items() if name not in dropped]
         return Registry(kept, resets=self._resets, leaves=self._leaves)
+
+    def with_replaced(self, operations: Iterable[Operation]) -> Registry:
+        """Replace named operations in place in the offered order, keeping the same resets."""
+        changed = {op.name: op for op in operations}
+        return Registry(
+            starmap(changed.get, self._ops.items()),
+            resets=self._resets,
+            leaves=self._leaves,
+        )
 
     def tool_schemas(
         self, loaded: Collection[str] | None = None, *, every: bool = False

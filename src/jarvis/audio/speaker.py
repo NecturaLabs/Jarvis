@@ -568,17 +568,28 @@ class Speaker:
         self.wait()
 
     def set_synthesizer(
-        self, synthesize: Callable[[str], tuple[bytes, int]], converter: Converter | None = None
+        self,
+        synthesize: Callable[[str], tuple[bytes, int]],
+        converter: Converter | None = None,
+        *,
+        keep_converter: bool = False,
     ) -> None:
-        """Use `synthesize` and `converter` for sentences that have yet to start synthesis.
+        """Use the new synthesizer for sentences that have yet to start synthesis.
 
-        The converter used until now is closed.
+        A speed change keeps the converter. A new voice takes its own and closes the old one.
         """
+        old = None
         with self._lock:
-            self._synthesize = synthesize
-            old, self._converter = self._converter, converter
-            self._voice += 1
-        if old is not None and old is not converter:
+            if self._stopped.is_set():
+                old = converter
+            else:
+                self._synthesize = synthesize
+                if not keep_converter:
+                    old, self._converter = self._converter, converter
+                    if old is converter:
+                        old = None
+                self._voice += 1
+        if old is not None:
             old.close()
 
     @property

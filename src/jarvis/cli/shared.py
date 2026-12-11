@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from jarvis import config, languages, paths
 from jarvis.audit import AuditLog
+from jarvis.cli.settings import apply_pc_audio
 
 if TYPE_CHECKING:
     import argparse
@@ -38,6 +39,7 @@ def setup_persona(args: argparse.Namespace, current: config.PersonaConfig) -> co
         raise config.ConfigError(_refused(exc)) from exc
 
 
+PC_AUDIO_SETTING = "audio.listen_to_pc"
 PERSONA = "Persona"  # the /config tab the persona's text settings are under
 _PERSONA_WORDS = (  # how /config names each `[persona]` key in a refusal, longest key first
     ("each of persona.traits", "Each trait"),
@@ -307,3 +309,5 @@ def set_shared(key: str, value: object) -> None:
     value = _text_of(value)
     audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
     audit.record("setting_changed", setting=key, was=was, to=value, source="chat")
+    if key == PC_AUDIO_SETTING:
+        apply_pc_audio()

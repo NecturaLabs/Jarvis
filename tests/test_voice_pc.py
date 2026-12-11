@@ -14,6 +14,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.echo import PcEcho
 from jarvis.mutes import PcMute
+from jarvis.pc.hearing import PcHearing
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
 from jarvis.voice import request as voice_request
@@ -609,6 +610,41 @@ class Streaming:
 
     def drain(self) -> None:
         pass
+
+
+def test_detaching_the_pc_input_clears_audio_and_leaves_the_microphone_loop_running() -> None:
+    stop = threading.Event()
+    audio = Streaming(_frames(PC_SPEECH))
+    hearing = PcHearing(10.0)
+    pc_mute = PcMute(enabled=False)
+    loop = VoiceLoop(
+        Heard(),
+        Frames([], forever=True),
+        WakeOnMark(),
+        Vad(),
+        Speaker(),
+        AudioConfig(),
+        lambda _samples: "",
+        pc_mute=pc_mute,
+        live_pc=True,
+    )
+    runner = threading.Thread(target=loop.run, args=(stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        loop.set_pc_listener(PcListener(audio, NeverWake(), Vad(), hearing))
+        assert wait_until(lambda: bool(hearing.recall(10)))
+        echo = loop.pc_echo
+        assert echo is not None
+        loop.set_pc_listener(None)
+        assert not hearing.recall(10)
+        assert not echo.snapshot().size
+        assert runner.is_alive()
+        assert not pc_mute.heard_since(None)
+    finally:
+        stop.set()
+        audio.stop.set()
+        loop.set_pc_listener(None)
+        runner.join(5)
 
 
 def test_a_pause_drops_the_pc_audio_kept_for_the_echo_check_at_once() -> None:

@@ -1968,7 +1968,8 @@ class ReadPcAudio(PcAudio):
 
 def test_muted_pc_audio_is_not_read_until_it_is_unmuted() -> None:
     agent = Agent()
-    mute = PcMute(on=True)
+    clock = Clock()
+    mute = PcMute(on=True, clock=clock)
     pc = ReadPcAudio(*REQUEST)
     read_while_muted: list[int] = []
 
@@ -1979,7 +1980,7 @@ def test_muted_pc_audio_is_not_read_until_it_is_unmuted() -> None:
 
     mic = Mic(SILENCE, unmute, Idle(lambda: bool(agent.calls)))
 
-    _run(_loop(agent, mic, Speaker(), pc=pc, pc_mute=mute))
+    _run(_loop(agent, mic, Speaker(), pc=pc, pc_mute=mute, clock=clock))
 
     assert read_while_muted == [0]
     assert agent.calls == [("pause the music", Origin.PC_AUDIO)]

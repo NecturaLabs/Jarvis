@@ -62,11 +62,14 @@ def save(saved: Saved) -> None:
 class PcMute:
     """PC audio's mute as the voice service holds it: on or off, and when it last went off."""
 
-    def __init__(self, *, on: bool = False, clock: Callable[[], float] = boot_clock) -> None:
+    def __init__(
+        self, *, on: bool = False, enabled: bool = True, clock: Callable[[], float] = boot_clock
+    ) -> None:
         """Start muted when `on`; `clock` is the voice loop's (it times wake words with it)."""
         super().__init__()
         self._lock = threading.Lock()
         self._on = on
+        self._enabled = enabled
         self._clock = clock
         self._off_at = -math.inf  # heard since the start, unless muted then
 
@@ -74,6 +77,18 @@ class PcMute:
     def on(self) -> bool:
         """Whether PC audio is muted now."""
         return self._on
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the PC-audio listener is enabled."""
+        return self._enabled
+
+    def enable(self, *, enabled: bool) -> None:
+        """Change whether PC audio is enabled, starting a fresh hearing interval."""
+        with self._lock:
+            if self._enabled != enabled:
+                self._off_at = self._clock()
+                self._enabled = enabled
 
     def set(self, *, on: bool) -> bool:
         """Mute or unmute; return False when it already was so."""
@@ -88,7 +103,7 @@ class PcMute:
     def heard_since(self, moment: float | None) -> bool:
         """Whether PC audio is heard now and was all along since `moment` (None: now)."""
         with self._lock:
-            if self._on:
+            if not self._enabled or self._on:
                 return False
             return moment is None or self._off_at <= moment
 
@@ -112,7 +127,7 @@ def restore(mic: _Mic, *, hears_pc: bool) -> PcMute:
         log.info("the microphone is muted (the owner's switch)")
     if kept.pc and hears_pc:
         log.info("PC audio is muted (the owner's switch)")
-    return PcMute(on=kept.pc)
+    return PcMute(on=kept.pc, enabled=hears_pc)
 
 
 class Mutes:
@@ -123,23 +138,21 @@ class Mutes:
         mic: _Mic,
         pc: PcMute,
         *,
-        hears_pc: bool,
         keep: Callable[[Saved], None] = save,
     ) -> None:
-        """Mute `mic` (a `PausableMic`) and `pc`; `hears_pc` says whether PC audio is listened to.
+        """Mute `mic` (a `PausableMic`) and the live PC audio input `pc`.
 
         `keep` saves the mutes for the next start (a test seam).
         """
         super().__init__()
         self._mic = mic
         self._pc = pc
-        self._hears_pc = hears_pc
         self._keep = keep
         self._lock = threading.Lock()  # one change, and its save, at a time
 
     def status(self) -> dict[str, bool]:
         """Return the mutes as the control socket's status carries them."""
-        return {"mic_muted": self._mic.muted, "pc_muted": self._pc.on, "hears_pc": self._hears_pc}
+        return {"mic_muted": self._mic.muted, "pc_muted": self._pc.on, "hears_pc": self._pc.enabled}
 
     def set(self, what: Input, *, on: bool) -> bool:
         """Mute or unmute one input and keep that; return False when it already was so.
@@ -152,7 +165,7 @@ class Mutes:
             MuteError: PC audio's mute was asked for and Jarvis does not listen to it (an unmute
                 is always taken, so a mute kept from before can be lifted).
         """
-        if what == "pc" and on and not self._hears_pc:
+        if what == "pc" and on and not self._pc.enabled:
             msg = "Jarvis does not listen to PC audio (audio.listen_to_pc is off)"
             raise MuteError(msg)
         with self._lock:

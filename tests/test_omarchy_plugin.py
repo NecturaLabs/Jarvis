@@ -98,9 +98,9 @@ def test_every_text_the_plugin_draws_is_plain_text() -> None:
         assert "textFormat: Text.PlainText" in block.split("\n\n")[0], block[:200]
 
 
-def test_the_panel_can_turn_on_listening_to_pc_audio() -> None:
+def test_the_panel_can_turn_on_listening_to_pc_audio_without_restarting() -> None:
     # The owner, 2026-12-10: PC audio has its switch in Setup, also when it was never on.
-    command = re.search(r'jarvis\("pcAudio", (\[[^]]+\]), true\)', PANEL)
+    command = re.search(r'jarvis\("pcAudio", (\[[^]]+\])\)', PANEL)
     assert command
     assert parser.build_parser().parse_args(json.loads(command.group(1))).state == "on"
     setup = PANEL[PANEL.index('strings.t("section.setup")') :]

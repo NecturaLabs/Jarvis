@@ -834,7 +834,7 @@ class MutableMic(Mic):
 
 def _muting(mic: MutableMic, *, hears_pc: bool = True) -> tuple[Mutes, list[Saved]]:
     kept: list[Saved] = []
-    return Mutes(mic, PcMute(), hears_pc=hears_pc, keep=kept.append), kept
+    return Mutes(mic, PcMute(enabled=hears_pc), keep=kept.append), kept
 
 
 def test_a_mute_touches_only_its_input_and_leaves_the_model_loaded() -> None:
@@ -901,13 +901,13 @@ def test_the_mutes_reach_jarvis_over_the_socket() -> None:
 
 def test_a_kept_pc_audio_mute_can_be_lifted_while_pc_audio_is_off() -> None:
     mic = MutableMic()
-    pc = PcMute(on=True)
+    pc = PcMute(enabled=False, on=True)
     controls = control.Controls(
         Loop(),
         mic,
         Model(),
         background=Later(),
-        mutes=Mutes(mic, pc, hears_pc=False, keep=[].append),
+        mutes=Mutes(mic, pc, keep=[].append),
     )
 
     assert controls("unmute_pc")["changed"]

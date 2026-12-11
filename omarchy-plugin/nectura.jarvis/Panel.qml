@@ -355,7 +355,7 @@ Panel {
 
   // Turning PC audio on is a command like a voice's, so it waits for the one under way.
   function canPress(input) {
-    return canToggle && pending !== "pcAudio" && (input === "mic" || status.hearsPc || !busy)
+    return canToggle && (input === "mic" || (pending !== "pcAudio" && (status.hearsPc || !busy)))
   }
 
   // `input` is "mic" or "pc": its mute shows at once, as a pause does.
@@ -372,10 +372,9 @@ Panel {
     control((muting ? "mute_" : "unmute_") + input)
   }
 
-  // PC audio is not listened to: the setting goes on, which lifts its mute and restarts Jarvis.
+  // Enable the PC listener when it has been disabled in the settings.
   function listenToPc() {
-    Store.update({ status: Object.assign({}, status, { hearsPc: true, pcMuted: false }) })
-    jarvis("pcAudio", ["pc-audio", "on"], true)
+    jarvis("pcAudio", ["pc-audio", "on"])
   }
 
   // Hush ends what the request in flight would still say, so it helps while Jarvis thinks too.
@@ -447,7 +446,6 @@ Panel {
       if (timedOut || exitCode !== 0) {
         Store.update({ failure: timedOut ? "failed.slow" : (root.failureKeys[kind] || "failed.restart"), starting: false })
         failureTimeout.restart()
-        if (kind === "pcAudio" && !timedOut && root.status) Store.update({ status: Object.assign({}, root.status, { hearsPc: false }) })
       }
       root.refreshAfter(kind)
       root.nextAction()
@@ -496,13 +494,13 @@ Panel {
   function setVoice(id) {
     if (id === "" || id === voice) return
     Store.update({ voice: id })
-    jarvis("voice", ["voice", id], running)
+    jarvis("voice", ["voice", id])
   }
   function setSpeed(value) {
     var arg = Model.speedArgument(value)
     if (speed !== null && Model.speedArgument(speed) === arg) return
     Store.update({ speed: Number(arg) })
-    jarvis("speed", ["speed", arg], running)
+    jarvis("speed", ["speed", arg])
   }
 
   function openVoices() {
@@ -838,7 +836,7 @@ Panel {
     else stopJarvis()
   }
 
-  // The keyboard's speed steps land as one change, not a restart per key.
+  // The keyboard's speed steps land as one change.
   Timer {
     id: speedCommit
     interval: 700
@@ -1556,17 +1554,6 @@ Panel {
 
             SectionTitle { text: strings.t("section.setup") }
 
-            Txt {
-              x: root.rowInset
-              width: parent.width - root.rowInset * 2
-              bottomPadding: Style.space(4)
-              wrapMode: Text.WordWrap
-              elide: Text.ElideNone
-              text: root.restarting ? strings.t("setup.restarting") : strings.t("setup.note")
-              color: root.restarting ? root.accent : root.dim
-              font.pixelSize: Style.font.caption
-            }
-
             SettingRow {
               visible: root.laidOut
               opacity: root.running ? 1 : 0.5
@@ -1747,16 +1734,6 @@ Panel {
                 pressable: root.canPress(modelData.input)
                 onPressed: root.toggleMute(modelData.input)
 
-                Txt {
-                  visible: muteRow.neverHeard
-                  anchors.right: muteSwitch.left
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: strings.t("mute.pcRestarts")
-                  color: root.dim
-                  font.pixelSize: Style.font.caption
-                }
-
                 ToggleSwitch {
                   id: muteSwitch
                   rounded: true
@@ -1768,8 +1745,7 @@ Panel {
                   accent: root.accent
                   Accessible.role: Accessible.CheckBox
                   Accessible.name: muteRow.label
-                  Accessible.description: muteRow.neverHeard
-                    ? muteRow.hint + ". " + strings.t("mute.pcRestarts") : muteRow.hint
+                  Accessible.description: muteRow.hint
                   Accessible.checked: checked
                   Accessible.onToggleAction: root.toggleMute(muteRow.modelData.input)
                 }

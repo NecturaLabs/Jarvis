@@ -66,6 +66,8 @@ log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
 PLAY_SONG = "play_song"
+RELOAD_PC_AUDIO = "reload_pc_audio"
+RELOAD_SPEECH = "reload_speech"
 # Each mute command: the input it names, and whether it mutes it.
 MUTES: dict[str, tuple[Input, bool]] = {
     "mute_mic": ("mic", True),
@@ -73,7 +75,7 @@ MUTES: dict[str, tuple[Input, bool]] = {
     "mute_pc": ("pc", True),
     "unmute_pc": ("pc", False),
 }
-COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG, *MUTES)
+COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG, RELOAD_PC_AUDIO, RELOAD_SPEECH, *MUTES)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
@@ -196,6 +198,8 @@ class Controls:
         remote_status: Callable[[], dict[str, object]] | None = None,
         songs: handover.SongQueue | None = None,
         mutes: Mutes | None = None,
+        reload_pc_audio: Callable[[], bool] | None = None,
+        reload_speech: Callable[[], None] | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
         nobody_answering: Callable[[], AbstractContextManager[bool]] = modes.nobody_answering,
         clock: Callable[[], float] = time.monotonic,
@@ -217,6 +221,8 @@ class Controls:
         self._remote_status = remote_status
         self._songs = songs
         self._mutes = mutes
+        self._reload_pc_audio = reload_pc_audio
+        self._reload_speech = reload_speech
         self._loop = loop
         self._mic = mic
         self._model = model
@@ -240,6 +246,10 @@ class Controls:
                 self._loop.hush()
                 self._audit.record("control", command="hush")
                 return {}
+            case _ if command in {RELOAD_PC_AUDIO, RELOAD_SPEECH}:
+                return (
+                    self._apply_pc_audio() if command == RELOAD_PC_AUDIO else self._apply_speech()
+                )
             case _ if command in MUTES:
                 return self._mute(command)
             case _:
@@ -277,6 +287,22 @@ class Controls:
         log.info("a song from the chat was refused: %s", why)
         self._audit.record("song_refused", reason=str(why), stopped=why.stopped)
         return {"ok": False, "error": str(why), "stopped": why.stopped}
+
+    def _apply_speech(self) -> dict[str, Any]:
+        if self._reload_speech is None:
+            return {"ok": False, "error": "this Jarvis cannot reload its speaking voice"}
+        self._reload_speech()
+        self._audit.record("control", command=RELOAD_SPEECH)
+        return {}
+
+    def _apply_pc_audio(self) -> dict[str, Any]:
+        """Apply the saved PC-audio switch and notify the status subscribers."""
+        if self._reload_pc_audio is None or self._mutes is None:
+            return {"ok": False, "error": "this Jarvis cannot reload PC audio"}
+        changed = self._reload_pc_audio()
+        statusbell.ring()
+        self._audit.record("control", command=RELOAD_PC_AUDIO, changed=changed)
+        return {"changed": changed, **self._mutes.status()}
 
     def _mute(self, command: str) -> dict[str, Any]:
         """Mute or unmute the input `command` names; the model and the rest go on as they were."""

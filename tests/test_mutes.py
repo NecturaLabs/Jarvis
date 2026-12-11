@@ -118,7 +118,7 @@ def test_a_mute_starts_on_when_kept_so() -> None:
 def test_each_change_is_kept_with_both_mutes_and_a_repeat_is_not() -> None:
     kept: list[Saved] = []
     mic, pc = Mic(), PcMute()
-    muting = Mutes(mic, pc, hears_pc=True, keep=kept.append)
+    muting = Mutes(mic, pc, keep=kept.append)
 
     assert muting.set("mic", on=True)
     assert muting.set("pc", on=True)
@@ -131,8 +131,8 @@ def test_each_change_is_kept_with_both_mutes_and_a_repeat_is_not() -> None:
 
 def test_pc_audio_jarvis_does_not_listen_to_cannot_be_muted() -> None:
     kept: list[Saved] = []
-    pc = PcMute()
-    muting = Mutes(Mic(), pc, hears_pc=False, keep=kept.append)
+    pc = PcMute(enabled=False)
+    muting = Mutes(Mic(), pc, keep=kept.append)
 
     with pytest.raises(MuteError, match="listen_to_pc"):
         muting.set("pc", on=True)
@@ -145,7 +145,7 @@ def test_a_mute_that_cannot_be_kept_still_holds(caplog: pytest.LogCaptureFixture
         raise OSError("read-only file system")
 
     mic = Mic()
-    muting = Mutes(mic, PcMute(), hears_pc=True, keep=broken)
+    muting = Mutes(mic, PcMute(), keep=broken)
 
     with caplog.at_level(logging.WARNING, logger="jarvis.mutes"):
         assert muting.set("mic", on=True)

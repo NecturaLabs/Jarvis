@@ -19,6 +19,7 @@ the weighted mean of their style vectors, at their weighted gain, with the accen
 """
 
 import math
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -308,6 +309,7 @@ class VoiceControl:
         """
         super().__init__()
         self._setting = setting
+        self._changing = threading.Lock()
         self._switch = switch
         self._respeed = respeed
         self._voices = catalogue(rvc)
@@ -317,8 +319,22 @@ class VoiceControl:
         """Return the current speaking voice setting (for example, `kokoro:bf_emma`)."""
         return self._setting
 
+    def reload(self, change: Callable[[str], str]) -> None:
+        """Apply a saved output setting and remember the resulting voice."""
+        with self._changing:
+            self._setting = change(self._setting)
+
     def _run(self, args: dict[str, Any]) -> Result:
         _owner_only(args)
+        with self._changing:
+            return self._change(args)
+
+    def _change(self, args: dict[str, Any]) -> Result:
+        """Apply a spoken change while holding the voice settings lock.
+
+        Raises:
+            OperationError: A requested setting is invalid or unavailable.
+        """
         if "voice" not in args and "speed" not in args:
             msg = "name a voice or a speed to change."
             raise OperationError(msg)

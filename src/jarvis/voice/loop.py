@@ -41,8 +41,7 @@ class VoiceLoop(VoiceScreens):
             AudioError: the microphone's capture ended and the loop has no `reopen`.
         """
         log.info("listening for the wake word")
-        if self._pc is not None:
-            log.info("also listening to PC audio")
+        if self._pc is not None or self._live_pc:
             threading.Thread(
                 target=self._watch_pc, args=(should_stop,), name="jarvis-pc-listen", daemon=True
             ).start()
