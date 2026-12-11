@@ -1653,7 +1653,7 @@ Panel {
               label: strings.t("speed.label")
               hint: root.speedDefault !== null
                 ? strings.t("speed.hintDefault").arg(Commons.I18n.formatNumber(root.speedDefault, 2))
-                : strings.t("speed.hint")
+                : ""
 
               // A mark on the track where the default speed is.
               Rectangle {
