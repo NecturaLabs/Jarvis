@@ -52,6 +52,7 @@ SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 MIN_SPEECH_SPEED = 0.5  # how slow Jarvis may speak: half the voice's own pace
 MAX_SPEECH_SPEED = 3.0  # how fast: three times it
 PC_SPEAKERS = "the PC speakers"
+PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 

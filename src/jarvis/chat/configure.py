@@ -21,8 +21,7 @@ from jarvis.chat.settings import (
 )
 from jarvis.chat.status import ChatStatus
 from jarvis.chat.widgets import Chain, Entry
-from jarvis.cli.shared import PC_AUDIO_SETTING
-from jarvis.config import ChatConfig
+from jarvis.config import PC_AUDIO_SETTING, ChatConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
