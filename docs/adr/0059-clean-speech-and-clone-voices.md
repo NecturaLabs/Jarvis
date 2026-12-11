@@ -57,6 +57,19 @@ A voice is cloned only from a person who agreed to it, which the tool's help and
   may favour it, and it was added afterwards to speech read aloud.
 - No listener has judged a cloned voice beside the person's own; the likeness marks come from models.
 
+## Amended 2026-12-11: the web chat
+
+The web chat turned noise down twice over at first: the page asked the browser to, and an uploaded recording was cleaned
+again, while words heard live were not cleaned at all. Now the page turns the browser's noise removal off and keeps
+its echo removal, and the service cleans each piece of speech once, for the words that stay. In a real room's noise that
+gave 11.1 % wrong words instead of 14.1 %, and the page's wake word was heard at least as often
+([models.md](../models.md#turning-noise-down-first)). Cleaning the browser's output again gained nothing.
+
+- A request after the wake word is cleaned at its first pause, while its end is still waited for.
+- A dictation is cleaned when it ends, and each piece as it is settled, so a long one does not wait for all of it.
+- **Bad:** a dictation's final text comes about 0.9 s later and a request's 0.2 s later (medians).
+- **Bad:** where the model file is missing or `clean_speech` is off, the web chat's speech has no noise removal.
+
 ## Related
 
 - [ADR 0057](0057-speech-server.md): the server the cleaned recording goes to

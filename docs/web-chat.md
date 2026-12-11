@@ -322,7 +322,11 @@ The microphone button dictates into the message box for up to five minutes. With
 later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
 the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
 when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
-(voxtype-web.toml in Jarvis's config folder). If the connection breaks, the page uploads the recording it holds.
+(voxtype-web.toml in Jarvis's config folder). With `audio.clean_speech` the noise
+behind your speech is turned down for the words that stay, not for those shown while you speak, so the last pass may
+correct some. The page asks the browser not to remove noise itself
+([measurements](models.md#turning-noise-down-first)). If the connection breaks, the page uploads the recording it
+holds.
 
 While you talk to the page, with the button or after the wake word, Jarvis is silent: a reply being spoken stops
 and does not resume, and a reply that becomes ready waits. If you said something, the waiting reply is not spoken
@@ -351,8 +355,10 @@ in that browser and off until you turn it on:
 - Leave it off on a PC where the desktop Jarvis listens too: both would answer.
 
 Measured 2026-12-10 with ten one-minute readings sent at speaking pace to the [speech server](speech-server.md) as
-set up there: new words came every 0.87 s (1.4 s at p90). Dictation stopped a second after the last word gave its
-final text 0.06 s later (0.76 s at p90), and stopped in the middle of speech 1.4 s later (2.1 s at p90).
+set up there, without noise turned down: new words came every 0.87 s (1.4 s at p90). Dictation stopped a second after
+the last word gave its final text 0.06 s later (0.76 s at p90), and stopped in the middle of speech 1.4 s later (2.1 s
+at p90). With noise turned down, measured 2026-12-11 on twelve readings of 3 to 13 s, a dictation's final text came
+0.9 s later than without (median) and a request's after the wake word 0.2 s later.
 
 ## Images
 

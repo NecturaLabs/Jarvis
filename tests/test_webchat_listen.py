@@ -78,6 +78,7 @@ class _Ears:
 
     def __init__(self) -> None:
         self.live_calls: list[float] = []
+        self.live_sound: list[NDArray[np.int16]] = []
         self.whole_calls: list[float] = []
         self.down = False
 
@@ -85,6 +86,7 @@ class _Ears:
         if self.down:
             return None
         self.live_calls.append(len(samples) / RATE)
+        self.live_sound.append(samples)
         return f"live{len(self.live_calls)}"
 
     def hear_all(self, samples: NDArray[np.int16]) -> str:
@@ -92,9 +94,11 @@ class _Ears:
         return f"whole{len(self.whole_calls)}"
 
 
-def _dictation() -> tuple[Dictation, _Ears]:
+def _dictation(
+    clean: Callable[[NDArray[np.int16]], NDArray[np.int16]] | None = None,
+) -> tuple[Dictation, _Ears]:
     ears = _Ears()
-    return Dictation(ears, _Vad(), 0.5), ears
+    return Dictation(ears, _Vad(), 0.5, clean), ears
 
 
 def _say(dictation: Dictation, seconds: float, frame: NDArray[np.int16] = LOUD) -> None:
@@ -149,6 +153,67 @@ def test_words_said_after_the_last_pass_are_heard_at_the_end() -> None:
     dictation.listen()  # ends on the last word itself: its soft ending may be missing
     assert dictation.finish() == "whole1"
     assert ears.whole_calls == [pytest.approx(2, abs=0.1)]
+
+
+def _quieter(samples: NDArray[np.int16]) -> NDArray[np.int16]:
+    """Stand in for the noise removal."""
+    return samples // 2
+
+
+def _loudest(ears: _Ears) -> list[int]:
+    return [int(samples.max()) for samples in ears.live_sound]
+
+
+def test_a_dictation_is_heard_once_more_at_the_end_when_noise_is_turned_down() -> None:
+    dictation, ears = _dictation(_quieter)
+    _say(dictation, 2)
+    _say(dictation, 0.4, QUIET)
+    assert dictation.listen() == "live1"
+    assert _loudest(ears) == [9_000]  # words that are only shown come as soon as they can
+    assert dictation.finish() == "whole1"
+
+
+def test_a_request_is_cleaned_at_its_pause_and_not_heard_again() -> None:
+    dictation, ears = _dictation(_quieter)
+    dictation.clean_pauses = True
+    _say(dictation, 1)
+    dictation.listen()
+    _say(dictation, 0.4, QUIET)
+    dictation.listen()
+    assert _loudest(ears) == [9_000, 4_500]
+    _say(dictation, 0.6, QUIET)
+    assert dictation.finish() == "live2"
+    assert ears.whole_calls == []
+
+
+def test_a_request_that_goes_on_after_its_pause_is_heard_to_its_end() -> None:
+    dictation, ears = _dictation(_quieter)
+    dictation.clean_pauses = True
+    _say(dictation, 1)
+    _say(dictation, 0.4, QUIET)
+    dictation.listen()
+    _say(dictation, 1)
+    assert dictation.finish() == "whole1"
+    assert ears.whole_calls == [pytest.approx(2.4, abs=0.1)]
+
+
+def test_words_settled_in_a_long_dictation_are_cleaned() -> None:
+    dictation, ears = _dictation(_quieter)
+    _say(dictation, WINDOW_S + 1)
+    dictation.listen()
+    assert _loudest(ears) == [4_500, 9_000]
+
+
+def test_noise_is_turned_down_only_when_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.audio.clean.for_hearing", lambda _folder: _quieter)
+    cfg = Config(data_dir=tmp_path)
+    off = cfg.model_copy(update={"audio": cfg.audio.model_copy(update={"clean_speech": False})})
+    for settings, expected in ((cfg, _quieter), (off, None)):
+        speech = Speech(settings, live_words=lambda _s: "", vad=_Vad)
+        with speech.dictation(tmp_path / "local") as dictation:
+            assert dictation.clean is expected
 
 
 def test_a_long_dictation_is_cut_at_a_pause_and_never_heard_twice() -> None:

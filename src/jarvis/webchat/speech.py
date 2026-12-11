@@ -15,6 +15,7 @@ the PC runs the owner's own Jarvis and games beside them.
 
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import logging
@@ -165,6 +166,13 @@ def _live_words(cfg: config.Config) -> Callable[[NDArray[np.int16]], str | None]
     return words
 
 
+@functools.cache
+def _cleaner(data_dir: Path) -> Callable[[NDArray[np.int16]], NDArray[np.int16]] | None:
+    from jarvis.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
+
+    return for_hearing(data_dir)
+
+
 @dataclass(slots=True)
 class Speech:
     """Turn recordings into words and replies into speech, keeping both per profile."""
@@ -296,7 +304,8 @@ class Speech:
             except (OSError, RuntimeError, ValueError) as exc:
                 log.warning("speech detection can't be loaded: %s", type(exc).__name__)
                 raise SpeechError from exc
-            yield Dictation(self, vad, self.cfg.audio.vad_threshold)
+            clean = _cleaner(self.cfg.data_dir) if self.cfg.audio.clean_speech else None
+            yield Dictation(self, vad, self.cfg.audio.vad_threshold, clean)
 
     @staticmethod
     def keep_pending(root: Path, samples: NDArray[np.int16], words: str) -> str:

@@ -1080,6 +1080,25 @@ So it helps where a room is noisy and changes next to nothing elsewhere. On 40 r
 words as often as before (27 of them, 5 past Jarvis's own filter).
 The room noise is what the cleaner itself took from real microphone recordings, which may favour it.
 
+In the web chat this replaces the browser's own noise removal, which the page turns off (it keeps its echo removal).
+Wrong words with noise 3 dB under the speech, from the quietest parts of real recordings for the room and from DEMAND for
+the cafe and the bus; 150 readings a row, 100 through WebRTC's noise removal on 2026-12-10 and 50 through Chrome 159 and
+the page's own microphone code on 2026-12-11:
+
+| Noise | Browser's noise removal | Jarvis's instead |
+|---|---|---|
+| a real room | 14.1 % | 11.1 % |
+| a cafe | 12.0 % | 11.1 % |
+| a bus | 5.0 % | 4.9 % |
+| quiet | 4.3 % | 4.6 % |
+
+Only the room's gain showed on both days (-3.1 and -2.8 points); the cafe's came from the second alone. Both removals
+one after the other were no better than Jarvis's alone. In Chrome the wake word was heard 222 times of 240 without
+the browser's removal and 211 with it, with two false wakes each in 42 minutes; those recordings are wakes the voice
+service had heard without it, which favours that side. While the page spoke a reply,
+Chrome's echo removal took it out completely either way, and the wake word was heard 53 times of 120 without the
+browser's noise removal and 42 with it, with no false wakes. Phones, Firefox and Safari were not measured.
+
 - `clean/mossformer2_se_48k.onnx` under `data_dir` (227 MB), from `uv run tools/get_speech_tools.py --only clean`.
   It is MossFormer2_SE_48K of ClearerVoice-Studio (`alibabasglab/MossFormer2_SE_48K`, Apache-2.0 on its model card, checked
   2026-12-10), turned into ONNX by `tools/export_speech_models.py`, which checks that both answer the same.

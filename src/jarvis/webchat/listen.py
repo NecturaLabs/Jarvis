@@ -179,6 +179,7 @@ def serve(
 def _converse(link: Link, dictation: Dictation, listener: Listener) -> None:
     speech, request = listener.speech, listener.request
     dictation.skip = TAIL_GAP_FRAMES if request else 0
+    dictation.clean_pauses = request
     link.send("ready")
     shown = ""
     for _ in _until_stopped(link, dictation, listener.alive):

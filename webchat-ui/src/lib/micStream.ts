@@ -18,8 +18,14 @@ export async function openMic(
   onLost: () => void,
 ): Promise<Mic> {
   const stream = await navigator.mediaDevices.getUserMedia({
-    // "all" takes out everything the computer plays; a browser without it reads the word as `true`.
-    audio: { channelCount: 1, echoCancellation: "all" as unknown as boolean, noiseSuppression: true },
+    audio: {
+      channelCount: 1,
+      // "all" takes out everything the computer plays; a browser without it reads the word as `true`.
+      echoCancellation: "all" as unknown as boolean,
+      // The browser's takes soft speech with the noise: the wake word and Whisper both hear more
+      // without it, and Jarvis turns noise down itself (docs/models.md, Turning noise down first).
+      noiseSuppression: false,
+    },
   });
   const [track] = stream.getAudioTracks();
   if (PLAYBACK.test(track.label)) {

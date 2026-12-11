@@ -3,6 +3,9 @@
 A pass transcribes everything since the last cut, always with Whisper's full window: a shorter one
 makes it repeat itself. Past `WINDOW_S` the sound is cut at its quietest moment and the words
 before the cut are settled, so a pass takes as long in the fifth minute as in the first.
+
+The words that stay are heard with the noise behind them turned down (`clean`). That takes about
+0.1 s per second of sound, so the passes that only show words go without it.
 """
 
 from dataclasses import dataclass, field
@@ -14,6 +17,8 @@ from jarvis.audio.base import FRAME, RATE
 from jarvis.voice.constants import FRAME_S, MIN_REQUEST_SPEECH_S
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
 
     from jarvis.config import AudioConfig
@@ -45,7 +50,11 @@ class Dictation:
     ears: Ears
     vad: VadModel
     threshold: float  # the speech probability that counts as speech
+    clean: Callable[[NDArray[np.int16]], NDArray[np.int16]] | None = None  # turns noise down
     skip: int = 0  # the first frames, which hold the wake word's own end: not speech
+    # Whether the pass at a pause is already cleaned. It is for a request, which ends by itself
+    # after a pause: its words are then ready when it does.
+    clean_pauses: bool = False
     _pcm: bytearray = field(default_factory=bytearray)
     _speech: list[bool] = field(default_factory=list[bool])  # for each `FRAME` of sound
     _settled: list[tuple[int, int, str | None]] = field(
@@ -55,6 +64,7 @@ class Dictation:
     _spoken: int = 0  # where the last speech ended
     _heard: int = 0  # where the last pass ended
     _words: str | None = None  # what the last pass heard in the window
+    _stays: bool = False  # whether that pass was as good as the last one gets
 
     def add(self, pcm: bytes) -> None:
         """Take more sound."""
@@ -81,12 +91,16 @@ class Dictation:
     @property
     def due(self) -> bool:
         """Whether another pass would hear more: enough new speech, or the end of a phrase."""
-        phrase = self._spoken + TAIL_S * RATE
         return (
             self._spoken > self._start
-            and self._heard < phrase
-            and (self._scored - self._heard >= STEP_S * RATE or self._scored >= phrase)
+            and self._heard < self._phrase
+            and (self._scored - self._heard >= STEP_S * RATE or self._scored >= self._phrase)
         )
+
+    @property
+    def _phrase(self) -> float:
+        """Where the last speech and its soft ending are over."""
+        return self._spoken + TAIL_S * RATE
 
     @property
     def requested(self) -> bool:
@@ -111,10 +125,11 @@ class Dictation:
         """Return all that is heard so far, or None when it can't be had now."""
         self._settle()
         end = self._scored
-        self._words = self.ears.live(self._samples(self._start, end))
-        self._heard = end
+        clean = self.clean_pauses and end >= self._phrase
+        self._words = self._live(self._start, end, clean=clean)
+        self._heard, self._stays = end, clean or self.clean is None
         self._settled = [
-            (first, cut, self.ears.live(self._samples(first, cut)) if words is None else words)
+            (first, cut, self._live(first, cut, clean=True) if words is None else words)
             for first, cut, words in self._settled
         ]
         parts = [*(words for _, _, words in self._settled), self._words]
@@ -128,11 +143,15 @@ class Dictation:
             for first, end, words in self._settled
         ]
         if self._spoken > self._start:
-            last = self._words if self._heard - self._spoken >= TAIL_S * RATE else None
+            last = self._words if self._stays and self._heard >= self._phrase else None
             if last is None:
                 last = self.ears.hear_all(self._samples(self._start, len(self._pcm) // 2))
             parts.append(last)
         return " ".join(filter(None, parts))
+
+    def _live(self, first: int, end: int, *, clean: bool) -> str | None:
+        samples = self._samples(first, end)
+        return self.ears.live(self.clean(samples) if clean and self.clean else samples)
 
     def _settle(self) -> None:
         """Cut what is past the window off at its quietest moments and keep its words."""
@@ -143,6 +162,6 @@ class Dictation:
             energy = (block.reshape(-1, tenth) ** 2).mean(axis=1)
             end = low + int(np.argmin(energy)) * tenth + tenth // 2
             if any(self._speech[self._start // FRAME : end // FRAME + 1]):
-                words = self.ears.live(self._samples(self._start, end))
+                words = self._live(self._start, end, clean=True)
                 self._settled.append((self._start, end, words))
             self._start, self._words = end, None
