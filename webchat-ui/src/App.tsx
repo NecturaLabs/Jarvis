@@ -1,5 +1,7 @@
 import * as React from "react";
 import { ChatView } from "@/components/ChatView";
+import { DeviceApprovalDialog } from "@/components/DevicesView";
+import { forgetDeviceCode, pendingDeviceCode } from "@/lib/devices";
 import {
   AccessibilityDialog,
   ConfirmDialog,
@@ -414,6 +416,8 @@ export function App() {
   const [mobileOptionsOpen, setMobileOptionsOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsData, setSettingsData] = React.useState<ProfileSettingsData | null>(null);
+  // The /device page that `jarvis login` links to: the code waits here through sign-in and the terms.
+  const [deviceCode, setDeviceCode] = React.useState<string | null>(null);
   const [connectionsOpen, setConnectionsOpen] = React.useState(false);
   const [connectionsLoading, setConnectionsLoading] = React.useState(false);
   const [spotifyEnabled, setSpotifyEnabled] = React.useState(false);
@@ -1120,6 +1124,10 @@ export function App() {
 
       activeSubjectRef.current = nextSubj;
       setGateState(null);
+      {
+        const waiting = pendingDeviceCode();
+        if (waiting !== null) setDeviceCode(waiting);
+      }
 
       try {
         setSpeakReplies(localStorage.getItem(speakStorageKey(nextSubj)) === "1");
@@ -3333,6 +3341,14 @@ export function App() {
       </main>
 
       {/* Dialogs & Mobile Sheets */}
+      <DeviceApprovalDialog
+        open={deviceCode !== null}
+        initialCode={deviceCode ?? ""}
+        onClose={() => {
+          setDeviceCode(null);
+          forgetDeviceCode();
+        }}
+      />
       <ConnectionsDialog
         open={connectionsOpen}
         onOpenChange={setConnectionsOpen}

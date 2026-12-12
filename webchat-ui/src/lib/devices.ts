@@ -1,0 +1,74 @@
+/** Computers signed in with `jarvis login` (ADR 0060): what the Devices list and the /device page show. */
+
+export type Device = {
+  id: string;
+  name: string;
+  system: string;
+  version: string;
+  created: number;
+  seen: number;
+};
+
+export type WaitingDevice = { name: string; system: string; version: string; expires: number };
+
+// RFC 8628's alphabet: consonants only, so no code spells a word and no letter looks like a digit.
+const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+
+/** The code as the server reads it, KXRT-BPQM, from whatever was typed; "" until it is eight letters. */
+export function normalizeCode(typed: string): string {
+  const letters = typed.toUpperCase().replace(/[^A-Z]/g, "");
+  if (letters.length !== 8 || [...letters].some((ch) => !ALPHABET.includes(ch))) return "";
+  return `${letters.slice(0, 4)}-${letters.slice(4)}`;
+}
+
+/** The code from the link `jarvis login` printed, or "". */
+export function codeFromLink(search: string): string {
+  return normalizeCode(new URLSearchParams(search).get("code") ?? "");
+}
+
+/** When a computer was last seen, in words: "just now", "5 min ago", "3 h ago", "2 days ago". */
+export function seenWords(seen: number, nowSeconds: number): string {
+  const ago = Math.max(0, nowSeconds - seen);
+  if (ago < 120) return "just now";
+  if (ago < 3600) return `${Math.floor(ago / 60)} min ago`;
+  if (ago < 86400) return `${Math.floor(ago / 3600)} h ago`;
+  const days = Math.floor(ago / 86400);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** "laptop, Linux, Jarvis 0.1.0", leaving out what the computer did not say. */
+export function describeDevice(device: { name: string; system: string; version: string }): string {
+  const parts = [device.name || "A computer"];
+  if (device.system) parts.push(device.system);
+  if (device.version) parts.push(`Jarvis ${device.version}`);
+  return parts.join(", ");
+}
+
+const DEVICE_KEY = "jarvis-device-code";
+
+/**
+ * The code to show when the page was opened at /device, kept through sign-in and the terms (which
+ * come back to "/"); null when no computer is waiting.
+ */
+export function pendingDeviceCode(): string | null {
+  try {
+    if (window.location.pathname === "/device") {
+      const code = codeFromLink(window.location.search);
+      sessionStorage.setItem(DEVICE_KEY, code);
+      return code;
+    }
+    return sessionStorage.getItem(DEVICE_KEY);
+  } catch {
+    return window.location.pathname === "/device" ? codeFromLink(window.location.search) : null;
+  }
+}
+
+/** Forget the waiting code and leave the /device address once the tester is done. */
+export function forgetDeviceCode(): void {
+  try {
+    sessionStorage.removeItem(DEVICE_KEY);
+  } catch {
+    // storage is off: nothing was kept
+  }
+  if (window.location.pathname === "/device") window.history.replaceState(null, "", "/");
+}

@@ -38,6 +38,7 @@ import {
   WhitelistSkeleton,
 } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { DevicesSection } from "@/components/DevicesView";
 import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
@@ -355,6 +356,8 @@ export function ConnectionsDialog({
             No external connections are enabled on this server.
           </div>
         )}
+
+        {loading ? null : <DevicesSection />}
 
         {statusText ? (
           <div className="mt-3">
