@@ -230,11 +230,11 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `__main__.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_models.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
-| `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `usage.py` | Tester sign-in, gateway, limits | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `usage.py`, `accounts.py`, `workspace_api.py` | Tester sign-in, gateway, limits | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
-| `redact.py` | `redact`: secrets masked in the audit log. | Mask what the model reads. |
+| `redact.py`, `archivezip.py` | `redact`: secrets masked in the audit log; the log's export. | Mask what the model reads. |
 | `secretfile.py` | `write_private` and `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
@@ -264,25 +264,7 @@ Voice and chat share one agent design; with `[channels] shared` they share a con
 ## Security-sensitive code
 
 AGENTS.md ("Boundaries") names the security-sensitive areas, and
-[`.github/CODEOWNERS`](../.github/CODEOWNERS) lists most of their files by path (a catch-all
-covers the rest). The code:
-
-- the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
-  in `agent/`;
-- the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
-  `agent/`, `pc/serious.py` and each operation's `serious`;
-- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
-- the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
-- the units and the config that become systemd lines: `services.py`, `config.py`;
-- the system prompt: `prompts/core.md`;
-- the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`, and downloads, `media/`;
-- the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
-- pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
-  which starts `wl-paste`.
-- the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
-  your private data, `chat/archive.py`;
-- the chat window, able to turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
-- the owner's answers, never standing as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
+[`.github/CODEOWNERS`](../.github/CODEOWNERS) lists most of their files by path. The code, area by area:
+[security-sensitive code](reference/support-and-state.md#security-sensitive-code).
 
 Report a vulnerability as [SECURITY.md](../SECURITY.md) says.

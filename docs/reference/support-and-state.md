@@ -310,3 +310,28 @@ replace `StateFile` writes with would break: `actions.json` (when the latest act
 `t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
 yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
 its own action count, so the cap never lifts. `jarvis forget --everything` deletes both.
+
+## Security-sensitive code
+
+The code AGENTS.md ("Boundaries") calls security-sensitive:
+
+- the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
+  in `agent/`;
+- the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
+  `agent/`, `pc/serious.py` and each operation's `serious`;
+- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
+- the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
+- the units and the config that become systemd lines: `services.py`, `config.py`;
+- the system prompt: `prompts/core.md`;
+- the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
+  `web/browserops.py`, and downloads, `media/`;
+- the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
+- pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
+  which starts `wl-paste`.
+- the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
+  your private data, `chat/archive.py`;
+- the chat window, able to turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
+- the owner's answers, never standing as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
+- the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
+  `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
+- each account's own workspace files: `webchat/workspaces.py` and `webchat/workspace_api.py`.
