@@ -1059,6 +1059,21 @@ tables so spoken voice selection sees the new entries.
 
 Names are 1–32 lowercase letters, digits, hyphens or underscores and begin with a letter or digit.
 
+### Custom BlueTTS voices
+
+Add local BlueTTS style JSON files under `[audio.bluetts.voices.<name>]` (see
+[ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). `jarvis voice` and the web chat catalogue list each as
+`bluetts:<name>`. Restart the voice service after editing these tables.
+
+| `[audio.bluetts.voices.<name>]` key | Default | Range | What it does |
+|---|---|---|---|
+| `file` | required | absolute `.json` path | Local BlueTTS v3 voice style JSON file. |
+| `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
+| `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
+| `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
+| `espeak_voice` | empty | up to 40 characters | Optional espeak-ng voice for English phonemization (for example, `"en-gb-x-rp"`). Empty uses the voice file's own `espeak_voice` or `"en-us"`. |
+| `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+
 ### Dictation and meetings
 
 Jarvis follows Voxtype's own status with one long-lived `voxtype status --follow --format json --extended`

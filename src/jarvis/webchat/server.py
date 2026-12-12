@@ -457,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access",
             "/api/wake",
             "/api/wake/model",
+            "/api/voice-preview",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -536,13 +537,17 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access": lambda: self._read_access(user),
             "/api/wake": lambda: self._json({"models": [m.about() for m in self._wake_models()]}),
             "/api/wake/model": lambda: self._wake_model(query),
+            "/api/voice-preview": lambda: self._voice_preview(query),
         }
         if handler := simple.get(path):
             handler()
             return
         if path == "/api/profile":
             try:
-                profile = preferences(history.file.parent)
+                bluetts = (
+                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                )
+                profile = preferences(history.file.parent, bluetts=bluetts)
             except ConfigError:
                 self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
                 return
@@ -1048,7 +1053,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/profile":
             try:
-                change(self._history(profile).file.parent, body)
+                bluetts = (
+                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                )
+                change(self._history(profile).file.parent, body, bluetts=bluetts)
             except ValueError, ConfigError, OSError:
                 self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
             else:
@@ -1392,6 +1400,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(result)
         else:
             self._error(*failure)
+
+    def _voice_preview(self, query: str) -> None:
+        """Send a short WAV preview for a voice in the catalogue."""
+        speech = self._site.chat.speech
+        if speech is None:
+            self._error(HTTPStatus.NOT_FOUND, "Speech is unavailable.")
+            return
+        try:
+            (voice_id,) = parse_qs(query, max_num_fields=4).get("voice", [])
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "Choose a voice to preview.")
+            return
+        try:
+            wav = speech.preview_voice(voice_id)
+        except SpeechError:
+            self._error(HTTPStatus.NOT_FOUND, "This voice could not be previewed.")
+            return
+        self._send(HTTPStatus.OK, "audio/wav", wav)
 
     def _speak(self, profile: str, body: dict[str, object]) -> None:
         """Send one saved reply of a chat, spoken in the profile's voice."""

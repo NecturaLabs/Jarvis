@@ -33,12 +33,27 @@ class Take(NamedTuple):
     likeness: float
 
 
-def speaker(model_dir: Path, language: str = "en") -> Speak:
+def speaker(
+    model_dir: Path,
+    language: str = "en",
+    *,
+    espeak_voice: str = "",
+    steps: int | None = None,
+    cfg_scale: float | None = None,
+) -> Speak:
     """Return what speaks a sentence in a voice, with BlueTTS's files in `model_dir`."""
     from jarvis.bluetts import BlueTTS
 
     def speak(style: Style, text: str, seed: int) -> NDArray[np.float32]:
-        voice = BlueTTS(model_dir, style.payload(), language=lambda: language, seed=seed)
+        voice = BlueTTS(
+            model_dir,
+            style.payload(),
+            language=lambda: language,
+            seed=seed,
+            espeak_voice=espeak_voice,
+            steps=steps,
+            cfg_scale=cfg_scale,
+        )
         return voice.synthesize(text).astype(np.float32) / np.float32(32768)
 
     return speak

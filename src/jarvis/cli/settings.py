@@ -51,7 +51,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
     """List the voices with what each sounds like, or switch to one."""
     cfg = load_config()
     if args.name is not None:
-        chosen = voices.find(args.name, cfg.audio.rvc)
+        chosen = voices.find(args.name, cfg.audio.rvc, cfg.audio.bluetts)
         if chosen is None:
             print(
                 f"jarvis: no voice is called {args.name!r}; `jarvis voice` lists them",
@@ -68,7 +68,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
         default = {voices.DEFAULT_FEMALE: "; female default", voices.DEFAULT_MALE: "; male default"}
         about = v.about + default.get(v.id, "")
         print(f"{mark} {v.id:<12} {v.accent:<8} {v.gender:<6} {v.grade:<3} {about}")
-    for v in voices.BLUETTS_VOICES:
+    for v in (*voices.BLUETTS_VOICES, *voices.custom_bluetts_voices(cfg.audio.bluetts)):
         mark = "*" if v.setting == current else " "
         print(f"{mark} {v.choice:<16} {v.accent:<8} {v.gender:<6} {v.grade:<3} {v.about}")
     for v in voices.rvc_voices(cfg.audio.rvc):

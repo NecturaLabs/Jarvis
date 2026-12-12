@@ -191,6 +191,7 @@ class Speech:
     _listening_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
     _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
+    _previews: dict[str, bytes] = field(default_factory=dict[str, bytes])
     _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
     _streams_done: threading.Condition = field(default_factory=threading.Condition)
     _live: dict[tuple[str, str], StreamSpeaker] = field(
@@ -505,7 +506,7 @@ class Speech:
     def _warm_models(self) -> None:
         candidates: list[str] = []
         for setting in (self.cfg.audio.synth_voice, self.cfg.audio.fallback_voice):
-            chosen = voices.find(setting) if setting else None
+            chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts) if setting else None
             if chosen is not None and chosen.prefix in _WEB_PREFIXES:
                 candidates.append(chosen.setting)
         if not any(c.startswith(voices.KOKORO) for c in candidates):
@@ -528,6 +529,30 @@ class Speech:
                 except (OSError, ValueError, RuntimeError) as exc:
                     log.debug("could not pre-warm %s: %s", setting, exc)
 
+    def preview_voice(self, setting: str) -> bytes:
+        """Synthesize a short WAV preview for an owner-configured custom voice, cached in memory.
+
+        Raises:
+            SpeechError: The voice is not a custom voice or could not be synthesized.
+        """
+        chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts)
+        if chosen is None or chosen.prefix != voices.BLUETTS or chosen.grade != "custom":
+            msg = "voice could not be previewed"
+            raise SpeechError(msg)
+        sample = "Good morning. All systems are operational and ready for your command."
+        with self._speaking:
+            if (cached := self._previews.get(chosen.setting)) is not None:
+                return cached
+            try:
+                wav = self._synthesize(chosen.setting, sample)
+            except (OSError, ValueError, RuntimeError) as exc:
+                msg = "voice preview failed"
+                raise SpeechError(msg) from exc
+            if len(self._previews) >= MAX_CACHED_VOICES:
+                self._previews.clear()
+            self._previews[chosen.setting] = wav
+            return wav
+
     def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
         if self.speaker is not None:
             return self.speaker(setting, text)
@@ -546,6 +571,7 @@ class Speech:
             "",
             self.cfg.data_dir,
             fallback=fallback,
+            bluetts=self.cfg.audio.bluetts,
         )
         if target.startswith(voices.BLUETTS):
             from jarvis.bluetts import SAMPLE_RATE as BLUETTS_RATE
@@ -568,14 +594,17 @@ class Speech:
             return loaded
         from jarvis.bluetts import BlueTTS
 
-        chosen = voices.find(setting)
+        chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts)
         if chosen is None or chosen.prefix != voices.BLUETTS:
             msg = "not a BlueTTS voice"
             raise ValueError(msg)
+        custom = self.cfg.audio.bluetts.voices.get(chosen.id)
         blue = BlueTTS(
             self.cfg.data_dir / "voices" / "bluetts",
-            chosen.id,
+            custom.file if custom is not None else chosen.id,
             speed=self.cfg.audio.speech_speed,
+            espeak_voice=custom.espeak_voice if custom is not None else "",
+            gain_db=custom.gain_db if custom is not None else None,
         )
         if len(self._blue_voices) >= MAX_CACHED_VOICES:
             self._blue_voices.clear()
@@ -679,15 +708,20 @@ def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
         setting, fb = audio.synth_voice, audio.fallback_voice
     except config.ConfigError:
         setting, fb = "", ""
-    chosen = voices.find(setting) if setting else None
+    bluetts = cfg.audio.bluetts
+    chosen = voices.find(setting, bluetts=bluetts) if setting else None
     if chosen is None or chosen.prefix not in _WEB_PREFIXES:
-        chosen = voices.find(cfg.audio.synth_voice)
+        chosen = voices.find(cfg.audio.synth_voice, bluetts=bluetts)
     primary = (
         chosen.setting
         if chosen is not None and chosen.prefix in _WEB_PREFIXES
         else "kokoro:af_heart"
     )
-    fb_chosen = voices.find(fb) if fb else voices.find(cfg.audio.fallback_voice)
+    fb_chosen = (
+        voices.find(fb, bluetts=bluetts)
+        if fb
+        else voices.find(cfg.audio.fallback_voice, bluetts=bluetts)
+    )
     fallback = (
         fb_chosen.setting if fb_chosen is not None and fb_chosen.prefix in _WEB_PREFIXES else ""
     )

@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Local BlueTTS v3 voice files can be added under `[audio.bluetts.voices.<name>]` (ADR 0059, amended 2026-12-13),
+  with optional accent (`espeak_voice`, such as `en-gb-x-rp` for British English) and loudness trim (`gain_db`).
+  They appear in `jarvis voice`, `set_voice` and the web chat's voice list, where the Play button previews them.
+  `tools/voice_clone.py` can split long recordings on pauses (`--split`), mix archives with different sample rates,
+  pick an English accent (`--accent`), guard `--fit` against misheard words (`--check-words`), record the voice's
+  loudness trim, and score a built voice on one take per sentence (`eval`).
+
 - The noise behind your speech is turned down before it is transcribed (`audio.clean_speech`, ADR 0059), once its model
   is fetched with `uv run tools/get_speech_tools.py --only clean`. In a noisy room Whisper got a fifth fewer words wrong;
   in a quiet one nothing changes. It takes about 0.1 s per second of speech. In the web chat it replaces the

@@ -124,16 +124,80 @@ def spoken(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
     return samples[: steps * step][np.repeat(kept, step)]
 
 
+def _level(samples: NDArray[np.float32]) -> NDArray[np.float32]:
+    loud = float(np.sqrt((samples**2).mean())) if samples.size else 0.0
+    if loud > 0:
+        return samples * np.float32(10 ** (LEVEL_DB / 20) / loud)
+    return samples
+
+
+def split_utterances(
+    samples: NDArray[np.float32],
+    rate: int,
+    *,
+    min_s: float = LEAST_S,
+    max_s: float = 12.0,
+    pause_s: float = 0.25,
+) -> list[NDArray[np.float32]]:
+    """Split `samples` on pauses into single-utterance segments between `min_s` and `max_s`."""
+    step = round(rate * STEP_S)
+    steps = len(samples) // step
+    if steps == 0:
+        return []
+    power = (samples[: steps * step].reshape(steps, step) ** 2).mean(axis=1)
+    level = 10 * np.log10(power + 1e-10)
+    loud, quiet = (float(np.percentile(level, share)) for share in (97, 8))
+    floor = min(max(loud - LOUD_DB, quiet + QUIET_DB), loud - STEADY_DB)
+    active = level > floor
+    gap_max = max(1, round(pause_s / STEP_S))
+    idx = 0
+    while idx < steps:
+        if not active[idx]:
+            end = idx
+            while end < steps and not active[end]:
+                end += 1
+            if idx > 0 and end < steps and (end - idx) < gap_max:
+                active[idx:end] = True
+            idx = end
+        else:
+            idx += 1
+    pad = round(PAD_S / STEP_S)
+    segments: list[NDArray[np.float32]] = []
+    idx = 0
+    while idx < steps:
+        if active[idx]:
+            end = idx
+            while end < steps and active[end]:
+                end += 1
+            if min_s <= (end - idx) * STEP_S <= max_s:
+                segments.append(
+                    samples[max(0, (idx - pad) * step) : min(len(samples), (end + pad) * step)]
+                )
+            idx = end
+        else:
+            idx += 1
+    return segments
+
+
 def ready(path: Path, cleaner: Cleaner | None) -> Clip:
     """Return the recording at `path` cleaned (unless `cleaner` is None), cut and levelled."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
         pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
     samples = spoken(pcm.astype(np.float32) / np.float32(32768), rate)
-    loud = float(np.sqrt((samples**2).mean())) if samples.size else 0.0
-    if loud > 0:
-        samples *= np.float32(10 ** (LEVEL_DB / 20) / loud)
-    return Clip(path, samples, rate)
+    return Clip(path, _level(samples), rate)
+
+
+def ready_split(path: Path, cleaner: Cleaner | None) -> list[Clip]:
+    """Return `path` split into cleaned, levelled utterance clips (or one clip if short)."""
+    pcm, rate = read_wav(path)
+    if cleaner is not None:
+        pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
+    samples = pcm.astype(np.float32) / np.float32(32768)
+    parts = split_utterances(samples, rate)
+    if not parts:
+        return [Clip(path, _level(spoken(samples, rate)), rate)]
+    return [Clip(path, _level(part), rate) for part in parts]
 
 
 def at_16k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:

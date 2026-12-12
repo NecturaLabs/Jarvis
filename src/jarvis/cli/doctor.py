@@ -477,7 +477,10 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
     wake_checks, wake_notes = _wake_checks(cfg)
     tool_checks, tool_notes = _tool_checks(cfg)
     sing_checks, sing_notes = doctor_checks(cfg)
-    files = [cfg.data_dir / VAD_MODEL, *voice_files(cfg.data_dir, cfg.audio.synth_voice)]
+    files = [
+        cfg.data_dir / VAD_MODEL,
+        *voice_files(cfg.data_dir, cfg.audio.synth_voice, bluetts=cfg.audio.bluetts),
+    ]
     local = cfg.strata.mode == "local"
     return [
         config_check,

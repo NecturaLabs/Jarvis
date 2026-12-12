@@ -59,8 +59,12 @@ export function voiceGenderOf(v: VoiceInfo): "female" | "male" | "other" {
 
 export function voiceOriginOf(v: VoiceInfo): string {
   const engine = voiceEngineOf(v);
-  if (engine === "bluetts") return "BlueTTS v3 · Hebrew & English";
   const accent = (v.accent || (v.group || "").replace(/\s*(female|male)$/i, "")).trim();
+  if (engine === "bluetts") {
+    return accent && accent.toLowerCase() !== "bluetts"
+      ? `BlueTTS v3 · ${accent}`
+      : "BlueTTS v3 · Hebrew & English";
+  }
   if (engine === "kokoro") return accent ? `Kokoro · ${accent}` : "Kokoro · English";
   return v.group || "Custom voice";
 }
@@ -79,9 +83,15 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
   const byId = new Map(all.map((v) => [v.id, v]));
   const picked: VoiceInfo[] = [];
   const seen = new Set<string>();
+  for (const v of all) {
+    if ((v.grade === "custom" || voiceEngineOf(v) === "other") && !seen.has(v.id)) {
+      picked.push(v);
+      seen.add(v.id);
+    }
+  }
   for (const id of CURATED_ORDER) {
     const found = byId.get(id);
-    if (found) {
+    if (found && !seen.has(id)) {
       picked.push(found);
       seen.add(id);
     }

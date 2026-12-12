@@ -25,6 +25,7 @@ import logging
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -32,15 +33,24 @@ from jarvis import config, paths
 from jarvis.audio.clean import CLEANER_MODEL, Cleaner
 from jarvis.cli.run import transcribers
 from jarvis.cloning import recordings
-from jarvis.cloning.fit import HEARD, fit, pick, split
+from jarvis.cloning.fit import HEARD, Mark, calibrate_gain_db, evaluate, fit, pick, split
 from jarvis.cloning.judges import FILES, JUDGES, Judges, best_first, voiced
 from jarvis.cloning.say import TAKES, Booth, speaker
-from jarvis.cloning.voice import ENCODER, RATE, SAME_SPEAKER, Encoder, enough, read_style
+from jarvis.cloning.voice import ENCODER, RATE, SAME_SPEAKER, Encoder, Style, enough, read_style
 from jarvis.secretfile import private_folder, read_private, write_private
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 BLUETTS = "voices/bluetts"
 CLONED = "voices/cloned"
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_ACCENTS: dict[str, str] = {"us": "en-us", "gb": "en-gb-x-rp", "british": "en-gb-x-rp"}
+
+
+def _espeak_voice(accent: str) -> str:
+    chosen = accent.strip().lower()
+    return _ACCENTS.get(chosen, chosen)
 
 
 class CloneError(Exception):
@@ -76,36 +86,101 @@ def _given(args: argparse.Namespace) -> list[Path]:
     return files
 
 
+def _load_clips(
+    files: list[Path], cleaner: Cleaner | None, *, do_split: bool
+) -> list[recordings.Clip]:
+    if not do_split:
+        return [recordings.ready(file, cleaner) for file in files]
+    out: list[recordings.Clip] = []
+    for file in files:
+        out.extend(recordings.ready_split(file, cleaner))
+    return out
+
+
+def _saved_voice(  # ruff: ignore[too-many-parameters] - style, speaker, calibration and CLI options
+    style: Style,
+    used: list[recordings.Clip],
+    real: NDArray[np.float32],
+    args: argparse.Namespace,
+    *,
+    gain_db: float,
+    mark: Mark | None,
+) -> dict[str, object]:
+    about: dict[str, object] = {
+        "recordings": len(used),
+        "seconds": round(recordings.total_seconds(used)),
+    }
+    if mark is not None:
+        about["likeness"] = round(mark.match, 4)
+        about["referee"] = round(mark.referee, 4)
+        about["natural"] = round(mark.natural, 3)
+    saved: dict[str, object] = style.payload() | {
+        "gain_db": gain_db,
+        "metadata": about,
+        "speaker": real.tolist(),
+    }
+    if espeak_voice := _espeak_voice(args.accent):
+        saved["espeak_voice"] = espeak_voice
+    if args.steps is not None:
+        saved["total_step"] = args.steps
+    if args.cfg is not None:
+        saved["cfg_scale"] = args.cfg
+    return saved
+
+
 def build(args: argparse.Namespace, data_dir: Path) -> None:
     """Make a voice from the recordings and save it."""
     target = _voice_file(data_dir, args.name)
-    judging = [f"{JUDGES}/{file}" for file in FILES]
-    _needs(data_dir, f"{BLUETTS}/{ENCODER}", *(() if args.no_clean else (CLEANER_MODEL,)), *judging)
+    _needs(
+        data_dir,
+        f"{BLUETTS}/{ENCODER}",
+        *(() if args.no_clean else (CLEANER_MODEL,)),
+        *(f"{JUDGES}/{file}" for file in FILES),
+    )
     cleaner = None if args.no_clean else Cleaner(data_dir / CLEANER_MODEL)
     encoder, judges = Encoder(data_dir / BLUETTS), Judges(data_dir / JUDGES)
+    speak_fn = speaker(
+        data_dir / BLUETTS,
+        espeak_voice=_espeak_voice(args.accent),
+        steps=args.steps,
+        cfg_scale=args.cfg,
+    )
     files = _given(args)
     clips, _ = recordings.of_one_speaker(
-        [recordings.ready(file, cleaner) for file in files], encoder.who, SAME_SPEAKER
+        _load_clips(files, cleaner, do_split=args.split), encoder.who, SAME_SPEAKER
     )
-    said = recordings.total_seconds(clips)
-    print(f"{len(files)} recordings, {len(clips)} of one speaker, {said:.0f} s of speech")
+    print(
+        f"{len(files)} recordings, {len(clips)} of one speaker, "
+        f"{recordings.total_seconds(clips):.0f} s of speech"
+    )
     if not enough(clips):
         print("that is little speech: the voice will be less alike", file=sys.stderr)
-    trial = split(clips, judges, speaker(data_dir / BLUETTS)) if args.best or args.fit else None
+    trial = split(clips, judges, speak_fn) if args.best or args.fit else None
     if trial is None:
         if args.best or args.fit:
             print("too few recordings to choose from or fit to: using them all", file=sys.stderr)
         used, style = clips, encoder.voice(clips)
     else:
         used = pick(trial, encoder) if args.best else trial.heard
-        style = fit(trial, encoder, used) if args.fit else encoder.voice([*used, *trial.held])
+        hear = (
+            transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+            if args.fit and args.check_words
+            else None
+        )
+        style = (
+            fit(trial, encoder, used, rounds=args.rounds, hear=hear)
+            if args.fit
+            else encoder.voice([*used, *trial.held])
+        )
     # Kept with the voice, so that `say` knows the person without the recordings.
     real = judges.match[0].together(voiced(c.samples, c.rate) for c in clips[:HEARD])
-    about = {"recordings": len(used), "seconds": round(recordings.total_seconds(used))}
-    saved = style.payload() | {"metadata": about, "speaker": real.tolist()}
+    gain_db = calibrate_gain_db(speak_fn, style)
+    saved = _saved_voice(
+        style, used, real, args, gain_db=gain_db, mark=trial.mark(style) if trial else None
+    )
     private_folder(target.parent)
     write_private(target, json.dumps(saved))
-    print(f"wrote {target}, from {len(used)} recordings")
+    print(f"wrote {target}, from {len(used)} recordings (gain_db={gain_db:+.2f})")
 
 
 def say(args: argparse.Namespace, data_dir: Path) -> None:
@@ -120,14 +195,23 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:
     if saved is None:
         msg = f"no voice is called {args.name}: make it with `build {args.name}`"
         raise CloneError(msg)
+    parsed = json.loads(saved)
     style = read_style(saved)
-    real = np.asarray(json.loads(saved)["speaker"], np.float32)
+    real = np.asarray(parsed["speaker"], np.float32)
     judges = Judges(data_dir / JUDGES)
     hear = None
     if not args.unchecked:
         hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+    raw_espeak = parsed.get("espeak_voice")
+    espeak_voice = _espeak_voice(args.accent) or (raw_espeak if isinstance(raw_espeak, str) else "")
     booth = Booth(
-        speaker(data_dir / BLUETTS, args.language),
+        speaker(
+            data_dir / BLUETTS,
+            args.language,
+            espeak_voice=espeak_voice,
+            steps=args.steps if args.steps is not None else parsed.get("total_step"),
+            cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
+        ),
         lambda sound: float(judges.match[0](voiced(sound, RATE)) @ real),
         hear,
     )
@@ -142,11 +226,54 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:
     print(f"wrote {args.out} ({len(pcm) / RATE:.1f} s)")
 
 
+def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:
+    """Measure a built voice in single-take live mode against reference recordings.
+
+    Raises:
+        CloneError: there is no such voice, no usable reference recordings, or a model is missing.
+    """
+    _needs(data_dir, *(f"{JUDGES}/{file}" for file in FILES))
+    voice = _voice_file(data_dir, args.name)
+    saved = read_private(voice)
+    if saved is None:
+        msg = f"no voice is called {args.name}: make it with `build {args.name}`"
+        raise CloneError(msg)
+    parsed = json.loads(saved)
+    style = read_style(saved)
+    judges = Judges(data_dir / JUDGES)
+    clips = [
+        clip
+        for clip in _load_clips(_given(args), None, do_split=args.split)
+        if clip.seconds >= recordings.LEAST_S
+    ]
+    if not clips:
+        msg = "no usable reference recordings found"
+        raise CloneError(msg)
+    raw_espeak = parsed.get("espeak_voice")
+    espeak_voice = _espeak_voice(args.accent) or (raw_espeak if isinstance(raw_espeak, str) else "")
+    speak_fn = speaker(
+        data_dir / BLUETTS,
+        espeak_voice=espeak_voice,
+        steps=args.steps if args.steps is not None else parsed.get("total_step"),
+        cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
+    )
+    hear = None
+    if not args.unchecked:
+        hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
+    report = evaluate(style, speak_fn, judges, clips[:HEARD], hear=hear)
+    heard = "not checked" if report.wrong is None else f"{report.wrong} wrong words"
+    print(
+        f"{args.name}: match={report.match:.4f}, referee={report.referee:.4f}, "
+        f"natural={report.natural:.3f}, dBFS={report.dbfs:.2f} (gain_db={report.gain_db:+.2f}), "
+        f"{heard}, {report.ms_per_sentence:.1f} ms/sent ({report.rtf:.2f}x RT)"
+    )
+
+
 def rank(args: argparse.Namespace, data_dir: Path) -> None:
     """Print the recordings, the best sounding first."""
     _needs(data_dir, *(f"{JUDGES}/{file}" for file in FILES))
     judges = Judges(data_dir / JUDGES)
-    clips = [recordings.ready(file, None) for file in _given(args)]
+    clips = _load_clips(_given(args), None, do_split=args.split)
     clips = [clip for clip in clips if clip.seconds >= recordings.LEAST_S]
     marks = [judges.quality(clip) for clip in clips]
     print("speech  background  natural  up to Hz  seconds  recording")
@@ -167,19 +294,37 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     made.add_argument("name")
     made.add_argument("--best", action="store_true", help="choose the recordings that clone best")
     made.add_argument("--fit", action="store_true", help="search for a closer voice (slow)")
+    made.add_argument("--rounds", type=int, default=30, help="search rounds for --fit")
+    made.add_argument("--check-words", action="store_true", help="reject --fit if WER worsens")
     made.add_argument("--no-clean", action="store_true", help="leave the background noise in")
+    made.add_argument("--accent", default="", help="English accent (us, gb, or espeak voice)")
+    made.add_argument("--steps", type=int, default=None, help="BlueTTS flow steps override")
+    made.add_argument("--cfg", type=float, default=None, help="BlueTTS CFG scale override")
     made.set_defaults(run=build)
     ranked = sub.add_parser("rank", help="list recordings, the best sounding first")
     ranked.set_defaults(run=rank)
-    for command in (made, ranked):
+    checked = sub.add_parser("eval", help="score a built voice in live single-take mode")
+    checked.add_argument("name")
+    checked.add_argument("--accent", default="", help="English accent override")
+    checked.add_argument("--steps", type=int, default=None, help="BlueTTS flow steps override")
+    checked.add_argument("--cfg", type=float, default=None, help="BlueTTS CFG scale override")
+    checked.add_argument("--unchecked", action="store_true", help="skip speech-to-text WER check")
+    checked.set_defaults(run=eval_voice)
+    for command in (made, ranked, checked):
         command.add_argument("recordings", nargs="*", type=Path, help="WAV files or folders")
         command.add_argument("--mic", action="store_true", help="the library's microphone clips")
         command.add_argument("--pc", action="store_true", help="the library's PC audio clips")
+        command.add_argument(
+            "--split", action="store_true", help="split long recordings on pauses first"
+        )
     spoken = sub.add_parser("say", help="speak with a voice")
     spoken.add_argument("name")
     spoken.add_argument("text", nargs="+", help="one sentence each")
     spoken.add_argument("--out", type=Path, required=True)
     spoken.add_argument("--language", default="en")
+    spoken.add_argument("--accent", default="", help="English accent override")
+    spoken.add_argument("--steps", type=int, default=None, help="BlueTTS flow steps override")
+    spoken.add_argument("--cfg", type=float, default=None, help="BlueTTS CFG scale override")
     spoken.add_argument("--takes", type=int, default=TAKES)
     spoken.add_argument("--unchecked", action="store_true", help="have nobody listen to the words")
     spoken.set_defaults(run=say)

@@ -2995,7 +2995,11 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     assert isinstance(options, dict)
     kwargs = cast("dict[str, object]", options)
     language = kwargs.pop("language")
-    assert (voice, speed, kwargs) == ("kokoro:af_heart", 1.0, {"phoneme_map": phoneme_map})
+    assert (voice, speed, kwargs) == (
+        "kokoro:af_heart",
+        1.0,
+        {"phoneme_map": phoneme_map, "fallback_voice": "", "bluetts": cfg.audio.bluetts},
+    )
     assert callable(language)
     assert not language()  # English until set_persona chooses another language
 

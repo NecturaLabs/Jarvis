@@ -379,3 +379,26 @@ def test_no_part_of_jarvis_can_reach_cloning() -> None:
         and any("cloning" in name.split(".") for name in _imports(file))
     ]
     assert not users
+
+
+def test_split_utterances_breaks_long_audio_on_pauses() -> None:
+    rate = 16000
+    tone = np.full(int(2.0 * rate), 0.1, dtype=np.float32)
+    silence = np.zeros(int(0.6 * rate), dtype=np.float32)
+    joined = np.concatenate([silence, tone, silence, tone, silence])
+
+    parts = recordings.split_utterances(joined, rate)
+    assert len(parts) == 2
+    assert all(len(part) / rate >= 1.8 for part in parts)
+
+
+def test_speech_dbfs_and_gain_calibration() -> None:
+    rate = 44100
+    # -12 dBFS constant signal -> needs about -10.04 dB to hit TARGET_DBFS (-22.04)
+    level = np.float32(10 ** (-12.0 / 20))
+    sig = np.full(rate, level, dtype=np.float32)
+    measured = fitting.speech_dbfs(sig, rate)
+    assert measured == pytest.approx(-12.0, abs=0.1)
+
+    gain_db = fitting.calibrate_gain_db(lambda _s, _t, _seed: sig, _style(0.0))
+    assert gain_db == pytest.approx(-10.04, abs=0.1)

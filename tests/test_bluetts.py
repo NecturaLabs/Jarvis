@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from jarvis import bluetts, voicefallback, voices
+from jarvis import bluetts, config, voicefallback, voices
 from jarvis.audio import BLUETTS_PREFIX, voice_files
+from jarvis.webchat.profile import change, preferences
+from jarvis.webchat.speech import Speech, SpeechError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -174,3 +176,139 @@ def test_voice_fallback_picks_gender_matched_model_or_english_notice(tmp_path: P
         "kokoro:af_heart",
         voicefallback.UNSUPPORTED_NOTICE,
     )
+
+
+def test_custom_bluetts_voice_config_and_catalogue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    style_file = tmp_path / "custom.json"
+    style_file.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "espeak_voice": "en-gb-x-rp",
+                "gain_db": -6.0,
+                "gender": "male",
+            }
+        ),
+        encoding="utf-8",
+    )
+    bluetts_cfg = config.BlueTtsConfig(
+        voices={
+            "butler": config.BlueTtsVoiceConfig(
+                file=style_file,
+                about="measured British assistant",
+                gender="male",
+                accent="British",
+                espeak_voice="en-gb-x-rp",
+                gain_db=-6.0,
+            )
+        }
+    )
+    found = voices.find("bluetts:butler", bluetts=bluetts_cfg)
+    assert found is not None
+    assert found.setting == "bluetts:butler"
+    assert found.grade == "custom"
+    assert found.accent == "British"
+    assert found.gender == "male"
+    assert found in voices.catalogue(bluetts=bluetts_cfg)
+
+    files = voice_files(tmp_path, "bluetts:butler", bluetts=bluetts_cfg)
+    assert files[-1] == style_file
+
+    bundle, _sessions = _fake_bundle()
+    monkeypatch.setattr(bluetts, "_bundle", lambda _dir: bundle)
+    tts = bluetts.BlueTTS(tmp_path / "voices" / "bluetts", style_file)
+    pcm = tts.synthesize("Hello.")
+    expected = int(0.5 * (10 ** (-6.0 / 20)) * 32767)
+    assert abs(int(pcm.max()) - expected) <= 2
+
+    # VoiceControl summary uses the plain voice name, never the raw bluetts: id.
+    ctrl = voices.VoiceControl("kokoro:af_heart", bluetts=bluetts_cfg)
+    assert ctrl.operation().spoken_summary({"voice": "bluetts:butler"}) == (
+        "switch my speaking voice to Butler"
+    )
+
+    # Stock BlueTTS names cannot be shadowed by custom entries.
+    with pytest.raises(ValueError, match="conflicts with built-in voice"):
+        config.BlueTtsConfig(voices={"noa": config.BlueTtsVoiceConfig(file=style_file)})
+
+
+def test_bluetts_rejects_malformed_json_and_handles_null_optional_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, _sessions = _fake_bundle()
+    monkeypatch.setattr(bluetts, "_bundle", lambda _dir: bundle)
+
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"style_ttl": "nope"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed BlueTTS voice JSON"):
+        bluetts.BlueTTS(tmp_path, bad)
+
+    bad_steps = tmp_path / "bad_steps.json"
+    bad_steps.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "total_step": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="total_step out of range"):
+        bluetts.BlueTTS(tmp_path, bad_steps)
+
+    nulls = tmp_path / "nulls.json"
+    nulls.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "espeak_voice": None,
+                "gender": None,
+                "gain_db": None,
+                "speed_scale": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    tts = bluetts.BlueTTS(tmp_path, nulls)
+    assert tts.synthesize("Hello.").size > 0
+
+
+def test_webchat_profile_and_preview_voice_with_custom_bluetts(tmp_path: Path) -> None:
+    style_file = tmp_path / "butler.json"
+    style_file.write_text("{}", encoding="utf-8")
+    bluetts_cfg = config.BlueTtsConfig(
+        voices={
+            "butler": config.BlueTtsVoiceConfig(
+                file=style_file,
+                about="measured British assistant",
+                gender="male",
+                accent="British",
+            )
+        }
+    )
+    root = tmp_path / "profile"
+    prefs = preferences(root, bluetts=bluetts_cfg)
+    listed = prefs["voices"]
+    assert isinstance(listed, list)
+    assert "bluetts:butler" in [v["id"] for v in listed]
+
+    change(root, {"voice": "bluetts:butler", "fallback_voice": ""}, bluetts=bluetts_cfg)
+    assert preferences(root, bluetts=bluetts_cfg)["voice"] == "bluetts:butler"
+
+    calls: list[str] = []
+    cfg = config.Config(audio=config.AudioConfig(bluetts=bluetts_cfg))
+    speech = Speech(
+        cfg=cfg,
+        speaker=lambda setting, _text: (calls.append(setting), b"RIFFwav")[1],
+    )
+    assert speech.preview_voice("bluetts:butler") == b"RIFFwav"
+    assert speech.preview_voice("bluetts:butler") == b"RIFFwav"
+    assert calls == ["bluetts:butler"]  # second call served from cache
+
+    with pytest.raises(SpeechError):
+        speech.preview_voice("kokoro:af_heart")

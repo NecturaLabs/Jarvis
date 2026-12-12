@@ -148,27 +148,36 @@ class Encoder:
     def mixes(self, clips: Sequence[Clip], count: int = MIXES, *, seed: int = 0) -> list[Style]:
         """Return the voice of `clips` as heard in `count` random mixes of them.
 
+        Every clip is resampled to `RATE` once so archives with mixed sample rates keep all clips.
+
         Raises:
             ValueError: there are no clips.
         """
         if not clips:
             msg = "no recordings to make a voice from"
             raise ValueError(msg)
+        wide_clips = [
+            (resampled_as_trained(clip.samples, clip.rate), is_narrow(clip.samples, clip.rate))
+            for clip in clips
+        ]
+        gap = np.zeros(int(GAP_S * RATE), np.float32)
+        target = int(REFERENCE_S * RATE)
         heard: list[Style] = []
-        for nth in range(count if len(clips) > 1 else 1):
-            order = np.random.default_rng((seed, nth)).permutation(len(clips))
-            rate = clips[order[0]].rate
+        for nth in range(count if len(wide_clips) > 1 else 1):
+            order = np.random.default_rng((seed, nth)).permutation(len(wide_clips))
             parts: list[NDArray[np.float32]] = []
             length = 0
-            for clip in (clips[i] for i in order):
-                if clip.rate != rate:
-                    continue  # a reference has one rate, so each recording is resampled once
-                parts += [clip.samples, np.zeros(int(GAP_S * rate), np.float32)]
-                length += len(clip.samples) + int(GAP_S * rate)
-                if length >= REFERENCE_S * rate:
+            narrow_samples = 0
+            for idx in order:
+                samples, narrow = wide_clips[int(idx)]
+                parts += [samples, gap]
+                length += len(samples) + len(gap)
+                if narrow:
+                    narrow_samples += len(samples)
+                if length >= target:
                     break
             reference = np.concatenate(parts)
-            heard.append(self(reference, rate, treble=is_narrow(reference, rate)))
+            heard.append(self(reference, RATE, treble=narrow_samples > length / 2))
         return heard
 
     def voice(self, clips: Sequence[Clip]) -> Style:

@@ -1177,10 +1177,14 @@ the sentences before and after it can.
 
 #### Cloning a voice
 
-`uv run python tools/voice_clone.py build NAME FILES` makes a BlueTTS voice from 16-bit WAV recordings, and `say NAME
-TEXT --out FILE` speaks with it. Only the maintainer's tool can: Jarvis has no setting, operation or page for it
-([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's licence
-(OpenRAIL-M) forbids impersonating anyone without their consent and passing generated speech off as real.
+`uv run python tools/voice_clone.py build NAME FILES` makes a BlueTTS voice from 16-bit WAV recordings, `say NAME
+TEXT --out FILE` speaks with it, and `eval NAME FILES` scores it on one take per sentence. `build` also takes
+`--split` to cut long recordings on pauses, `--accent` (`us`, `gb` or an espeak voice such as `en-gb-x-rp`),
+`--rounds`, `--check-words` (to reject a fitted voice that mispronounces more words), `--steps` and `--cfg`, and
+records a loudness trim (`gain_db`) in the voice file. Only the maintainer's tool makes voices; an owner can list
+local BlueTTS voice files under `[audio.bluetts.voices.<name>]` in `config.toml` so Jarvis and the web chat can
+use them ([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's
+licence (OpenRAIL-M) forbids impersonating anyone without their consent and passing generated speech off as real.
 
 - Nothing is trained. BlueV3's reference encoder turns 9 seconds of speech into the voice's numbers; the tool
   averages 24 random mixes of the cleaned recordings. 10 to 30 s of quiet speech recorded at 44.1 or 48 kHz is the

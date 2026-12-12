@@ -7,6 +7,7 @@ moves toward the closest, over and over (a small evolution strategy).
 """
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -14,6 +15,7 @@ import numpy as np
 
 from jarvis.cloning.judges import best_first, unit, voiced
 from jarvis.cloning.recordings import at_16k
+from jarvis.cloning.say import wrong_words
 from jarvis.cloning.voice import RATE, REFERENCE_S, Style, average
 
 if TYPE_CHECKING:
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
 
     from jarvis.cloning.judges import Judges
     from jarvis.cloning.recordings import Clip
+    from jarvis.cloning.say import Hear
     from jarvis.cloning.voice import Encoder
 
     # Speaks a sentence in a voice; the same seed gives the same take.
@@ -54,6 +57,39 @@ STRAY_WEIGHT = 0.004  # what it costs to leave the encoder's voice
 OWN_WAYS, STOCK_WAYS = 12, 10  # how many directions are searched in
 TRIED, KEPT = 16, 6  # voices tried in a round, and how many of them lead on
 FIRST_STEP, SMALLER = 0.35, 0.975
+TARGET_DBFS = -22.04  # Kokoro's median speech level (`tools/voice_loudness.py`)
+
+
+def speech_dbfs(samples: NDArray[np.float32], rate: int) -> float:
+    """Return the active speech RMS level in dBFS (20 ms frames within 40 dB of loudest)."""
+    frame = int(rate * 0.02)
+    count = len(samples) // frame
+    if count == 0:
+        return -100.0
+    power = (samples[: count * frame].reshape(count, frame) ** 2).mean(axis=1)
+    db = 10.0 * np.log10(power + 1e-12)
+    kept = power[db >= float(db.max()) - 40.0]
+    return float(10.0 * np.log10(float(kept.mean()) + 1e-12))
+
+
+def calibrate_gain_db(speak: Speak, style: Style, target_dbfs: float = TARGET_DBFS) -> float:
+    """Return the gain in dB that brings `style` to `target_dbfs` over `TEST_LINES`."""
+    levels = [speech_dbfs(speak(style, line, 0), RATE) for line in TEST_LINES]
+    measured = float(np.median(levels))
+    return round(float(np.clip(target_dbfs - measured, -18.0, 12.0)), 2)
+
+
+class Report(NamedTuple):
+    """Single-take live evaluation of a voice on `TEST_LINES`."""
+
+    match: float
+    referee: float
+    natural: float
+    dbfs: float
+    gain_db: float
+    wrong: int | None
+    ms_per_sentence: float
+    rtf: float
 
 
 class Mark(NamedTuple):
@@ -156,11 +192,65 @@ def search(
     return middle
 
 
-def fit(trial: Trial, encoder: Encoder, clips: Sequence[Clip], rounds: int = 30) -> Style:
+def _wrong_on_test(
+    speak: Speak, style: Style, hear: Hear | None
+) -> tuple[list[NDArray[np.float32]], int | None, float]:
+    t0 = time.perf_counter()
+    takes = [speak(style, line, 0) for line in TEST_LINES]
+    elapsed = time.perf_counter() - t0
+    if hear is None:
+        return takes, None, elapsed
+    wrong = 0
+    for line, take in zip(TEST_LINES, takes, strict=True):
+        pcm = np.rint(np.clip(at_16k(take, RATE), -1, 1) * 32767).astype(np.int16)
+        wrong += wrong_words(line, hear(pcm))
+    return takes, wrong, elapsed
+
+
+def evaluate(
+    style: Style,
+    speak: Speak,
+    judges: Judges,
+    held: Sequence[Clip],
+    *,
+    hear: Hear | None = None,
+) -> Report:
+    """Return single-take live quality, likeness, loudness and speed for `style`."""
+    takes, wrong, elapsed = _wrong_on_test(speak, style, hear)
+    said = [voiced(take, RATE) for take in takes]
+    real = [voiced(clip.samples, clip.rate) for clip in held]
+    close = [
+        float(model.together(said) @ model.together(real))
+        for model in (*judges.match, judges.referee)
+    ]
+    natural = float(np.mean([judges.natural(at_16k(take, RATE)) for take in takes]))
+    dbfs = float(np.median([speech_dbfs(take, RATE) for take in takes]))
+    gain_db = round(float(np.clip(TARGET_DBFS - dbfs, -18.0, 12.0)), 2)
+    audio_s = sum(len(take) / RATE for take in takes)
+    return Report(
+        match=float(np.mean(close[:-1])),
+        referee=close[-1],
+        natural=natural,
+        dbfs=round(dbfs, 2),
+        gain_db=gain_db,
+        wrong=wrong,
+        ms_per_sentence=round(elapsed / len(takes) * 1000, 1),
+        rtf=round(audio_s / max(elapsed, 1e-6), 2),
+    )
+
+
+def fit(
+    trial: Trial,
+    encoder: Encoder,
+    clips: Sequence[Clip],
+    rounds: int = 30,
+    *,
+    hear: Hear | None = None,
+) -> Style:
     """Return the voice of `clips` brought closer to the person, or as it was if that failed.
 
     The referee and the kept-out recordings decide: the fitted voice is used only when both find
-    it closer.
+    it closer, and (when `hear` is given) without adding misheard words on `TEST_LINES`.
     """
     mixes = encoder.mixes(clips, 2 * max(OWN_WAYS, 12))
     first = average(mixes)
@@ -185,4 +275,10 @@ def fit(trial: Trial, encoder: Encoder, clips: Sequence[Clip], rounds: int = 30)
     log.info("encoder alone: %s", _said(before))
     log.info("fitted: %s", _said(after))
     closer = after.match > before.match and after.referee > before.referee
+    if closer and hear is not None:
+        _, wrong_before, _ = _wrong_on_test(trial.speak, first, hear)
+        _, wrong_after, _ = _wrong_on_test(trial.speak, fitted, hear)
+        log.info("wrong words on test: %s -> %s", wrong_before, wrong_after)
+        if wrong_before is not None and wrong_after is not None and wrong_after > wrong_before:
+            closer = False
     return fitted if closer else first
