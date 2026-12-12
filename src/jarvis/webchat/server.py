@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import EFFORTS, ConfigError, TestersConfig
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import admin, gateway, listen, run_control
+from jarvis.webchat import admin, gateway, listen, run_control, workspace_api
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
@@ -76,15 +76,6 @@ from jarvis.webchat.usage import UsageStore
 from jarvis.webchat.workspaces import (
     MAX_EDIT_BYTES,
     WORKSPACE_BYTES,
-    WorkspaceError,
-    WorkspaceStaleError,
-    WorkspaceTooLargeError,
-    download_file,
-    download_zip,
-    list_dir,
-    read_preview,
-    rename_file,
-    write_file,
 )
 from jarvis.webchat.writes import write_in_pieces
 
@@ -557,7 +548,9 @@ class Handler(BaseHTTPRequestHandler):
         simple: dict[str, Callable[[], None]] = {
             "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
-            "/api/download": lambda: self._workspace_download(self._profile(user), query),
+            "/api/download": lambda: self._workspace(
+                workspace_api.download(self._site.chat, self._profile(user), query)
+            ),
             "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
             "/api/access": lambda: self._json(
@@ -588,7 +581,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if path in {"/api/files", "/api/file"}:
-            self._workspace_read(self._profile(user), path, query)
+            self._workspace(workspace_api.files(self._site.chat, self._profile(user), path, query))
             return
         key = ""
         try:
@@ -629,143 +622,6 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "This image could not be found.")
         else:
             self._send(HTTPStatus.OK, *picture)
-
-    def _workspace_read(self, profile: str, path: str, query: str) -> None:
-        sandbox = self._site.chat.sandbox
-        if sandbox is None:
-            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
-            return
-        try:
-            params = parse_qs(query, max_num_fields=4) if query else {}
-            (rel,) = params.get("path", [""])
-        except ValueError:
-            self._error(HTTPStatus.NOT_FOUND, "This path could not be read.")
-            return
-        try:
-            mount = sandbox.workspaces.mount(profile)
-        except WorkspaceError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
-            return
-        try:
-            data = list_dir(mount, rel) if path == "/api/files" else read_preview(mount, rel)
-        except ValueError, OSError:
-            self._error(HTTPStatus.NOT_FOUND, "This path could not be read.")
-        else:
-            if path == "/api/files":
-                data["used"] = sandbox.workspaces.used(profile)
-                data["size"] = WORKSPACE_BYTES
-            self._json(data)
-
-    def _workspace_rename(self, profile: str, body: dict[str, object]) -> None:
-        chat = self._site.chat
-        sandbox = chat.sandbox
-        rel, name, revision = body.get("path"), body.get("name"), body.get("revision")
-        if sandbox is None:
-            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
-            return
-        if not isinstance(rel, str) or not isinstance(name, str) or not isinstance(revision, str):
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a file and enter its new name.")
-            return
-        try:
-            with chat.workspace_change(profile):
-                mount = sandbox.workspaces.mount(profile)
-                path = rename_file(mount, rel, name, revision)
-        except ChatBusyError:
-            self._error(HTTPStatus.CONFLICT, "Wait for the current chat or file change to finish.")
-        except WorkspaceError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
-        except WorkspaceStaleError:
-            self._error(
-                HTTPStatus.CONFLICT, "This file changed. Refresh its preview before renaming."
-            )
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Use a valid visible filename in the same folder.")
-        except FileExistsError:
-            self._error(HTTPStatus.CONFLICT, "An entry with that name already exists.")
-        except OSError:
-            self._error(HTTPStatus.NOT_FOUND, "This file could not be renamed.")
-        else:
-            self._json({"path": path})
-
-    def _workspace_save(self, profile: str, body: dict[str, object]) -> None:
-        chat = self._site.chat
-        sandbox = chat.sandbox
-        rel, content, revision = body.get("path"), body.get("content"), body.get("revision")
-        if sandbox is None:
-            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
-            return
-        if (
-            not isinstance(rel, str)
-            or not isinstance(content, str)
-            or not isinstance(revision, str)
-        ):
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a file and provide text content to save.")
-            return
-        try:
-            with chat.workspace_change(profile):
-                mount = sandbox.workspaces.mount(profile)
-                preview = write_file(mount, rel, content, revision)
-        except ChatBusyError:
-            self._error(HTTPStatus.CONFLICT, "Wait for the current chat or file change to finish.")
-        except WorkspaceError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
-        except WorkspaceStaleError:
-            self._error(
-                HTTPStatus.CONFLICT, "This file changed. Refresh its preview before saving."
-            )
-        except WorkspaceTooLargeError:
-            self._error(
-                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                "This file is too large to edit here (128 KB limit).",
-            )
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Enter valid text without null bytes.")
-        except OSError:
-            self._error(HTTPStatus.NOT_FOUND, "This file could not be saved.")
-        else:
-            self._json(preview)
-
-    def _workspace_download(self, profile: str, query: str) -> None:
-        sandbox = self._site.chat.sandbox
-        if sandbox is None:
-            self._error(HTTPStatus.NOT_FOUND, "Workspace files are unavailable here.")
-            return
-        try:
-            params = parse_qs(query, max_num_fields=4) if query else {}
-            (rel,) = params.get("path", [""])
-            (fmt,) = params.get("format", ["raw"])
-        except ValueError:
-            self._error(HTTPStatus.NOT_FOUND, "This path could not be downloaded.")
-            return
-        if fmt not in {"raw", "zip"}:
-            self._error(HTTPStatus.BAD_REQUEST, "Unsupported download format.")
-            return
-        try:
-            mount = sandbox.workspaces.mount(profile)
-        except WorkspaceError:
-            self._error(HTTPStatus.SERVICE_UNAVAILABLE, "This workspace is unavailable.")
-            return
-        try:
-            name, data = download_zip(mount, rel) if fmt == "zip" else download_file(mount, rel)
-        except WorkspaceTooLargeError:
-            self._error(
-                HTTPStatus.CONTENT_TOO_LARGE,
-                "This download is too large (limit is 50 MB or 1,000 files).",
-            )
-        except ValueError, OSError:
-            self._error(HTTPStatus.NOT_FOUND, "This path could not be downloaded.")
-        else:
-            safe_name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name).strip(
-                "._"
-            ) or ("workspace.zip" if fmt == "zip" else "file")
-            mime = "application/zip" if fmt == "zip" else "application/octet-stream"
-            self._headers(
-                HTTPStatus.OK,
-                mime,
-                len(data),
-                extra=(("Content-Disposition", f'attachment; filename="{safe_name}"'),),
-            )
-            write_in_pieces(self.wfile, data)
 
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify
@@ -1051,11 +907,11 @@ class Handler(BaseHTTPRequestHandler):
             )[1],
             "/api/files/rename": lambda: (
                 self._note_activity(user, "Edited workspace"),
-                self._workspace_rename(profile, body),
+                self._workspace(workspace_api.rename(site.chat, profile, body)),
             )[1],
             "/api/files/save": lambda: (
                 self._note_activity(user, "Edited workspace"),
-                self._workspace_save(profile, body),
+                self._workspace(workspace_api.save(site.chat, profile, body)),
             )[1],
         }
         simple.update(dict.fromkeys(PAGE_ROUTES, lambda: self._devices_page(profile, body)))
@@ -1362,6 +1218,20 @@ class Handler(BaseHTTPRequestHandler):
             if self._site.chat.queues.drop(self._history(profile).file.parent, key):
                 deleted = [*deleted, key] if key not in deleted else deleted
         self._json({"deleted": deleted})
+
+    def _workspace(self, answer: workspace_api.Answer) -> None:
+        """Send what a workspace request gave: JSON, or a file to download."""
+        if answer.body is not None:
+            self._json(answer.body, answer.status)
+            return
+        disposition = f'attachment; filename="{answer.name}"'
+        self._headers(
+            answer.status,
+            answer.mime,
+            len(answer.data),
+            extra=(("Content-Disposition", disposition),),
+        )
+        write_in_pieces(self.wfile, answer.data)
 
     def _answer(self, answer: Answer) -> None:
         """Send what a profile's memory request gave (`memories.Answer`)."""
