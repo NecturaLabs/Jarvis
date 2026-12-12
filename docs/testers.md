@@ -1,0 +1,75 @@
+# Testers: Jarvis on someone else's computer
+
+A tester runs the tester build of Jarvis on their own computer (Linux, Windows or macOS). The agent, its tools
+and its questions run there. Only the model calls travel, to the web chat's gateway on your PC, which signs
+each computer in, keeps each account to its usage limits and forwards the calls to Strata with your key. The
+key never leaves your PC. [ADR 0060](adr/0060-testers-run-jarvis-on-their-own-computer.md) records why.
+
+## What you do once
+
+1. Run the web chat with HTTPS on an address the tester can reach (see [web-chat.md](web-chat.md)), with
+   `--owner` set to your own account.
+2. Approve the tester's account as for the web chat: `python -m jarvis.webchat --state-dir … --allow <id>`.
+   They must sign in to the web chat once and accept the terms.
+3. Optionally give them a tier (T1 is the default): `python -m jarvis.webchat --state-dir … --tier T2 <id>`, or
+   use the Accounts page.
+4. Set the repository variable `TESTER_SERVER_URL` to the web chat's address before a tester release, so
+   `jarvis login` needs no `--server`. Without it the tester types the address once.
+
+## What the tester does
+
+Install with one line:
+
+- Linux and macOS: `curl -LsSf https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.sh | sh`
+- Windows (PowerShell): `irm https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.ps1 | iex`
+
+Each installs [uv](https://docs.astral.sh/uv/) if it is missing, then the tester build from the release. Then:
+
+```
+jarvis login              # or: jarvis login --server https://your-backend.example
+jarvis                    # opens the chat
+```
+
+`jarvis login` prints an eight-letter code and a link. The tester opens the link in a browser signed in to the
+web chat, checks that the code matches and presses Allow.
+
+## What a tester can do
+
+| Command | What it does |
+|---|---|
+| `jarvis` / `jarvis chat` | the chat window |
+| `jarvis ask "…"` | one request, answer printed |
+| `jarvis login` / `jarvis logout` | sign this computer in, or out (logout revokes it on the server) |
+| `jarvis trust` | list trusted folders; `--remove <folder>` forgets one |
+| `jarvis usage` | tier, five-hour and weekly use, and when each resets |
+| `jarvis status`, `model`, `tools`, `memory`, `forget`, `archive`, `doctor`, `update`, `uninstall`, `help` | as in the owner's build, without anything that changes the model |
+
+Tools: run a command, list, read, search and write files, read a web page. No voice, wake word, Spotify or
+desktop tools, and no web search at first.
+
+The first time Jarvis works in a folder it asks whether to trust it; no means it exits. After that, before
+each command it asks: `y` runs it, `a` runs it and every command for the rest of the session, `n` refuses it.
+Every file it writes is shown with its path and size. `jarvis --yolo` skips the folder question and every
+command question, prints a warning and logs each command. Every model call, answer and refusal is kept in the
+tester's local log. A command stops after 180 seconds unless `[coding.shell]` says otherwise.
+
+## Usage limits
+
+| Tier | Five hours | Week |
+|---|---|---|
+| T0 | no limit | no limit |
+| T1 (default) | 1,000,000 tokens | 12,000,000 tokens |
+| T2 | 5,000,000 | 60,000,000 |
+| T3 | no limit | 120,000,000 |
+
+Tokens are those Strata reports, in and out. Cached prompt tokens count at a tenth once Strata reports them.
+The five-hour window starts at an account's first call and ends five hours later; the week resets at a fixed
+time set by the account's first use. The web chat and the CLI share an account's limits. At 80 % the CLI and
+the web chat warn; over a limit the call is refused with the reset time. Your account is T0. The values are in
+the web chat's config (`[testers]`, see [configuration.md](configuration.md#testers-tester-accounts-and-their-limits)).
+
+## Taking access away
+
+- One computer: the tester's Devices list in the web chat, your Accounts page, or the tester's `jarvis logout`.
+- An account: `--revoke` as for the web chat. All its computers stop at once.
+- Everyone: a new version of the terms pauses every computer until its owner accepts.

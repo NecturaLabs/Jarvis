@@ -53,6 +53,11 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Jarvis runs locally and is free to use and maintain. Strata may run on the owner's own machine on
   their network. No hosted model backend or paid API. Voice activation stays on this PC, and speech-to-text on the
   owner's own machines: Voxtype here, or a speech server of theirs (ADR 0057).
+- Testers the owner approved may run the tester build of Jarvis on their own computers (ADR 0060). Only their
+  model calls leave their computer, to the web chat's gateway on the owner's PC, which signs each computer in,
+  holds them to their tier's usage limits and forwards to Strata with the owner's key; the key never leaves
+  the owner's PC. The tester build asks before each command it runs. It carries no owner command or module
+  (web chat server, setup, model switching, voice, wake word, Spotify, desktop), and CI checks that.
 - Jarvis speaks its replies and announcements. Announcements (reminders, watch alerts) also go to open
   text front ends: the chat window, and T3 Code through `jarvis acp`. No desktop notifications.
 - Never hardcode spoken commands: the owner says whatever is on their mind, so the model decides what a
