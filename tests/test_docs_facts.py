@@ -17,10 +17,10 @@ from jarvis.config import Config
 ROOT = Path(__file__).resolve().parent.parent
 CONFIGURATION = ROOT / "docs" / "configuration.md"
 
-_HEADING = re.compile(r"(#{2,3}) .*?`\[([a-z_.]+)\]`")
+_HEADING = re.compile(r"(#{2,3}) .*?`\[([a-z0-9_.]+)\]`")
 _TABLE_ROW = re.compile(r"\|\s*`([a-z_]+)`\s*\|(.*)\|\s*$")
-_TABLE_HEADER = re.compile(r"\|\s*(Key|`\[([a-z_.<>]+)\]` key)\s*\|(.*)\|\s*$")
-_SECTION_COLUMN = re.compile(r"`\[([a-z_.]+)\]`")
+_TABLE_HEADER = re.compile(r"\|\s*(Key|`\[([a-z0-9_.<>]+)\]` key)\s*\|(.*)\|\s*$")
+_SECTION_COLUMN = re.compile(r"`\[([a-z0-9_.]+)\]`")
 _DEFAULT_CELL = re.compile(r"`([^`]*)`(?: \(.*\))?|unset|empty")
 
 

@@ -1230,6 +1230,34 @@ class PluginsConfig(_Section):
     cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
+class TierLimits(_Section):
+    """One tier's usage limits, in tokens; unset is no limit for that window (ADR 0060)."""
+
+    five_hours: int | None = Field(default=None, ge=1)
+    week: int | None = Field(default=None, ge=1)
+
+
+class TestersConfig(_Section):
+    """What a tester account may use through the web chat's gateway and web chat (ADR 0060).
+
+    Each account has a tier: T0 has no limit (the owner's account is T0), T1 is the default.
+    Tokens are those Strata reports, prompt and reply together; a prompt token Strata read from
+    its cache counts as `cached_weight` of one. `warn_at` is the share of a limit at which the CLI
+    and the web chat warn. `reply_tokens` caps what one gateway call may write.
+    """
+
+    t1: TierLimits = Field(
+        default_factory=lambda: TierLimits(five_hours=1_000_000, week=12_000_000)
+    )
+    t2: TierLimits = Field(
+        default_factory=lambda: TierLimits(five_hours=5_000_000, week=60_000_000)
+    )
+    t3: TierLimits = Field(default_factory=lambda: TierLimits(week=120_000_000))
+    reply_tokens: int = Field(default=32768, ge=256, le=262144)
+    warn_at: float = Field(default=0.8, gt=0, lt=1)
+    cached_weight: float = Field(default=0.1, ge=0, le=1)
+
+
 class Config(_Section):
     """The whole file."""
 
@@ -1262,6 +1290,7 @@ class Config(_Section):
     logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
+    testers: TestersConfig = Field(default_factory=TestersConfig)
 
     @model_validator(mode="after")
     def _model_endpoint(self) -> Self:

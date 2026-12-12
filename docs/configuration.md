@@ -1386,6 +1386,29 @@ the hidden files under home stay shut unless you open them.
 
 `jarvis forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
+## `[testers]`: tester accounts and their limits
+
+Only the web chat's backend reads this section ([ADR 0060](adr/0060-testers-run-jarvis-on-their-own-computer.md)).
+Every account has a tier: T0 has no limit, T1 is the default, and your own `--owner` account is T0. You give
+an account another tier with `python -m jarvis.webchat --state-dir … --tier T2 <account>` or on the Accounts
+page. A tier's five-hour window starts at the account's first call and ends five hours later; its week
+resets at a fixed time set by the account's first use. The web chat and the CLI count against the same
+limits. Tokens are the ones Strata reports for a call, prompt and reply together. [Testers](testers.md)
+says what a tester sees.
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `reply_tokens` | `32768` | 256 to 262144 | The most tokens one gateway call may write (`max_tokens`, thinking included). A call that asks for more, or for none, is sent with this cap. |
+| `warn_at` | `0.8` | above 0, below 1 | The share of a limit at which the CLI and the web chat warn the account. |
+| `cached_weight` | `0.1` | 0 to 1 | What one prompt token Strata read from its cache counts as. A call whose answer gives no cached count counts every prompt token in full. |
+
+Each tier's limits, in tokens. A window left out (`unset`) has no limit.
+
+| Key | `[testers.t1]` | `[testers.t2]` | `[testers.t3]` |
+|---|---|---|---|
+| `five_hours` | `1000000` | `5000000` | unset |
+| `week` | `12000000` | `60000000` | `120000000` |
+
 ## `[logging]`: the log files
 
 Jarvis writes what it logs, as one JSON object a line, to `~/.local/state/jarvis/logs/<YYYY-MM-DD>/<HH-MM-SS>-<command>.jsonl`

@@ -352,6 +352,25 @@ t3_provider = ""
 keep_days = 30
 audit_text = "full"
 
+# Only the web chat's backend reads this: what a tester account may use through its gateway and web
+# chat (docs/testers.md). Tokens are prompt and reply together; a prompt token read from Strata's
+# cache counts as cached_weight of one. A window left out of a tier has no limit; T0 has none.
+[testers]
+reply_tokens = 32768
+warn_at = 0.8
+cached_weight = 0.1
+
+[testers.t1]
+five_hours = 1000000
+week = 12000000
+
+[testers.t2]
+five_hours = 5000000
+week = 60000000
+
+[testers.t3]
+week = 120000000
+
 # Nothing asks before an action: a tool that is on runs, one set to "deny" is never offered.
 [boundaries]
 # The most side-effecting actions in any actions_window_s seconds, voice and chat together, in both modes.
