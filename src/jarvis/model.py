@@ -106,7 +106,66 @@ class RemoteModelError(ModelError):
     """The remote model server could not be reached or refused a request."""
 
 
+class RelayError(ModelError):
+    """A call relayed for someone else could not reach the model server, or its stream broke."""
+
+
 NOT_PRIVATE = "host resolves outside your own machine or private network"
+
+
+@contextmanager
+def _answer(
+    client: httpx.Client, method: str, path: str, body: dict[str, Any] | None, *, stream: bool
+) -> Generator[httpx.Response]:
+    """Hold one answer open: read whole, or streamed until the block is left."""
+    if not stream:
+        yield client.request(method, path, json=body)
+        return
+    with client.stream(method, path, json=body) as response:
+        yield response
+
+
+@dataclass(frozen=True, slots=True)
+class Relayed:
+    """The model server's answer to a call relayed for someone else (the gateway, ADR 0060)."""
+
+    response: httpx.Response
+
+    @property
+    def status(self) -> int:
+        """The answer's HTTP status."""
+        return self.response.status_code
+
+    @property
+    def failed(self) -> bool:
+        """Whether the server refused or failed the call."""
+        return self.response.is_error
+
+    def header(self, name: str) -> str:
+        """Return one header of the answer, "" when it has none."""
+        return self.response.headers.get(name, "")
+
+    def content(self) -> bytes:
+        """Return the whole body, reading the rest of a stream first.
+
+        Raises:
+            RelayError: the stream broke.
+        """
+        try:
+            return self.response.read()
+        except httpx.HTTPError as exc:
+            raise RelayError(str(exc)) from exc
+
+    def lines(self) -> Iterator[str]:
+        """Yield the streamed body line by line as it comes.
+
+        Raises:
+            RelayError: the stream broke.
+        """
+        try:
+            yield from self.response.iter_lines()
+        except httpx.HTTPError as exc:
+            raise RelayError(str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -489,6 +548,8 @@ class StrataModel:
     # evicts a parked conversation that holds one, so a client with many conversations (the web
     # chat) leaves it off and its conversations stay evictable, least recently used first.
     pin_prefix: bool = True
+    # Told of each answer `chat` returns, its `usage` with it: the web chat counts its tokens.
+    on_answer: Callable[[dict[str, Any]], None] | None = None
     _loads: _Loads = field(default_factory=_Loads, init=False, repr=False, compare=False)
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
@@ -545,6 +606,27 @@ class StrataModel:
             trust_env=False,
             transport=self.transport,
         )
+
+    @contextmanager
+    def relay(
+        self, method: str, path: str, body: dict[str, Any] | None = None, *, stream: bool = False
+    ) -> Generator[Relayed]:
+        """Send someone else's call (the web chat's gateway, ADR 0060) and hold its answer open.
+
+        It goes with the key, trust and address checks the model's own calls use. Leaving the
+        block closes the answer, which stops a streamed reply on the server's side.
+
+        Raises:
+            RelayError: the server could not be reached, or its stream broke.
+        """
+        try:
+            with (
+                self._client(self.config.request_timeout_s) as client,
+                _answer(client, method, path, body, stream=stream) as response,
+            ):
+                yield Relayed(response)
+        except httpx.HTTPError as exc:
+            raise RelayError(str(exc)) from exc
 
     def probe(self) -> ModelStatus:
         """Read /models with a short timeout; a remote server gets one attempt and a cached answer.
@@ -770,7 +852,10 @@ class StrataModel:
         limit = self.config.request_timeout_s + load_s
         if timeout_s is not None:
             limit = min(limit, timeout_s)
-        return self._complete(body, self.clock() + limit, on_delta, cancelled)
+        answer = self._complete(body, self.clock() + limit, on_delta, cancelled)
+        if self.on_answer is not None:
+            self.on_answer(answer)
+        return answer
 
     def _complete(
         self,

@@ -24,6 +24,7 @@ from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import COMPACTING, clean_operation_step
 from jarvis.webchat.turn_memory import clean_turn_memory, sent_memory
 from jarvis.webchat.turns import TurnRelay, Turns
+from jarvis.webchat.usage import Spent, clean_spent
 from jarvis.webchat.usrview import view
 from jarvis.webchat.videos import TurnVideos
 from jarvis.webchat.web_state import clean_web_state
@@ -590,9 +591,17 @@ class WorkerEvents:
         elif "checkpoint" in event:
             if (snapshot := clean_checkpoint(event["checkpoint"])) is not None and self.checkpoint:
                 self.checkpoint(snapshot)
+        elif "spent" in event:
+            self._spent(clean_spent(event["spent"]))
         else:
             return False
         return True
+
+    def _spent(self, spent: Spent | None) -> None:
+        """Add one model call's tokens to the request's own (`spent`, a Spent)."""
+        if spent is not None and self.stats is not None:
+            before = self.stats.get("spent")
+            self.stats["spent"] = before + spent if isinstance(before, Spent) else spent
 
     def _context(self, reading: dict[str, int | bool] | None) -> None:
         """Pass the meter on: an estimate no faster than `CONTEXT_EVERY_S`, a repeat never."""

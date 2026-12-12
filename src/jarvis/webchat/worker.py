@@ -34,6 +34,7 @@ from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.steps import COMPACTING, OperationSteps
 from jarvis.webchat.turn_memory import remembered_turn, snapshot_turn
+from jarvis.webchat.usage import Spent
 from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -649,6 +650,8 @@ def _serve_request() -> None:
         request["key"],
         pin_prefix=False,
         efforts=routing,  # the server's, from the run config its Strata serves (#158)
+        # Each call's tokens, as Strata counted them, for the account's usage limits (ADR 0060)
+        on_answer=lambda answer: emit({"spent": Spent.from_usage(answer.get("usage")).entry()}),
     )
     stats: dict[str, object] = {}
     found = restore_web_state(request.get("web_state", ""))

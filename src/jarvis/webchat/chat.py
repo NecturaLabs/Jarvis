@@ -19,7 +19,9 @@ from jarvis.transcript import Transcript, new_session_id
 from jarvis.webchat.images import ImageUploadError, WebImages
 from jarvis.webchat.preview import (
     persona_prompt,
+    preview_delta,
     preview_messages,
+    preview_prompt,
     preview_stats,
     preview_thinking,
     recent_turns,
@@ -36,6 +38,7 @@ from jarvis.webchat.runs import Run, runs_folder, write_private
 from jarvis.webchat.steering import Steering
 from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
+from jarvis.webchat.usage import Spent
 from jarvis.webchat.web_state import WebTurn
 from jarvis.webchat.workspaces import WorkspaceError
 
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
-    from jarvis.model import Delta, StrataModel
+    from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis.webchat.sandbox import Sandbox
     from jarvis.webchat.speech import Speech, StreamSpeaker
@@ -241,6 +244,8 @@ class ChatService:
         default_factory=dict[str, deque[tuple[str, float]]]
     )
     queues: Queues = field(default_factory=Queues)  # what each chat sends next (ADR 0055)
+    # Told of the tokens each request spent, by profile, for its usage limits (ADR 0060)
+    on_spent: Callable[[str, Spent], object] | None = None
     draining: bool = False
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
@@ -1097,7 +1102,13 @@ class ChatService:
             speaking = stream_speaker.finish_later(reply) if stream_speaker else None
         finally:
             _let_play(stream_speaker, speaking)
+            self._count(chats, stats)
         return speaking
+
+    def _count(self, chats: Chats, stats: dict[str, object]) -> None:
+        """Count the tokens a request spent against its account, finished or not (ADR 0060)."""
+        if self.on_spent is not None and isinstance(spent := stats.get("spent"), Spent):
+            self.on_spent(chats.file.parent.name, spent)
 
     def _ended_stopped(  # ruff: ignore[too-many-parameters] - the turn's end and what to keep
         self,
@@ -1444,31 +1455,13 @@ class ChatService:
         effort: str = "",
         web_turn: WebTurn | None = None,
     ) -> object:
-        acc = ""
-
-        def delta(piece: Delta) -> None:
-            nonlocal acc
-            if piece.text:
-                send("text", text=piece.text)
-                acc += piece.text
-                if web_turn is not None:
-                    web_turn.partial = acc
-                if speaker is not None:
-                    speaker.feed(acc)
-
         status = self.model_status()
-        reported = status.name
-        backend = (
-            f"The model ID reported by Strata is {reported}."
-            if reported
-            else "Strata has not reported a model ID. Say it is unavailable if asked."
-        )
-        prompt = f"{persona} {backend}"
+        prompt = preview_prompt(persona, status.name)
         thinking = preview_thinking(effort)
         result = self.model.chat(
             preview_messages(history, words, prompt, pictures),
             [],
-            on_delta=delta,
+            on_delta=preview_delta(send, web_turn, speaker),
             max_tokens=1024 + (thinking.tokens if thinking is not None else 0),
             timeout_s=90,
             cancelled=cancelled,

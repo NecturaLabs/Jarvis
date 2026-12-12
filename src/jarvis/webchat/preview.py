@@ -10,11 +10,14 @@ from jarvis.personaprompt import browser_audience, identity_line, persona_block,
 from jarvis.webchat.profile import settings_path
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from jarvis.model import Delta
     from jarvis.pictures import Picture
+    from jarvis.webchat.speech import StreamSpeaker
     from jarvis.webchat.store import Message
+    from jarvis.webchat.web_state import WebTurn
 
 CONTEXT_CHARS = 32_000
 SYSTEM = (
@@ -30,6 +33,31 @@ SYSTEM = (
 # The preview draws replies as the signed-in chat does, so it gets the same rules for charts,
 # diagrams, math and lyrics.
 WEB_RULES = files("jarvis").joinpath("prompts", "chat-web.md").read_text(encoding="utf-8").strip()
+
+
+def preview_prompt(persona: str, reported: str | None) -> str:
+    """Return the preview's system words: the persona, then the model ID Strata `reported`."""
+    if not reported:
+        return f"{persona} Strata has not reported a model ID. Say it is unavailable if asked."
+    return f"{persona} The model ID reported by Strata is {reported}."
+
+
+def preview_delta(
+    send: Callable[..., None], web_turn: WebTurn | None, speaker: StreamSpeaker | None
+) -> Callable[[Delta], None]:
+    """Return what streams each piece of a preview reply to the page, its turn and its speaker."""
+    acc: list[str] = []
+
+    def delta(piece: Delta) -> None:
+        if piece.text:
+            send("text", text=piece.text)
+            acc.append(piece.text)
+            if web_turn is not None:
+                web_turn.partial = "".join(acc)
+            if speaker is not None:
+                speaker.feed("".join(acc))
+
+    return delta
 
 
 def preview_thinking(effort: str) -> Thinking | None:
