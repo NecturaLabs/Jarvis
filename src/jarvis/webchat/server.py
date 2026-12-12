@@ -7,16 +7,16 @@ import logging
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__
-from jarvis.config import EFFORTS, ConfigError
+from jarvis.config import EFFORTS, ConfigError, TestersConfig
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import admin, listen, run_control
+from jarvis.webchat import admin, gateway, listen, run_control
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
@@ -72,6 +72,7 @@ from jarvis.webchat.steering import chat_effort_reply
 from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.titles import rename_chat
+from jarvis.webchat.usage import UsageStore
 from jarvis.webchat.workspaces import (
     MAX_EDIT_BYTES,
     WORKSPACE_BYTES,
@@ -119,6 +120,8 @@ class Site:
     page: str = ""  # the origin that serves the page when it is hosted apart (Netlify), else ""
     google: GoogleAuth | None = None
     devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0060
+    usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0060
+    testers: TestersConfig = field(default_factory=TestersConfig)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -133,6 +136,12 @@ class Site:
     def computers(self) -> DeviceStore:
         """Return the signed-in computers, beside the site's other state when none were given."""
         return self.devices or DeviceStore(self.root / "devices.sqlite3")
+
+    def usage_store(self) -> UsageStore:
+        """Return each account's use, beside the site's other state when none was given."""
+        store = self.auth_store
+        owner = store.is_owner if store is not None else lambda _profile: True  # local preview
+        return self.usage or UsageStore(self.root / "usage.sqlite3", self.testers, owner)
 
 
 def _assistant_name(root: Path) -> str:
@@ -454,6 +463,8 @@ class Handler(BaseHTTPRequestHandler):
             self._login(self._site.google, url.path, url.query)
         elif url.path in {"/spotify/start", "/spotify/callback"}:
             self._spotify(url.path, url.query)
+        elif url.path in gateway.GATEWAY_ROUTES:
+            self._gateway()
         elif url.path == "/api/status":
             self._json(self._status())
         elif url.path == "/api/listen":
@@ -889,8 +900,8 @@ class Handler(BaseHTTPRequestHandler):
         """Accept only same-origin mutations, and the CLI's own sign-in and model calls."""
         site = self._site
         origin = self._origin()
-        if origin and self.path in CLI_ROUTES:
-            self._device_cli()
+        if origin and self.path in CLI_ROUTES | gateway.GATEWAY_ROUTES:
+            self._device_cli() if self.path in CLI_ROUTES else self._gateway()
             return
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
             self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
@@ -926,12 +937,6 @@ class Handler(BaseHTTPRequestHandler):
         elif user := self._admitted():
             self._post_for(user, body)
 
-    def _bearer(self) -> str:
-        values = self.headers.get_all("Authorization", [])
-        if len(values) == 1 and values[0].startswith("Bearer "):
-            return values[0].removeprefix("Bearer ").strip()
-        return ""
-
     def standing(self, profile: str) -> Standing:
         """Say whether an account may use the gateway now (ADR 0060)."""
         site = self._site
@@ -940,7 +945,18 @@ class Handler(BaseHTTPRequestHandler):
             return "revoked"
         if not site.terms().accepted(profile):
             return "terms"
-        return "ok"
+        return "paused" if site.usage_store().paused(profile) else "ok"
+
+    def _gateway(self) -> None:
+        """Answer a signed-in computer's model call: an access token, never a cookie (ADR 0060)."""
+        self.close_connection = True
+        site = self._site
+        exchange = gateway.Exchange(
+            self.command, self.path, self.headers, self.rfile, self.connection
+        )
+        gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers).serve(
+            exchange, self.standing
+        )
 
     def _devices_page(self, profile: str, body: dict[str, object]) -> None:
         """Answer the `/device` page and the Devices list for a signed-in account."""
@@ -960,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
             *cli_reply(
                 self._site.computers(),
                 self.path,
-                CliCall(body, link, self.standing, self._bearer()),
+                CliCall(body, link, self.standing, gateway.bearer(self.headers)),
             )
         )
 
@@ -1133,6 +1149,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        if (
+            refused := self._site.usage_store()
+            .usage(profile)
+            .refusal(time.time(), clock_time=False)
+        ):
+            self._finished("error", error=refused, limit=True)
+            return
         followed: list[Subscription] = []  # from before the run starts: audio is never kept
         try:
             run = self._site.chat.start_run(

@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The web chat has a gateway for testers' computers (ADR 0060): `/gateway/v1/chat/completions`,
+  `/gateway/v1/models` and `/gateway/v1/usage` take a computer's access token and forward its calls to Strata
+  with the owner's key, which never leaves the owner's PC. Each account has a tier (T0 to T3, set with
+  `--tier`) with a five-hour and a weekly token limit (`[testers]`), shared by the web chat and the CLI:
+  over a limit a call is refused with the time it resets, and at 80 % a warning is sent. The gateway keeps
+  token counts only, never conversation text.
+
 - A tester's computer can be signed in to the web chat with the device grant (ADR 0060): `/device/start`
   and `/device/token` give `jarvis login` an hour's access token and a thirty-day refresh token,
   replaced on every use, once the tester allows the code on the web chat's `/device` page.

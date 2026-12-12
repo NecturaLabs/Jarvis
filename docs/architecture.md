@@ -42,7 +42,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice/`: `loop.py`, `speakable.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acknowledgements, PC audio, due jobs, screen watches, `speakable`. | Decide what an operation may do; touch a device directly. |
-| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py` | Mic, app capture, wake words, VAD, noise removal, speech-to-text, the speaker. | Edit Voxtype's config or drive its daemon. |
+| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py` | Mic, app capture, wake words, VAD, denoising, speech-to-text, speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
@@ -183,7 +183,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual `jarvis chat` window: layers `base` to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual `jarvis chat` window, layers `base` to `ChatApp`: its `services`, `/config` rows, replies typed out. | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
@@ -211,7 +211,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
-| `pc/background.py` | Commands `run_command` keeps running (servers): each kept with its scope and PID, ended by that scope, or at once if it listens off this PC. | Stop anything but its own scope; leave a server open to the network. |
+| `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope; one listening off this PC at once. | Stop another scope's; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
@@ -230,6 +230,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `__main__.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_models.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
+| `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `usage.py` | Tester sign-in, gateway, limits | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvis profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |

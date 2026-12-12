@@ -473,6 +473,11 @@ class AuthStore:
                 is not None
             )
 
+    def is_owner(self, profile: str) -> bool:
+        """Say whether this profile is the owner's (an `--owner` approval lets it in)."""
+        with self._open() as db:
+            return profile in self._owner_profiles(db)
+
     def touch_activity(self, profile: str, kind: str) -> None:
         """Record the timestamp and short label of a profile's latest user action."""
         if not profile:
@@ -637,6 +642,25 @@ class AuthStore:
         """Approve a tester Google email or Discord ID without granting owner status."""
         entry_id, _ = self.approve_entry_with_status(provider, account)
         return entry_id
+
+    def profiles_of(self, account: str) -> list[str]:
+        """The profiles of the person behind an approved Google email or Discord ID ([] if none).
+
+        Raises:
+            ValueError: `account` is neither a Google email nor a Discord ID.
+        """
+        cleaned = account.strip()
+        if DISCORD.fullmatch(cleaned):
+            node = "discord:" + cleaned
+        elif "@" in cleaned:
+            node = "google:" + _digest(_email(cleaned))
+        else:
+            raise ValueError
+        with self._open() as db:
+            person = next(
+                (p for p in self._people(db) if any(a.node == node for a in p.approvals)), None
+            )
+        return sorted(person.profiles) if person else []
 
     def revoke_entry(self, provider: str, target: str, *, caller_profile: str = "") -> list[str]:
         """Revoke the person behind one approval, every approval of theirs included.

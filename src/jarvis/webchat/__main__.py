@@ -19,6 +19,7 @@ from jarvis.webchat.server import Server, Site
 from jarvis.webchat.speech import Speech
 from jarvis.webchat.store import Chats
 from jarvis.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
+from jarvis.webchat.usage import TIERS, UsageStore
 from jarvis.webchat.videos import VideoHost
 from jarvis.webchat.workspaces import Workspaces
 
@@ -48,6 +49,12 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--revoke", metavar="DISCORD_ID", help="revoke a Discord user ID")
     mode.add_argument("--allow-google", metavar="EMAIL", help="allow a Google email address")
     mode.add_argument("--revoke-google", metavar="EMAIL", help="revoke a Google email address")
+    mode.add_argument(
+        "--tier",
+        nargs=2,
+        metavar=("TIER", "ACCOUNT"),
+        help="give an approved Google email or Discord ID a usage tier (T0 to T3)",
+    )
     parser.add_argument("--discord", type=Path, help="private Discord credentials JSON")
     parser.add_argument("--google", type=Path, help="private Google OAuth credentials JSON")
     parser.add_argument("--origin", type=_origin, help="backend origin for OAuth callbacks")
@@ -106,6 +113,9 @@ def main() -> None:
         parser.error("--owner requires --allow or --allow-google.")
     os.umask(0o077)
     store = AuthStore(args.state_dir / "access.sqlite3")
+    if args.tier:
+        _set_tier(parser, args.state_dir, store, args.tier)
+        return
     if change is not None:
         account, google, permitted = change
         update = store.allow if google else store.allow_discord
@@ -116,6 +126,32 @@ def main() -> None:
         print("Tester approved." if permitted else "Tester access revoked.")
     else:
         _serve(parser, args, store)
+
+
+def _set_tier(
+    parser: argparse.ArgumentParser, state_dir: Path, store: AuthStore, change: list[str]
+) -> None:
+    """Give every profile of one approved person a tier, as the owner's change (ADR 0060)."""
+    tier, account = change
+    if tier not in TIERS:
+        parser.error(f"Use one of {', '.join(TIERS)}.")
+    try:
+        profiles = store.profiles_of(account)
+    except ValueError:
+        parser.error("Use the primary Google email or numeric Discord ID.")
+    if not profiles:
+        parser.error("No approved account that has signed in matched. Set its tier after it does.")
+    usage = UsageStore(state_dir / "usage.sqlite3", config.load().testers, store.is_owner)
+    for profile in profiles:
+        usage.set_tier(profile, tier, actor="server command")
+    print(f"Tier {tier} set.")
+
+
+def _usage(args: argparse.Namespace, cfg: config.Config, store: AuthStore) -> UsageStore:
+    """Each account's use of its tier; without sign-in the one person is the owner (preview)."""
+    signed_in = bool(args.discord or args.google)
+    owner = store.is_owner if signed_in else lambda _profile: True
+    return UsageStore(args.state_dir / "usage.sqlite3", cfg.testers, owner)
 
 
 def _load_auth[T: OAuthProvider](
@@ -172,8 +208,7 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
 
 
 def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
-    tls_enabled = bool(args.https or args.tls_cert or args.tls_key)
-    scheme = "https" if tls_enabled else "http"
+    scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
     if origin != loopback and (origin.startswith("http:") or args.local):
@@ -210,6 +245,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         parser.error("The installed Jarvis configuration has no Strata key.")
     sweep(args.state_dir)  # pictures left waiting while the service was down
     start_sweeper(args.state_dir / "profiles", threading.Event())
+    usage = _usage(args, cfg, store)
     site = Site(
         origin,
         args.state_dir,
@@ -219,12 +255,15 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
             sandbox,
             Speech(cfg),
             vision=services.reads_pictures(cfg),
+            on_spent=lambda profile, spent: usage.record(profile, spent, channel="web"),
         ),
         discord,
         loopback,
         SpotifyLink(spotify, store) if spotify else None,
         page=args.page or "",
         google=google,
+        testers=cfg.testers,
+        usage=usage,
     )
     if site.chat.speech is not None:
         site.chat.speech.warm()

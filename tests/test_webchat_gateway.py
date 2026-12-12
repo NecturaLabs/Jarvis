@@ -1,0 +1,276 @@
+"""The gateway a signed-in computer reaches the model through (ADR 0060)."""
+
+import json
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+
+from jarvis import config
+from jarvis.config import ModelConfig, TierLimits
+from jarvis.model import StrataModel
+from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis.webchat.chat import ChatService
+from jarvis.webchat.devices import DeviceStore, Tokens
+from jarvis.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
+from jarvis.webchat.server import Server, Site
+from jarvis.webchat.terms import TERMS_VERSION
+from jarvis.webchat.usage import Spent, UsageStore
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
+
+ACCOUNT = "1300"
+TESTER = Identity(ACCOUNT, "Tester", email="tester@example.com")
+OWNER_KEY = "owner-strata-key"
+LIMITS = config.TestersConfig(t1=TierLimits(five_hours=1000, week=5000), reply_tokens=512)
+SSE = (
+    b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+    b'data: {"choices":[{"delta":{"content":" there"}}]}\n\n'
+    b'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2,'
+    b'"prompt_tokens_details":{"cached_tokens":90}}}\n\n'
+    b"data: [DONE]\n\n"
+)
+
+
+@dataclass
+class Strata:
+    """A model server that keeps what it was sent and answers as Strata does."""
+
+    sent: list[httpx.Request] = field(default_factory=list[httpx.Request])
+    fail: int = 0  # answer every call with this status
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append(request)
+        if self.fail:
+            return httpx.Response(self.fail, json={"error": {"message": "prompt too long"}})
+        if request.url.path.endswith("/models"):
+            listed = {"id": "x", "path": "/home/owner/model.gguf", "status": {"value": "loaded"}}
+            return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
+        body = json.loads(request.content)
+        if body.get("stream"):
+            return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
+        answer = {"choices": [{"message": {"role": "assistant", "content": "Hello"}}]}
+        return httpx.Response(
+            200, json={**answer, "usage": {"prompt_tokens": 40, "completion_tokens": 5}}
+        )
+
+    def body(self) -> dict[str, Any]:
+        return json.loads(self.sent[-1].content)
+
+
+@dataclass(frozen=True)
+class Served:
+    origin: str
+    store: AuthStore
+    site: Site
+    strata: Strata
+    profile: str
+    access: str
+    device: str
+
+    def cli(self, token: str | None = None) -> httpx.Client:
+        bearer = self.access if token is None else token
+        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+        return httpx.Client(base_url=self.origin, trust_env=False, headers=headers)
+
+    def usage(self) -> UsageStore:
+        return self.site.usage_store()
+
+
+def _signed_in(devices: DeviceStore, profile: str) -> Tokens:
+    device, code = devices.start("laptop", "Linux", "0.1.0")
+    assert devices.decide(code, "session", profile, allow=True)
+    tokens = devices.poll(device)
+    assert isinstance(tokens, Tokens)
+    return tokens
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Generator[Served]:
+    with _served(tmp_path) as running:
+        yield running
+
+
+@contextmanager
+def _served(tmp_path: Path) -> Generator[Served]:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    store.allow_discord(ACCOUNT, permitted=True)
+    token = store.grant(TESTER)
+    user = store.session(token or "")
+    assert user is not None
+    strata = Strata()
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
+        OWNER_KEY,
+        transport=httpx.MockTransport(strata),
+    )
+    devices = DeviceStore(tmp_path / "devices.sqlite3")
+    site = Site(
+        "",
+        tmp_path,
+        ChatService(model),
+        devices=devices,
+        testers=LIMITS,
+        usage=UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
+    )
+    site.terms().accept(user.profile, TERMS_VERSION)
+    tokens = _signed_in(devices, user.profile)
+    with Server(0, site) as srv:
+        origin = f"http://127.0.0.1:{srv.server_address[1]}"
+        auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
+        srv.site = replace(site, origin=origin, auth=auth)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield Served(
+                origin, store, srv.site, strata, user.profile, tokens.access, tokens.device
+            )
+        finally:
+            srv.shutdown()
+            thread.join(timeout=5)
+
+
+def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -> None:
+    cookie = served.store.grant(TESTER)
+    with served.cli("") as anon:
+        refused = anon.get(MODELS, headers={"Cookie": f"{SESSION_COOKIE}={cookie}"})
+    assert refused.status_code == 401
+    assert refused.headers["WWW-Authenticate"] == 'Bearer error="invalid_token"'
+    assert refused.json()["error"]["type"] == "invalid_token"
+    with served.cli("not-a-token") as wrong:
+        assert wrong.post(COMPLETIONS, json={"messages": [{"role": "user"}]}).status_code == 401
+    assert not served.strata.sent
+
+
+def test_the_model_list_names_the_owners_model_and_nothing_of_the_server(served: Served) -> None:
+    with served.cli() as cli:
+        listed = cli.get(MODELS)
+    assert listed.status_code == 200
+    (entry,) = listed.json()["data"]
+    assert entry == {
+        "id": "owner-model",
+        "object": "model",
+        "status": {"value": "loaded"},
+        "context_length": 65536,
+    }
+
+
+def test_a_call_goes_to_strata_with_the_owners_key_capped_and_unpinned(served: Served) -> None:
+    asked = {
+        "model": "anything",
+        "messages": [{"role": "system", "content": "x"}, {"role": "user", "content": "hi"}],
+        "max_tokens": 100_000,
+        "strata_prefix": {"messages": 1},
+        "n": 3,
+    }
+    with served.cli() as cli:
+        answer = cli.post(COMPLETIONS, json=asked)
+    assert answer.status_code == 200
+    assert answer.json()["choices"][0]["message"]["content"] == "Hello"
+    sent = served.strata.sent[-1]
+    assert sent.headers["Authorization"] == f"Bearer {OWNER_KEY}"
+    body = served.strata.body()
+    assert body["model"] == "owner-model"
+    assert body["max_tokens"] == LIMITS.reply_tokens
+    assert "strata_prefix" not in body
+    assert "n" not in body
+    (call,) = served.usage().calls(served.profile)
+    assert (call["device"], call["channel"], call["counted"]) == (served.device, "cli", 45)
+    assert set(call) == {
+        "at",
+        "profile",
+        "device",
+        "channel",
+        "prompt",
+        "completion",
+        "cached",
+        "counted",
+    }
+
+
+def test_a_streamed_call_is_passed_on_and_counted_with_its_cache(served: Served) -> None:
+    asked = {"messages": [{"role": "user", "content": "hi"}], "stream": True, "max_tokens": 64}
+    with served.cli() as cli, cli.stream("POST", COMPLETIONS, json=asked) as answer:
+        assert answer.status_code == 200
+        assert answer.headers["Content-Type"] == "text/event-stream"
+        text = answer.read().decode()
+    assert '"content":" there"' in text
+    assert text.rstrip().endswith("data: [DONE]")
+    body = served.strata.body()
+    assert body["stream_options"] == {"include_usage": True}
+    assert body["max_tokens"] == 64  # under the cap: as asked
+    assert served.usage().usage(served.profile).five.used == 10 + 9 + 2
+
+
+def test_over_its_limit_an_account_gets_429_with_the_reset(served: Served) -> None:
+    served.usage().record(served.profile, Spent(prompt=1000))
+    with served.cli() as cli:
+        refused = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
+        usage = cli.get(USAGE).json()
+    assert refused.status_code == 429
+    assert 0 < int(refused.headers["Retry-After"]) <= 5 * 3600
+    error = refused.json()["error"]
+    assert error["type"] == "usage_limit"
+    assert error["window"] == "five"
+    assert error["message"].startswith("You've reached your 5-hour limit. It resets in ")
+    assert not served.strata.sent
+    assert usage["tier"] == "T1"
+    assert usage["five_hours"]["used"] == 1000
+    assert usage["warn_at"] == LIMITS.warn_at
+
+
+def test_near_a_limit_the_answer_carries_a_warning(served: Served) -> None:
+    served.usage().record(served.profile, Spent(prompt=850))
+    with served.cli() as cli:
+        answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
+    assert answer.headers["X-Jarvis-Usage-Warning"] == "You've used 85% of your 5-hour limit."
+
+
+def test_a_paused_account_is_refused_and_a_revoked_one_signed_out(served: Served) -> None:
+    served.usage().pause(served.profile, paused=True, actor="owner")
+    with served.cli() as cli:
+        paused = cli.get(MODELS)
+        assert paused.status_code == 403
+        assert paused.json()["error"]["type"] == "paused"
+        served.usage().pause(served.profile, paused=False, actor="owner")
+        served.store.allow_discord(ACCOUNT, permitted=False)
+        assert cli.get(MODELS).status_code == 401
+    assert served.site.computers().check(served.access) is None
+
+
+def test_a_call_that_is_no_chat_completion_is_refused(served: Served) -> None:
+    with served.cli() as cli:
+        assert cli.post(COMPLETIONS, json={"messages": []}).status_code == 400
+        listed = cli.post(COMPLETIONS, content=b"[]", headers={"Content-Type": "application/json"})
+        assert listed.status_code == 400
+        assert cli.get(COMPLETIONS).status_code == 404
+    assert not served.strata.sent
+
+
+def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> None:
+    gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
+    stop = threading.Event()
+    with served.site.chat.claim(f"{served.profile}:cli", "first", stop), served.cli() as cli:
+        busy = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
+    assert busy.status_code == 409
+    assert busy.json()["error"]["type"] == "busy"
+    assert gateway.prepared({"messages": "nope"}) is None
+
+
+def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> None:
+    served.strata.fail = 401  # say the owner's key is wrong: no computer must hear that
+    with served.cli() as cli:
+        broken = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
+        served.strata.fail = 400
+        refused = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
+    assert broken.status_code == 502
+    assert OWNER_KEY not in broken.text
+    assert broken.json()["error"]["type"] == "upstream"
+    assert refused.status_code == 400  # a prompt Strata refused is the computer's to hear
+    assert refused.json()["error"]["message"] == "prompt too long"
+    assert not served.usage().calls(served.profile)

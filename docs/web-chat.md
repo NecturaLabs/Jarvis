@@ -108,6 +108,20 @@ tokens, in devices.sqlite3 in the state directory.
 
 The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
 
+### The gateway for testers' computers
+
+A computer signed in with `jarvis login` sends its model calls to `/gateway/v1/chat/completions`,
+reads the served model from `/gateway/v1/models` and its account's use from `/gateway/v1/usage`
+(see [testers.md](testers.md)). Each takes the computer's access token, never a cookie, and checks
+on every call that the account is still approved, has accepted the current terms and is not paused.
+The call waits in the model's line like a web chat request; a second call from the same account
+while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
+key, drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
+directory, against the account's usage limits, which the web chat shares. Over a limit the call
+gets 429 with the time it resets, and the web chat refuses a message with the same words.
+`--tier T0|T1|T2|T3 <account>` sets an account's tier once it has signed in.
+
 ## Profiles and tools
 
 Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up
