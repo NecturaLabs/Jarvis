@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import EFFORTS, ConfigError
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import listen, run_control
+from jarvis.webchat import admin, listen, run_control
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
@@ -34,6 +34,16 @@ from jarvis.webchat.chat import (
     ChatElsewhereError,
     ChatStoppedError,
 )
+from jarvis.webchat.device_api import (
+    CLI_ROUTES,
+    PAGE_ROUTES,
+    CliCall,
+    Standing,
+    cli_reply,
+    devices_payload,
+    page_reply,
+)
+from jarvis.webchat.devices import DeviceStore
 from jarvis.webchat.hardware import HARDWARE
 from jarvis.webchat.images import (
     ALLOWED_MIMES,
@@ -108,6 +118,7 @@ class Site:
     consent: Consent | None = None
     page: str = ""  # the origin that serves the page when it is hosted apart (Netlify), else ""
     google: GoogleAuth | None = None
+    devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0060
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -118,6 +129,10 @@ class Site:
     def terms(self) -> Consent:
         """Return the consent records, beside the site's other state when none were given."""
         return self.consent or Consent(self.root / "consent.sqlite3")
+
+    def computers(self) -> DeviceStore:
+        """Return the signed-in computers, beside the site's other state when none were given."""
+        return self.devices or DeviceStore(self.root / "devices.sqlite3")
 
 
 def _assistant_name(root: Path) -> str:
@@ -457,6 +472,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access",
             "/api/wake",
             "/api/wake/model",
+            "/api/devices",
         }:
             self._read_api(url.path, url.query)
         else:
@@ -533,9 +549,14 @@ class Handler(BaseHTTPRequestHandler):
             "/api/download": lambda: self._workspace_download(self._profile(user), query),
             "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
-            "/api/access": lambda: self._read_access(user),
+            "/api/access": lambda: self._json(
+                *admin.read_access(self._site.auth_store, user, self._providers())
+            ),
             "/api/wake": lambda: self._json({"models": [m.about() for m in self._wake_models()]}),
             "/api/wake/model": lambda: self._wake_model(query),
+            "/api/devices": lambda: self._json(
+                devices_payload(self._site.computers(), self._profile(user))
+            ),
         }
         if handler := simple.get(path):
             handler()
@@ -865,9 +886,12 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def do_POST(self) -> None:
-        """Accept only same-origin mutations."""
+        """Accept only same-origin mutations, and the CLI's own sign-in and model calls."""
         site = self._site
         origin = self._origin()
+        if origin and self.path in CLI_ROUTES:
+            self._device_cli()
+            return
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
             self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
             return
@@ -902,6 +926,44 @@ class Handler(BaseHTTPRequestHandler):
         elif user := self._admitted():
             self._post_for(user, body)
 
+    def _bearer(self) -> str:
+        values = self.headers.get_all("Authorization", [])
+        if len(values) == 1 and values[0].startswith("Bearer "):
+            return values[0].removeprefix("Bearer ").strip()
+        return ""
+
+    def standing(self, profile: str) -> Standing:
+        """Say whether an account may use the gateway now (ADR 0060)."""
+        site = self._site
+        store = site.auth_store
+        if store is not None and not store.approved(profile):
+            return "revoked"
+        if not site.terms().accepted(profile):
+            return "terms"
+        return "ok"
+
+    def _devices_page(self, profile: str, body: dict[str, object]) -> None:
+        """Answer the `/device` page and the Devices list for a signed-in account."""
+        session = self._session_key() or "local"
+        store = self._site.computers()
+        self._json(*page_reply(store, self.path, body, profile=profile, session=session))
+
+    def _device_cli(self) -> None:
+        """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0060)."""
+        try:
+            body = self._body(max_bytes=4096)
+        except ValueError, TypeError, TimeoutError:
+            self._json({"error": "invalid_request"}, HTTPStatus.BAD_REQUEST)
+            return
+        link = (self._site.page or self._origin()) + "/device"
+        self._json(
+            *cli_reply(
+                self._site.computers(),
+                self.path,
+                CliCall(body, link, self.standing, self._bearer()),
+            )
+        )
+
     def _consent(self, body: dict[str, object]) -> None:
         user = self._identity()
         if user is None:
@@ -914,81 +976,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json({})
 
-    def _access_payload(self, store: AuthStore) -> dict[str, object]:
-        return {
-            "entries": store.list_access(),
-            "providers": {
-                "google": self._site.google is not None,
-                "discord": self._site.auth is not None,
-            },
-        }
-
-    def _owner_store(self, user: Identity) -> AuthStore | None:
-        store = self._site.auth_store
-        if store is None:
-            self._error(HTTPStatus.NOT_FOUND, "Access management is unavailable in local preview.")
-            return None
-        if not user.owner:
-            self._error(HTTPStatus.FORBIDDEN, "Only the owner can manage the whitelist.")
-            return None
-        return store
-
-    def _read_access(self, user: Identity) -> None:
-        if store := self._owner_store(user):
-            self._json(self._access_payload(store))
-
-    def _allow_access(self, user: Identity, body: dict[str, object]) -> None:
-        store = self._owner_store(user)
-        if store is None:
-            return
-        provider, account = body.get("provider"), body.get("account")
-        if not isinstance(provider, str) or not isinstance(account, str):
-            self._error(HTTPStatus.BAD_REQUEST, "Choose a provider and enter an account.")
-            return
-        try:
-            entry_id, already_approved = store.approve_entry_with_status(provider, account)
-        except ValueError:
-            hint = (
-                "Enter a valid Google email address."
-                if provider == "google"
-                else "Enter a numeric Discord user ID."
-                if provider == "discord"
-                else "Choose Google or Discord."
-            )
-            self._error(HTTPStatus.BAD_REQUEST, hint)
-            return
-        self._json(
-            {
-                "id": entry_id,
-                "already_approved": already_approved,
-                **self._access_payload(store),
-            }
-        )
+    def _providers(self) -> dict[str, bool]:
+        return {"google": self._site.google is not None, "discord": self._site.auth is not None}
 
     def _revoke_access(self, user: Identity, body: dict[str, object]) -> None:
-        store = self._owner_store(user)
-        if store is None:
-            return
-        provider = body.get("provider")
-        target = body.get("id") if isinstance(body.get("id"), str) else body.get("account")
-        if not isinstance(provider, str) or not isinstance(target, str):
-            self._error(HTTPStatus.BAD_REQUEST, "Choose an account to revoke.")
-            return
-        try:
-            profiles = store.revoke_entry(provider, target, caller_profile=self._profile(user))
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "Enter a valid account to revoke.")
-            return
-        except LookupError as exc:
-            self._error(HTTPStatus.NOT_FOUND, str(exc))
-            return
-        except PermissionError as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            return
+        reply, profiles = admin.revoke_access(self._site.auth_store, user, body, self._providers())
         for affected in profiles:  # the queue first, as at sign-out
+            self._site.computers().revoke_profile(affected)
             self._site.chat.queues.clear(self._history(affected).file.parent)
             self._site.chat.stop_profile(affected)
-        self._json(self._access_payload(store))
+        self._json(*reply)
 
     def _link_signin(self, user: Identity, provider: object) -> None:
         session_key = self._session_key()
@@ -1016,7 +1013,9 @@ class Handler(BaseHTTPRequestHandler):
         profile = self._profile(user)
         simple: dict[str, Callable[[], None]] = {
             "/auth/link": lambda: self._link_signin(user, body.get("provider")),
-            "/api/access/allow": lambda: self._allow_access(user, body),
+            "/api/access/allow": lambda: self._json(
+                *admin.allow_access(site.auth_store, user, body, self._providers())
+            ),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
             "/api/run/follow": lambda: self._follow_run(profile, body),
@@ -1043,6 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._workspace_save(profile, body),
             )[1],
         }
+        simple.update(dict.fromkeys(PAGE_ROUTES, lambda: self._devices_page(profile, body)))
         if handler := simple.get(self.path):
             handler()
             return

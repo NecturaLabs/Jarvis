@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A tester's computer can be signed in to the web chat with the device grant (ADR 0060): `/device/start`
+  and `/device/token` give `jarvis login` an hour's access token and a thirty-day refresh token,
+  replaced on every use, once the tester allows the code on the web chat's `/device` page.
+  **Connections > Devices** lists and signs out an account's computers. A refresh token used twice
+  signs its computer out. Only digests of codes and tokens are kept.
+
 - The noise behind your speech is turned down before it is transcribed (`audio.clean_speech`, ADR 0059), once its model
   is fetched with `uv run tools/get_speech_tools.py --only clean`. In a noisy room Whisper got a fifth fewer words wrong;
   in a quiet one nothing changes. It takes about 0.1 s per second of speech. In the web chat it replaces the

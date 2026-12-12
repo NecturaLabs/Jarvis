@@ -94,6 +94,18 @@ when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
 the server CLI, and Google emails remain hashed on disk.
 
+### Computers signed in with `jarvis login`
+
+A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 0060) signs it in
+with `jarvis login`, which prints an eight-letter code and a link to /device. The page asks for the
+code there after sign-in and the terms, shows the name, system and version the computer gave, and
+signs it in on **Allow**. A browser session that types five wrong codes in ten minutes is refused
+until it signs out and in again. **Connections** lists the account's signed-in computers under
+**Devices**, each with **Sign out**. Revoking an account signs out all its computers; a new
+version of the terms pauses them until it is accepted. The routes the CLI calls, `/device/start`,
+`/device/token` and `/device/logout`, take no cookie and keep only digests of the codes and
+tokens, in devices.sqlite3 in the state directory.
+
 The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
 
 ## Profiles and tools

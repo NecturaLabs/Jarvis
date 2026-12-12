@@ -9,6 +9,7 @@ from jarvis.webchat.auth import GOOGLE_AVATAR_ORIGIN
 ASSET_DIR = Path(__file__).parent / "ui"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/device": ("index.html", "text/html; charset=utf-8"),  # a tester allows `jarvis login` here
     "/chat.css": ("chat.css", "text/css; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),

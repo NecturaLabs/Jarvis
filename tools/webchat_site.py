@@ -172,7 +172,7 @@ def build(api: str, out: Path) -> None:
         "  Cache-Control: public, max-age=86400\n",
         "utf-8",
     )
-    (out / "_redirects").write_text("/terms /terms.html 200\n", "utf-8")
+    (out / "_redirects").write_text("/terms /terms.html 200\n/device /index.html 200\n", "utf-8")
 
 
 def main() -> None:
