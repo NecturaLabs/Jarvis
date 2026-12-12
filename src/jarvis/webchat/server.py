@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import EFFORTS, ConfigError, TestersConfig
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import admin, gateway, listen, run_control, workspace_api
+from jarvis.webchat import accounts, admin, gateway, listen, run_control, workspace_api
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
@@ -460,22 +460,26 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self._status())
         elif url.path == "/api/listen":
             self._listen(request=url.query == "request=1")
-        elif url.path in {
-            "/api/me",
-            "/api/chat",
-            "/api/chats",
-            "/api/profile",
-            "/api/diagnostics",
-            "/api/files",
-            "/api/file",
-            "/api/download",
-            "/api/reply-image",
-            "/api/memories",
-            "/api/access",
-            "/api/wake",
-            "/api/wake/model",
-            "/api/devices",
-        }:
+        elif (
+            url.path
+            in {
+                "/api/me",
+                "/api/chat",
+                "/api/chats",
+                "/api/profile",
+                "/api/diagnostics",
+                "/api/files",
+                "/api/file",
+                "/api/download",
+                "/api/reply-image",
+                "/api/memories",
+                "/api/access",
+                "/api/wake",
+                "/api/wake/model",
+                "/api/devices",
+            }
+            | accounts.READS
+        ):
             self._read_api(url.path, url.query)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
@@ -562,6 +566,12 @@ class Handler(BaseHTTPRequestHandler):
                 devices_payload(self._site.computers(), self._profile(user))
             ),
         }
+        simple.update(
+            dict.fromkeys(
+                accounts.READS,
+                lambda: self._json(*accounts.read(self._site, user, self._profile(user), path)),
+            )
+        )
         if handler := simple.get(path):
             handler()
             return
@@ -915,6 +925,11 @@ class Handler(BaseHTTPRequestHandler):
             )[1],
         }
         simple.update(dict.fromkeys(PAGE_ROUTES, lambda: self._devices_page(profile, body)))
+        simple.update(
+            dict.fromkeys(
+                accounts.WRITES, lambda: self._json(*accounts.write(site, user, self.path, body))
+            )
+        )
         if handler := simple.get(self.path):
             handler()
             return

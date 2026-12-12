@@ -584,16 +584,13 @@ class AuthStore:
         """List each approved person once, however many sign-ins and approvals they have."""
         with self._open() as db:
             people = self._people(db)
-        entries = [person.entry() for person in people]
-        entries.sort(
-            key=lambda item: (
-                not bool(item["owner"]),
-                not bool(item["active"]),
-                -(int(item["last_seen_at"]) if isinstance(item["last_seen_at"], int) else 0),
-                str(item["label"]).lower() or str(item["id"]),
-            )
-        )
-        return entries
+        return sorted((person.entry() for person in people), key=_rank)
+
+    def accounts(self) -> list[tuple[dict[str, object], list[str]]]:
+        """Each approved person, in `list_access`'s order, with the profiles they sign in to."""
+        with self._open() as db:
+            people = [(person.entry(), sorted(person.profiles)) for person in self._people(db)]
+        return sorted(people, key=lambda listed: _rank(listed[0]))
 
     def approve_entry_with_status(self, provider: str, account: str) -> tuple[str, bool]:
         """Approve a tester Google email or Discord ID and report whether it was already approved.
@@ -742,6 +739,17 @@ class _Account:
     last_seen_at: int
     last_activity_at: int
     last_activity: str
+
+
+def _rank(item: dict[str, object]) -> tuple[bool, bool, int, str]:
+    """Order people for the owner: the owner, then those who signed in, latest first."""
+    seen = item["last_seen_at"]
+    return (
+        not bool(item["owner"]),
+        not bool(item["active"]),
+        -(seen if isinstance(seen, int) else 0),
+        str(item["label"]).lower() or str(item["id"]),
+    )
 
 
 @dataclass(slots=True)

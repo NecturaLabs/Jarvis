@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The web chat's **Profile settings > Usage** shows your own use of the five-hour and weekly limits,
+  and owners get an **Accounts** list under **Whitelist & users** to change an account's tier, reset its
+  use, pause it or sign out its computers, each change recorded. A paused account's web chat is refused
+  too. `python -m jarvis.webchat --usage` prints every account's use and Strata's cache hit rate.
+
 - The web chat has a gateway for testers' computers (ADR 0060): `/gateway/v1/chat/completions`,
   `/gateway/v1/models` and `/gateway/v1/usage` take a computer's access token and forward its calls to Strata
   with the owner's key, which never leaves the owner's PC. Each account has a tier (T0 to T3, set with

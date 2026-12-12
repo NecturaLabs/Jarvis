@@ -130,6 +130,9 @@ class Window:
         return {"used": self.used, "limit": self.limit, "resets": self.resets}
 
 
+PAUSED = "The owner paused this account for now."
+
+
 def in_words(seconds: float) -> str:
     """A wait as `3 d 4 h`, `1 h 12 min` or `5 min` (at least a minute)."""
     minutes = max(1, math.ceil(seconds / 60))
@@ -186,6 +189,8 @@ class Usage:
 
     def refusal(self, now: float, *, clock_time: bool = True) -> str:
         """Why a call is refused now, or "" when it may go."""
+        if self.paused:
+            return PAUSED
         blocking = self.blocking()
         return refusal_words(*blocking, now, clock_time=clock_time) if blocking else ""
 

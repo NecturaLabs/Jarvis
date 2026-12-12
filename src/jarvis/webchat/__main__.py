@@ -4,6 +4,7 @@ import argparse
 import os
 import signal
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -54,6 +55,9 @@ def _parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("TIER", "ACCOUNT"),
         help="give an approved Google email or Discord ID a usage tier (T0 to T3)",
+    )
+    mode.add_argument(
+        "--usage", action="store_true", help="print each account's use and the cache hit rate"
     )
     parser.add_argument("--discord", type=Path, help="private Discord credentials JSON")
     parser.add_argument("--google", type=Path, help="private Google OAuth credentials JSON")
@@ -107,7 +111,7 @@ def main() -> None:
     )
     change = next((entry for entry in changes if entry[0] is not None), None)
     providers = bool(args.discord or args.google)
-    if providers == (args.local or change is not None):
+    if providers == (args.local or change is not None or bool(args.tier) or args.usage):
         parser.error("Choose --local, OAuth credentials, or an allowlist command.")
     if args.owner and (change is None or not change[2]):
         parser.error("--owner requires --allow or --allow-google.")
@@ -115,6 +119,12 @@ def main() -> None:
     store = AuthStore(args.state_dir / "access.sqlite3")
     if args.tier:
         _set_tier(parser, args.state_dir, store, args.tier)
+        return
+    if args.usage:
+        print_usage(
+            store,
+            UsageStore(args.state_dir / "usage.sqlite3", config.load().testers, store.is_owner),
+        )
         return
     if change is not None:
         account, google, permitted = change
@@ -145,6 +155,24 @@ def _set_tier(
     for profile in profiles:
         usage.set_tier(profile, tier, actor="server command")
     print(f"Tier {tier} set.")
+
+
+def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -> None:
+    """Print each account's tier and use, then the share of prompt tokens Strata had cached."""
+    clock = time.time() if now is None else now
+    for person, profiles in store.accounts():
+        for profile in profiles:
+            used = usage.usage(profile)
+            windows = (("5 h", used.five), ("week", used.week))
+            parts = [
+                f"{name} {window.used:,}" + (f"/{window.limit:,}" if window.limit else "")
+                for name, window in windows
+            ]
+            label = person["label"] or person["id"]
+            print(f"{label} ({used.tier}{', paused' if used.paused else ''}): {', '.join(parts)}")
+    cached = usage.cache_share(clock - 86_400)
+    words = "no calls" if cached is None else f"{cached:.0%} of prompt tokens"
+    print(f"Strata cache hits in the last 24 h: {words}.")
 
 
 def _usage(args: argparse.Namespace, cfg: config.Config, store: AuthStore) -> UsageStore:

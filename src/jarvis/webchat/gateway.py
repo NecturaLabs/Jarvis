@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from jarvis.model import ModelError, RelayError
 from jarvis.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
-from jarvis.webchat.usage import Spent, Usage, UsageStore
+from jarvis.webchat.usage import PAUSED, Spent, Usage, UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,7 +62,7 @@ _STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
         "terms",
         "Accept the terms of use in the web chat first, then try again.",
     ),
-    "paused": (HTTPStatus.FORBIDDEN, "paused", "The owner paused this account for now."),
+    "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
 }
 _MODEL_KEYS = ("status", "context_length", "vision")
 

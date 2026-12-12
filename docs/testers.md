@@ -68,6 +68,11 @@ time set by the account's first use. The web chat and the CLI share an account's
 the web chat warn; over a limit the call is refused with the reset time. Your account is T0. The values are in
 the web chat's config (`[testers]`, see [configuration.md](configuration.md#testers-tester-accounts-and-their-limits)).
 
+The tester sees their use under **Profile settings > Usage** in the web chat. You see every account in
+**Whitelist & users > Accounts**, where you can change a tier, reset or pause an account, or sign out its
+computers; the server's `--usage` flag prints the same list and Strata's cache hit rate. When several
+testers use Jarvis at once, raise `strata.conversation_cache_slots` so each conversation keeps its cache.
+
 ## Taking access away
 
 - One computer: the tester's Devices list in the web chat, your Accounts page, or the tester's `jarvis logout`.

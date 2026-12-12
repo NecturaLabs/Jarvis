@@ -94,6 +94,23 @@ when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
 the server CLI, and Google emails remain hashed on disk.
 
+### Usage and the owner's Accounts list
+
+**Profile settings > Usage** shows your own five-hour and weekly use as bars, with the time each
+resets; the web chat and `jarvis` on a tester's computer count toward the same limits. An owner's
+account (T0) shows no limit.
+
+Owners also get an **Accounts** list in **Whitelist & users**: each account's tier, its use in both
+windows, when it was last active and how many computers are signed in. From there an owner can change a
+tier, reset an account's use, pause it (its web chat and its computers are refused until it is
+resumed) or sign out all its computers. Every change is written to the audit list under the list. The
+list never shows anyone's chats or workspace files. Both are `/api/usage` and `/api/accounts`; the
+changes are `POST /api/accounts/tier`, `/reset`, `/pause` and `/unlink`, owner-only (HTTP 404
+otherwise).
+
+On the server, `python -m jarvis.webchat --state-dir … --usage` prints every account's tier and use,
+and the share of prompt tokens Strata answered from its cache in the last day.
+
 ### Computers signed in with `jarvis login`
 
 A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 0060) signs it in
