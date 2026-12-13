@@ -1696,7 +1696,7 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
 
 @pytest.mark.parametrize(
     ("channel", "prompt_chars", "schema_chars"),
-    [("voice", 12_000, 30_200), ("chat", 11_000, 31_400)],
+    [("voice", 12_000, 30_200), ("chat", 11_000, 33_400)],
 )
 def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int, schema_chars: int, monkeypatch: pytest.MonkeyPatch
@@ -1720,6 +1720,8 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # Both grew by 200 for `program` on `pc_window` and `pc_window_close` (2026-12-09): a program
     # with one window open is named without a `pc_windows` call first, which cost every window
     # command a second model call. Measured 30,156 and 31,379.
+    # The chat grew by 2,000 for workspace artifacts (2026-12-13, PR #174: `artifact_create`,
+    # `artifact_update`, `artifact_list`, `artifact_delete`), measured 33,277; voice unchanged.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
     monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: ())

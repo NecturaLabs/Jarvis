@@ -21,11 +21,12 @@ from jarvis.webchat.chat import (
     ChatStoppedError,
     transcript_folder,
 )
+from jarvis.webchat.images import MAX_IMAGES_PER_TURN, image_id
 from jarvis.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView
 from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN
-from jarvis.webchat.speech import audio_format
-from jarvis.webchat.store import chat_id
+from jarvis.webchat.speech import audio_format, clip_id
+from jarvis.webchat.store import MAX_CHATS, chat_id
 from jarvis.webchat.titles import provisional_title
 
 if TYPE_CHECKING:
@@ -439,3 +440,91 @@ def _not_started(service: ChatService, chats: Chats, chat: str) -> Answer:
         return {"error": BUSY_ELSEWHERE, "busy_chat": other.chat}, HTTPStatus.CONFLICT
     view = _tell(service, chats, chat)
     return {"error": NOT_STARTED, "queue": view}, HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def _parse_images(body: dict[str, object], *, vision: bool) -> tuple[str, ...] | str:
+    raw_images = body.get("images")
+    if raw_images is None:
+        return ()
+    if not isinstance(raw_images, list) or len(raw_images) > MAX_IMAGES_PER_TURN:
+        return f"Attach up to {MAX_IMAGES_PER_TURN} valid images."
+    try:
+        images = tuple(image_id(item) for item in raw_images)
+    except ValueError, TypeError:
+        return "Invalid image attachment."
+    if images and not vision:
+        return "Image attachments are unavailable here."
+    return images
+
+
+def parse_reply(
+    body: dict[str, object], *, vision: bool
+) -> tuple[str | None, str, str, tuple[str, ...], bool, bool, str] | str:
+    """Validate `/api/send` fields, returning a tuple or a plain error message."""
+    images = _parse_images(body, vision=vision)
+    if isinstance(images, str):
+        return images
+    words = body.get("message")
+    if not isinstance(words, str) or len(words) > MAX_INPUT or (not words.strip() and not images):
+        return f"Enter a message of up to {MAX_INPUT:,} characters."
+    speak, effort = body.get("speak", False), body.get("effort", "")
+    audio = audio_format(body.get("audio", "wav"))
+    if (
+        not isinstance(speak, bool)
+        or not isinstance(effort, str)
+        or effort not in {"", *config.EFFORTS}
+        or audio is None
+    ):
+        return "Invalid speech or effort option."
+    try:
+        key = body.get("chat")
+        chat = None if key is None else chat_id(key)
+        clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
+    except ValueError, TypeError:
+        return "Invalid chat or recording."
+    return chat, words.strip(), clip, images, speak, audio == "opus", str(effort)
+
+
+def delete_chat(
+    service: ChatService, history: Chats, profile: str, body: dict[str, object]
+) -> Answer:
+    """Remove one of the profile's chats while none of its requests runs."""
+    try:
+        key = chat_id(body.get("chat"))
+    except ValueError, TypeError:
+        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+    if service.holds(profile):
+        return {"error": "Wait for the reply to finish first."}, HTTPStatus.CONFLICT
+    try:
+        deleted = history.delete(key)
+    except sqlite3.Error:
+        LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+        return {"error": "Jarvis couldn't delete that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
+    dropped = service.queues.drop(history.file.parent, key)
+    if not (deleted or dropped):
+        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+    return {}, HTTPStatus.OK
+
+
+def delete_chats(
+    service: ChatService, history: Chats, profile: str, body: dict[str, object]
+) -> Answer:
+    """Remove several of the profile's chats at once while none of its requests runs."""
+    raw = body.get("chats")
+    try:
+        keys = [chat_id(item) for item in raw] if isinstance(raw, list) else []
+    except ValueError, TypeError:
+        keys = []
+    if not 0 < len(keys) <= MAX_CHATS:
+        return {"error": "Choose the chats to delete."}, HTTPStatus.BAD_REQUEST
+    if service.holds(profile):
+        return {"error": "Wait for the reply to finish first."}, HTTPStatus.CONFLICT
+    try:
+        deleted = history.delete_many(keys)
+    except sqlite3.Error:
+        LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+        return {"error": "Jarvis couldn't delete those chats."}, HTTPStatus.INTERNAL_SERVER_ERROR
+    for key in keys:
+        if service.queues.drop(history.file.parent, key) and key not in deleted:
+            deleted = [*deleted, key]
+    return {"deleted": deleted}, HTTPStatus.OK

@@ -28,6 +28,7 @@ EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
 MAX_EMAIL = 254
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
+VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 SESSION_AGE = 14 * 86_400
@@ -796,6 +797,15 @@ class _Person:
 
 
 @dataclass(frozen=True, slots=True)
+class FlowOutcome:
+    """Result of finishing an OAuth callback: either chat sign-in, linking, or view-only."""
+
+    user: Identity
+    linking: bool
+    viewer_artifact: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class OAuthProvider:
     """A server-side authorization code exchange bound to a browser and callback."""
 
@@ -853,10 +863,10 @@ class OAuthProvider:
             params["prompt"] = "select_account"
         return self.authorization_url + "?" + urlencode(params), state
 
-    def finish(
+    def finish_flow(
         self, code: str, state: str, browser: str, session_key: str = ""
-    ) -> tuple[Identity, bool]:
-        """Consume the callback and verify the account with its provider.
+    ) -> FlowOutcome:
+        """Consume the callback and verify the account, preserving any view-only flow marker.
 
         Raises:
             AuthError: the callback is invalid or the provider could not verify it.
@@ -871,16 +881,29 @@ class OAuthProvider:
         exchange = self.store.take(self._flow_key(state))
         if exchange is None:
             raise AuthError
-        verifier, _, link_session = exchange.partition(":")
-        if link_session and not hmac.compare_digest(link_session, session_key):
-            raise AuthError
+        verifier, _, marker = exchange.partition(":")
+        viewer_artifact = ""
+        linking = False
+        if marker.startswith(VIEWER_FLOW_PREFIX):
+            viewer_artifact = marker.removeprefix(VIEWER_FLOW_PREFIX)
+        elif marker:
+            if not hmac.compare_digest(marker, session_key):
+                raise AuthError
+            linking = True
         try:
             with httpx.Client(
                 http2=self.transport is None, trust_env=False, transport=self.transport, timeout=8
             ) as client:
-                return self._identify(client, code, verifier), bool(link_session)
+                return FlowOutcome(self._identify(client, code, verifier), linking, viewer_artifact)
         except httpx.HTTPError, KeyError, TypeError, ValueError:
             raise AuthError from None
+
+    def finish(
+        self, code: str, state: str, browser: str, session_key: str = ""
+    ) -> tuple[Identity, bool]:
+        """Consume the callback and verify the account with its provider."""
+        outcome = self.finish_flow(code, state, browser, session_key)
+        return outcome.user, outcome.linking
 
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         raise NotImplementedError

@@ -80,6 +80,21 @@ rename and delete files in its own workspace through `/gateway/v1/workspace/`; t
 call to the signed-in account's own workspace and enforces the same transfer limits. Web chat and CLI
 conversations stay separate: only the account, sign-in, limits and workspace files are shared.
 
+## Workspace artifacts and sharing
+
+Jarvis provides four typed chat tools (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`)
+that save research, plans, code, HTML and notes sorted under `artifacts/<category>/` in the user's workspace.
+In chat, Jarvis writes research and plans as artifacts by default. Every account can preview markdown, sandboxed
+HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing under the **Artifacts** tab
+in Jarvis web:
+
+- **Private** (default): only the owner can view or edit the artifact.
+- **Public link** (`/a/<id>`): anyone with the link can view it read-only without signing in.
+- **Specific people (whitelist)**: the owner adds Google email addresses or Discord user IDs per artifact.
+  Visitors sign in through an isolated view-only flow (`/artifact-auth/{google,discord}/start`) that sets a
+  separate `jarvis-viewer` cookie and never grants Jarvis web chat approval or access. Shared views count against
+  the artifact owner's hourly download limit.
+
 ## Taking access away
 
 - One computer: the tester's Devices list in the web chat, your Accounts page, or the tester's `jarvis logout`.

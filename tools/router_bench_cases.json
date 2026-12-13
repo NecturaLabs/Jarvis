@@ -3508,6 +3508,102 @@
       "turns": ["I want to play Stardew Valley, put it on workspace 3."],
       "expect": [{"tool": "open_app", "args": {"app": {"contains": "stardew"}, "where": "3"}}],
       "forbid": ["spotify_play"]
+    },
+    {
+      "id": "artifact_create_plan",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Write a migration plan for moving our database to Postgres and save it as an artifact."],
+      "expect": [{"tool": "artifact_create", "args": {"category": "plans", "kind": "markdown"}}]
+    },
+    {
+      "id": "artifact_create_research",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Save a research artifact comparing SQLite and DuckDB for local analytics."],
+      "expect": [{"tool": "artifact_create", "args": {"category": "research", "kind": "markdown"}}]
+    },
+    {
+      "id": "artifact_create_html",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Build a standalone HTML landing page mockup and store it as an artifact."],
+      "expect": [{"tool": "artifact_create", "args": {"category": "html", "kind": "html"}}]
+    },
+    {
+      "id": "artifact_update_plan",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Update the artifact artifacts/plans/postgres-migration.md to include rollback steps."],
+      "expect": [{"tool": "artifact_update", "args": {"path": "artifacts/plans/postgres-migration.md"}}]
+    },
+    {
+      "id": "artifact_update_research",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Replace the contents of artifacts/research/db-compare.md with a shorter summary."],
+      "expect": [{"tool": "artifact_update", "args": {"path": "artifacts/research/db-compare.md"}}]
+    },
+    {
+      "id": "artifact_update_code",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Revise artifacts/code/parser.py so it handles empty lines cleanly."],
+      "expect": [{"tool": "artifact_update", "args": {"path": "artifacts/code/parser.py"}}]
+    },
+    {
+      "id": "artifact_list_all",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["List all the artifacts I have saved."],
+      "expect": [{"tool": "artifact_list"}]
+    },
+    {
+      "id": "artifact_list_plans",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Show me my saved plan artifacts."],
+      "expect": [{"tool": "artifact_list", "args": {"category": "plans"}}]
+    },
+    {
+      "id": "artifact_list_research",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["What research artifacts are currently in my workspace?"],
+      "expect": [{"tool": "artifact_list", "args": {"category": "research"}}]
+    },
+    {
+      "id": "artifact_delete_draft",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Delete the artifact artifacts/notes/old-draft.md."],
+      "expect": [{"tool": "artifact_delete", "args": {"path": "artifacts/notes/old-draft.md"}}]
+    },
+    {
+      "id": "artifact_delete_plan",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Remove the saved artifact at artifacts/plans/unused-plan.md."],
+      "expect": [{"tool": "artifact_delete", "args": {"path": "artifacts/plans/unused-plan.md"}}]
+    },
+    {
+      "id": "artifact_delete_html",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["chat"],
+      "turns": ["Please erase the artifact artifacts/html/mockup.html."],
+      "expect": [{"tool": "artifact_delete", "args": {"path": "artifacts/html/mockup.html"}}]
     }
   ]
 }

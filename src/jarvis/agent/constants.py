@@ -238,7 +238,7 @@ BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
 # Listings that print paths: a call's `path` argument that is one of the paths a listing printed is
 # not refused by that listing's own text (the path has to come from it). Every listing is kept as
 # outside text, since a file's line, a window title or a process name is for anyone to write.
-PRINTS_PATHS = frozenset({"list_dir", "search_files"})
+PRINTS_PATHS = frozenset({"list_dir", "search_files", "artifact_list"})
 OPEN_APP = "open_app"  # offered where Jarvis can see and open the owner's programs
 READ_FILE = "read_file"  # its heading names the file it read (`grounding.read_path`)
 PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)

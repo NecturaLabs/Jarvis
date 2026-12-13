@@ -203,9 +203,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # version and model only when asked.
 # Changed on purpose again (2026-12-09, long runs): the chat prompt asks for a todo list on long
 # research and says when a search may go thorough (`depth`).
+# Changed on purpose again (2026-12-13, PR #174): the chat prompt writes research and plans as
+# workspace artifacts (`artifact_create`) by default; voice prompt is unchanged.
 _PROMPT_SHA256 = {
     "voice": "24bd20faa70f359e37781646637123e24770d0f83f49ec3a460d7b6ed31a59b6",
-    "chat": "3d921e2fbc8ec32654cf39728a024f455d8da9bed2111dbdf89f6f0a45bf7af8",
+    "chat": "d43c3976ce3e3983d165bbd29f3dc7a6d498fe5fa604a157ab2c27482a5ff788",
 }
 
 

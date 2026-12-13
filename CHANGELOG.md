@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Workspace artifacts (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`), saved sorted
+  under `artifacts/<category>/` (`research`, `plans`, `code`, `html`, `notes`) and used by default for research
+  and plans in chat. Jarvis web adds an **Artifacts** tab with markdown, sandboxed HTML and code preview,
+  inline owner editing, and per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact
+  `whitelist` of Google emails or Discord IDs with isolated view-only sign-in separate from Jarvis web approval).
+
 - Hourly workspace transfer limits per account (`[testers]`, default 2 GB/hour for uploads plus what
   Jarvis writes into the workspace, 10 GB/hour for downloads; T0 unlimited), shown as bars in **Profile
   settings > Usage** and **Whitelist & users > Accounts**. Signed-in computers can also list, read,

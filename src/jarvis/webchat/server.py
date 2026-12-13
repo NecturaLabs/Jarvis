@@ -14,21 +14,24 @@ from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__
-from jarvis.config import EFFORTS, ConfigError, TestersConfig
+from jarvis.config import ConfigError, TestersConfig
 from jarvis.spotify.auth import SpotifyAuthError
 from jarvis.webchat import (
     accounts,
     admin,
+    artifact_api,
     gateway,
     gateway_workspace,
     listen,
     run_control,
     workspace_api,
 )
+from jarvis.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
     SESSION_COOKIE,
+    VIEWER_FLOW_PREFIX,
     AuthError,
     DiscordAuth,
     GoogleAuth,
@@ -56,7 +59,6 @@ from jarvis.webchat.hardware import HARDWARE
 from jarvis.webchat.images import (
     ALLOWED_MIMES,
     MAX_IMAGE_BYTES,
-    MAX_IMAGES_PER_TURN,
     ImageBusyError,
     ImageRateError,
     ImageUploadError,
@@ -66,7 +68,6 @@ from jarvis.webchat.memories import Answer, forget_notes_reply, forget_reply, li
 from jarvis.webchat.pagefiles import ASSET_DIR, ASSETS, CSP, UI_BUILD
 from jarvis.webchat.profile import SpotifyLink, change, preferences
 from jarvis.webchat.run_control import Sender
-from jarvis.webchat.run_meta import MAX_INPUT
 from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
 from jarvis.webchat.speech import (
     MAX_AUDIO_BYTES,
@@ -74,10 +75,9 @@ from jarvis.webchat.speech import (
     SpeechBusyError,
     SpeechError,
     audio_format,
-    clip_id,
 )
 from jarvis.webchat.steering import chat_effort_reply
-from jarvis.webchat.store import MAX_CHATS, Chats, chat_id
+from jarvis.webchat.store import Chats, chat_id
 from jarvis.webchat.terms import TERMS_VERSION, Consent
 from jarvis.webchat.titles import rename_chat
 from jarvis.webchat.usage import UsageStore
@@ -120,6 +120,7 @@ class Site:
     google: GoogleAuth | None = None
     devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0060
     usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0060
+    artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0060
     testers: TestersConfig = field(default_factory=TestersConfig)
 
     @property
@@ -141,6 +142,10 @@ class Site:
         store = self.auth_store
         owner = store.is_owner if store is not None else lambda _profile: True  # local preview
         return self.usage or UsageStore(self.root / "usage.sqlite3", self.testers, owner)
+
+    def artifact_store(self) -> ArtifactStore:
+        """Return artifact sharing and view-only sessions beside the site's other state."""
+        return self.artifacts or ArtifactStore(self.root / "artifacts.sqlite3")
 
 
 def _assistant_name(root: Path) -> str:
@@ -366,12 +371,23 @@ class Handler(BaseHTTPRequestHandler):
             (code,) = values.get("code", [])
             (state,) = values.get("state", [])
             session_key = self._session_key() if signed_in else ""
-            user, linking = auth.finish(code, state, self._cookie(auth.flow_cookie), session_key)
+            outcome = auth.finish_flow(code, state, self._cookie(auth.flow_cookie), session_key)
         except ValueError, AuthError:
             retry = "/?link=failed" if signed_in else "/?access=retry"
             self._redirect(self._back(retry), expired)
             return
-        if linking:
+        if outcome.viewer_artifact:
+            store = self._site.artifact_store()
+            store.close_viewer(self._cookie(VIEWER_COOKIE))
+            vt = artifact_api.grant_viewer_for(store, outcome.user)
+            self._redirect(
+                f"/a/{outcome.viewer_artifact}",
+                expired,
+                self._set_cookie(VIEWER_COOKIE, vt, VIEWER_AGE),
+            )
+            return
+        user = outcome.user
+        if outcome.linking:
             result = "connected" if auth.store.link(session_key, user) else "failed"
             self._redirect(self._back(f"/?link={result}"), expired)
             return
@@ -447,6 +463,28 @@ class Handler(BaseHTTPRequestHandler):
             "terms": TERMS_VERSION,
         }
 
+    _READ_API_ROUTES = frozenset(
+        {
+            "/api/me",
+            "/api/chat",
+            "/api/chats",
+            "/api/profile",
+            "/api/diagnostics",
+            "/api/files",
+            "/api/file",
+            "/api/download",
+            "/api/reply-image",
+            "/api/memories",
+            "/api/access",
+            "/api/wake",
+            "/api/wake/model",
+            "/api/voice-preview",
+            "/api/devices",
+        }
+        | accounts.READS
+        | artifact_api.OWNER_READS
+    )
+
     def do_GET(self) -> None:
         """Fetch static files, the profile or a chat."""
         if not self._origin():
@@ -464,34 +502,19 @@ class Handler(BaseHTTPRequestHandler):
             self._spotify(url.path, url.query)
         elif url.path in gateway.GATEWAY_ROUTES | gateway_workspace.GET_ROUTES:
             self._gateway_get(url.path)
-        elif url.path == "/api/status":
-            self._json(self._status())
-        elif url.path == "/api/listen":
-            self._listen(request=url.query == "request=1")
-        elif (
-            url.path
-            in {
-                "/api/me",
-                "/api/chat",
-                "/api/chats",
-                "/api/profile",
-                "/api/diagnostics",
-                "/api/files",
-                "/api/file",
-                "/api/download",
-                "/api/reply-image",
-                "/api/memories",
-                "/api/access",
-                "/api/wake",
-                "/api/wake/model",
-                "/api/voice-preview",
-                "/api/devices",
-            }
-            | accounts.READS
-        ):
+        elif url.path in self._READ_API_ROUTES:
             self._read_api(url.path, url.query)
-        else:
+        elif not self._dispatch_other_get(url.path, url.query):
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _dispatch_other_get(self, path: str, query: str) -> bool:
+        if path == "/api/status":
+            self._json(self._status())
+            return True
+        if path == "/api/listen":
+            self._listen(request=query == "request=1")
+            return True
+        return self._dispatch_public_get(path, query)
 
     def _admitted(self) -> Identity | None:
         """Return the signed-in user who accepted the terms, answering for anyone else."""
@@ -585,6 +608,14 @@ class Handler(BaseHTTPRequestHandler):
             dict.fromkeys(
                 accounts.READS,
                 lambda: self._json(*accounts.read(self._site, user, self._profile(user), path)),
+            )
+        )
+        simple.update(
+            dict.fromkeys(
+                artifact_api.OWNER_READS,
+                lambda: self._workspace(
+                    artifact_api.owner_read(self._site, self._profile(user), path, query)
+                ),
             )
         )
         if handler := simple.get(path):
@@ -797,48 +828,97 @@ class Handler(BaseHTTPRequestHandler):
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
             self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
             return
-        if self.path == "/api/transcribe":
-            self._transcribe()
-            return
-        if self.path == "/api/image":
-            self._upload_image()
+        if self._post_special():
             return
         try:
             body = self._body(
                 max_bytes=MAX_EDIT_BODY
-                if self.path in {"/api/files/save", "/api/files/create"}
+                if self.path
+                in {
+                    "/api/files/save",
+                    "/api/files/create",
+                    "/api/artifacts/create",
+                    "/api/artifacts/save",
+                }
                 else MAX_BODY
             )
         except ValueError, TypeError, TimeoutError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
         if self.path == "/auth/logout" and (store := site.auth_store) is not None:
-            user = self._identity()
-            token = self._cookie(SESSION_COOKIE)
-            if user is not None and token:
-                profile, session = self._profile(user), hashlib.sha256(token.encode()).hexdigest()
-                # The queue first: a run stopped before it could end and start one of its messages.
-                site.chat.queues.drop_session(self._history(profile).file.parent, session)
-                site.chat.stop_session(profile, session)
-            store.close(token)
-            self._headers(
-                HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
-            )
-            return
-        if self.path == "/api/consent":
+            self._logout(store)
+        elif self.path == "/api/consent":
             self._consent(body)
         elif user := self._admitted():
             self._post_for(user, body)
 
+    def _post_special(self) -> bool:
+        """Handle non-JSON POST routes (viewer logout, audio, images); return whether handled."""
+        if urlsplit(self.path).path == "/artifact-auth/logout":
+            self._viewer_logout()
+        elif self.path == "/api/transcribe":
+            self._transcribe()
+        elif self.path == "/api/image":
+            self._upload_image()
+        else:
+            return False
+        return True
+
+    def _logout(self, store: AuthStore) -> None:
+        user = self._identity()
+        token = self._cookie(SESSION_COOKIE)
+        if user is not None and token:
+            profile, session = self._profile(user), hashlib.sha256(token.encode()).hexdigest()
+            self._site.chat.queues.drop_session(self._history(profile).file.parent, session)
+            self._site.chat.stop_session(profile, session)
+        store.close(token)
+        self._headers(
+            HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
+        )
+
     def standing(self, profile: str) -> Standing:
         """Say whether an account may use the gateway now (ADR 0060)."""
-        site = self._site
-        store = site.auth_store
-        if store is not None and not store.approved(profile):
-            return "revoked"
-        if not site.terms().accepted(profile):
-            return "terms"
-        return "paused" if site.usage_store().paused(profile) else "ok"
+        return gateway_workspace.account_standing(self._site, profile)
+
+    def _dispatch_public_get(self, path: str, query: str) -> bool:
+        if path in {"/artifact-auth/google/start", "/artifact-auth/discord/start"}:
+            self._viewer_login(path, query)
+            return True
+        reply = artifact_api.public_get(
+            self._site,
+            path,
+            query,
+            web_user=self._identity(),
+            viewer_cookie=self._cookie(VIEWER_COOKIE),
+        )
+        if reply is None:
+            return False
+        self._send_public_artifact(reply)
+        return True
+
+    def _send_public_artifact(self, reply: artifact_api.ViewReply | workspace_api.Answer) -> None:
+        if isinstance(reply, workspace_api.Answer):
+            self._workspace(reply)
+            return
+        self._headers(reply.status, reply.mime, len(reply.data), extra=reply.extra)
+        write_in_pieces(self.wfile, reply.data)
+        self.wfile.flush()
+
+    def _viewer_login(self, path: str, query: str) -> None:
+        auth: OAuthProvider | None = self._site.google if "google" in path else self._site.auth
+        artifact_id = artifact_api.valid_viewer_artifact(self._site.artifact_store(), query)
+        if auth is None or not artifact_id:
+            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+            return
+        auth = replace(auth, redirect_uri=self._origin() + auth.callback)
+        location, state = auth.begin(VIEWER_FLOW_PREFIX + artifact_id)
+        self._redirect(location, self._set_cookie(auth.flow_cookie, state, FLOW_AGE))
+
+    def _viewer_logout(self) -> None:
+        store = self._site.artifact_store()
+        store.close_viewer(self._cookie(VIEWER_COOKIE))
+        artifact_id = artifact_api.valid_viewer_artifact(store, urlsplit(self.path).query)
+        self._redirect(f"/a/{artifact_id}" if artifact_id else "/", self._set_cookie(VIEWER_COOKIE))
 
     def _gateway(self) -> None:
         """Answer a signed-in computer's model call: an access token, never a cookie (ADR 0060)."""
@@ -881,16 +961,7 @@ class Handler(BaseHTTPRequestHandler):
         self._workspace(answer)
 
     def _raw_json_body(self, max_bytes: int) -> bytes:
-        lengths = self.headers.get_all("Content-Length", [])
-        if (
-            len(lengths) != 1
-            or self.headers.get("Transfer-Encoding")
-            or self.headers.get_content_type() != "application/json"
-            or not lengths[0].isdigit()
-            or not 0 < int(lengths[0]) <= max_bytes
-        ):
-            raise ValueError
-        length = int(lengths[0])
+        length = gateway_workspace.json_body_length(self.headers, max_bytes)
         return self._read_exact(length, deadline_s=self.upload_deadline(length))
 
     def _devices_page(self, profile: str, body: dict[str, object]) -> None:
@@ -974,8 +1045,12 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chats/effort": lambda: self._json(
                 *chat_effort_reply(self._history(profile), body)
             ),
-            "/api/chats/delete": lambda: self._delete_chat(profile, body),
-            "/api/chats/delete-many": lambda: self._delete_chats(profile, body),
+            "/api/chats/delete": lambda: self._json(
+                *run_control.delete_chat(site.chat, self._history(profile), profile, body)
+            ),
+            "/api/chats/delete-many": lambda: self._json(
+                *run_control.delete_chats(site.chat, self._history(profile), profile, body)
+            ),
             "/api/memories/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
                 self._answer(forget_reply(self._history(profile).file.parent, body)),
@@ -1013,6 +1088,12 @@ class Handler(BaseHTTPRequestHandler):
         simple.update(
             dict.fromkeys(
                 accounts.WRITES, lambda: self._json(*accounts.write(site, user, self.path, body))
+            )
+        )
+        simple.update(
+            dict.fromkeys(
+                artifact_api.OWNER_WRITES,
+                lambda: self._workspace(artifact_api.owner_write(site, profile, self.path, body)),
             )
         )
         if handler := simple.get(self.path):
@@ -1054,55 +1135,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
 
-    def _parse_images(self, body: dict[str, object]) -> tuple[str, ...] | str:
-        raw_images = body.get("images")
-        if raw_images is None:
-            return ()
-        if not isinstance(raw_images, list) or len(raw_images) > MAX_IMAGES_PER_TURN:
-            return f"Attach up to {MAX_IMAGES_PER_TURN} valid images."
-        try:
-            images = tuple(image_id(item) for item in raw_images)
-        except ValueError, TypeError:
-            return "Invalid image attachment."
-        if images and not self._site.chat.vision_enabled():
-            return "Image attachments are unavailable here."
-        return images
-
-    def _parse_reply(
-        self, body: dict[str, object]
-    ) -> tuple[str | None, str, str, tuple[str, ...], bool, bool, str] | str:
-        """Validate `/api/send` fields, returning a tuple or a plain error message."""
-        images = self._parse_images(body)
-        if isinstance(images, str):
-            return images
-        words = body.get("message")
-        if (
-            not isinstance(words, str)
-            or len(words) > MAX_INPUT
-            or (not words.strip() and not images)
-        ):
-            return f"Enter a message of up to {MAX_INPUT:,} characters."
-        speak, effort = body.get("speak", False), body.get("effort", "")
-        audio = audio_format(body.get("audio", "wav"))
-        if (
-            not isinstance(speak, bool)
-            or not isinstance(effort, str)
-            or effort not in {"", *EFFORTS}
-            or audio is None
-        ):
-            return "Invalid speech or effort option."
-        try:
-            key = body.get("chat")
-            chat = None if key is None else chat_id(key)
-            clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
-        except ValueError, TypeError:
-            return "Invalid chat or recording."
-        return chat, words.strip(), clip, images, speak, audio == "opus", str(effort)
-
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool
     ) -> None:
-        parsed = self._parse_reply(body)
+        parsed = run_control.parse_reply(body, vision=self._site.chat.vision_enabled())
         if isinstance(parsed, str):
             self._error(HTTPStatus.BAD_REQUEST, parsed)
             return
@@ -1275,52 +1311,6 @@ class Handler(BaseHTTPRequestHandler):
             listener = listen.Listener(speech, root, alive, request=request)
             if refused := listen.serve(self.connection, self.headers, listener):
                 self._error(*refused)
-
-    def _delete_chat(self, profile: str, body: dict[str, object]) -> None:
-        """Remove one of the profile's chats from its list while none of its requests runs."""
-        try:
-            key = chat_id(body.get("chat"))
-        except ValueError, TypeError:
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid chat.")
-            return
-        if self._site.chat.holds(profile):
-            self._error(HTTPStatus.CONFLICT, "Wait for the reply to finish first.")
-            return
-        try:
-            deleted = self._history(profile).delete(key)
-        except sqlite3.Error:
-            LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete that chat.")
-            return
-        dropped = self._site.chat.queues.drop(self._history(profile).file.parent, key)
-        if not (deleted or dropped):  # a chat that only held a queue is gone with it
-            self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
-            return
-        self._json({})
-
-    def _delete_chats(self, profile: str, body: dict[str, object]) -> None:
-        """Remove several of the profile's chats at once while none of its requests runs."""
-        raw = body.get("chats")
-        try:
-            keys = [chat_id(item) for item in raw] if isinstance(raw, list) else []
-        except ValueError, TypeError:
-            keys = []
-        if not 0 < len(keys) <= MAX_CHATS:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose the chats to delete.")
-            return
-        if self._site.chat.holds(profile):
-            self._error(HTTPStatus.CONFLICT, "Wait for the reply to finish first.")
-            return
-        try:
-            deleted = self._history(profile).delete_many(keys)
-        except sqlite3.Error:
-            LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't delete those chats.")
-            return
-        for key in keys:  # a chat that only held a queue is gone with it
-            if self._site.chat.queues.drop(self._history(profile).file.parent, key):
-                deleted = [*deleted, key] if key not in deleted else deleted
-        self._json({"deleted": deleted})
 
     def _workspace(self, answer: workspace_api.Answer) -> None:
         """Send what a workspace request gave: JSON, or a file to download."""

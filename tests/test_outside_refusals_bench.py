@@ -266,6 +266,9 @@ def test_a_volume_the_owner_said_after_a_lookup_runs(tmp_path: Path) -> None:
 # empty ones: a number or a handle the model took from a listing (`schedule_cancel`'s id, a window
 # or a process number), a choice from a fixed list, or work whose own sandbox is the limit.
 EXPECTED: dict[str, tuple[tuple[str, ...], bool]] = {
+    "artifact_create": ((), False),
+    "artifact_delete": (("path",), False),
+    "artifact_update": ((), False),
     "browser_act": (("text",), False),
     "forget_conversation": ((), False),
     "memory_forget": ((), False),
@@ -306,7 +309,7 @@ EXPECTED: dict[str, tuple[tuple[str, ...], bool]] = {
     "switch_profile": ((), False),  # a fixed choice; serious, refuses outside text itself
     "write_file": (("path",), False),
 }
-PRINTS = {"list_dir", "search_files"}
+PRINTS = {"list_dir", "search_files", "artifact_list"}
 
 
 def test_every_side_effect_the_registry_offers_declares_what_outside_text_may_not_steer(
@@ -332,4 +335,4 @@ def test_every_side_effect_the_registry_offers_declares_what_outside_text_may_no
     assert all(not seen[name].side_effect for name in PRINTS)
     # `PATH_ARG` is how the gate knows a target is a path a listing may have printed.
     paths = {n for n, op in seen.items() if op.side_effect and PATH_ARG in op.target_args}
-    assert paths == {"write_file"}
+    assert paths == {"write_file", "artifact_delete"}

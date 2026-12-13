@@ -37,7 +37,7 @@ export interface RunInfo {
   /** When it began, in Unix seconds. */
   started_at: number;
 }
-export type ActiveView = "chat" | "files" | "memory" | "voices";
+export type ActiveView = "chat" | "files" | "artifacts" | "memory" | "voices";
 
 /** How chat times are written: "4:54 PM" or "16:54". */
 export type TimeFormat = "12h" | "24h";
@@ -317,6 +317,40 @@ export interface WorkspaceFileData {
   truncated: boolean;
   revision?: string;
   content: string;
+}
+
+export type ArtifactCategory = "research" | "plans" | "code" | "html" | "notes";
+export type ArtifactKind = "markdown" | "html" | "code";
+export type ArtifactShareMode = "private" | "public" | "whitelist";
+
+export interface ArtifactWhitelistEntry {
+  provider: "google" | "discord";
+  target: string;
+}
+
+export interface ArtifactShare {
+  id: string;
+  path: string;
+  title: string;
+  mode: ArtifactShareMode;
+  share_url: string;
+  whitelist: ArtifactWhitelistEntry[];
+  updated_at: number;
+}
+
+export interface ArtifactItem {
+  path: string;
+  category: ArtifactCategory;
+  name: string;
+  kind: ArtifactKind;
+  size: number;
+  mtime: number;
+  share: ArtifactShare;
+}
+
+export interface ArtifactDetail extends WorkspaceFileData {
+  kind: ArtifactKind;
+  share: ArtifactShare;
 }
 
 export interface MemoryItem {

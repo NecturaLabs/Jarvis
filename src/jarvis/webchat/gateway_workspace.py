@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from jarvis.webchat.chat import ChatService
     from jarvis.webchat.device_api import Standing
     from jarvis.webchat.devices import DeviceStore
+    from jarvis.webchat.server import Site
     from jarvis.webchat.usage import UsageStore
 
 GET_ROUTES: Final = frozenset(
@@ -41,6 +42,34 @@ POST_ROUTES: Final = frozenset(
 ROUTES: Final = GET_ROUTES | POST_ROUTES
 # Room for a 50 MB file encoded as base64 in JSON, plus metadata.
 MAX_BODY: Final = 68 * 1024 * 1024
+
+
+def account_standing(site: Site, profile: str) -> Standing:
+    """Say whether an account may use the gateway now (ADR 0060)."""
+    store = site.auth_store
+    if store is not None and not store.approved(profile):
+        return "revoked"
+    if not site.terms().accepted(profile):
+        return "terms"
+    return "paused" if site.usage_store().paused(profile) else "ok"
+
+
+def json_body_length(headers: Message, max_bytes: int) -> int:
+    """Return validated Content-Length for a JSON request body.
+
+    Raises:
+        ValueError: headers are missing, chunked, non-JSON, or out of range.
+    """
+    lengths = headers.get_all("Content-Length", [])
+    if (
+        len(lengths) != 1
+        or headers.get("Transfer-Encoding")
+        or headers.get_content_type() != "application/json"
+        or not lengths[0].isdigit()
+        or not 0 < int(lengths[0]) <= max_bytes
+    ):
+        raise ValueError
+    return int(lengths[0])
 
 
 def authenticate(

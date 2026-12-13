@@ -1267,3 +1267,43 @@ main[tabindex="-1"]:focus-visible { outline: none; }
   .effort-range::-moz-range-track { background: CanvasText; }
   .effort-range::-moz-range-thumb { background: Highlight; border-color: Canvas; box-shadow: none; }
 }
+
+/* --- Standalone Shared Artifact Viewer (/a/<id>) ------------------------------------- */
+
+.artifact-frame {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 70dvh;
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  background: #ffffff;
+}
+.artifact-code {
+  margin: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  background: var(--code-bg);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+.artifact-markdown pre {
+  margin: 0.85rem 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 0.65rem;
+  background: var(--code-bg);
+  font-size: 0.85rem;
+}
+.artifact-markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  background: var(--code-bg);
+  font-size: 0.88em;
+}
+.artifact-markdown pre code {
+  padding: 0;
+  background: transparent;
+}

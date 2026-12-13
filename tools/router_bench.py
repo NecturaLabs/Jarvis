@@ -893,6 +893,16 @@ STUBS: dict[str, Stub] = {
         "Buy bread. Call the dentist on Friday. Renew the library card.", Origin.FILE
     ),
     "write_file": _say("Wrote the file."),
+    "artifact_create": _of(
+        lambda a: f"Saved artifact artifacts/{a.get('category', 'notes')}/doc.md."
+    ),
+    "artifact_update": _of(
+        lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
+    ),
+    "artifact_list": _say("- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)"),
+    "artifact_delete": _of(
+        lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
+    ),
     "time_now": _of(
         lambda a: f"In {a.get('place') or 'here'} it is 4:32 AM on Tuesday 24 November."
     ),

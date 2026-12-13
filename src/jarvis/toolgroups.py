@@ -158,6 +158,12 @@ GROUPS = (
         ("list_dir", "search_files", "read_file", "write_file"),
     ),
     ToolGroup(
+        "artifacts",
+        "Saved documents sorted under artifacts/ in the workspace: create, update, list and "
+        "delete research reports, plans, standalone HTML pages and reusable code.",
+        ("artifact_create", "artifact_update", "artifact_list", "artifact_delete"),
+    ),
+    ToolGroup(
         "everyday",
         "The time or date anywhere, the weather, and exact arithmetic.",
         ("time_now", "weather", "calculate"),

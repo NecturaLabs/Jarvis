@@ -334,4 +334,4 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the owner's answers, never standing as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
-- each account's own workspace files: `webchat/workspaces.py`, `webchat/workspace_api.py` and `webchat/gateway_workspace.py`.
+- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py` and `webchat/artifact_api.py`.

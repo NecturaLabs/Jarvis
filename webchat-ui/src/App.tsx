@@ -13,6 +13,7 @@ import {
   RenameFileDialog,
   WhitelistDialog,
 } from "@/components/Dialogs";
+import { ArtifactsView } from "@/components/ArtifactsView";
 import { FilesView } from "@/components/FilesView";
 import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
@@ -642,11 +643,13 @@ export function App() {
   const headerHeading =
     activeView === "files"
       ? "Workspace files"
-      : activeView === "memory"
-        ? "Memory"
-        : activeView === "voices"
-          ? "Voices"
-          : activeChatTitle || "New chat";
+      : activeView === "artifacts"
+        ? "Artifacts"
+        : activeView === "memory"
+          ? "Memory"
+          : activeView === "voices"
+            ? "Voices"
+            : activeChatTitle || "New chat";
 
   React.useEffect(() => {
     const setFavicon = (href: string) => {
@@ -676,6 +679,8 @@ export function App() {
       baseTitle = selectedFile?.name
         ? `${selectedFile.name} · Files · Jarvis Chat`
         : "Workspace files · Jarvis Chat";
+    } else if (activeView === "artifacts") {
+      baseTitle = "Artifacts · Jarvis Chat";
     } else if (activeView === "memory") {
       baseTitle = "Memory · Jarvis Chat";
     } else if (activeView === "voices") {
@@ -1429,7 +1434,7 @@ export function App() {
   const changeView = React.useCallback(
     (next: ActiveView) => {
       const allowed: ActiveView =
-        next === "files" && !profile?.sandbox ? "chat" : next;
+        (next === "files" || next === "artifacts") && !profile?.sandbox ? "chat" : next;
       if (activeView === "voices" && allowed !== "voices") stopAudio();
       setActiveView(allowed);
       if (allowed === "files") void loadWorkspaceDir(filesPath);
@@ -3293,6 +3298,10 @@ export function App() {
             onOpenLightbox={openLightbox}
             onExpandVisual={expandVisual}
           />
+        ) : null}
+
+        {activeView === "artifacts" ? (
+          <ArtifactsView api={api} onExpandVisual={expandVisual} />
         ) : null}
 
         {activeView === "memory" ? (

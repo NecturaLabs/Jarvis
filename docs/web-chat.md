@@ -139,6 +139,15 @@ directory, against the account's usage limits, which the web chat shares. Over a
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
 `--tier T0|T1|T2|T3 <account>` sets an account's tier once it has signed in.
 
+### Artifacts and read-only sharing
+
+Each sandboxed account has an **Artifacts** view backed by `artifacts/<category>/` in their workspace
+(`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
+Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
+user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
+kept separate from `access.sqlite3` and Jarvis web chat approval.
+
 ## Profiles and tools
 
 Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up

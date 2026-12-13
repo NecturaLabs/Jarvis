@@ -31,6 +31,7 @@ from jarvis import modes as mode_state
 from jarvis.about import AboutOps
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.agentmodes import AgentModes, ConversationModes, voice_modes
+from jarvis.artifacts import ArtifactOps
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
@@ -1019,6 +1020,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             [
                 todo_operation(todos or TodoList()),
                 askowner.operation(questions or Questions(config.chat.ask_timeout_s)),
+                *ArtifactOps.operations_for(files_boundary(config).workspace),
             ]
             if channel == "chat"
             else []

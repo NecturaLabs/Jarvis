@@ -1,6 +1,7 @@
 import {
   AudioLines,
   Brain,
+  FileStack,
   FolderOpen,
   Menu,
   MessageSquare,
@@ -49,11 +50,13 @@ export function Header({
   const viewTitle =
     activeView === "files"
       ? "Workspace"
-      : activeView === "memory"
-        ? "Saved memory"
-        : activeView === "voices"
-          ? "Voices"
-          : heading;
+      : activeView === "artifacts"
+        ? "Artifacts"
+        : activeView === "memory"
+          ? "Saved memory"
+          : activeView === "voices"
+            ? "Voices"
+            : heading;
 
   return (
     <header className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
@@ -94,6 +97,12 @@ export function Header({
               <TabsTrigger value="files">
                 <FolderOpen className="size-3.5" aria-hidden="true" />
                 <span>Files</span>
+              </TabsTrigger>
+            ) : null}
+            {profile.sandbox ? (
+              <TabsTrigger value="artifacts">
+                <FileStack className="size-3.5" aria-hidden="true" />
+                <span>Artifacts</span>
               </TabsTrigger>
             ) : null}
             <TabsTrigger value="memory">

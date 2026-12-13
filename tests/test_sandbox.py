@@ -63,6 +63,10 @@ CONTAINED = frozenset(
         "think_harder",
         "sing",
         "read_skill",
+        "artifact_create",
+        "artifact_update",
+        "artifact_list",
+        "artifact_delete",
         "no_action",
     }
 )
