@@ -34,6 +34,8 @@ HTTPX_FILES = {
     "web/openmeteo.py": "the Open-Meteo weather and geocoding client (docs/adr/0007)",
     "web/arctic.py": "the Arctic Shift Reddit archive client (docs/adr/0007)",
     "web/page.py": "reads a web page a search returned, through web/guard.py's client",
+    "tester/client.py": "tester CLI gateway, device sign-in, usage and remote workspace client "
+    "(ADR 0060)",
 }
 
 # Files that may import httpcore, httpx's connection layer: only the guard that checks every
@@ -52,6 +54,8 @@ SUBPROCESS_FILES = {
     "the libraries those load",
     "webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's fixed-size "
     "workspace image (ADR 0046)",
+    "tester/gate.py": "tester CLI local shell command runner gated by folder trust and y/a/n "
+    "confirmation or --yolo (ADR 0060)",
     "webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's recordings "
     "to Opus and restore one to WAV when it is played, and to send a reply's speech to a page "
     "that plays Opus as Opus (the owner's request, 2026-12-09)",

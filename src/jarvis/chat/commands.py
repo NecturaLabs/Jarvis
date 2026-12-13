@@ -61,6 +61,7 @@ COMMANDS = (
     Command("/forget", "delete every archived conversation (/forget all)", "[all]", ("all",)),
     Command("/config", "the chat's settings"),
     Command("/status", "the voice service, the model and where things are kept"),
+    Command("/usage", "your account's tier, token and transfer limits, and when each resets"),
     Command("/copy", "copy the last reply"),
     Command("/export", "save the conversation as a Markdown file"),
     Command("/image", "attach a picture: a file, or the newest screenshot (also ctrl+v)", "[path]"),

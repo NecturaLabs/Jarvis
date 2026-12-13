@@ -89,6 +89,7 @@ class ChatSlash(ChatPrompt):
             "/forget": self._forget_command,
             "/config": lambda _a: self._open_settings(),
             "/status": lambda _a: self._status_note(),
+            "/usage": lambda _a: self._usage_note(),
             "/copy": lambda _a: self._copy(),
             "/export": lambda _a: self._export(),
             "/image": self._image_command,
@@ -481,6 +482,15 @@ class ChatSlash(ChatPrompt):
             return
         self._set_format(chosen)
         self._note(f"Replies: {chosen}, from the next request on.")
+
+    def _usage_note(self) -> None:
+        """Show tester usage bars and local reset times when signed in to a gateway."""
+        if self._services.usage is None:
+            self._note("Usage limits apply only when signed in with `jarvis login`.")
+            return
+        lines = self._services.usage()
+        body = "\n".join(lines) if lines else "No usage data available."
+        self._note(self._panel("Usage", Text(body)))
 
     def _status_note(self) -> None:
         grid = Table.grid(padding=(0, 2))

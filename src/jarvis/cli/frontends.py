@@ -1,6 +1,5 @@
 """The typed front ends: `jarvis ask`, `jarvis chat` and `jarvis acp`."""
 
-import fcntl
 import logging
 import os
 import secrets
@@ -8,6 +7,11 @@ import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, cast
+
+try:
+    import fcntl
+except ImportError:  # Windows has no fcntl; tester mode runs cross-platform
+    fcntl = None  # type: ignore[assignment]
 
 from jarvis import (
     __version__,
@@ -59,6 +63,15 @@ from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT, reads_pictures
 from jarvis.sysinfo import Sampler
+from jarvis.tester.gate import TrustPrompt, ensure_folder_trusted
+from jarvis.tester.runtime import (
+    TesterNotSignedInError,
+    build_tester_runtime,
+    is_tester_mode,
+    run_tester_ask,
+    tester_status_lines,
+    tester_usage_lines,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -74,6 +87,8 @@ log = logging.getLogger(__name__)
 
 def cmd_ask(args: argparse.Namespace) -> int:
     """Answer one typed request and print the reply."""
+    if is_tester_mode():
+        return run_tester_ask(" ".join(args.text), yolo=bool(getattr(args, "yolo", False)))
     setup_logging("ask", stderr="warnings")
     try:
         jarvis = build(load_config(), via="ask", session=secrets.token_hex(8), units=StrataUnits())
@@ -559,12 +574,16 @@ def chat_window_open() -> bool:
 
     A lock that is there but cannot be opened or locked is an `OSError`.
     """
+    if fcntl is None:
+        return False
+    lock_mod = fcntl
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        fd = os.open(paths.state_dir() / CHAT_LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(paths.state_dir() / CHAT_LOCK, flags)
     except FileNotFoundError:
         return False  # a window makes it when it opens
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_mod.flock(fd, lock_mod.LOCK_EX | lock_mod.LOCK_NB)
     except BlockingIOError:
         return True
     finally:
@@ -583,9 +602,13 @@ def chat_window_lock() -> int | None:
     """
     folder = paths.state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(folder / CHAT_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(folder / CHAT_LOCK, flags, 0o600)
+    if fcntl is None:
+        return fd
+    lock_mod = fcntl
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_mod.flock(fd, lock_mod.LOCK_EX | lock_mod.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
         return None
@@ -595,14 +618,92 @@ def chat_window_lock() -> int | None:
     return fd
 
 
-def cmd_chat(_args: argparse.Namespace) -> int:
+def cmd_chat(args: argparse.Namespace) -> int:
     """Open the chat window: typed requests, and everything Jarvis does, live."""
+    if is_tester_mode():
+        return _run_tester_chat_window(yolo=bool(getattr(args, "yolo", False)))
     lock = chat_window_lock()
     if lock is None:
         print("jarvis: a chat window is already open; use that one.", file=sys.stderr)
         return 1
     try:
         return _run_chat_window()
+    finally:
+        os.close(lock)
+
+
+def _run_tester_chat_window(*, yolo: bool = False) -> int:
+    """Run the chat TUI backed by the tester gateway, with `/usage` and local folder trust."""
+    from jarvis.chat.app import ChatApp, Services
+
+    folder = Path.cwd().resolve()
+    audit = AuditLog(paths.audit_file())
+    if not ensure_folder_trusted(folder, yolo=yolo, io=TrustPrompt(audit=audit)):
+        return 2
+    lock = chat_window_lock()
+    if lock is None:
+        print("jarvis: a chat window is already open; use that one.", file=sys.stderr)
+        return 1
+    try:
+        setup_logging("chat", stderr="none")
+        cfg = load_config()
+        session_id = secrets.token_hex(8)
+        agent = None
+        unavailable = ""
+        usage_fn: Callable[[], list[str]] | None = None
+
+        def _default_status() -> str:
+            return "gateway not signed in"
+
+        def _default_details() -> list[tuple[str, str]]:
+            return [("jarvis", f"{__version__} (tester)")]
+
+        status_fn: Callable[[], str] = _default_status
+        details_fn: Callable[[], list[tuple[str, str]]] = _default_details
+        runtime = None
+        try:
+            runtime = build_tester_runtime(folder, yolo=yolo, cfg=cfg)
+        except TesterNotSignedInError as exc:
+            unavailable = str(exc)
+        if runtime is not None:
+            agent = runtime.agent
+            active = runtime
+
+            def _usage() -> list[str]:
+                return tester_usage_lines(active.session)
+
+            def _status() -> str:
+                return tester_status_lines(active.session, active.model)[0]
+
+            def _details() -> list[tuple[str, str]]:
+                return tester_status_lines(active.session, active.model)[1]
+
+            usage_fn = _usage
+            status_fn = _status
+            details_fn = _details
+        project_line = chat_project.ProjectLine(folder)
+        chat_services = Services(
+            status=status_fn,
+            details=details_fn,
+            usage=usage_fn,
+            project=project_line.read,
+            close_project=project_line.close,
+            history=InputHistory(paths.chat_history_file(), cfg.chat.history_size),
+            archive=_chat_archive(cfg.chat.archive_keep, cfg.privacy.keep_days),
+            export_dir=_export_folder(cfg),
+            twelve_hour=cfg.clock.twelve_hour,
+        )
+        window = ChatApp(
+            AuditTail(paths.audit_file()),
+            agent,
+            unavailable=unavailable,
+            name=cfg.persona.name,
+            settings=cfg.chat,
+            services=chat_services,
+            session_id=session_id,
+        )
+        window.run()
+        return 0
     finally:
         os.close(lock)
 

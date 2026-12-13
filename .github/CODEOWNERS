@@ -44,6 +44,7 @@
 /src/jarvis/web/browserops.py    @Nectura
 /src/jarvis/web/preview.py       @Nectura
 /src/jarvis/webchat/             @Nectura
+/src/jarvis/tester/              @Nectura
 /src/jarvis/media/               @Nectura
 /src/jarvis/pc/                  @Nectura
 /src/jarvis/pc/processes.py      @Nectura

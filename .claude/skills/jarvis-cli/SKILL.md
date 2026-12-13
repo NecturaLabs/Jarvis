@@ -45,8 +45,11 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 | `say` | `wav`, `timings` (null without `--timings`), `voice`, `speed`, `duration_s`, `words` |
 | `uninstall` | `recorded`, `units`, `remove` (each `path`, `what`), `keep` (each `path`, `why`), `notes`, `done`, `stopped`, `removed`, `failed` (each `what`, `why`); given also when it refuses: without `--yes` it removes nothing and answers `exit` 2, so an agent reads what would go first |
 | `plugins` | `marketplaces` (each `source`, `downloaded`, `name`, `commit`, `date`, `refused`, and `plugins` with `name`, `description`, `enabled`, `skills`, `ignored`); after `plugins review`, `reviews` (each `name`, `state` `current`, `held` or `failed`, `installed`, and for a held one `waiting`, `first_seen`, `eligible`, `files`, `skill_files`, `new_sources`, `diff`, `market_diff`, `diff_cut`, `accepted`, and `refused` when `--accept COMMIT` (the id `waiting`, at least its first 32 characters) was not taken; `installed` is empty for a plugin repository not downloaded yet; a failed one `error`) |
+| `logout` | `signed_out`, `server`, `revoked` |
+| `trust` | `folders`, `removed` |
+| `usage` | `server`, `tier`, `paused`, `five_hours`, `week`, `upload`, `download` |
 
-`acp`, `chat`, `forget`, `logs`, `run`, `ask`, `speech-test` and `spotify-login` wait on a person or follow
+`acp`, `chat`, `forget`, `login`, `logs`, `run`, `ask`, `speech-test` and `spotify-login` wait on a person or follow
 a live stream: with `--agent` they do nothing and answer `exit` 2. Read the journal with
 `journalctl --user -u jarvis -n 100 --no-pager` instead of `jarvis logs`.
 

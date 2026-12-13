@@ -1,0 +1,66 @@
+"""Trusted folder list for tester mode (ADR 0060).
+
+Before Jarvis works in a folder on a tester's computer, the tester explicitly trusts it (or
+runs with `--yolo`). Trusted canonical paths live in `paths.state_dir() / "trusted-folders.json"`.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Final
+
+from jarvis import paths
+from jarvis.tester.creds import write_private_json
+
+TRUST_FILE: Final = "trusted-folders.json"
+
+
+def trust_path(state_dir: Path | None = None) -> Path:
+    """Return the path to `trusted-folders.json`."""
+    return (state_dir or paths.state_dir()) / TRUST_FILE
+
+
+def normalize_folder(folder: Path | str) -> str:
+    """Resolve `folder` to its canonical absolute string path."""
+    return str(Path(folder).expanduser().resolve())
+
+
+def list_trusted(state_dir: Path | None = None) -> list[str]:
+    """Return every saved trusted folder path, sorted and deduplicated."""
+    target = trust_path(state_dir)
+    if not target.is_file():
+        return []
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return []
+    entries = raw.get("folders") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return sorted({str(item) for item in entries if isinstance(item, str) and item.strip()})
+
+
+def is_trusted(folder: Path | str, state_dir: Path | None = None) -> bool:
+    """Return whether `folder` itself is on the trusted list."""
+    key = normalize_folder(folder)
+    return key in list_trusted(state_dir)
+
+
+def trust(folder: Path | str, state_dir: Path | None = None) -> str:
+    """Record `folder` as trusted and return its normalized path."""
+    key = normalize_folder(folder)
+    folders = sorted({*list_trusted(state_dir), key})
+    write_private_json(trust_path(state_dir), {"folders": folders})
+    return key
+
+
+def untrust(folder: Path | str, state_dir: Path | None = None) -> bool:
+    """Remove `folder` from the trusted list; return whether it was present."""
+    key = normalize_folder(folder)
+    current = list_trusted(state_dir)
+    if key not in current:
+        return False
+    remaining = [item for item in current if item != key]
+    write_private_json(trust_path(state_dir), {"folders": remaining})
+    return True

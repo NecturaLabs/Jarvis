@@ -1,0 +1,964 @@
+"""HTTP client for Jarvis's tester gateway, device grant, usage, and remote workspace (ADR 0060).
+
+Talks only to the owner's configured web chat gateway with a computer's bearer token. Never
+hardcodes a backend address, never retries HTTP 429 limit refusals, formats reset times in the
+tester's local clock time, and atomically saves rotated refresh tokens on every refresh.
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any, Final, cast
+
+import httpx
+
+from jarvis import __version__
+from jarvis.artifacts import (
+    ARTIFACTS_DIR,
+    CATEGORIES,
+    ArtifactEntry,
+    artifact_kind,
+    validate_artifact_path,
+)
+from jarvis.model import (
+    DEFAULT_MAX_TOKENS,
+    Delta,
+    ModelError,
+    ModelStatus,
+    Thinking,
+    unbroken_json,
+)
+from jarvis.operations import Operation, OperationError, Result
+from jarvis.policy import Origin
+from jarvis.tester import creds as creds_mod
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
+REFRESH_GRANT: Final = "refresh_token"
+WARNING_HEADER: Final = "X-Jarvis-Usage-Warning"
+REFRESH_MARGIN_S: Final = 60.0
+type Transport = httpx.BaseTransport
+_BAR_WIDTH: Final = 16
+_WEEK_DAYS: Final = 7
+_UNIT_SCALES: Final[dict[str, tuple[tuple[int, str, str], ...]]] = {
+    "bytes": ((1_000_000_000, " GB", ".2f"), (1_000_000, " MB", ".1f"), (1_000, " KB", ".1f")),
+    "tokens": ((1_000_000, "M", ".2f"), (1_000, "k", ".1f")),
+}
+
+
+class GatewayError(ModelError):
+    """The tester gateway refused a call (auth, terms, pause, limit, or network)."""
+
+    def __init__(self, message: str, *, code: str = "", status: int = 0) -> None:
+        """Store a gateway refusal message with its error code and HTTP status."""
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceStart:
+    """What `/device/start` returned so `jarvis login` can show the code and link."""
+
+    device_code: str
+    user_code: str
+    verification_uri: str
+    verification_uri_complete: str
+    expires_in: int
+    interval: int
+
+
+def _http_client(
+    server: str,
+    *,
+    timeout: float = 30.0,
+    bearer: str = "",
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Client:
+    headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+    return httpx.Client(
+        base_url=server,
+        headers=headers,
+        timeout=timeout,
+        trust_env=False,
+        transport=transport,
+    )
+
+
+def format_local_reset(resets_at: float | None, *, now: float | None = None) -> str:
+    """Format a UTC Unix timestamp in the tester's local clock time."""
+    if resets_at is None or resets_at <= 0:
+        return ""
+    current = datetime.fromtimestamp(time.time() if now is None else now).astimezone()
+    target = datetime.fromtimestamp(resets_at).astimezone()
+    if target.date() == current.date():
+        return target.strftime("%H:%M")
+    delta_days = (target.date() - current.date()).days
+    if 0 < delta_days < _WEEK_DAYS:
+        return target.strftime("%a %H:%M")
+    return target.strftime("%Y-%m-%d %H:%M")
+
+
+def _format_amount(value: int, *, unit: str) -> str:
+    for scale, suffix, fmt in _UNIT_SCALES.get(unit, ()):
+        if value >= scale:
+            return f"{format(value / scale, fmt)}{suffix}"
+    return f"{value} B" if unit == "bytes" else str(value)
+
+
+def _bar(used: int, limit: int | None) -> str:
+    if not limit or limit <= 0:
+        return f"[{'-' * _BAR_WIDTH}] unlimited"
+    ratio = min(1.0, max(0.0, used / limit))
+    filled = round(ratio * _BAR_WIDTH)
+    pct = round(ratio * 100)
+    return f"[{'#' * filled}{'.' * (_BAR_WIDTH - filled)}] {pct:3d}%"
+
+
+def _window_line(label: str, raw: object, *, unit: str, now: float | None = None) -> str:
+    if not isinstance(raw, dict):
+        return f"{label:<11} unavailable"
+    used = int(raw.get("used") or 0)
+    limit = raw.get("limit")
+    limit_int = int(limit) if isinstance(limit, (int, float)) else None
+    resets_raw = raw.get("resets_at")
+    resets_at = float(resets_raw) if isinstance(resets_raw, (int, float)) else None
+    bar = _bar(used, limit_int)
+    used_s = _format_amount(used, unit=unit)
+    amount = f"{used_s} / {_format_amount(limit_int, unit=unit)}" if limit_int else used_s
+    reset = format_local_reset(resets_at, now=now) if limit_int and resets_at else ""
+    suffix = f" (resets {reset})" if reset else ""
+    return f"{label:<11} {bar}  {amount}{suffix}"
+
+
+def format_usage_lines(data: dict[str, object], *, now: float | None = None) -> list[str]:
+    """Render `/gateway/v1/usage` JSON into human-readable bars with local reset times."""
+    tier = str(data.get("tier") or "T1")
+    paused = bool(data.get("paused"))
+    header = f"Tier: {tier}" + (" (paused)" if paused else "")
+    lines = [
+        header,
+        _window_line("5-hour", data.get("five_hours"), unit="tokens", now=now),
+        _window_line("Weekly", data.get("week"), unit="tokens", now=now),
+    ]
+    if "upload" in data:
+        lines.append(_window_line("Uploads/h", data.get("upload"), unit="bytes", now=now))
+    if "download" in data:
+        lines.append(_window_line("Downl./h", data.get("download"), unit="bytes", now=now))
+    return lines
+
+
+def _error_parts(payload: object) -> tuple[str, str, float | None]:
+    if not isinstance(payload, dict):
+        return "", "", None
+    err = payload.get("error")
+    code = ""
+    message = ""
+    resets_at: float | None = None
+    if isinstance(err, dict):
+        code = str(err.get("code") or "")
+        message = str(err.get("message") or "")
+        raw_reset = err.get("resets_at")
+        resets_at = float(raw_reset) if isinstance(raw_reset, (int, float)) else None
+    elif isinstance(err, str):
+        code = err
+        message = str(payload.get("error_description") or "")
+    if not message and isinstance(payload.get("message"), str):
+        message = str(payload["message"])
+    if resets_at is None and isinstance(payload.get("resets_at"), (int, float)):
+        resets_at = float(payload["resets_at"])
+    return code, message, resets_at
+
+
+def _extract_error(response: httpx.Response, *, now: float | None = None) -> tuple[str, str]:
+    """Parse an error payload from the gateway into `(code, human_message)`."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    code, message, resets_at = _error_parts(payload)
+    if response.status_code == HTTPStatus.TOO_MANY_REQUESTS and resets_at is not None:
+        local = format_local_reset(resets_at, now=now)
+        base = message.rstrip(".") if message else "Usage limit reached"
+        if local and local not in base:
+            message = f"{base}. Resets at {local} local time."
+    return code, message or f"Gateway returned HTTP {response.status_code}."
+
+
+def start_device_login(
+    server: str,
+    *,
+    name: str = "",
+    system: str = "",
+    version: str = __version__,
+    transport: httpx.BaseTransport | None = None,
+) -> DeviceStart:
+    """Start an RFC 8628 device authorization flow at `server`.
+
+    Raises:
+        GatewayError: the gateway could not be reached or rejected the start request.
+    """
+    normalized = creds_mod.normalize_server_url(server)
+    host_name = name or socket.gethostname() or "computer"
+    sys_name = system or f"{platform.system()} {platform.release()}".strip()
+    try:
+        with _http_client(normalized, timeout=15.0, transport=transport) as client:
+            resp = client.post(
+                "/device/start",
+                json={"name": host_name, "system": sys_name, "version": version},
+            )
+    except httpx.HTTPError as exc:
+        msg = f"Could not reach {normalized}: {exc}"
+        raise GatewayError(msg, code="network") from exc
+    if resp.is_error:
+        code, message = _extract_error(resp)
+        raise GatewayError(message, code=code, status=resp.status_code)
+    data = resp.json()
+    return DeviceStart(
+        device_code=str(data["device_code"]),
+        user_code=str(data["user_code"]),
+        verification_uri=str(data["verification_uri"]),
+        verification_uri_complete=str(data.get("verification_uri_complete") or ""),
+        expires_in=int(data.get("expires_in", 600)),
+        interval=int(data.get("interval", 5)),
+    )
+
+
+def poll_device_token(
+    server: str,
+    start: DeviceStart,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.time,
+    transport: httpx.BaseTransport | None = None,
+) -> creds_mod.Credentials:
+    """Poll `/device/token` until approved, denied, or expired.
+
+    Raises:
+        GatewayError: sign-in was denied, expired, or the gateway failed.
+    """
+    normalized = creds_mod.normalize_server_url(server)
+    deadline = clock() + max(1, start.expires_in)
+    interval = max(1, start.interval)
+    with _http_client(normalized, timeout=15.0, transport=transport) as client:
+        while clock() < deadline:
+            try:
+                resp = client.post(
+                    "/device/token",
+                    json={"grant_type": DEVICE_GRANT, "device_code": start.device_code},
+                )
+            except httpx.HTTPError as exc:
+                msg = f"Could not reach {normalized}: {exc}"
+                raise GatewayError(msg, code="network") from exc
+            if resp.status_code == HTTPStatus.OK:
+                body = resp.json()
+                return creds_mod.Credentials(
+                    server=normalized,
+                    access_token=str(body["access_token"]),
+                    refresh_token=str(body["refresh_token"]),
+                    expires_at=clock() + float(body.get("expires_in", 3600)),
+                )
+            code, message = _extract_error(resp)
+            if code == "authorization_pending":
+                sleep(interval)
+                continue
+            if code == "slow_down":
+                interval += 5
+                sleep(interval)
+                continue
+            if code == "access_denied":
+                raise GatewayError(
+                    message or "Sign-in was denied in the browser.",
+                    code=code,
+                    status=resp.status_code,
+                )
+            if code == "expired_token":
+                raise GatewayError(
+                    "Sign-in code expired. Run `jarvis login` again.",
+                    code=code,
+                    status=resp.status_code,
+                )
+            raise GatewayError(message, code=code, status=resp.status_code)
+    msg = "Sign-in code expired before it was approved. Run `jarvis login` again."
+    raise GatewayError(msg, code="expired_token")
+
+
+def refresh_credentials(
+    creds: creds_mod.Credentials,
+    *,
+    state_dir: Path | None = None,
+    clock: Callable[[], float] = time.time,
+    transport: httpx.BaseTransport | None = None,
+) -> creds_mod.Credentials:
+    """Exchange `creds.refresh_token` for a fresh pair and save atomically.
+
+    Raises:
+        GatewayError: the refresh token was revoked, terms changed, account paused, or offline.
+    """
+    try:
+        with _http_client(creds.server, timeout=15.0, transport=transport) as client:
+            resp = client.post(
+                "/device/token",
+                json={"grant_type": REFRESH_GRANT, "refresh_token": creds.refresh_token},
+            )
+    except httpx.HTTPError as exc:
+        msg = f"Could not reach {creds.server} to refresh sign-in: {exc}"
+        raise GatewayError(msg, code="network") from exc
+    if resp.is_error:
+        code, message = _extract_error(resp)
+        if code in {"invalid_grant", "invalid_token"} and not message:
+            message = "This computer's sign-in is no longer valid. Run `jarvis login` again."
+        raise GatewayError(message, code=code, status=resp.status_code)
+    body = resp.json()
+    updated = creds_mod.Credentials(
+        server=creds.server,
+        access_token=str(body["access_token"]),
+        refresh_token=str(body["refresh_token"]),
+        expires_at=clock() + float(body.get("expires_in", 3600)),
+    )
+    creds_mod.save(updated, state_dir=state_dir)
+    return updated
+
+
+def logout_device(
+    creds: creds_mod.Credentials,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> bool:
+    """Tell the gateway to revoke this computer's tokens; return whether the server acknowledged."""
+    try:
+        with _http_client(
+            creds.server, timeout=10.0, bearer=creds.access_token, transport=transport
+        ) as client:
+            resp = client.post("/device/logout", json={"refresh_token": creds.refresh_token})
+            return not resp.is_error
+    except httpx.HTTPError:
+        return False
+
+
+class TokenSession:
+    """Thread-safe holder for tester credentials with automatic one-shot refresh."""
+
+    def __init__(
+        self,
+        creds: creds_mod.Credentials,
+        *,
+        state_dir: Path | None = None,
+        clock: Callable[[], float] = time.time,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        """Create a token session initialized with `creds`."""
+        self._creds = creds
+        self._state_dir = state_dir
+        self._clock = clock
+        self.transport = transport
+        self._lock = threading.Lock()
+
+    @property
+    def server(self) -> str:
+        """Gateway origin URL."""
+        return self._creds.server
+
+    def current(self) -> creds_mod.Credentials:
+        """Return valid credentials, refreshing proactively when close to expiry."""
+        with self._lock:
+            if self._creds.expires_at - REFRESH_MARGIN_S <= self._clock():
+                self._creds = refresh_credentials(
+                    self._creds,
+                    state_dir=self._state_dir,
+                    clock=self._clock,
+                    transport=self.transport,
+                )
+            return self._creds
+
+    def refresh_after_401(self, failed_access: str) -> creds_mod.Credentials:
+        """Refresh once after an HTTP 401, deduplicating concurrent callers."""
+        with self._lock:
+            if self._creds.access_token != failed_access:
+                return self._creds
+            self._creds = refresh_credentials(
+                self._creds,
+                state_dir=self._state_dir,
+                clock=self._clock,
+                transport=self.transport,
+            )
+            return self._creds
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: object | None = None,
+        params: dict[str, str] | None = None,
+        timeout: float = 30.0,
+    ) -> httpx.Response:
+        """Send an authenticated request, refreshing once on HTTP 401 (never retrying 429).
+
+        Raises:
+            GatewayError: network failure or authentication refused after refresh.
+        """
+        cred = self.current()
+        for attempt in (1, 2):
+            try:
+                with _http_client(
+                    cred.server,
+                    timeout=timeout,
+                    bearer=cred.access_token,
+                    transport=self.transport,
+                ) as client:
+                    resp = client.request(method, path, json=json_body, params=params)
+            except httpx.HTTPError as exc:
+                msg = f"Could not reach {cred.server}: {exc}"
+                raise GatewayError(msg, code="network") from exc
+            if resp.status_code == HTTPStatus.UNAUTHORIZED and attempt == 1:
+                cred = self.refresh_after_401(cred.access_token)
+                continue
+            return resp
+        msg = "Authentication failed."
+        raise GatewayError(msg, code="invalid_token", status=HTTPStatus.UNAUTHORIZED)
+
+
+def get_usage(session: TokenSession) -> dict[str, object]:
+    """Fetch `/gateway/v1/usage` for the signed-in account.
+
+    Raises:
+        GatewayError: the gateway refused or returned a malformed response.
+    """
+    resp = session.request("GET", "/gateway/v1/usage", timeout=15.0)
+    if resp.is_error:
+        code, message = _extract_error(resp)
+        raise GatewayError(message, code=code, status=resp.status_code)
+    data = resp.json()
+    if not isinstance(data, dict):
+        msg = "Gateway returned an unexpected usage payload."
+        raise GatewayError(msg)
+    return cast("dict[str, object]", data)
+
+
+def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
+    if isinstance(require_tool, str):
+        return {"type": "function", "function": {"name": require_tool}}
+    return "required" if require_tool else "auto"
+
+
+@dataclass(slots=True)
+class _StreamState:
+    content: str = ""
+    thinking: str = ""
+    calls: dict[int, dict[str, Any]] = field(default_factory=dict)
+    finish_reason: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
+    timings: dict[str, Any] = field(default_factory=dict)
+
+    def _feed_tool_calls(self, tcalls: list[object], on_delta: Callable[[Delta], None]) -> None:
+        for piece in tcalls:
+            if not isinstance(piece, dict):
+                continue
+            idx = int(piece.get("index", 0))
+            slot = self.calls.setdefault(
+                idx,
+                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+            )
+            if isinstance(piece.get("id"), str) and piece["id"]:
+                slot["id"] = piece["id"]
+            fn = piece.get("function")
+            if not isinstance(fn, dict):
+                continue
+            name = fn.get("name") if isinstance(fn.get("name"), str) else ""
+            args = fn.get("arguments") if isinstance(fn.get("arguments"), str) else ""
+            if name:
+                slot["function"]["name"] += name
+            if args:
+                slot["function"]["arguments"] += args
+            on_delta(Delta(call=idx, name=name, arguments=args))
+
+    def feed(self, event: dict[str, Any], on_delta: Callable[[Delta], None]) -> None:
+        if isinstance(event.get("usage"), dict):
+            self.usage = event["usage"]
+        if isinstance(event.get("timings"), dict):
+            self.timings = event["timings"]
+        choices = event.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return
+        choice = choices[0]
+        if isinstance(choice.get("finish_reason"), str):
+            self.finish_reason = choice["finish_reason"]
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            return
+        thought = delta.get("reasoning_content")
+        if isinstance(thought, str) and thought:
+            self.thinking += thought
+            on_delta(Delta(thinking=True, thought=len(thought)))
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            self.content += text
+            on_delta(Delta(text=text))
+        tcalls = delta.get("tool_calls")
+        if isinstance(tcalls, list):
+            self._feed_tool_calls(tcalls, on_delta)
+
+    def message(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"role": "assistant", "content": self.content}
+        if self.thinking:
+            out["reasoning_content"] = self.thinking
+        if self.calls:
+            out["tool_calls"] = [self.calls[i] for i in sorted(self.calls)]
+        if self.finish_reason:
+            out["finish_reason"] = self.finish_reason
+        if self.usage:
+            out["usage"] = self.usage
+        if self.timings:
+            out["timings"] = self.timings
+        return out
+
+
+class GatewayModel:
+    """`ChatModel` backed by the owner's Jarvis web gateway (`/gateway/v1/`)."""
+
+    def __init__(
+        self,
+        session: TokenSession,
+        *,
+        request_timeout_s: float = 180.0,
+        on_warning: Callable[[str], None] | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        """Create a gateway-backed model client using `session`."""
+        self.session = session
+        self.request_timeout_s = request_timeout_s
+        self._on_warning = on_warning
+        self._clock = clock
+        self._warned: set[str] = set()
+
+    def _note_warning(self, response: httpx.Response) -> None:
+        raw = (response.headers.get(WARNING_HEADER) or "").strip()
+        if not raw or raw in self._warned:
+            return
+        self._warned.add(raw)
+        if self._on_warning is not None:
+            self._on_warning(f"Usage warning: {raw}")
+
+    def probe(self) -> ModelStatus:
+        """Query `/gateway/v1/models` without generating any tokens."""
+        started = time.monotonic()
+        try:
+            resp = self.session.request("GET", "/gateway/v1/models", timeout=10.0)
+        except GatewayError as exc:
+            return ModelStatus(
+                reachable=False,
+                latency_ms=round((time.monotonic() - started) * 1000),
+                issue=str(exc),
+            )
+        latency = round((time.monotonic() - started) * 1000)
+        if resp.is_error:
+            _, message = _extract_error(resp, now=self._clock())
+            return ModelStatus(reachable=False, latency_ms=latency, issue=message)
+        try:
+            listed = resp.json().get("data")
+        except ValueError:
+            listed = None
+        if not isinstance(listed, list) or not listed or not isinstance(listed[0], dict):
+            return ModelStatus(reachable=True, latency_ms=latency, state="unloaded")
+        first = listed[0]
+        state_obj = first.get("status")
+        state = state_obj.get("value") if isinstance(state_obj, dict) else None
+        ctx = first.get("context_length")
+        vision = first.get("vision")
+        return ModelStatus(
+            reachable=True,
+            latency_ms=latency,
+            state=state if isinstance(state, str) else None,
+            name=str(first.get("id") or "") or None,
+            context=ctx if type(ctx) is int else None,
+            pictures=vision if isinstance(vision, bool) else None,
+        )
+
+    def is_loaded(self) -> bool | None:
+        """Return whether the remote served model is loaded (None if unknown)."""
+        status = self.probe()
+        if not status.reachable:
+            return False
+        if status.state is None:
+            return None
+        return status.state == "loaded"
+
+    def chat(  # ruff: ignore[too-many-parameters] - matches ChatModel protocol
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        require_tool: bool | str = False,
+        timeout_s: float | None = None,
+        on_delta: Callable[[Delta], None] | None = None,
+        max_tokens: int | None = None,
+        load_s: float = 0.0,
+        thinking: Thinking | None = None,
+    ) -> dict[str, Any]:
+        """Send one chat completion to `/gateway/v1/chat/completions`.
+
+        Raises:
+            GatewayError: the gateway refused the call (including 429 limits, never retried).
+        """
+        body: dict[str, Any] = {
+            "messages": messages,
+            "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
+        }
+        if thinking is None:
+            body["reasoning_effort"] = "none"
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        else:
+            body["reasoning_effort"] = thinking.effort
+            body["reasoning_budget_tokens"] = thinking.tokens
+            body["max_tokens"] += thinking.tokens
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = _tool_choice(require_tool=require_tool)
+        if on_delta is not None:
+            body["stream"] = True
+        payload = cast("dict[str, Any]", unbroken_json(body))
+        base_timeout = self.request_timeout_s + load_s
+        timeout = min(base_timeout, timeout_s or base_timeout)
+        cred = self.session.current()
+        for attempt in (1, 2):
+            try:
+                if on_delta is None:
+                    return self._chat_whole(cred, payload, timeout)
+                return self._chat_stream(cred, payload, timeout, on_delta)
+            except GatewayError as exc:
+                if exc.status == HTTPStatus.UNAUTHORIZED and attempt == 1:
+                    cred = self.session.refresh_after_401(cred.access_token)
+                    continue
+                raise
+        msg = "Gateway authentication failed."
+        raise GatewayError(msg, code="invalid_token", status=HTTPStatus.UNAUTHORIZED)
+
+    def _chat_whole(
+        self, cred: creds_mod.Credentials, payload: dict[str, Any], timeout: float
+    ) -> dict[str, Any]:
+        try:
+            with _http_client(
+                cred.server,
+                timeout=timeout,
+                bearer=cred.access_token,
+                transport=self.session.transport,
+            ) as client:
+                resp = client.post("/gateway/v1/chat/completions", json=payload)
+        except httpx.HTTPError as exc:
+            msg = f"Could not reach {cred.server}: {exc}"
+            raise GatewayError(msg, code="network") from exc
+        self._note_warning(resp)
+        if resp.is_error:
+            code, message = _extract_error(resp, now=self._clock())
+            raise GatewayError(message, code=code, status=resp.status_code)
+        try:
+            data = resp.json()
+            choice = data["choices"][0]
+            answer = dict(choice["message"])
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            msg = f"Gateway sent an unexpected completion: {exc}"
+            raise GatewayError(msg) from exc
+        if isinstance(choice.get("finish_reason"), str):
+            answer["finish_reason"] = choice["finish_reason"]
+        if isinstance(data.get("usage"), dict):
+            answer["usage"] = data["usage"]
+        if isinstance(data.get("timings"), dict):
+            answer["timings"] = data["timings"]
+        return answer
+
+    def _consume_sse(
+        self, resp: httpx.Response, state: _StreamState, on_delta: Callable[[Delta], None]
+    ) -> None:
+        self._note_warning(resp)
+        if resp.is_error:
+            resp.read()
+            code, message = _extract_error(resp, now=self._clock())
+            raise GatewayError(message, code=code, status=resp.status_code)
+        for line in resp.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            chunk = line.removeprefix("data:").strip()
+            if chunk == "[DONE]":
+                return
+            try:
+                event = json.loads(chunk)
+            except ValueError as exc:
+                msg = f"Gateway sent an unexpected stream event: {exc}"
+                raise GatewayError(msg) from exc
+            if isinstance(event, dict):
+                state.feed(event, on_delta)
+
+    def _chat_stream(
+        self,
+        cred: creds_mod.Credentials,
+        payload: dict[str, Any],
+        timeout: float,
+        on_delta: Callable[[Delta], None],
+    ) -> dict[str, Any]:
+        state = _StreamState()
+        try:
+            with (
+                _http_client(
+                    cred.server,
+                    timeout=timeout,
+                    bearer=cred.access_token,
+                    transport=self.session.transport,
+                ) as client,
+                client.stream("POST", "/gateway/v1/chat/completions", json=payload) as resp,
+            ):
+                self._consume_sse(resp, state, on_delta)
+        except httpx.HTTPError as exc:
+            msg = f"Could not reach {cred.server}: {exc}"
+            raise GatewayError(msg, code="network") from exc
+        return state.message()
+
+
+class RemoteWorkspaceClient:
+    """CRUD client for the tester's own remote workspace + `ArtifactBackend` adapter."""
+
+    def __init__(self, session: TokenSession) -> None:
+        """Create a remote workspace client bound to `session`."""
+        self.session = session
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: object | None = None,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        resp = self.session.request(method, path, json_body=json_body, params=params, timeout=30.0)
+        if resp.is_error:
+            code, message = _extract_error(resp)
+            raise GatewayError(message, code=code, status=resp.status_code)
+        data = resp.json()
+        if not isinstance(data, dict):
+            msg = "Gateway returned an unexpected workspace reply."
+            raise GatewayError(msg)
+        return cast("dict[str, Any]", data)
+
+    def list_dir(self, path: str = "") -> dict[str, Any]:
+        """List one directory inside the tester's remote workspace."""
+        params = {"path": path} if path else None
+        return self._call("GET", "/gateway/v1/workspace/files", params=params)
+
+    def read_file(self, path: str) -> dict[str, Any]:
+        """Read one text file preview and revision from the remote workspace."""
+        return self._call("GET", "/gateway/v1/workspace/file", params={"path": path})
+
+    def create_file(self, path: str, content: str, *, overwrite: bool = False) -> dict[str, Any]:
+        """Create a file in the remote workspace."""
+        return self._call(
+            "POST",
+            "/gateway/v1/workspace/create",
+            json_body={"path": path, "content": content, "overwrite": overwrite},
+        )
+
+    def update_file(self, path: str, content: str, *, revision: str = "") -> dict[str, Any]:
+        """Update an existing file in the remote workspace."""
+        body: dict[str, object] = {"path": path, "content": content}
+        if revision:
+            body["revision"] = revision
+        return self._call("POST", "/gateway/v1/workspace/update", json_body=body)
+
+    def rename_file(self, path: str, new_name: str) -> dict[str, Any]:
+        """Rename a file in the remote workspace."""
+        return self._call(
+            "POST",
+            "/gateway/v1/workspace/rename",
+            json_body={"path": path, "new_name": new_name},
+        )
+
+    def delete_file(self, path: str) -> dict[str, Any]:
+        """Delete a file from the remote workspace."""
+        return self._call("POST", "/gateway/v1/workspace/delete", json_body={"path": path})
+
+    # --- ArtifactBackend implementation ---
+
+    def create(self, rel: str, data: bytes, *, overwrite: bool) -> ArtifactEntry:
+        """Create a remote workspace artifact under `artifacts/<category>/<name>`.
+
+        Raises:
+            OperationError: the path is invalid, already exists, or the gateway rejected it.
+        """
+        category, name = validate_artifact_path(rel)
+        try:
+            res = self.create_file(rel, data.decode("utf-8"), overwrite=overwrite)
+        except (GatewayError, UnicodeDecodeError) as exc:
+            raise OperationError(str(exc)) from exc
+        return ArtifactEntry(
+            path=str(res.get("path") or rel),
+            category=category,
+            name=name,
+            kind=artifact_kind(rel),
+            size=int(res.get("size") or len(data)),
+        )
+
+    def update(self, rel: str, data: bytes) -> ArtifactEntry:
+        """Overwrite an existing remote workspace artifact.
+
+        Raises:
+            OperationError: the artifact does not exist or the gateway rejected the update.
+        """
+        category, name = validate_artifact_path(rel)
+        try:
+            res = self.update_file(rel, data.decode("utf-8"))
+        except (GatewayError, UnicodeDecodeError) as exc:
+            raise OperationError(str(exc)) from exc
+        return ArtifactEntry(
+            path=rel,
+            category=category,
+            name=name,
+            kind=artifact_kind(rel),
+            size=int(res.get("size") or len(data)),
+        )
+
+    def list_all(self, category: str | None = None) -> list[ArtifactEntry]:
+        """List saved artifacts under `artifacts/` in the tester's remote workspace."""
+        cats = (category,) if category else CATEGORIES
+        items: list[ArtifactEntry] = []
+        for cat in cats:
+            try:
+                listing = self.list_dir(f"{ARTIFACTS_DIR}/{cat}")
+            except GatewayError:
+                continue
+            entries = listing.get("entries")
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("kind") != "file":
+                    continue
+                rel = str(entry["path"])
+                items.append(
+                    ArtifactEntry(
+                        path=rel,
+                        category=cat,
+                        name=str(entry.get("name") or rel.rsplit("/", 1)[-1]),
+                        kind=artifact_kind(rel),
+                        size=int(entry.get("size") or 0),
+                    )
+                )
+        return items
+
+    def delete(self, rel: str) -> str:
+        """Delete an existing remote workspace artifact.
+
+        Raises:
+            OperationError: the artifact does not exist or the gateway rejected the deletion.
+        """
+        validate_artifact_path(rel)
+        try:
+            self.delete_file(rel)
+        except GatewayError as exc:
+            raise OperationError(str(exc)) from exc
+        return rel
+
+    def _op_list(self, args: dict[str, Any]) -> Result:
+        try:
+            data = self.list_dir(str(args.get("path") or ""))
+        except GatewayError as exc:
+            return Result(str(exc), ok=False)
+        entries = data.get("entries") or []
+        lines = [
+            f"{e['kind']:4} {e['path']} ({e['size']} B)" for e in entries if isinstance(e, dict)
+        ]
+        return Result("\n".join(lines) if lines else "Workspace folder is empty.")
+
+    def _op_read(self, args: dict[str, Any]) -> Result:
+        try:
+            data = self.read_file(str(args["path"]))
+        except GatewayError as exc:
+            return Result(str(exc), ok=False)
+        if data.get("binary"):
+            return Result(f"{args['path']} is a binary file ({data.get('size', 0)} B).", ok=False)
+        return Result(str(data.get("content") or ""), origin=Origin.FILE)
+
+    def _op_write(self, args: dict[str, Any]) -> Result:
+        rel = str(args["path"])
+        content = str(args["content"])
+        overwrite = bool(args.get("overwrite", True))
+        try:
+            data = self.create_file(rel, content, overwrite=overwrite)
+        except GatewayError as exc:
+            return Result(str(exc), ok=False)
+        return Result(f"Saved {data.get('path', rel)} ({data.get('size', 0)} B).", acted=True)
+
+    def _op_delete(self, args: dict[str, Any]) -> Result:
+        rel = str(args["path"])
+        try:
+            self.delete_file(rel)
+        except GatewayError as exc:
+            return Result(str(exc), ok=False)
+        return Result(f"Deleted {rel}.", acted=True)
+
+    def workspace_operations(self) -> list[Operation]:
+        """Return typed operations for the tester's own remote workspace files."""
+        return [
+            Operation(
+                name="workspace_list",
+                description="List files in your own remote Jarvis workspace.",
+                parameters={
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "maxLength": 200}},
+                    "additionalProperties": False,
+                },
+                run=self._op_list,
+                side_effect=False,
+                contained=True,
+            ),
+            Operation(
+                name="workspace_read",
+                description="Read a text file from your own remote Jarvis workspace.",
+                parameters={
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+                run=self._op_read,
+                side_effect=False,
+                contained=True,
+            ),
+            Operation(
+                name="workspace_write",
+                description="Create or update a file in your own remote Jarvis workspace.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "content": {"type": "string", "maxLength": 262_144},
+                        "overwrite": {"type": "boolean"},
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": False,
+                },
+                run=self._op_write,
+                side_effect=True,
+                contained=True,
+            ),
+            Operation(
+                name="workspace_delete",
+                description="Delete a file from your own remote Jarvis workspace.",
+                parameters={
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+                run=self._op_delete,
+                side_effect=True,
+                contained=True,
+            ),
+        ]

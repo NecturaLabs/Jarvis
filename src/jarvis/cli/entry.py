@@ -38,6 +38,8 @@ from jarvis.cli.status import (
 )
 from jarvis.cli.uninstall import cmd_uninstall
 from jarvis.longterm import cli as memory_cli
+from jarvis.tester import build_info
+from jarvis.tester.cli import cmd_login, cmd_logout, cmd_trust, cmd_usage
 
 if TYPE_CHECKING:
     import argparse
@@ -68,6 +70,10 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "ask": cmd_ask,
     "acp": cmd_acp,
     "chat": cmd_chat,
+    "login": cmd_login,
+    "logout": cmd_logout,
+    "trust": cmd_trust,
+    "usage": cmd_usage,
     "run": cmd_run,
     "doctor": cmd_doctor,
     "update": lambda args: update.command(args, launch_for_update, _update_plugins),
@@ -116,6 +122,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if left := profiles.start_process():
         print(f"jarvis: {left}", file=sys.stderr)
     if args.command is None:
+        if build_info.TESTER_BUILD:
+            return cmd_chat(args)
         return cmd_overview(args)
     if _live_only(args.command):
         return 2
@@ -158,7 +166,7 @@ def _agent_main(words: list[str]) -> int:
 
 # Commands that wait on a person or follow a live stream: they have no one-line answer.
 INTERACTIVE = frozenset(
-    {"acp", "chat", "forget", "logs", "run", "ask", "speech-test", "spotify-login"}
+    {"acp", "chat", "forget", "login", "logs", "run", "ask", "speech-test", "spotify-login"}
 )
 
 
@@ -242,15 +250,30 @@ def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", getattr(args, "uninstall_answer", {}))
 
 
+def _agent_logout(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", getattr(args, "logout_answer", {}))
+
+
+def _agent_trust(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", getattr(args, "trust_answer", {}))
+
+
+def _agent_usage(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", getattr(args, "usage_answer", {}))
+
+
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
     "profile": _agent_profile,
     "language": _agent_language,
+    "logout": _agent_logout,
     "logs": _agent_logs,
     "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "say": _agent_say,
     "speed": _agent_speed,
+    "trust": _agent_trust,
+    "usage": _agent_usage,
     "voice": _agent_voice,
     "tools": _agent_tools,
     "uninstall": _agent_uninstall,

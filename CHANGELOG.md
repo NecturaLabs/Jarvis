@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Tester remote CLI mode (ADR 0060): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),
+  `jarvis usage`, and `/usage` in chat. Signed-in testers send only model calls, usage queries, and
+  optional remote workspace/artifact operations to the gateway while tools, folder trust, per-command
+  shell approval (`y`/`a`/`n`), written-file size notices, `--yolo` (with warning and audit logging),
+  180-second command timeout, and local chat history stay on the tester's computer. Token refresh
+  rotates atomically, 80% warnings surface once per window, and HTTP 429 limit refusals are never
+  retried and format reset times in local clock time.
+
 - Workspace artifacts (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`), saved sorted
   under `artifacts/<category>/` (`research`, `plans`, `code`, `html`, `notes`) and used by default for research
   and plans in chat. Jarvis web adds an **Artifacts** tab with markdown, sandboxed HTML and code preview,

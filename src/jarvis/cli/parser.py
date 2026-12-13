@@ -10,7 +10,29 @@ from jarvis import __version__, cliout, config, logfiles, modes
 from jarvis.cli.common import WAKE_SUFFIX
 from jarvis.cli.shared import TRAIT_SEPARATOR
 from jarvis.longterm import cli as memory_cli
+from jarvis.tester import build_info
 from jarvis.toolswitch import WORDS as TOOL_WORDS
+
+TESTER_COMMANDS = frozenset(
+    {
+        "chat",
+        "ask",
+        "login",
+        "logout",
+        "trust",
+        "usage",
+        "status",
+        "model",
+        "tools",
+        "memory",
+        "forget",
+        "archive",
+        "doctor",
+        "update",
+        "uninstall",
+        "help",
+    }
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -54,6 +76,10 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("hush", "stop Jarvis speaking now"),
             ("chat", "type requests and watch what Jarvis does, live"),
             ("ask", "send one typed request, as if spoken"),
+            ("login", "sign this computer in to a Jarvis web chat gateway"),
+            ("logout", "sign this computer out and revoke its gateway token"),
+            ("trust", "list trusted folders, or forget one with --remove"),
+            ("usage", "show tier, five-hour and weekly token and transfer usage"),
             ("acp", "talk to Jarvis from a coding app, over ACP on stdio"),
             ("model", "show the model in use, or switch mode: normal or coding"),
             ("profile", "show the profile, or switch between live and sandbox"),
@@ -179,20 +205,39 @@ _DETAILS = {
 }
 
 
+def _active_groups() -> tuple[tuple[str, tuple[tuple[str, str], ...]], ...]:
+    if not build_info.TESTER_BUILD:
+        return COMMAND_GROUPS
+    filtered: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+    for group, commands in COMMAND_GROUPS:
+        kept = tuple(item for item in commands if item[0] in TESTER_COMMANDS)
+        if kept:
+            filtered.append((group, kept))
+    return tuple(filtered)
+
+
 def _commands_help() -> str:
     """Return the grouped list of commands `jarvis help` ends with."""
     lines = ["commands:"]
-    for group, commands in COMMAND_GROUPS:
+    for group, commands in _active_groups():
         lines.append(f"  {group}")
         lines.extend(f"    {name:{_NAME_WIDTH}} {summary}" for name, summary in commands)
         lines.append("")
-    lines.extend(
-        (
-            "Run `jarvis <command> --help` for a command's options.",
-            "Running `jarvis` alone shows what is running, then follows the live log while",
-            "Jarvis runs and the output is a terminal.",
+    if build_info.TESTER_BUILD:
+        lines.extend(
+            (
+                "Run `jarvis <command> --help` for a command's options.",
+                "Running `jarvis` alone opens the chat.",
+            )
         )
-    )
+    else:
+        lines.extend(
+            (
+                "Run `jarvis <command> --help` for a command's options.",
+                "Running `jarvis` alone shows what is running, then follows the live log while",
+                "Jarvis runs and the output is a terminal.",
+            )
+        )
     return "\n".join(lines)
 
 
@@ -240,43 +285,7 @@ def _setup_role_arguments(setup: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Return the argument parser for the `jarvis` command."""
-    parser = argparse.ArgumentParser(
-        prog="jarvis",
-        usage="jarvis [<command> [options]]",
-        description="Jarvis, a local voice agent for Omarchy.",
-        epilog=_commands_help(),
-        formatter_class=_ListFormatter,
-        suggest_on_error=True,
-        color=False,
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"jarvis {__version__}", help="show the version"
-    )
-    sub = parser.add_subparsers(dest="command", metavar="<command>", help=argparse.SUPPRESS)
-    made = {
-        name: sub.add_parser(
-            name,
-            help=summary,
-            description=_description(name, summary),
-            formatter_class=_Formatter,
-            color=False,
-        )
-        for _group, commands in COMMAND_GROUPS
-        for name, summary in commands
-    }
-    for each in (parser, *made.values()):  # before or after the command, as an agent writes it
-        each.add_argument(
-            "--agent",
-            "--agent-format",
-            dest="agent",
-            action="store_true",
-            default=argparse.SUPPRESS,
-            help=f"answer in one line of JSON for an agent (or set {cliout.AGENT_ENV}=1)",
-        )
-
-    setup = made["setup"]
+def _setup_command_args(setup: argparse.ArgumentParser) -> None:
     _setup_role_arguments(setup)
     setup.add_argument(
         "--spotify-client-id", default=None, metavar="ID", help="your Spotify app's client ID"
@@ -307,7 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         metavar="PATH",
-        help="Strata's run config for the model (the strata-<model>.json `strata launch` writes)",
+        help="Strata's run config for the model (strata-<model>.json from `strata launch`)",
     )
     setup.add_argument(
         "--coding-run-config",
@@ -345,23 +354,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--enable", action="store_true", help="enable and start the user units")
 
-    _setup_options(made)
-    _data_options(made)
 
-    made["model"].add_argument(
-        "mode", nargs="?", choices=modes.MODES, metavar="MODE", help="normal or coding"
-    )
-    made["spotify-login"].add_argument(
-        "--no-browser",
-        action="store_true",
-        help="print the login link to open yourself instead of opening a browser; it still "
-        "waits for the login",
-    )
-
-    test = made["speech-test"]
+def _speech_test_args(test: argparse.ArgumentParser) -> None:
     test.add_argument("action", choices=("record", "score", "compare"), help="what to do")
     test.add_argument(
-        "scores", nargs="*", type=Path, metavar="SCORE", help="compare: two files saved by score"
+        "scores",
+        nargs="*",
+        type=Path,
+        metavar="SCORE",
+        help="compare: two files saved by score",
     )
     test.add_argument(
         "--dir",
@@ -377,7 +378,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--music", action="store_true", help="record: mark these as said with music playing"
     )
     test.add_argument(
-        "--out", type=Path, default=None, metavar="FILE", help="score: save each request's result"
+        "--out",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="score: save each request's result",
     )
     test.add_argument(
         "--engine",
@@ -389,32 +394,110 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--model", default=None, metavar="NAME", help="score: another model")
     test.add_argument("--no-hint", action="store_true", help="score: without the vocabulary hint")
 
+
+def _tester_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
+    yolo_help = "tester mode: skip folder trust and shell command prompts (prints warning and logs)"
     ask = made["ask"]
     ask.add_argument("text", nargs="+", metavar="words", help="the request, as you would say it")
-
-    made["acp"].add_argument(
-        "--coding",
-        action="store_true",
-        help="a new session starts in coding mode (the coding prompt, limits and tools, and the "
-        "coding model when it has one of its own) rather than the normal mode",
+    ask.add_argument("--yolo", action="store_true", help=yolo_help)
+    made["chat"].add_argument("--yolo", action="store_true", help=yolo_help)
+    made["login"].add_argument(
+        "--server",
+        metavar="URL",
+        default=None,
+        help="gateway server HTTPS URL; optional when baked into the tester build",
     )
+    made["trust"].add_argument(
+        "--remove", metavar="FOLDER", default=None, help="forget a trusted folder"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser for the `jarvis` command."""
+    parser = argparse.ArgumentParser(
+        prog="jarvis",
+        usage="jarvis [<command> [options]]",
+        description="Jarvis, a local voice agent for Omarchy.",
+        epilog=_commands_help(),
+        formatter_class=_ListFormatter,
+        suggest_on_error=True,
+        color=False,
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"jarvis {__version__}", help="show the version"
+    )
+    parser.add_argument(
+        "--yolo",
+        action="store_true",
+        help="tester mode: skip folder trust and shell command prompts (prints warning and logs)",
+    )
+    sub = parser.add_subparsers(dest="command", metavar="<command>", help=argparse.SUPPRESS)
+    made = {
+        name: sub.add_parser(
+            name,
+            help=summary,
+            description=_description(name, summary),
+            formatter_class=_Formatter,
+            color=False,
+        )
+        for _group, commands in _active_groups()
+        for name, summary in commands
+    }
+    for each in (parser, *made.values()):  # before or after the command, as an agent writes it
+        each.add_argument(
+            "--agent",
+            "--agent-format",
+            dest="agent",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help=f"answer in one line of JSON for an agent (or set {cliout.AGENT_ENV}=1)",
+        )
+
+    if "setup" in made:
+        _setup_command_args(made["setup"])
+
+    _setup_options(made)
+    _data_options(made)
+
+    made["model"].add_argument(
+        "mode", nargs="?", choices=modes.MODES, metavar="MODE", help="normal or coding"
+    )
+    if "spotify-login" in made:
+        made["spotify-login"].add_argument(
+            "--no-browser",
+            action="store_true",
+            help="print the login link to open yourself instead of opening a browser; it still "
+            "waits for the login",
+        )
+    if "speech-test" in made:
+        _speech_test_args(made["speech-test"])
+    _tester_options(made)
+
+    if "acp" in made:
+        made["acp"].add_argument(
+            "--coding",
+            action="store_true",
+            help="a new session starts in coding mode (coding prompt, limits and tools, and the "
+            "coding model when it has one of its own) rather than the normal mode",
+        )
     made["status"].add_argument(
         "--json", action="store_true", help="print one JSON object (for a status bar)"
     )
-    wake = made["wake"]
-    wake.add_argument(
-        "engine", nargs="?", choices=["livekit", "azure"], help="the wake word engine to use"
-    )
-    wake.add_argument("--model", metavar="FILE", help="the Azure custom keyword .table file")
-    wake.add_argument(
-        "--words",
-        type=_wake_names,
-        metavar="NAME,...",
-        help=(
-            "LiveKit wake word models to listen for, by file name without .onnx, "
-            "e.g. hey_jarvis,yo_jarvis"
-        ),
-    )
+    if "wake" in made:
+        wake = made["wake"]
+        wake.add_argument(
+            "engine", nargs="?", choices=["livekit", "azure"], help="the wake word engine to use"
+        )
+        wake.add_argument("--model", metavar="FILE", help="the Azure custom keyword .table file")
+        wake.add_argument(
+            "--words",
+            type=_wake_names,
+            metavar="NAME,...",
+            help=(
+                "LiveKit wake word models to listen for, by file name without .onnx, "
+                "e.g. hey_jarvis,yo_jarvis"
+            ),
+        )
     _settings_options(made)
     tool = made["tools"]
     tool.add_argument("name", nargs="?", help="the tool, as `jarvis tools` lists it")
@@ -424,10 +507,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[*TOOL_WORDS, "default"],
         help="on: runs; off: not offered; default: as Jarvis ships it",
     )
-    _plugins_options(made["plugins"])
-    _uninstall_options(made["uninstall"], made["language"])
+    if "plugins" in made:
+        _plugins_options(made["plugins"])
+    _uninstall_options(made["uninstall"], made.get("language"))
     memory_cli.add_arguments(made["memory"])
-    _pc_audio_options(made["pc-audio"])
+    if "pc-audio" in made:
+        _pc_audio_options(made["pc-audio"])
     return parser
 
 
@@ -454,13 +539,20 @@ def _plugins_options(plugins: argparse.ArgumentParser) -> None:
 
 
 def _uninstall_options(
-    uninstall: argparse.ArgumentParser, language: argparse.ArgumentParser
+    uninstall: argparse.ArgumentParser, language: argparse.ArgumentParser | None
 ) -> None:
     """Add the options of `uninstall` and `language`."""
-    language.add_argument(
-        "action", nargs="?", choices=["list", "add", "remove"], default="list", help="what to do"
-    )
-    language.add_argument("code", nargs="?", help="add and remove: the language's code, such as es")
+    if language is not None:
+        language.add_argument(
+            "action",
+            nargs="?",
+            choices=["list", "add", "remove"],
+            default="list",
+            help="what to do",
+        )
+        language.add_argument(
+            "code", nargs="?", help="add and remove: the language's code, such as es"
+        )
     uninstall.add_argument("--yes", action="store_true", help="go on without asking")
     uninstall.add_argument(
         "--remove-config", action="store_true", help="also remove your config (~/.config/jarvis)"
@@ -498,42 +590,49 @@ def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
-    made["profile"].add_argument(
-        "name",
-        nargs="?",
-        choices=["live", "sandbox"],
-        help="the profile to switch to; without it, show the one in use",
-    )
-    made["speed"].add_argument(
-        "value",
-        nargs="?",
-        type=_speech_speed,
-        help=f"{SPEEDS}; 1 is the voice's own pace",
-    )
-    say = made["say"]
-    say.add_argument("text", nargs="?", help="the text to say (or --text-file)")
-    say.add_argument(
-        "--text-file", metavar="FILE", help="read the text from this file; - for standard input"
-    )
-    say.add_argument(
-        "--wav", required=True, metavar="FILE", help="the WAV file to write (mono, 24 kHz)"
-    )
-    say.add_argument(
-        "--timings", metavar="FILE", help="the JSON file for each word's and sentence's time"
-    )
-    say.add_argument("--voice", help="a Kokoro voice or blend; default: the speaking voice")
-    say.add_argument("--speed", type=_speech_speed, help=f"{SPEEDS}; default: audio.speech_speed")
-    say.add_argument("--force", action="store_true", help="replace files that exist")
-    made["voice"].add_argument(
-        "name",
-        nargs="?",
-        help="the voice's name, as `jarvis voice` lists it; female or male for the default of each",
-    )
+    if "profile" in made:
+        made["profile"].add_argument(
+            "name",
+            nargs="?",
+            choices=["live", "sandbox"],
+            help="the profile to switch to; without it, show the one in use",
+        )
+    if "speed" in made:
+        made["speed"].add_argument(
+            "value",
+            nargs="?",
+            type=_speech_speed,
+            help=f"{SPEEDS}; 1 is the voice's own pace",
+        )
+    if "say" in made:
+        say = made["say"]
+        say.add_argument("text", nargs="?", help="the text to say (or --text-file)")
+        say.add_argument(
+            "--text-file", metavar="FILE", help="read the text from this file; - for standard input"
+        )
+        say.add_argument(
+            "--wav", required=True, metavar="FILE", help="the WAV file to write (mono, 24 kHz)"
+        )
+        say.add_argument(
+            "--timings", metavar="FILE", help="the JSON file for each word's and sentence's time"
+        )
+        say.add_argument("--voice", help="a Kokoro voice or blend; default: the speaking voice")
+        say.add_argument(
+            "--speed", type=_speech_speed, help=f"{SPEEDS}; default: audio.speech_speed"
+        )
+        say.add_argument("--force", action="store_true", help="replace files that exist")
+    if "voice" in made:
+        made["voice"].add_argument(
+            "name",
+            nargs="?",
+            help="voice name from `jarvis voice`; female or male for the default of each",
+        )
 
 
 def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     """Add the options of `archive` and `forget`, which copy or delete the data, and of `logs`."""
-    _logs_options(made)
+    if "logs" in made:
+        _logs_options(made)
     archive = made["archive"]
     archive.add_argument("destination", type=Path, metavar="ZIP", help="new ZIP file to write")
     archive.add_argument(
@@ -586,16 +685,19 @@ def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 
 
 def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
-    setup = made["setup"]
-    setup.add_argument("--has-run-config", action="store_true", help=argparse.SUPPRESS)
-    setup.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
-    setup.add_argument("--update-branch", metavar="NAME", help="release branch for jarvis update")
-    setup.add_argument(
-        "--strata-vram-reserve-mib",
-        type=int,
-        metavar="MIB",
-        help="VRAM to leave free for other programs",
-    )
+    if "setup" in made:
+        setup = made["setup"]
+        setup.add_argument("--has-run-config", action="store_true", help=argparse.SUPPRESS)
+        setup.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
+        setup.add_argument(
+            "--update-branch", metavar="NAME", help="release branch for jarvis update"
+        )
+        setup.add_argument(
+            "--strata-vram-reserve-mib",
+            type=int,
+            metavar="MIB",
+            help="VRAM to leave free for other programs",
+        )
 
     made["doctor"].add_argument(
         "--no-service", action="store_true", help="check the installation without a running service"

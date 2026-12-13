@@ -111,6 +111,7 @@ class Services:
 
     status: Callable[[], str] = lambda: ""  # the voice service and model, for the toolbar
     details: Callable[[], list[tuple[str, str]]] = list  # more for /status: (name, value)
+    usage: Callable[[], list[str]] | None = None  # /usage: tester tier, token and transfer bars
     model_report: Callable[[], list[str]] | None = None  # /model: the mode and the models
     # /model <mode>: switches, passing on the line that says a model must load; returns how it went
     # (mode, say, only_if): `only_if` is asked under the mode lock; False leaves everything as it is
