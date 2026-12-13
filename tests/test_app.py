@@ -1812,8 +1812,10 @@ def test_supplied_model_client_applies_coding_mode_timeout_and_sampling() -> Non
         timeout = request.extensions.get("timeout", {})
         read_s = float(timeout.get("read", 0.0)) if isinstance(timeout, dict) else 0.0
         seen.append((json.loads(request.content), read_s))
-        piece = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Ready."}}]},
+        )
 
     supplied = StrataModel(
         ModelConfig(
@@ -1825,6 +1827,7 @@ def test_supplied_model_client_applies_coding_mode_timeout_and_sampling() -> Non
         ),
         "fixture",
         transport=httpx.MockTransport(respond),
+        clock=lambda: 100.0,
         pin_prefix=False,
     )
     jarvis = build(Config(), via="web", model_client=supplied, conversation_mode="coding")
