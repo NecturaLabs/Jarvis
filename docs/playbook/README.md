@@ -41,6 +41,8 @@ traps found along the way. Add a trap the moment it costs time.
 - [projection-vector.md](projection-vector.md): making a control vector that stops the local model declining
   everyday requests, how candidates are measured in both thinking modes, and the traps (KL floors, planted
   instructions, soft refusals).
+- [voice-cloning.md](voice-cloning.md): building, fitting (two-stage CMA-ES), benchmarking and tuning local
+  BlueTTS v3 voices, plus inference settings (`cfg_schedule`, `sway`, `speed_scale`) and future engine notes.
 
 ## First-audio timing
 

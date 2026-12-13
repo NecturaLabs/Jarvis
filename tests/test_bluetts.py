@@ -312,3 +312,74 @@ def test_webchat_profile_and_preview_voice_with_custom_bluetts(tmp_path: Path) -
 
     with pytest.raises(SpeechError):
         speech.preview_voice("kokoro:af_heart")
+
+
+def test_bluetts_cfg_schedule_sway_and_rp_ipa_normalization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle()
+    monkeypatch.setattr(bluetts, "_bundle", lambda _dir: bundle)
+
+    voice_json = tmp_path / "sched.json"
+    voice_json.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "total_step": 4,
+                "cfg_schedule": [2.0, 3.6],
+                "sway": -0.2,
+                "espeak_voice": "en-gb-x-rp",
+            }
+        ),
+        encoding="utf-8",
+    )
+    tts = bluetts.BlueTTS(tmp_path, voice_json, seed=0)
+    pcm = tts.synthesize("Hello.")
+    assert pcm.size > 0
+    vf_calls = sessions["vf"].calls
+    assert len(vf_calls) == 4
+    cfgs = [float(call["cfg_scale"][0]) for call in vf_calls]
+    assert cfgs[0] == pytest.approx(2.0)
+    assert cfgs[-1] == pytest.approx(3.6)
+    # Sway != 0 queries continuous velocity with total_step=100 and non-uniform times.
+    assert float(vf_calls[0]["total_step"][0]) == pytest.approx(100.0)
+    assert float(vf_calls[1]["current_step"][0]) < 25.0
+
+    bad_sched = tmp_path / "bad_sched.json"
+    bad_sched.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "cfg_schedule": [2.0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="cfg_schedule must be a list"):
+        bluetts.BlueTTS(tmp_path, bad_sched)
+
+    bad_sway = tmp_path / "bad_sway.json"
+    bad_sway.write_text(
+        json.dumps(
+            {
+                "style_ttl": {"data": [0.0, 0.0], "dims": [1, 1, 2]},
+                "style_dp": {"data": [0.0], "dims": [1, 1, 1]},
+                "sway": 1.5,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="sway out of range"):
+        bluetts.BlueTTS(tmp_path, bad_sway)
+
+    # Verify English RP IPA normalization (strips palatal modifier, maps word-final lax vowel).
+    bundle.char_to_id.update({"ˈ": 20, "ɜ": 21, "ː": 22, "l": 23, "i": 24, "ɪ": 25, "ʲ": 26})
+    monkeypatch.setattr(bluetts.espeak, "clauses", lambda _text, _voice: [("ˈɜːlɪʲ", ".", True)])
+    sessions["te"].calls.clear()
+    tts.synthesize("early")
+    ids = sessions["te"].calls[-1]["text_ids"][0].tolist()
+    assert bundle.char_to_id["i"] in ids
+    assert bundle.char_to_id["ɪ"] not in ids
+    assert bundle.char_to_id["ʲ"] not in ids

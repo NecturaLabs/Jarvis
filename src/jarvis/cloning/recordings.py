@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from jarvis.audio.clean import Cleaner
 
 LEVEL_DB = -23.0  # each recording's loudness (RMS) once readied
+REF_LEVEL_DB = -20.0  # optimal RMS loudness for BlueV3's reference encoder
 LEAST_S = 1.5  # less speech than this says too little about a voice
 STEP_S = 0.01
 PAD_S = 0.12  # kept around speech, so no word loses its start
@@ -124,10 +125,10 @@ def spoken(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
     return samples[: steps * step][np.repeat(kept, step)]
 
 
-def _level(samples: NDArray[np.float32]) -> NDArray[np.float32]:
+def _level(samples: NDArray[np.float32], level_db: float = LEVEL_DB) -> NDArray[np.float32]:
     loud = float(np.sqrt((samples**2).mean())) if samples.size else 0.0
     if loud > 0:
-        return samples * np.float32(10 ** (LEVEL_DB / 20) / loud)
+        return samples * np.float32(10 ** (level_db / 20) / loud)
     return samples
 
 
@@ -179,16 +180,21 @@ def split_utterances(
     return segments
 
 
-def ready(path: Path, cleaner: Cleaner | None) -> Clip:
-    """Return the recording at `path` cleaned (unless `cleaner` is None), cut and levelled."""
+def ready(
+    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = True, level_db: float = LEVEL_DB
+) -> Clip:
+    """Return the recording at `path` cleaned (unless `cleaner` is None), cut if asked, levelled."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
         pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
-    samples = spoken(pcm.astype(np.float32) / np.float32(32768), rate)
-    return Clip(path, _level(samples), rate)
+    raw = pcm.astype(np.float32) / np.float32(32768)
+    samples = spoken(raw, rate) if strip_pauses else raw
+    return Clip(path, _level(samples, level_db), rate)
 
 
-def ready_split(path: Path, cleaner: Cleaner | None) -> list[Clip]:
+def ready_split(
+    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = False, level_db: float = LEVEL_DB
+) -> list[Clip]:
     """Return `path` split into cleaned, levelled utterance clips (or one clip if short)."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
@@ -196,8 +202,12 @@ def ready_split(path: Path, cleaner: Cleaner | None) -> list[Clip]:
     samples = pcm.astype(np.float32) / np.float32(32768)
     parts = split_utterances(samples, rate)
     if not parts:
-        return [Clip(path, _level(spoken(samples, rate)), rate)]
-    return [Clip(path, _level(part), rate) for part in parts]
+        fallback = spoken(samples, rate) if strip_pauses else samples
+        return [Clip(path, _level(fallback, level_db), rate)]
+    return [
+        Clip(path, _level(spoken(part, rate) if strip_pauses else part, level_db), rate)
+        for part in parts
+    ]
 
 
 def at_16k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
@@ -206,9 +216,16 @@ def at_16k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
 
 
 def of_one_speaker(
-    clips: Sequence[Clip], who: Callable[[Clip], NDArray[np.float32]], alike: float
+    clips: Sequence[Clip],
+    who: Callable[[Clip], NDArray[np.float32]],
+    alike: float,
+    *,
+    extra: Sequence[tuple[Callable[[Clip], NDArray[np.float32]], float]] = (),
 ) -> tuple[list[Clip], NDArray[np.float32]]:
     """Return the clips of the one person most of them hold, and that person's vector.
+
+    When `extra` pairs of `(embedder, threshold)` are given, a clip must also agree with the
+    median speaker in every extra model (consensus filtering).
 
     Raises:
         ValueError: no clip is long enough, or they hold nobody in common.
@@ -220,7 +237,15 @@ def of_one_speaker(
     vectors = np.stack([who(clip) for clip in usable])
     centre = np.median(vectors, axis=0)
     centre /= np.linalg.norm(centre)
-    same = [clip for clip, close in zip(usable, vectors @ centre, strict=True) if close >= alike]
+    keep = (vectors @ centre) >= alike
+    for embed, threshold in extra:
+        vecs = np.stack([embed(clip) for clip in usable])
+        med = np.median(vecs, axis=0)
+        norm = float(np.linalg.norm(med))
+        if norm > 0:
+            med /= norm
+            keep &= (vecs @ med) >= threshold
+    same = [clip for clip, ok in zip(usable, keep, strict=True) if ok]
     if not same:
         msg = "the recordings do not agree on one speaker"
         raise ValueError(msg)

@@ -2,7 +2,7 @@
 
 import json
 import math
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -18,10 +18,13 @@ if TYPE_CHECKING:
 
 ENCODER = "reference_encoder.onnx"  # in BlueTTS's folder
 RATE = 44100
-REFERENCE_S = 9.1  # the encoder hears about this much
 BLOCK = 3072  # in whole numbers of these samples
+REF_FRAMES = 144  # full duration-predictor window (144 * 3072 / 44100 ~= 10.03 s; ttl uses 129)
+REFERENCE_S = REF_FRAMES * BLOCK / RATE
 GAP_S = 0.1  # between two recordings of one mix
-MIXES = 24  # random mixes averaged; more than about 12 changed nothing that was measured
+FADE_MS = 15.0  # cosine edge fade at each clip splice, avoiding spectral clicks
+REF_LEVEL_DB = -20.0  # optimal input RMS for BlueV3's reference encoder
+MIXES = 36  # random mixes averaged
 SAME_SPEAKER = 0.61  # measured: one person's clips scored 0.64 and up, others' 0.58 and down
 THREADS = 8
 VOICED_HZ = (1000, 8000)
@@ -111,6 +114,72 @@ def rebuild_treble(samples: NDArray[np.float32]) -> NDArray[np.float32]:
     return np.fft.irfft(spectrum, count).astype(np.float32)
 
 
+def fade_edges(
+    samples: NDArray[np.float32], rate: int, fade_ms: float = FADE_MS
+) -> NDArray[np.float32]:
+    """Apply a short raised-cosine fade-in/out so concatenated clips do not click."""
+    count = min(int(rate * fade_ms / 1000.0), len(samples) // 4)
+    if count <= 1:
+        return samples
+    out = samples.copy()
+    ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, count, dtype=np.float32)))
+    out[:count] *= ramp
+    out[-count:] *= ramp[::-1]
+    return out
+
+
+_MIN_EQ_SAMPLES = 64
+_EQ_BANDS: tuple[tuple[float, float], ...] = (
+    (80, 350),
+    (350, 1200),
+    (1200, 3500),
+    (3500, 8000),
+    (8000, 16000),
+)
+
+
+def eq_tilt(
+    samples: NDArray[np.float32], rate: int, low_hz: float, high_hz: float, gain_db: float
+) -> NDArray[np.float32]:
+    """Apply a smooth log-frequency raised-cosine EQ boost or cut in the FFT domain."""
+    if len(samples) < _MIN_EQ_SAMPLES:
+        return samples
+    spec = np.fft.rfft(samples)
+    hz = np.fft.rfftfreq(len(samples), 1.0 / rate)
+    log_hz = np.log2(np.maximum(hz, 1.0))
+    log_lo, log_hi = math.log2(low_hz), math.log2(high_hz)
+    mid = 0.5 * (log_lo + log_hi)
+    half = max(0.25, 0.5 * (log_hi - log_lo))
+    weight = np.clip(1.0 - np.abs(log_hz - mid) / (half * 1.5), 0.0, 1.0)
+    weight = 0.5 * (1.0 - np.cos(np.pi * weight))
+    out = np.fft.irfft(spec * (10.0 ** ((gain_db * weight) / 20.0)), len(samples)).astype(
+        np.float32
+    )
+    rms = float(np.sqrt((out**2).mean())) if out.size else 0.0
+    if rms > 0:
+        out *= np.float32(10 ** (REF_LEVEL_DB / 20.0) / rms)
+    return out
+
+
+def _praat_perturb(
+    samples: NDArray[np.float32], rate: int, *, pitch_st: float = 0.0, formant_ratio: float = 1.0
+) -> NDArray[np.float32]:
+    import parselmouth
+    from parselmouth import praat
+
+    snd = parselmouth.Sound(samples.astype(np.float64), sampling_frequency=float(rate))
+    pitch_factor = 2.0 ** (pitch_st / 12.0)
+    manip = cast(
+        "Any",
+        praat.call(snd, "Change gender", 60.0, 350.0, formant_ratio, 0.0, pitch_factor, 1.0),
+    )
+    out = np.asarray(manip.values[0], dtype=np.float32)
+    rms = float(np.sqrt((out**2).mean())) if out.size else 0.0
+    if rms > 0:
+        out *= np.float32(10 ** (REF_LEVEL_DB / 20.0) / rms)
+    return out
+
+
 class Encoder:
     """The reference encoder, and the average of BlueTTS's own voices to tell people apart by."""
 
@@ -128,13 +197,25 @@ class Encoder:
         ]
         self._mean = np.mean([voice.ttl for voice in self.stock], axis=0)
 
-    def __call__(self, samples: NDArray[np.float32], rate: int, *, treble: bool = False) -> Style:
-        """Return the voice in the first `REFERENCE_S` of `samples`; `treble` rebuilds the top."""
+    def __call__(
+        self,
+        samples: NDArray[np.float32],
+        rate: int,
+        *,
+        treble: bool = False,
+        level_db: float | None = None,
+    ) -> Style:
+        """Return the voice in the first `REF_FRAMES` blocks of `samples`; `treble` rebuilds top."""
         wide = resampled_as_trained(samples, rate)
         if treble:
             wide = rebuild_treble(wide)
+        if level_db is not None and wide.size:
+            rms = float(np.sqrt((wide**2).mean()))
+            if rms > 0:
+                wide = wide.copy()
+                wide *= np.float32(10 ** (level_db / 20.0) / rms)
         gain = min(1.0, 0.95 / max(float(np.abs(wide).max()), 1e-6))
-        heard = (np.rint(wide * gain * 32767) / 32767)[: int(REFERENCE_S * RATE)]
+        heard = (np.rint(wide * gain * 32767) / 32767)[: REF_FRAMES * BLOCK]
         padded = np.pad(heard, (0, -len(heard) % BLOCK))[None].astype(np.float32)
         ttl, dp = self._session.run(None, {"wav": padded})
         return Style(np.asarray(ttl, np.float32), np.asarray(dp, np.float32))
@@ -145,10 +226,18 @@ class Encoder:
         vector = (self(np.tile(clip.samples, times), clip.rate).ttl - self._mean).ravel()
         return vector / np.linalg.norm(vector)
 
-    def mixes(self, clips: Sequence[Clip], count: int = MIXES, *, seed: int = 0) -> list[Style]:
+    def mixes(
+        self,
+        clips: Sequence[Clip],
+        count: int = MIXES,
+        *,
+        seed: int = 0,
+        level_db: float = REF_LEVEL_DB,
+    ) -> list[Style]:
         """Return the voice of `clips` as heard in `count` random mixes of them.
 
-        Every clip is resampled to `RATE` once so archives with mixed sample rates keep all clips.
+        Every clip is resampled to `RATE` once with soft edge fades so archives with mixed sample
+        rates keep all clips without splice clicks.
 
         Raises:
             ValueError: there are no clips.
@@ -157,11 +246,14 @@ class Encoder:
             msg = "no recordings to make a voice from"
             raise ValueError(msg)
         wide_clips = [
-            (resampled_as_trained(clip.samples, clip.rate), is_narrow(clip.samples, clip.rate))
+            (
+                fade_edges(resampled_as_trained(clip.samples, clip.rate), RATE),
+                is_narrow(clip.samples, clip.rate),
+            )
             for clip in clips
         ]
         gap = np.zeros(int(GAP_S * RATE), np.float32)
-        target = int(REFERENCE_S * RATE)
+        target = REF_FRAMES * BLOCK
         heard: list[Style] = []
         for nth in range(count if len(wide_clips) > 1 else 1):
             order = np.random.default_rng((seed, nth)).permutation(len(wide_clips))
@@ -177,8 +269,50 @@ class Encoder:
                 if length >= target:
                     break
             reference = np.concatenate(parts)
-            heard.append(self(reference, RATE, treble=narrow_samples > length / 2))
+            heard.append(
+                self(reference, RATE, treble=narrow_samples > length / 2, level_db=level_db)
+            )
         return heard
+
+    @staticmethod
+    def _concat_ref(wide_clips: Sequence[NDArray[np.float32]], seed: int) -> NDArray[np.float32]:
+        gap = np.zeros(int(GAP_S * RATE), np.float32)
+        target = int(11.0 * RATE)
+        parts: list[NDArray[np.float32]] = []
+        length = 0
+        for idx in np.random.default_rng(seed).permutation(len(wide_clips)):
+            clip = wide_clips[int(idx)]
+            parts += [clip, gap]
+            length += len(clip) + len(gap)
+            if length >= target:
+                break
+        return np.concatenate(parts)
+
+    def acoustic_tangents(self, clips: Sequence[Clip]) -> list[Style]:
+        """Return on-manifold style encodings of pitch, formant, EQ and loudness perturbations."""
+        if not clips:
+            return []
+        wide_clips = [
+            fade_edges(resampled_as_trained(clip.samples, clip.rate), RATE) for clip in clips
+        ]
+        out: list[Style] = []
+        for seed_i in (101, 102):
+            ref = self._concat_ref(wide_clips, seed_i)
+            out.extend(
+                self(_praat_perturb(ref, RATE, pitch_st=st), RATE, level_db=REF_LEVEL_DB)
+                for st in (-2.0, -1.0, 1.0, 2.0, 3.0)
+            )
+            out.extend(
+                self(_praat_perturb(ref, RATE, formant_ratio=fr), RATE, level_db=REF_LEVEL_DB)
+                for fr in (0.94, 0.97, 1.03, 1.06)
+            )
+            out.extend(
+                self(eq_tilt(ref, RATE, lo, hi, gdb), RATE, level_db=REF_LEVEL_DB)
+                for lo, hi in _EQ_BANDS
+                for gdb in (-4.0, 4.0)
+            )
+            out.extend(self(ref, RATE, level_db=ldb) for ldb in (-28.0, -25.0, -17.0, -14.0))
+        return out
 
     def voice(self, clips: Sequence[Clip]) -> Style:
         """Return the voice of `clips`: the average of random mixes of them."""

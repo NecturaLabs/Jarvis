@@ -1180,22 +1180,30 @@ the sentences before and after it can.
 `uv run python tools/voice_clone.py build NAME FILES` makes a BlueTTS voice from 16-bit WAV recordings, `say NAME
 TEXT --out FILE` speaks with it, and `eval NAME FILES` scores it on one take per sentence. `build` also takes
 `--split` to cut long recordings on pauses, `--accent` (`us`, `gb` or an espeak voice such as `en-gb-x-rp`),
-`--rounds`, `--check-words` (to reject a fitted voice that mispronounces more words), `--steps` and `--cfg`, and
-records a loudness trim (`gain_db`) in the voice file. Only the maintainer's tool makes voices; an owner can list
-local BlueTTS voice files under `[audio.bluetts.voices.<name>]` in `config.toml` so Jarvis and the web chat can
-use them ([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's
+`--rounds`, `--stages` (`1` manifold CMA-ES, `2` adding 50-token and cadence refinement), `--check-words` (to
+reject a fitted voice that mispronounces more words), `--steps`, `--cfg`, `--cfg-schedule` (for example
+`2.0,3.6`), `--sway` and `--speed-scale`, and records a loudness trim (`gain_db`) in the voice file. See
+[voice-cloning.md](playbook/voice-cloning.md) for the full workflow and benchmark methodology. Only the
+maintainer's tool makes voices; an owner can list local BlueTTS voice files under
+`[audio.bluetts.voices.<name>]` in `config.toml` so Jarvis and the web chat can use them
+([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's
 licence (OpenRAIL-M) forbids impersonating anyone without their consent and passing generated speech off as real.
 
-- Nothing is trained. BlueV3's reference encoder turns 9 seconds of speech into the voice's numbers; the tool
-  averages 24 random mixes of the cleaned recordings. 10 to 30 s of quiet speech recorded at 44.1 or 48 kHz is the
-  best start. Its English follows the recordings' tone and pitch, not the person's way of speaking.
-- `--best` ranks the recordings by sound and uses the share that makes the closest voice. It matters when an
-  archive is uneven: with the recordings around the wake word in it, one archive's likeness went from 0.76 with all of them
-  to 0.82 with the best 30 %. On two even archives every share came out equally close.
-- `--fit` searches for a closer voice for about ten minutes: 30 rounds of 16 slightly different voices, each compared
-  with the recordings. Two speaker models steer it; a third, the referee, takes no part. On recordings kept
-  out of the voice its mark went from 0.70 to 0.73 for one person and from 0.81 to 0.86 for another. These are a
-  model's marks: no listener has compared the voices.
+- Nothing is trained. BlueV3's reference encoder reads `144` compressed frames (`10.03 s`; `129` for `style_ttl`,
+  `144` for `style_dp`) at `-20 dBFS` with `15 ms` cosine splice fades and natural pauses kept intact, averaging
+  `36` random mixes of consensus-filtered recordings (encoder plus `CAM++` and `ResNet34`). 10 to 30 s of quiet
+  speech recorded at 44.1 or 48 kHz is the best start.
+- `--best` ranks recordings by speech quality, background cleanliness, naturalness, speaker centrality and
+  duration, then uses the share that makes the closest voice.
+- `--fit` runs batched two-stage CMA-ES with thread-parallel judges over an orthonormalized on-manifold basis
+  (clean mixes, pitch/formant/EQ/loudness perturbations passed through the reference encoder, and orthogonalized
+  stock voices) optimizing balanced `CAM++`/`ResNet34` similarity, `UTMOS` mean and floor, `DNSMOS`, `F0` pitch
+  and expressiveness (`F0 IQR`), `HNR` and `80 Hz–14 kHz` spectral match, followed by 50-token gain and 8D
+  `style_dp` cadence refinement. The independent referee (`ecapa512.onnx`) and held-out clips decide whether the
+  fitted voice is kept. On a strictly held-out 12-unseen-sentence × 3-seed benchmark (2026-12-13, Ryzen 7 9800X3D
+  CPU), this raised independent `ECAPA512` similarity from `0.806` to `0.864` (per-utterance `0.750 → 0.800`),
+  `UTMOS` from `3.84` (min `3.38`) to `4.11` (min `3.59–3.80`), pitch accuracy from `-1.88 st` to `-0.91 st`,
+  and pitch expressiveness (`F0 IQR`) from `4.02 st` to `4.73 st`, at `134–181 ms/sentence` (`22–28×` real-time).
 - `say` speaks a sentence 12 times, has Jarvis's speech to text listen, and keeps the closest take without wrong words.
 - Files, fetched by `uv run tools/get_speech_tools.py` into `data_dir` with a pinned size and sha256 each:
   `voices/bluetts/reference_encoder.onnx` (136 MB, MIT, `notmax123/BlueV3-onnx`) and, in `voices/cloning/`,

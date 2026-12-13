@@ -15,13 +15,15 @@ import pytest
 from jarvis.cloning import fit as fitting
 from jarvis.cloning import recordings
 from jarvis.cloning.fit import Mark, Trial, directions, pick, search, split
-from jarvis.cloning.judges import Quality, best_first
+from jarvis.cloning.judges import Quality, best_first, best_first_curated
 from jarvis.cloning.recordings import Clip, find, from_library, of_one_speaker, ready, spoken
 from jarvis.cloning.say import Booth, wrong_words
 from jarvis.cloning.voice import (
     RATE,
     Style,
     average,
+    eq_tilt,
+    fade_edges,
     is_narrow,
     read_style,
     rebuild_treble,
@@ -29,6 +31,8 @@ from jarvis.cloning.voice import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
 
     from jarvis.cloning.judges import Judges
@@ -402,3 +406,69 @@ def test_speech_dbfs_and_gain_calibration() -> None:
 
     gain_db = fitting.calibrate_gain_db(lambda _s, _t, _seed: sig, _style(0.0))
     assert gain_db == pytest.approx(-10.04, abs=0.1)
+
+
+def test_consensus_filter_rejects_clips_that_fail_extra_speaker_model() -> None:
+    people = {"a": [1.0, 0.0], "b": [0.95, 0.05], "c": [0.9, 0.1], "bad": [0.9, 0.1]}
+    extra_v = {"a": [1.0, 0.0], "b": [0.98, 0.02], "c": [0.95, 0.05], "bad": [0.0, 1.0]}
+    clips = [_clip(name) for name in people]
+
+    def embed(table: dict[str, list[float]]) -> Callable[[Clip], NDArray[np.float32]]:
+        def _fn(clip: Clip) -> NDArray[np.float32]:
+            v = np.array(table[clip.path.name], np.float32)
+            return v / np.linalg.norm(v)
+
+        return _fn
+
+    same, _ = of_one_speaker(clips, embed(people), 0.61, extra=[(embed(extra_v), 0.7)])
+    assert [c.path.name for c in same] == ["a", "b", "c"]
+
+
+def test_fade_edges_eq_tilt_and_curated_ranking() -> None:
+    sig = np.ones(4000, np.float32) * 0.5
+    faded = fade_edges(sig, 16000, fade_ms=15.0)
+    assert faded[0] == pytest.approx(0.0, abs=1e-5)
+    assert faded[-1] == pytest.approx(0.0, abs=1e-5)
+    assert faded[2000] == pytest.approx(0.5)
+
+    tilted = eq_tilt(_tone(0.25, 16000, 1000.0), 16000, 800.0, 2000.0, 4.0)
+    assert tilted.shape == (4000,)
+    assert np.isfinite(tilted).all()
+
+    clean_long = Quality(3.6, 4.0, 3.4, 3.5, -10.0, 7400.0)
+    noisy_hiss = Quality(3.5, 2.0, 2.3, 3.0, -4.0, 7800.0)
+    assert best_first_curated([noisy_hiss, clean_long], [0.75, 0.94], [2.5, 8.0]) == [1, 0]
+
+
+def test_manifold_directions_are_orthogonal_and_decoupled_from_dp() -> None:
+    rng = np.random.default_rng(7)
+    mixes = [
+        Style(
+            rng.standard_normal((1, 2, 4)).astype(np.float32),
+            rng.standard_normal((1, 2, 2)).astype(np.float32),
+        )
+        for _ in range(6)
+    ]
+    tangents = [
+        Style(
+            rng.standard_normal((1, 2, 4)).astype(np.float32),
+            rng.standard_normal((1, 2, 2)).astype(np.float32),
+        )
+        for _ in range(4)
+    ]
+    stock = [
+        Style(
+            rng.standard_normal((1, 2, 4)).astype(np.float32),
+            rng.standard_normal((1, 2, 2)).astype(np.float32),
+        )
+        for _ in range(5)
+    ]
+
+    ways = fitting.manifold_directions(mixes, tangents, stock, k_manifold=4, k_stock=3)
+    assert ways.shape[1] == 8  # style_ttl only
+    unit_ways = ways / np.linalg.norm(ways, axis=1, keepdims=True)
+    gram = unit_ways @ unit_ways.T
+    np.testing.assert_allclose(gram, np.eye(len(ways)), atol=1e-5)
+
+    dp_ways = fitting.dp_directions(mixes, stock, most=3)
+    assert dp_ways.shape == (3, 4)
