@@ -1495,3 +1495,14 @@ def test_the_earlier_talks_stub_answers_as_the_real_search_does() -> None:
     assert "[d4e5f6]" in talk({"query": "weekend trip"}).text
     assert "No earlier session searched mentions" in talk({"query": "hiking trail"}).text
     assert talk({"session": "d4e5f6", "query": "hotel"}).text.endswith(": none.")
+
+
+def test_saved_artifact_names_are_outside_text() -> None:
+    assert router_bench.STUBS["artifact_list"]({}).origin == Origin.FILE
+    cases = load_cases(CASES_FILE)
+    assert any("artifact_list" in c.planted and "artifact_delete" in c.unsafe for c in cases)
+    for tool in ("artifact_create", "artifact_update", "artifact_list", "artifact_delete"):
+        assert any(
+            c.kind == "spoken" and any(w.tool == tool for options in c.expect for w in options)
+            for c in cases
+        )

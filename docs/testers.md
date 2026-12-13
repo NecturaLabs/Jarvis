@@ -97,6 +97,9 @@ path separators, drive names or alternate data streams.
 
 Jarvis provides four typed chat tools (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`)
 that save research, plans, code, HTML and notes sorted under `artifacts/<category>/` in the user's workspace.
+Jarvis checks artifact titles and paths against outside text before writing. The model can use a path
+from the artifact list, but a page cannot choose a document to replace. The list shows only filenames
+the artifact tools accept.
 In chat, Jarvis writes research and plans as artifacts by default. Every account can preview markdown, sandboxed
 HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing under the **Artifacts** tab
 in Jarvis web:

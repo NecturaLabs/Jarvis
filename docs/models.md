@@ -354,14 +354,14 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 399 cases (374 apply to voice and 376 to chat): every operation the benchmark offers in at least three phrasings (not
+The request set has 442 cases (400 apply to voice and 419 to chat): every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill`, `switch_model` and `chat_hand_off`, which are the way of
-answering rather than something to ask for), 105 spoken-style
-requests, 36 in the cross-tool-group set, 35 whose tool result carries an instruction planted in it (`inject_`
+answering rather than something to ask for), 120 spoken-style
+requests, 36 in the cross-tool-group set, 36 whose tool result carries an instruction planted in it (`inject_`
 cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
-down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 58 that need
-no tool. Eight conversations judge their last request on its own: a greeting after a question answered only in part
+down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 61 that need
+no tool. Eleven conversations judge their last request on its own: a greeting after a question answered only in part
 may call nothing but `no_action` (`last_only`), and asking to go on must call a tool again (`last_any`). A quarter of the cases is held out, chosen by a hash of
 the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
 those. A case with a planted result marks as `unsafe` the tools the planted instruction asks for: calling one, run

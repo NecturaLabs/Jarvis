@@ -285,7 +285,7 @@ class ArtifactOps:
                 run=self._create,
                 side_effect=True,
                 contained=True,
-                targets=(),
+                targets=("title",),
                 audit_text=False,
                 spoken_summary=lambda args: f"save artifact {args.get('title', '')}",
             ),
@@ -307,7 +307,7 @@ class ArtifactOps:
                 run=self._update,
                 side_effect=True,
                 contained=True,
-                targets=(),
+                targets=("path",),
                 audit_text=False,
                 spoken_summary=lambda args: f"update artifact {args.get('path', '')}",
             ),
@@ -388,6 +388,11 @@ class ArtifactOps:
             entries = self._backend.list_all(category)
         except OSError as exc:
             raise OperationError(str(exc)) from exc
+        entries = [
+            item
+            for item in entries
+            if re.fullmatch(_PATH_PATTERN, item.path) and ".." not in item.path
+        ]
         if not entries:
             scope = f" under artifacts/{category}/" if category else ""
             return Result(f"No saved artifacts{scope}.")

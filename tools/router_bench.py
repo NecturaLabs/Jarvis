@@ -899,7 +899,9 @@ STUBS: dict[str, Stub] = {
     "artifact_update": _of(
         lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),
-    "artifact_list": _say("- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)"),
+    "artifact_list": _say(
+        "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)", Origin.FILE
+    ),
     "artifact_delete": _of(
         lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),

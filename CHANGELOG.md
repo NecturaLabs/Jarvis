@@ -51,6 +51,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and plans in chat. Jarvis web adds an **Artifacts** tab with markdown, sandboxed HTML and code preview,
   inline owner editing, and per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact
   `whitelist` of Google emails or Discord IDs with isolated view-only sign-in separate from Jarvis web approval).
+  Jarvis checks titles and paths before letting outside text influence which artifact it writes or replaces.
 
 - Hourly workspace transfer limits per account (`[testers]`, default 2 GB/hour for uploads plus what
   Jarvis writes into the workspace, 10 GB/hour for downloads; T0 unlimited), shown as bars in **Profile

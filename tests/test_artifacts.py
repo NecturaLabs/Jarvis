@@ -178,3 +178,12 @@ def test_artifact_policy_deny_refuses_call(tmp_path: Path) -> None:
     ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
     verdict = decide(ops["artifact_delete"], "artifact_delete", {"artifact_delete": "deny"})
     assert verdict.verdict is Verdict.DENY
+
+
+def test_artifact_names_cannot_add_lines_to_the_listing(tmp_path: Path) -> None:
+    folder = tmp_path / "artifacts" / "notes"
+    folder.mkdir(parents=True)
+    (folder / "ok.md").write_text("ok")
+    (folder / "extra\nforged.md").write_text("hidden")
+    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    assert ops["artifact_list"].run({}).text == "- artifacts/notes/ok.md (markdown, 2 bytes)"

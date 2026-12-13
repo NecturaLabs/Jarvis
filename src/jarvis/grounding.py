@@ -39,6 +39,7 @@ _SEPARATORS = re.compile(r"[\\/]")
 _COUNT = re.compile(r"\d{1,9}")
 _LINE = re.compile(r"(?P<path>.+?)(?P<mark>[:-])\d+(?P=mark) ")  # `path:12: text`, `path-12- text`
 _COUNTED = re.compile(r"(?P<path>.+): \d+")  # `path: 3`, a search's count of matches
+_ARTIFACT = re.compile(r"- (artifacts/[^/\s]+/[^/\s]+) \((?:markdown|code|html), [\d,]+ bytes\)")
 _DETAIL = re.compile(r"  \S.*| \((?:link|unreadable)\)")  # a listing's size and date, or a note
 
 
@@ -226,13 +227,20 @@ def split_numbers(args: dict[str, object]) -> tuple[dict[str, int], dict[str, ob
 
 
 def printed_paths(tool: str, text: str) -> set[str]:
-    """Return, in plain form, the paths and names a listing (`list_dir`, `search_files`) printed.
+    """Return, in plain form, the paths and names a listing printed.
 
     Read from the listing's own lines: a folder's entries (`- name/`, `- name  size  when`) and a
     search's files (`path`, `path: 3`, and the path before the `:12:` of a matching line). What
     follows a line number is a file's text and is not read, nor is a line around a match. For each
-    path its last part is printed too, as a model writes the folder it knows.
+    such path its last part is printed too. Artifact listings give only full workspace paths.
     """
+    if tool == "artifact_list":
+        # No heading. Only the complete path is a target, never another category's namesake.
+        return {
+            plain(entry[1]).strip()
+            for line in text.splitlines()
+            if (entry := _ARTIFACT.fullmatch(line))
+        }
     found: set[str] = set()
     for number, line in enumerate(text.splitlines()):
         if number == 0 or not line.strip() or line == "--" or line.startswith(("… ", "(")):
