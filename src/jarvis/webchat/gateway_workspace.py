@@ -1,4 +1,4 @@
-"""Workspace file routes for a tester's signed-in computer (ADR 0060).
+"""Workspace file routes for a tester's signed-in computer (ADR 0061).
 
 A signed-in computer reaches only its own account's workspace, through a Bearer access token
 (never a web chat cookie), after the server checks the account's standing. All path validation,
@@ -45,7 +45,7 @@ MAX_BODY: Final = 68 * 1024 * 1024
 
 
 def account_standing(site: Site, profile: str) -> Standing:
-    """Say whether an account may use the gateway now (ADR 0060)."""
+    """Say whether an account may use the gateway now (ADR 0061)."""
     store = site.auth_store
     if store is not None and not store.approved(profile):
         return "revoked"

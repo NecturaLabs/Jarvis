@@ -72,6 +72,7 @@ ALLOWED_FILES: Final = (
     "todos.py",
     "toolgroups.py",
     "transcript.py",
+    "voiceconfig.py",
     "wording.py",
     "web/__init__.py",
     "web/guard.py",
@@ -118,7 +119,7 @@ def _read_project() -> tuple[str, str, list[str]]:
 
 def _render_build_info(server_url: str) -> bytes:
     source = (
-        '"""Build-time markers for the tester distribution (ADR 0060)."""\n\n'
+        '"""Build-time markers for the tester distribution (ADR 0061)."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Final\n\n"
         "TESTER_BUILD: Final[bool] = True\n"

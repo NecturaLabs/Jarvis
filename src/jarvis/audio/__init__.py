@@ -63,6 +63,7 @@ from jarvis.audio.speaker import LYRIC_SLACK_S as LYRIC_SLACK_S
 from jarvis.audio.speaker import MAX_CUE_PEAK as MAX_CUE_PEAK
 from jarvis.audio.speaker import PEAK_LIMIT as PEAK_LIMIT
 from jarvis.audio.speaker import PLAY_GRACE_S as PLAY_GRACE_S
+from jarvis.audio.speaker import POCKETTTS_PREFIX as POCKETTTS_PREFIX
 from jarvis.audio.speaker import QUIET as QUIET
 from jarvis.audio.speaker import SONG_CHUNK_S as SONG_CHUNK_S
 from jarvis.audio.speaker import SONG_OVERLAP_S as SONG_OVERLAP_S

@@ -141,7 +141,7 @@ def main() -> None:
 def _set_tier(
     parser: argparse.ArgumentParser, state_dir: Path, store: AuthStore, change: list[str]
 ) -> None:
-    """Give every profile of one approved person a tier, as the owner's change (ADR 0060)."""
+    """Give every profile of one approved person a tier, as the owner's change (ADR 0061)."""
     tier, account = change
     if tier not in TIERS:
         parser.error(f"Use one of {', '.join(TIERS)}.")

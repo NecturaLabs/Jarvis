@@ -97,12 +97,14 @@ def test_a_long_todo_is_cut() -> None:
 
 
 def test_a_checkpoint_keeps_the_agents_keys_only() -> None:
-    raw = _checkpoint(extra="dropped")
+    raw = _checkpoint(extra="dropped", ledger=["read_file a.py"], thorough=True)
     clean = clean_checkpoint(raw)
     assert clean is not None
     assert "extra" not in clean
     assert clean["words"] == "Build it."
     assert clean["mode"] == "coding"
+    assert clean["ledger"] == ["read_file a.py"]
+    assert clean["thorough"] is True
     assert clean["elapsed_s"] == pytest.approx(3600.0)
     assert clean["provenance"] == {"outside": True, "origins": ["web"]}
 
@@ -126,6 +128,11 @@ def test_a_checkpoint_keeps_the_agents_keys_only() -> None:
         {"elapsed_s": -1},
         {"elapsed_s": True},
         {"elapsed_s": "10"},
+        {"ledger": "not a list"},
+        {"ledger": [1]},
+        {"ledger": ["x"] * 121},
+        {"ledger": ["x" * 241]},
+        {"thorough": "yes"},
     ],
 )
 def test_a_checkpoint_that_is_not_well_formed_is_dropped(changes: dict[str, object]) -> None:

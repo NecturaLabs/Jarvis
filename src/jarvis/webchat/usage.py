@@ -1,4 +1,4 @@
-"""What each account used of its tier's limits, and the owner's changes to them (ADR 0060).
+"""What each account used of its tier's limits, and the owner's changes to them (ADR 0061).
 
 An account's five-hour window starts at its first call and ends five hours later; its week resets
 at a fixed time set by its first use. The web chat and the CLI's gateway calls count together.

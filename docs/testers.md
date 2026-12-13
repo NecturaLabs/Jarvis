@@ -3,7 +3,7 @@
 A tester runs the tester build of Jarvis on their own computer (Linux, Windows or macOS). The agent, its tools
 and its questions run there. Only the model calls travel, to the web chat's gateway on your PC, which signs
 each computer in, keeps each account to its usage limits and forwards the calls to Strata with your key. The
-key never leaves your PC. [ADR 0060](adr/0060-testers-run-jarvis-on-their-own-computer.md) records why.
+key never leaves your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
 ## What you do once
 

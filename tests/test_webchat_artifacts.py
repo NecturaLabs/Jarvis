@@ -1,4 +1,4 @@
-"""Workspace artifacts web routes, sharing modes, and isolated view-only OAuth (ADR 0060)."""
+"""Workspace artifacts web routes, sharing modes, and isolated view-only OAuth (ADR 0061)."""
 
 import threading
 from contextlib import contextmanager

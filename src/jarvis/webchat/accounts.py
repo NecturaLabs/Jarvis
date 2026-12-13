@@ -1,4 +1,4 @@
-"""Each account's Usage page and the owner's Accounts page (ADR 0060), as JSON replies.
+"""Each account's Usage page and the owner's Accounts page (ADR 0061), as JSON replies.
 
 The Accounts page is the owner's alone: anyone else gets "not found", checked on every request,
 so hiding the link is not the protection. It shows tiers, use and computers, never a workspace

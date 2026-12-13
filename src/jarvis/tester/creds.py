@@ -1,4 +1,4 @@
-"""Stored credentials for a tester's signed-in computer (ADR 0060).
+"""Stored credentials for a tester's signed-in computer (ADR 0061).
 
 Tokens live in `paths.state_dir() / "tester-auth.json"` with mode 0600 on POSIX, written
 atomically whenever a refresh token rotates. Only HTTPS origins (or local loopback for testing)

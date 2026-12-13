@@ -1,4 +1,4 @@
-"""Trusted folder list for tester mode (ADR 0060).
+"""Trusted folder list for tester mode (ADR 0061).
 
 Before Jarvis works in a folder on a tester's computer, the tester explicitly trusts it (or
 runs with `--yolo`). Trusted canonical paths live in `paths.state_dir() / "trusted-folders.json"`.

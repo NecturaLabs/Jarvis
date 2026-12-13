@@ -1,4 +1,4 @@
-"""The gateway a signed-in computer reaches the model through (ADR 0060)."""
+"""The gateway a signed-in computer reaches the model through (ADR 0061)."""
 
 import json
 import threading

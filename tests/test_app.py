@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal, override
 
+import httpx
 import pytest
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
@@ -49,12 +50,14 @@ from jarvis.config import (
     CodingConfig,
     Config,
     FilesConfig,
+    ModelConfig,
     PersonaConfig,
     PrivacyConfig,
     SpotifyConfig,
     StrataConfig,
 )
 from jarvis.longterm.store import MemoryStore
+from jarvis.model import StrataModel
 from jarvis.notes import NotesStore
 from jarvis.operations import (
     Operation,
@@ -196,7 +199,7 @@ def test_the_chat_memory_gives_way_when_thinking_needs_more_room(
     monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
     monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
     budgets: list[int] = []
-    for cap in (Config().chat.thinking_raised_tokens, 4096):
+    for cap in (Config().chat.thinking_raised_tokens, Config().chat.thinking_raised_tokens + 4096):
         config = Config()
         config = config.model_copy(
             update={"chat": config.chat.model_copy(update={"thinking_raised_tokens": cap})}
@@ -1798,3 +1801,42 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     assert "plan the garden beds" in str(model.seen[0][0]["content"])
     files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}
     assert files == {earlier, jarvis.agent.memory.session}
+
+
+def test_supplied_model_client_applies_coding_mode_timeout_and_sampling() -> None:
+    seen: list[tuple[dict[str, Any], float]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        timeout = request.extensions.get("timeout", {})
+        read_s = float(timeout.get("read", 0.0)) if isinstance(timeout, dict) else 0.0
+        seen.append((json.loads(request.content), read_s))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Ready."}}]},
+        )
+
+    supplied = StrataModel(
+        ModelConfig(
+            base_url="http://127.0.0.1:9999/v1",
+            model="alias",
+            temperature=0.7,
+            thinking_temperature=0.5,
+            request_timeout_s=120.0,
+        ),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+        clock=lambda: 100.0,
+        pin_prefix=False,
+    )
+    jarvis = build(Config(), via="web", model_client=supplied, conversation_mode="coding")
+
+    jarvis.agent.handle("Check the code.", Hooks())
+
+    body, read_s = seen[0]
+    assert "temperature" not in body  # coding mode uses model-card sampling ("model")
+    assert "strata_prefix" not in body  # pin_prefix=False preserved
+    assert read_s == pytest.approx(Config().coding.request_timeout_s)

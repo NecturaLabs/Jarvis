@@ -296,9 +296,9 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `memory_detail` | `full` | `condensed`, `full` | What later requests keep of one. `condensed`: the request, the reply, what was done and what was looked up. `full`: also its tool calls and their results, as the model read them, so a follow-up has the pages, files and outputs a request read without fetching them again, and the model server reuses what it already read of them. Outside text in them stays data while it is remembered. A request in full detail takes more of `memory_tokens`; when it runs short, the oldest work goes first, and the chat says in one line what it condensed. |
 | `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) and the notes they asked Jarvis to keep for good (`remember`: a name, a standing instruction) are kept apart and outlive the reset. `jarvis ask` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. With `[channels] shared` on (the default) the voice and the chat keep one session, which has no idle reset ([ADR 0035](adr/0035-one-session-for-voice-and-chat.md)): this applies only with sharing off. |
 | `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks before each answer at the start of a request (Strata's reasoning effort). Each word is sent as one of the model's own efforts, least to most, as its chat template names them: on Qwen4 `low`, `medium` and `high` go out as `low`, `high` and `xhigh` ([models.md](models.md#thinking)). `none` answers at once; on everyday requests thinking made answers slower and no more accurate ([models.md](models.md#thinking)). Thinking is never spoken or shown, and costs time: at about 65 tokens a second, the full cap below is about 3 s more before the first words of each model call. |
-| `thinking_tokens` | `192` | 32 to 8192 | The most the model thinks before each answer at `thinking`; Strata then closes the thinking and lets it answer. It comes on top of `reply_tokens`, so the reply keeps all its room, and the context keeps room for both. |
+| `thinking_tokens` | `192` | 32 to 32768 | The thinking-token cap at `low` effort (and the floor for every effort when a request starts above `none`); Strata then closes the thinking and lets the model answer. It comes on top of `reply_tokens`, so the reply keeps all its room, and the context keeps room for both. |
 | `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. A request that comes with a picture, or takes a screenshot, is read at this effort from then on without the model asking: small text in a picture was misread with confidence at less, so a picture question takes longer. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
-| `thinking_raised_tokens` | `768` | 32 to 8192 | The most the model thinks before each answer once it raised its effort: about 12 s at most for speech. A raised call never gets less than `thinking_tokens` when a request starts above `none`. The context keeps room for the larger of the two. |
+| `thinking_raised_tokens` | `768` | 32 to 32768 | The thinking-token cap at `high` effort (`medium` scales halfway between `thinking_tokens` and `thinking_raised_tokens`). A raised call never gets less than `thinking_tokens` when a request starts above `none`. The context keeps room for the largest cap the channel may reach. |
 | `browser` | `false` | `true`, `false` | Offer the headless browser tools (`browser_open`, `browser_act`; see [`[browser]`](#browser-the-headless-browser)) to spoken requests and `jarvis ask`, when agent-browser is installed. Off by default: speech is for quick commands. |
 | `tools` | `all` | `all`, `routed` | `all` offers every available tool on each model call. `routed` starts a new or forgotten conversation with the core tools and lets the model load groups as needed. Also valid in `[chat]`. |
 
@@ -365,7 +365,7 @@ until it ends; the chat's status line says so.
 
 The same keys as `[agent]`, with room for longer written work: `max_steps` `30`, `max_lookups` `0`, `max_tool_calls` `40`,
 `max_seconds` `600.0`, `thorough_lookups` `0` (no cap) and `thorough_seconds` `14400.0` (up to 86400: a thorough written request, the model's own call, may take hours and ends by its time, [ADR 0045](adr/0045-model-narrates-its-research.md)), `reply_tokens` `2048`, `tool_text_chars` `8000` (a read page fills it),
-`memory_tokens` unset (as much as the window leaves beside the prompt, the tools, a reply, two tool results and the raised thinking's room: with the default 49,152-token window, at least 5,000 tokens, which a test holds; less when a thinking cap is larger, more with a larger `strata.context`; set a number to cap it), `memory_detail` `full`, `memory_idle_s` `0.0` (never forget), `thinking` `none`, `thinking_tokens` `512`, `thinking_max` `high` and `thinking_raised_tokens` `1024`, `browser` `true` (the headless browser tools, `browser_screenshot` too, when agent-browser is installed), plus:
+`memory_tokens` unset (as much as the window leaves beside the prompt, the tools, a reply, two tool results and the raised thinking's room: with the default 49,152-token window, at least 5,000 tokens, which a test holds; less when a thinking cap is larger, more with a larger `strata.context`; set a number to cap it), `memory_detail` `full`, `memory_idle_s` `0.0` (never forget), `thinking` `none`, `thinking_tokens` `1024`, `thinking_max` `high` and `thinking_raised_tokens` `4096`, `browser` `true` (the headless browser tools, `browser_screenshot` too, when agent-browser is installed), plus:
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
@@ -503,7 +503,7 @@ and listens on `127.0.0.1`. Remote and backend setup are described below.
 | `context` | `49152` | 2048 to 262144 | Context window in tokens (`--max-context`); 49,152 was as fast as 24,576 beside a game and held as much VRAM ([models.md](models.md#context-size)). With `vram_reserve_mib` set, the engine's VRAM stays at its limit and a larger context takes the room from expert slots on the card instead; without it, each 1,000 tokens more costs about 0.05 GiB of VRAM ([models.md](models.md#context-size)). It holds the prompt and the tool schemas (about 10,000 tokens together by the server's count, [models.md](models.md#prompt-size); `tools/prompt_size.py` estimates higher), the remembered conversation (`agent.memory_tokens` or `chat.memory_tokens`), one reply and the request's tool results; when a long request outgrows it, its oldest tool results are cleared down to their start. The web chat plans with the window the server serves, not a web profile's own setting. |
 | `expert_vram_gib` | `1.0` | 0 to 64 | Expert weights kept in VRAM, for an engine that takes a size: passed as `--expert-vram` or `--vram-experts-gb`, whichever the run config has; the planner keeps the other experts in RAM (Jarvis drops the run config's `--ram-experts-gb`). An engine whose expert cache fills the card (`--expert-cache auto`, Qwen3.8-Flash-Next) ignores it: limit that one with `vram_reserve_mib`. |
 | `idle_unload_s` | `86400` | 30 to 86400 | Seconds without a request before Strata frees the model. The default, 24 hours, keeps it loaded through the day; a lower value gives the RAM back sooner. |
-| `reasoning_budget_tokens` | `4096` | 1 to 8192 | Thinking-token cap in the profile, for a request that names none; Jarvis's own requests name theirs (`thinking_tokens` in `[agent]` and `[chat]`). |
+| `reasoning_budget_tokens` | `4096` | 1 to 32768 | Thinking-token cap in the profile, for a request that names none; Jarvis's own requests name theirs (`thinking_tokens` and `thinking_raised_tokens` in `[agent]` and `[chat]`), and changing this fallback alone between modes does not restart Strata. |
 | `effort_position` | `""` | `""`, `start`, `end` | Where Strata writes a request's thinking effort, as its `effort_position` in the profile; empty keeps the run config's own (Strata's default is `start`). With `end`, a `low` or `medium` effort goes into a short turn before the answer, so a request whose model raised its effort (`think_harder`) reuses the pinned prompt instead of reading it all again; `high` stays at the start. How well the model follows an effort written there is not measured yet ([models.md](models.md#thinking)), so it is not the default. Strata ignores it for Qwen4-35B-A3B, whose template always writes the effort first. |
 | `memory_max` | `44G` | digits and optional `K`, `M`, `G` or `T` | `MemoryHigh` of the Strata unit. `MemoryMax` is derived from it, 10% above (48.4G for 44G; a size that does not divide evenly is rounded up and written in bytes), so there is no second key. Past `MemoryHigh` the kernel throttles the unit and reclaims its memory; past `MemoryMax` it kills the unit. The size depends on the model: Qwen3.8-Flash-Next IQ2_XS needs `44G` ([models.md](models.md)). |
 | `keep_in_ram` | `true` | `true` or `false` | Keep the model server's memory in RAM: its unit gets `MemorySwapMax=0`, so the kernel never swaps it out, and `LimitMEMLOCK=infinity`, so the engine can lock its model as it asks to. Off, a PC short of memory swaps part of the model out between requests and back in on the next one; while it does, the graphics driver pauses the GPU ([Keeping the model in RAM](#keeping-the-model-in-ram)). Turn it off only with swap on a disk and a game that needs that memory more than Jarvis needs a quick answer. |
@@ -876,7 +876,7 @@ below, not the channel's; only a key the table lists as unset (`thinking_max`, a
 | `thinking` | `medium` | `low` |
 | `thinking_tokens` | `2048` | `512` |
 | `thinking_max` | unset | unset |
-| `thinking_raised_tokens` | `4096` | `2048` |
+| `thinking_raised_tokens` | `8192` | `2048` |
 | `auto` | `true` | `false` |
 
 The chat's overlay is for long, written work: time is its ceiling (four hours by default), the step and call
@@ -1073,6 +1073,25 @@ Add local BlueTTS style JSON files under `[audio.bluetts.voices.<name>]` (see
 | `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
 | `espeak_voice` | empty | up to 40 characters | Optional espeak-ng voice for English phonemization (for example, `"en-gb-x-rp"`). Empty uses the voice file's own `espeak_voice` or `"en-us"`. |
 | `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+
+### Custom Pocket TTS voices
+
+Add local Pocket TTS `.npz` voice embedding files under `[audio.pockettts.voices.<name>]` (see
+[ADR 0060](adr/0060-pockettts-local-voices.md)). `jarvis voice` and the web chat catalogue list each as
+`pockettts:<name>`. Pocket TTS speaks English only; non-English replies automatically fall back to
+`audio.fallback_voice` or a gender-matched installed BlueTTS/Kokoro voice. Restart the voice service after
+editing these tables.
+
+| `[audio.pockettts.voices.<name>]` key | Default | Range | What it does |
+|---|---|---|---|
+| `file` | required | absolute `.npz` path | Local Pocket TTS voice embedding archive (`voice_embeddings` + metadata). |
+| `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
+| `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
+| `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
+| `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+| `temperature` | automatic | 0 to 2 | Flow sampling temperature. Omit to use the voice file's setting (default `0.50`). |
+| `lsd_steps` | automatic | integer, 1 to 16 | Flow-matching steps per latent frame. Omit to use the voice file's setting (default `6`). |
+| `precision` | automatic | `"mixed"`, `"int8"`, `"fp32"` | ONNX precision mode (`"mixed"` uses `flow_lm_main_int8.onnx` with FP32 flow head and Mimi decoder). Omit to use the voice file's setting (default `"mixed"`). |
 
 ### Dictation and meetings
 
@@ -1403,7 +1422,7 @@ the hidden files under home stay shut unless you open them.
 
 ## `[testers]`: tester accounts and their limits
 
-Only the web chat's backend reads this section ([ADR 0060](adr/0060-testers-run-jarvis-on-their-own-computer.md)).
+Only the web chat's backend reads this section ([ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md)).
 Every account has a tier: T0 has no limit, T1 is the default, and your own `--owner` account is T0. You give
 an account another tier with `python -m jarvis.webchat --state-dir … --tier T2 <account>` or on the Accounts
 page. A tier's five-hour window starts at the account's first call and ends five hours later; its week

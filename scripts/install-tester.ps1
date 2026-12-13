@@ -1,4 +1,4 @@
-# Install or update the Jarvis tester CLI on Windows PowerShell (ADR 0060).
+# Install or update the Jarvis tester CLI on Windows PowerShell (ADR 0061).
 # Usage:
 #   irm https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.ps1 | iex
 $ErrorActionPreference = "Stop"

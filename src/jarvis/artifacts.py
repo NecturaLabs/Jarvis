@@ -1,4 +1,4 @@
-"""Saved workspace artifacts: Jarvis tools to create, update, list and delete them (ADR 0060).
+"""Saved workspace artifacts: Jarvis tools to create, update, list and delete them (ADR 0061).
 
 Artifacts live sorted under `artifacts/<category>/<slug>.<ext>` inside the user's workspace:
 research reports, plans, standalone HTML pages, code snippets and notes. All writes stay inside

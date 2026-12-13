@@ -1,4 +1,4 @@
-"""Artifact sharing metadata and isolated view-only sessions (ADR 0060).
+"""Artifact sharing metadata and isolated view-only sessions (ADR 0061).
 
 Kept in `artifacts.sqlite3` beside the web chat's state, completely separate from `access.sqlite3`.
 A view-only session (`jarvis-viewer` cookie) authenticates a visitor ONLY for shared artifacts

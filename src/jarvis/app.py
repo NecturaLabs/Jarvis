@@ -1008,11 +1008,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [
-                (transcripts or TranscriptSearch.here()).operation(
-                    room=limits.tool_text_chars - PAGE_HEADROOM
-                )
-            ]
+            [(transcripts or TranscriptSearch.here()).operation(room=room)]
             if config.privacy.transcripts
             else []
         ),
@@ -1393,8 +1389,10 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
 
     It is read for each request: the voice and the style can change while Jarvis runs.
     """
-    voice = config.audio.voice if voice_control is None else voice_control.setting()
-    return voice_note(voices.gender(voice, config.audio.rvc, config.audio.bluetts)) + persona.note()
+    audio = config.audio
+    voice = audio.voice if voice_control is None else voice_control.setting()
+    gender = voices.gender(voice, audio.rvc, audio.bluetts, audio.pockettts)
+    return voice_note(gender) + persona.note()
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
@@ -1540,7 +1538,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             web_owner=web_owner,
         )
         client = (
-            model
+            model.with_mode_settings(cfg.model)
             if model_client is not None or (shared_profile and model.remote)
             else strata_model(cfg, key)
         )

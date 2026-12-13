@@ -1,4 +1,4 @@
-"""Cross-platform interactive terminal chat for tester CLI mode (ADR 0060).
+"""Cross-platform interactive terminal chat for tester CLI mode (ADR 0061).
 
 Runs cleanly on Linux, macOS, and Windows without taking over the alternate screen, so
 per-command shell confirmations (`y` / `a` / `n`) and written-file notices read naturally

@@ -1,4 +1,4 @@
-"""Each account's Usage page and the owner's Accounts page (ADR 0060)."""
+"""Each account's Usage page and the owner's Accounts page (ADR 0061)."""
 
 import threading
 from contextlib import contextmanager

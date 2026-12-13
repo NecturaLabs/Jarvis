@@ -1,4 +1,4 @@
-"""Each account's use of its tier's limits (ADR 0060): windows, tiers, refusals and the log."""
+"""Each account's use of its tier's limits (ADR 0061): windows, tiers, refusals and the log."""
 
 import sqlite3
 from typing import TYPE_CHECKING

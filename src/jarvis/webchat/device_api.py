@@ -1,4 +1,4 @@
-"""The web chat's device sign-in routes: the CLI's side and the page's side (ADR 0060).
+"""The web chat's device sign-in routes: the CLI's side and the page's side (ADR 0061).
 
 The CLI's routes take no cookie and no page origin: a browser on another site cannot send them
 JSON, as the server answers no preflight but the page's. Each returns the body and the status.

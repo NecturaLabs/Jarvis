@@ -579,6 +579,20 @@ def test_coding_mode_on_the_same_model_and_context_needs_no_restart(tmp_path: Pa
     assert modes.current() == "coding"
 
 
+def test_differing_reasoning_budget_alone_needs_no_strata_restart(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=12288)
+    _installed(cfg)
+    units = _Units()
+    switcher = _switcher(cfg, units, _Server(), _Audit())
+
+    assert not switcher.needs_restart("coding")
+    done = switcher.switch("coding", "owner")
+
+    assert (done.changed, done.restarted) == (True, False)
+    assert units.restarts == 0
+    assert modes.current() == "coding"
+
+
 def test_a_stopped_server_gets_its_new_profile_and_no_restart(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     _installed(cfg)

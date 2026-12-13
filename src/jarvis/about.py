@@ -255,7 +255,9 @@ def _seconds(value: float) -> str:
 
 def _voice_line(config: Config) -> str:
     """Return the voice by its plain name ("Heart", or as it is set when the catalogue lacks it)."""
-    found = voices.find(config.audio.voice, config.audio.rvc, config.audio.bluetts)
+    found = voices.find(
+        config.audio.voice, config.audio.rvc, config.audio.bluetts, config.audio.pockettts
+    )
     speed = config.audio.speech_speed
     return (
         f"Voice: {found.name if found is not None else config.audio.voice},"

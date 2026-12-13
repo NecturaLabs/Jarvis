@@ -1,6 +1,6 @@
 # ADR: Run entirely on this PC, with no hosted backend
 
-**Status:** accepted; amended by [ADR 0057](0057-speech-server.md) (2026-12-10): speech-to-text may run on another machine of the owner's; amended by [ADR 0060](0060-testers-run-jarvis-on-their-own-computer.md) (2026-12-12): testers' computers borrow the owner's model through the web chat's gateway
+**Status:** accepted; amended by [ADR 0057](0057-speech-server.md) (2026-12-10): speech-to-text may run on another machine of the owner's; amended by [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) (2026-12-12): testers' computers borrow the owner's model through the web chat's gateway
 **Date:** 2026-11-21
 
 ## Context and problem statement

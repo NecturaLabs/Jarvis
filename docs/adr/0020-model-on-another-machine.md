@@ -1,6 +1,6 @@
 # ADR: Where the model can run
 
-**Status:** accepted (2026-11-26); amended by [ADR 0057](0057-speech-server.md) (2026-12-10): transcription may run on another machine too; amended by [ADR 0060](0060-testers-run-jarvis-on-their-own-computer.md) (2026-12-12): a signed-in tester's computer reaches the model through the web chat's gateway
+**Status:** accepted (2026-11-26); amended by [ADR 0057](0057-speech-server.md) (2026-12-10): transcription may run on another machine too; amended by [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) (2026-12-12): a signed-in tester's computer reaches the model through the web chat's gateway
 **Date:** 2026-11-26
 
 ## Context

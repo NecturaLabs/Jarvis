@@ -1,4 +1,4 @@
-"""Safety gates and local tools for tester CLI mode (ADR 0060, amending ADR 0041 for testers).
+"""Safety gates and local tools for tester CLI mode (ADR 0061, amending ADR 0041 for testers).
 
 Before Jarvis touches a folder on a tester's computer, the tester must trust it (stored in
 `trusted-folders.json`). Before every shell command runs, the tester is prompted (`y` once, `a`

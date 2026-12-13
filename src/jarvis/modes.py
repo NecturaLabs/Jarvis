@@ -477,6 +477,26 @@ class Switched:
     stopped: bool = False
 
 
+def _profile_changed(profile: dict[str, object], current_text: str | None) -> bool:
+    """Return whether `profile` differs from `current_text` in any server-restarting field.
+
+    `reasoning_budget_tokens` in the profile is only a fallback for requests that omit one; Jarvis
+    sends a per-request cap on every thinking call, so changing it alone never warrants a restart.
+    """
+    if current_text is None:
+        return True
+    try:
+        current: object = json.loads(current_text)
+    except ValueError:
+        return True
+    if not isinstance(current, dict):
+        return True
+    strip = "reasoning_budget_tokens"
+    return {k: v for k, v in profile.items() if k != strip} != {
+        k: v for k, v in current.items() if k != strip
+    }
+
+
 def _texts() -> tuple[str | None, str | None]:
     """Return the model server's profile and unit as they are on disk."""
     found: list[str | None] = []
@@ -560,7 +580,7 @@ class Switcher:
             profile = services.strata_profile(effective(self._config, to))
         except ConfigError:
             return True
-        return json.dumps(profile, indent=1) + "\n" != _texts()[0]
+        return _profile_changed(profile, _texts()[0])
 
     def switch(  # ruff: ignore[too-many-parameters] - the switch and how the caller shows it
         self,
@@ -683,7 +703,7 @@ class Switcher:
     ) -> bool:
         """Whether writing the model server's files for `served` changes either of them."""
         return (
-            json.dumps(profile, indent=1) + "\n" != before[0]
+            _profile_changed(profile, before[0])
             or services.strata_unit(served, paths.strata_key_file()) != before[1]
         )
 
@@ -744,8 +764,10 @@ class Switcher:
         Before `jarvis setup` has written the unit there is no model server to change.
         """
         config = effective(self._config, to)
-        services.strata_profile(config)  # refuses a run config that cannot be served
+        profile = services.strata_profile(config)  # refuses a run config that cannot be served
         if before[1] is None:
+            return False
+        if not self._changes_files(profile, config, before):
             return False
         services.write_strata_profile(config)
         services.write_strata_unit(config, paths.strata_key_file())

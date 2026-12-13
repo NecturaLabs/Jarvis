@@ -47,8 +47,8 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
-| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `vendor/renikud_onnx.py` | Kokoro (timed) and BlueTTS v3 ONNX speech (RenikudPlus G2P). | Play audio; download. |
-| `cloning/`: `recordings.py`, `voice.py`, `judges.py`, `fit.py`, `say.py` | Makes a BlueTTS voice; only `tools/voice_clone.py` uses it (ADR 0059). | Be imported elsewhere. |
+| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `vendor/renikud_onnx.py` | Kokoro, BlueTTS v3, and Pocket TTS ONNX speech. | Play audio; download. |
+| `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvis speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
 | `levels.py` | The sound levels of one capture, logged before transcribing. | Keep or log the sound. |
@@ -176,7 +176,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py` | `config.toml`: the validated, versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
+| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py` | `config.toml`: the validated, versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### The chat window

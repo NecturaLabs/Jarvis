@@ -1,4 +1,4 @@
-"""`[testers]` configuration: tier token limits and gateway caps (ADR 0060)."""
+"""`[testers]` configuration: tier token limits and gateway caps (ADR 0061)."""
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,14 +8,14 @@ class _Section(BaseModel):
 
 
 class TierLimits(_Section):
-    """One tier's usage limits, in tokens; unset is no limit for that window (ADR 0060)."""
+    """One tier's usage limits, in tokens; unset is no limit for that window (ADR 0061)."""
 
     five_hours: int | None = Field(default=None, ge=1)
     week: int | None = Field(default=None, ge=1)
 
 
 class TestersConfig(_Section):
-    """What a tester account may use through the web chat's gateway and web chat (ADR 0060).
+    """What a tester account may use through the web chat's gateway and web chat (ADR 0061).
 
     Each account has a tier: T0 has no limit (the owner's account is T0), T1 is the default.
     Tokens are those Strata reports, prompt and reply together; a prompt token Strata read from

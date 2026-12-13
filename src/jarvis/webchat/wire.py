@@ -18,6 +18,8 @@ MAX_WORDS: Final = 40_000
 MAX_SUMMARY: Final = 400_000
 MAX_STEER_WORDS: Final = 10_000
 MAX_STEERS: Final = 16
+MAX_LEDGER: Final = 120
+MAX_LEDGER_ENTRY: Final = 240
 _STATUSES = frozenset({"pending", "in_progress", "completed"})
 _NUMBER_LIMIT = 10**9
 _DEPTH = 12
@@ -110,37 +112,54 @@ def _words_ok(raw: dict[str, object]) -> bool:
     )
 
 
+def _ledger_ok(raw: object) -> list[str] | None:
+    """Return a bounded ledger list, or None when malformed."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_LEDGER:
+        return None
+    if not all(isinstance(entry, str) and len(entry) <= MAX_LEDGER_ENTRY for entry in raw):
+        return None
+    return list(raw)
+
+
 def clean_checkpoint(raw: object) -> dict[str, object] | None:
     """Keep a snapshot of a running request, to resume it after a restart.
 
-    Only the keys the agent writes are kept (`version` 1, `words`, `steers`, `summary`, `todos`,
-    `mode`, `provenance`, `elapsed_s`), each bounded. The snapshot stays on the server and goes
-    back only to this profile's own worker.
+    Only the keys the agent writes are kept (`version` 1, `words`, `steers`, `summary`, `ledger`,
+    `todos`, `mode`, `provenance`, `elapsed_s`, `thorough`), each bounded. The snapshot stays on
+    the server and goes back only to this profile's own worker.
     """
     if not isinstance(raw, dict) or raw.get("version") != 1 or not _words_ok(raw):
         return None
-    todos, provenance, elapsed = (
+    todos, provenance, elapsed, ledger, thorough = (
         clean_todos(raw.get("todos", [])),
         raw.get("provenance", {}),
         _seconds(raw.get("elapsed_s", 0)),
+        _ledger_ok(raw.get("ledger")),
+        raw.get("thorough", False),
     )
     if (
         raw.get("mode", "normal") not in MODES
         or todos is None
         or elapsed is None
-        or not isinstance(provenance, dict)
-        or not _plain(provenance)
+        or ledger is None
+        or not isinstance(thorough, bool)
     ):
+        return None
+    if not isinstance(provenance, dict) or not _plain(provenance):
         return None
     clean: dict[str, object] = {
         "version": 1,
         "words": raw["words"],
         "steers": list(raw.get("steers", [])),
         "summary": raw.get("summary", ""),
+        "ledger": ledger,
         "todos": todos,
         "mode": raw.get("mode", "normal"),
         "provenance": provenance,
         "elapsed_s": elapsed,
+        "thorough": thorough,
     }
     return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_CHECKPOINT else None
 

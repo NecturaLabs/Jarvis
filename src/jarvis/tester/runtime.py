@@ -1,4 +1,4 @@
-"""Tester-mode runtime: builds the local agent wired to the owner's model gateway (ADR 0060).
+"""Tester-mode runtime: builds the local agent wired to the owner's model gateway (ADR 0061).
 
 Everything runs on the tester's own computer except model completions, usage lookups, and optional
 remote workspace/artifact operations. Conversations and audit logs stay local on the tester's

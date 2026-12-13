@@ -24,7 +24,6 @@ from jarvis.webchat.preview import (
     preview_prompt,
     preview_stats,
     preview_thinking,
-    recent_turns,
 )
 from jarvis.webchat.queue import Queues
 from jarvis.webchat.run_meta import (
@@ -244,7 +243,7 @@ class ChatService:
         default_factory=dict[str, deque[tuple[str, float]]]
     )
     queues: Queues = field(default_factory=Queues)  # what each chat sends next (ADR 0055)
-    # Told of the tokens each request spent, by profile, for its usage limits (ADR 0060)
+    # Told of the tokens each request spent, by profile, for its usage limits (ADR 0061)
     on_spent: Callable[[str, Spent], object] | None = None
     on_workspace_written: Callable[[str, int], object] | None = None
     draining: bool = False
@@ -1083,6 +1082,7 @@ class ChatService:
                 sent=sent,
                 mode=web_turn.mode,
                 memory=web_turn.memory,
+                summary=web_turn.summary,
                 context=stats.get("context"),
             ):
                 extra["reply_images"] = shown
@@ -1107,7 +1107,7 @@ class ChatService:
         return speaking
 
     def _count(self, chats: Chats, stats: dict[str, object]) -> None:
-        """Count the tokens a request spent against its account, finished or not (ADR 0060)."""
+        """Count the tokens a request spent against its account, finished or not (ADR 0061)."""
         if self.on_spent is not None and isinstance(spent := stats.get("spent"), Spent):
             self.on_spent(chats.file.parent.name, spent)
 
@@ -1168,6 +1168,7 @@ class ChatService:
             chats.web_state(key) if key and self.sandbox is not None else "",
             web_owner=web_owner,
             mode=chats.mode(key) if key else "normal",
+            prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
         )
         if resume and resume.checkpoint and resume.checkpoint.get("mode") in MODES:
             web_turn.mode = str(resume.checkpoint["mode"])
@@ -1420,7 +1421,7 @@ class ChatService:
             return sandbox.reply(
                 chats.file.parent,
                 self.model,
-                recent_turns(history, words),
+                history,
                 words,
                 cancelled=cancelled,
                 draft=relay,
@@ -1465,7 +1466,7 @@ class ChatService:
             preview_messages(history, words, prompt, pictures),
             [],
             on_delta=preview_delta(send, web_turn, speaker),
-            max_tokens=1024 + (thinking.tokens if thinking is not None else 0),
+            max_tokens=1024,
             timeout_s=90,
             cancelled=cancelled,
             thinking=thinking,

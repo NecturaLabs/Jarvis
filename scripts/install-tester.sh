@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install or update the Jarvis tester CLI on Linux and macOS (ADR 0060).
+# Install or update the Jarvis tester CLI on Linux and macOS (ADR 0061).
 # Usage:
 #   curl -LsSf https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.sh | sh
 set -eu

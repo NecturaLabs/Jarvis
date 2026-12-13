@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis.webchat.steps import StepRow, read_trace
+from jarvis.webchat.turn_memory import clean_summary
 from jarvis.webchat.wire import read_todos
 
 if TYPE_CHECKING:
@@ -196,6 +197,10 @@ class Chats:
                         );
                         CREATE TABLE IF NOT EXISTS chat_context (
                             chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL,
+                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                        );
+                        CREATE TABLE IF NOT EXISTS chat_memory_summary (
+                            chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL,
                             FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                         );
                         """)
@@ -433,6 +438,28 @@ class Chats:
             ).fetchone()
         return str(row[0]) if row is not None else ""
 
+    def memory_summary(self, key: str) -> dict[str, Any] | None:
+        """Return the chat's persisted cross-turn summary and how many stored turns it covers."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT upto, snapshot FROM chat_memory_summary WHERE chat = ?", (key,)
+            ).fetchone()
+            if row is None:
+                return None
+            upto = int(row[0])
+            try:
+                parsed: object = json.loads(str(row[1]))
+            except ValueError:
+                return None
+            cleaned = clean_summary(parsed)
+            if cleaned is None or cleaned.get("clear"):
+                return None
+            folded_row = db.execute(
+                "SELECT COUNT(*) FROM turn WHERE chat = ? AND seq <= ?", (key, upto)
+            ).fetchone()
+            cleaned["folded"] = int(folded_row[0]) if folded_row is not None else 0
+            return cleaned
+
     def add(  # ruff: ignore[too-many-parameters] - one turn and where its transcript is
         self,
         key: str,
@@ -451,6 +478,7 @@ class Chats:
         mode: str = "normal",
         todos: Sequence[dict[str, str]] = (),
         memory: dict[str, Any] | None = None,
+        summary: dict[str, Any] | None = None,
         context: object = None,
         stopped: bool = False,
     ) -> list[ReplyImage]:
@@ -515,6 +543,8 @@ class Chats:
                     "INSERT INTO turn_memory VALUES (?, ?)",
                     (turn, json.dumps(memory, ensure_ascii=False)),
                 )
+            if summary is not None:
+                _save_summary(db, key, turn, summary)
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
             if refs:
                 db.executemany(
@@ -597,4 +627,35 @@ def _keep_effort(db: sqlite3.Connection, key: str, effort: str) -> None:
         "INSERT INTO chat_effort VALUES (?, ?) "
         "ON CONFLICT(chat) DO UPDATE SET effort = excluded.effort",
         (key, effort),
+    )
+
+
+def _save_summary(
+    db: sqlite3.Connection, key: str, new_turn: int | None, summary: dict[str, Any]
+) -> None:
+    """Persist or clear a chat's cross-turn memory summary."""
+    cleaned = clean_summary(summary)
+    if cleaned is None:
+        return
+    if cleaned.get("clear"):
+        db.execute("DELETE FROM chat_memory_summary WHERE chat = ?", (key,))
+        return
+    folded = int(cleaned["folded"])
+    if folded <= 0 or new_turn is None:
+        return
+    row = db.execute(
+        "SELECT seq FROM turn WHERE chat = ? AND seq < ? ORDER BY seq LIMIT 1 OFFSET ?",
+        (key, new_turn, folded - 1),
+    ).fetchone()
+    if row is None:
+        return
+    payload = {
+        "summary": cleaned["summary"],
+        "outside": cleaned["outside"],
+        "private": cleaned["private"],
+    }
+    db.execute(
+        "INSERT INTO chat_memory_summary VALUES (?, ?, ?) "
+        "ON CONFLICT(chat) DO UPDATE SET upto = excluded.upto, snapshot = excluded.snapshot",
+        (key, int(row[0]), json.dumps(payload, ensure_ascii=False)),
     )

@@ -35,8 +35,34 @@ from jarvis import config, paths
 from jarvis.audio.clean import CLEANER_MODEL, Cleaner
 from jarvis.cli.run import transcribers
 from jarvis.cloning import recordings
-from jarvis.cloning.fit import HEARD, Mark, calibrate_gain_db, evaluate, fit, pick, split
-from jarvis.cloning.judges import FILES, JUDGES, Judges, ParallelJudges, best_first, voiced
+from jarvis.cloning.fit import (
+    HEARD,
+    HELD,
+    LEAST,
+    Mark,
+    calibrate_gain_db,
+    evaluate,
+    fit,
+    pick,
+    split,
+)
+from jarvis.cloning.judges import (
+    FILES,
+    JUDGES,
+    Judges,
+    ParallelJudges,
+    best_first,
+    best_first_curated,
+    voiced,
+)
+from jarvis.cloning.pocket import (
+    MIMI_ENCODER,
+    POCKET_RATE,
+    PROMPT_S,
+    PocketEncoder,
+    pick_prompt,
+    pocket_speaker,
+)
 from jarvis.cloning.say import TAKES, BatchedSpeaker, Booth, speaker
 from jarvis.cloning.voice import ENCODER, RATE, SAME_SPEAKER, Encoder, Style, enough, read_style
 from jarvis.secretfile import private_folder, read_private, write_private
@@ -45,6 +71,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 BLUETTS = "voices/bluetts"
+POCKETTTS = "voices/pockettts"
 CLONED = "voices/cloned"
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _ACCENTS: dict[str, str] = {"us": "en-us", "gb": "en-gb-x-rp", "british": "en-gb-x-rp"}
@@ -82,11 +109,22 @@ def _needs(data_dir: Path, *files: str) -> None:
         raise CloneError(msg)
 
 
-def _voice_file(data_dir: Path, name: str) -> Path:
+def _voice_file(data_dir: Path, name: str, engine: str = "bluetts") -> Path:
     if not _NAME.fullmatch(name):
         msg = f"{name!r} is no name for a voice: use a to z, 0 to 9 and dashes"
         raise CloneError(msg)
-    return data_dir / CLONED / f"{name}.json"
+    suffix = ".npz" if engine == "pockettts" else ".json"
+    return data_dir / CLONED / f"{name}{suffix}"
+
+
+def _resolve_voice(data_dir: Path, name: str, engine: str | None) -> tuple[Path, str]:
+    if engine is not None:
+        return _voice_file(data_dir, name, engine), engine
+    blue = _voice_file(data_dir, name, "bluetts")
+    pocket = _voice_file(data_dir, name, "pockettts")
+    if pocket.is_file() and not blue.is_file():
+        return pocket, "pockettts"
+    return blue, "bluetts"
 
 
 def _given(args: argparse.Namespace) -> list[Path]:
@@ -179,8 +217,99 @@ def _saved_voice(  # ruff: ignore[too-many-parameters] - style, speaker, calibra
     return saved
 
 
+def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-many-locals]
+    """Make a Pocket TTS `.npz` voice from recordings and save it.
+
+    Raises:
+        CloneError: Required models or usable single-speaker recordings are missing.
+    """
+    from jarvis import pockettts
+
+    target = _voice_file(data_dir, args.name, "pockettts")
+    _needs(
+        data_dir,
+        f"{POCKETTTS}/{MIMI_ENCODER}",
+        *(f"{POCKETTTS}/{file}" for file in pockettts.MODEL_FILES),
+        *(() if args.no_clean else (CLEANER_MODEL,)),
+        *(f"{JUDGES}/{file}" for file in FILES),
+    )
+    cleaner = None if args.no_clean else Cleaner(data_dir / CLEANER_MODEL)
+    encoder, judges = PocketEncoder(data_dir / POCKETTTS), Judges(data_dir / JUDGES)
+    files = _given(args)
+    loaded = _load_clips(files, cleaner, do_split=args.split, strip_pauses=args.strip_pauses)
+    clips, _ = recordings.of_one_speaker(
+        loaded,
+        lambda c: judges.match[0](voiced(c.samples, c.rate)),
+        _CONSENSUS_THRESHOLDS[0],
+        extra=[(lambda c: judges.match[1](voiced(c.samples, c.rate)), _CONSENSUS_THRESHOLDS[1])],
+    )
+    print(
+        f"{len(files)} recordings, {len(clips)} of one speaker (consensus), "
+        f"{recordings.total_seconds(clips):.0f} s of speech"
+    )
+    if not clips:
+        msg = "no usable single-speaker recordings found"
+        raise CloneError(msg)
+    qualities = [judges.quality(c) for c in clips]
+    sims = _speaker_sims(clips, judges)
+    order = best_first_curated(qualities, sims, [c.seconds for c in clips])
+    ranked = [clips[i] for i in order]
+    mark: Mark | None = None
+    if args.best and len(ranked) >= LEAST:
+        good = np.random.default_rng(3).permutation(len(ranked) // 2)
+        out = {int(i) for i in good[: min(HELD, len(ranked) // 4)]}
+        heard = [clip for i, clip in enumerate(ranked) if i not in out]
+        held = [ranked[i] for i in sorted(out)]
+        emb, used, mark = pick_prompt(
+            heard,
+            held,
+            encoder,
+            judges,
+            data_dir / POCKETTTS,
+            prompt_s=args.prompt_seconds,
+            temperature=args.temperature,
+            lsd_steps=args.lsd_steps,
+            precision=args.precision,
+        )
+    else:
+        emb, used = encoder.voice(ranked, max_s=args.prompt_seconds)
+    speak_fn = pocket_speaker(
+        data_dir / POCKETTTS,
+        temperature=args.temperature,
+        lsd_steps=args.lsd_steps,
+        precision=args.precision,
+    )
+    gain_db = calibrate_gain_db(speak_fn, emb, rate=POCKET_RATE)
+    real = judges.match[0].together(voiced(c.samples, c.rate) for c in ranked[:HEARD])
+    meta: dict[str, object] = {
+        "recordings": len(used),
+        "seconds": round(recordings.total_seconds(used), 2),
+        "prompt_frames": int(emb.shape[1]),
+        "gain_db": gain_db,
+        "temperature": (
+            args.temperature if args.temperature is not None else pockettts.DEFAULT_TEMPERATURE
+        ),
+        "lsd_steps": args.lsd_steps if args.lsd_steps is not None else pockettts.DEFAULT_LSD_STEPS,
+        "precision": args.precision if args.precision is not None else pockettts.DEFAULT_PRECISION,
+        "speaker": real.tolist(),
+    }
+    if mark is not None:
+        meta["likeness"] = round(mark.match, 4)
+        meta["referee"] = round(mark.referee, 4)
+        meta["natural"] = round(mark.natural, 3)
+    private_folder(target.parent)
+    pockettts.save_voice_npz(target, emb, meta)
+    print(
+        f"wrote {target}, from {len(used)} recordings "
+        f"({emb.shape[1]} frames, gain_db={gain_db:+.2f})"
+    )
+
+
 def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-many-locals]
     """Make a voice from the recordings and save it."""
+    if getattr(args, "engine", "bluetts") == "pockettts":
+        _build_pocket(args, data_dir)
+        return
     target = _voice_file(data_dir, args.name)
     _needs(
         data_dir,
@@ -281,46 +410,88 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-m
         CloneError: there is no such voice, or a model is missing.
     """
     _needs(data_dir, *(f"{JUDGES}/{file}" for file in FILES))
-    voice = _voice_file(data_dir, args.name)
-    saved = read_private(voice)
-    if saved is None:
+    voice, engine = _resolve_voice(data_dir, args.name, getattr(args, "engine", None))
+    if not voice.is_file():
         msg = f"no voice is called {args.name}: make it with `build {args.name}`"
         raise CloneError(msg)
-    parsed = json.loads(saved)
-    style = read_style(saved)
-    real = np.asarray(parsed["speaker"], np.float32)
     judges = Judges(data_dir / JUDGES)
     hear = None
     if not args.unchecked:
         hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
-    raw_espeak = parsed.get("espeak_voice")
-    espeak_voice = _espeak_voice(args.accent) or (raw_espeak if isinstance(raw_espeak, str) else "")
-    cfg_schedule = _parse_cfg_schedule(args.cfg_schedule) or parsed.get("cfg_schedule")
-    speed_map = parsed.get("speed_scale")
-    default_speed = float(speed_map.get(args.language, 1.0)) if isinstance(speed_map, dict) else 1.0
-    booth = Booth(
-        speaker(
-            data_dir / BLUETTS,
-            args.language,
-            espeak_voice=espeak_voice,
-            steps=args.steps if args.steps is not None else parsed.get("total_step"),
-            cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
-            cfg_schedule=cfg_schedule,
-            sway=args.sway if args.sway is not None else parsed.get("sway"),
-            speed=args.speed_scale if args.speed_scale is not None else default_speed,
-        ),
-        lambda sound: float(judges.match[0](voiced(sound, RATE)) @ real),
-        hear,
-    )
+    if engine == "pockettts":
+        from jarvis import pockettts
+
+        emb, meta = pockettts.load_voice_npz(voice)
+        real = np.asarray(meta["speaker"], np.float32) if "speaker" in meta else None
+        speak_fn = pocket_speaker(
+            data_dir / POCKETTTS,
+            temperature=(
+                args.temperature if args.temperature is not None else meta.get("temperature")
+            ),
+            lsd_steps=args.lsd_steps if args.lsd_steps is not None else meta.get("lsd_steps"),
+            precision=args.precision if args.precision is not None else meta.get("precision"),
+            gain_db=meta.get("gain_db"),
+        )
+        booth = Booth(
+            speak_fn,
+            (
+                (lambda sound: float(judges.match[0](voiced(sound, POCKET_RATE)) @ real))
+                if real is not None
+                else (lambda _sound: 0.0)
+            ),
+            hear,
+            rate=POCKET_RATE,
+        )
+        sounds = _speak_sentences(booth, emb, args.text, args.takes)
+        out_rate = POCKET_RATE
+    else:
+        saved = read_private(voice)
+        if saved is None:
+            msg = f"no voice is called {args.name}: make it with `build {args.name}`"
+            raise CloneError(msg)
+        parsed = json.loads(saved)
+        style_obj = read_style(saved)
+        real = np.asarray(parsed["speaker"], np.float32)
+        raw_espeak = parsed.get("espeak_voice")
+        espeak_voice = _espeak_voice(args.accent) or (
+            raw_espeak if isinstance(raw_espeak, str) else ""
+        )
+        cfg_schedule = _parse_cfg_schedule(args.cfg_schedule) or parsed.get("cfg_schedule")
+        speed_map = parsed.get("speed_scale")
+        default_speed = (
+            float(speed_map.get(args.language, 1.0)) if isinstance(speed_map, dict) else 1.0
+        )
+        blue_booth = Booth(
+            speaker(
+                data_dir / BLUETTS,
+                args.language,
+                espeak_voice=espeak_voice,
+                steps=args.steps if args.steps is not None else parsed.get("total_step"),
+                cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
+                cfg_schedule=cfg_schedule,
+                sway=args.sway if args.sway is not None else parsed.get("sway"),
+                speed=args.speed_scale if args.speed_scale is not None else default_speed,
+            ),
+            lambda sound: float(judges.match[0](voiced(sound, RATE)) @ real),
+            hear,
+        )
+        sounds = _speak_sentences(blue_booth, style_obj, args.text, args.takes)
+        out_rate = RATE
+    pcm = np.rint(np.clip(np.concatenate(sounds), -1, 1) * 32767).astype(np.int16)
+    recordings.write_wav(args.out, pcm, out_rate)
+    print(f"wrote {args.out} ({len(pcm) / out_rate:.1f} s)")
+
+
+def _speak_sentences[V](
+    booth: Booth[V], voice_data: V, lines: list[str], takes: int
+) -> list[NDArray[np.float32]]:
     sounds = []
-    for sentence in args.text:
-        take = booth.best_take(sentence, style, args.takes)
+    for sentence in lines:
+        take = booth.best_take(sentence, voice_data, takes)
         heard = "not checked" if take.wrong is None else f"{take.wrong} wrong words"
         print(f"likeness {take.likeness:.2f}, {heard}: {sentence}")
         sounds.append(take.sound)
-    pcm = np.rint(np.clip(np.concatenate(sounds), -1, 1) * 32767).astype(np.int16)
-    recordings.write_wav(args.out, pcm, RATE)
-    print(f"wrote {args.out} ({len(pcm) / RATE:.1f} s)")
+    return sounds
 
 
 def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-many-locals]
@@ -330,13 +501,10 @@ def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignor
         CloneError: there is no such voice, no usable reference recordings, or a model is missing.
     """
     _needs(data_dir, *(f"{JUDGES}/{file}" for file in FILES))
-    voice = _voice_file(data_dir, args.name)
-    saved = read_private(voice)
-    if saved is None:
+    voice, engine = _resolve_voice(data_dir, args.name, getattr(args, "engine", None))
+    if not voice.is_file():
         msg = f"no voice is called {args.name}: make it with `build {args.name}`"
         raise CloneError(msg)
-    parsed = json.loads(saved)
-    style = read_style(saved)
     judges = Judges(data_dir / JUDGES)
     loaded = [
         clip
@@ -352,24 +520,46 @@ def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignor
         _CONSENSUS_THRESHOLDS[0],
         extra=[(lambda c: judges.match[1](voiced(c.samples, c.rate)), _CONSENSUS_THRESHOLDS[1])],
     )
-    raw_espeak = parsed.get("espeak_voice")
-    espeak_voice = _espeak_voice(args.accent) or (raw_espeak if isinstance(raw_espeak, str) else "")
-    cfg_schedule = _parse_cfg_schedule(args.cfg_schedule) or parsed.get("cfg_schedule")
-    speed_map = parsed.get("speed_scale")
-    default_speed = float(speed_map.get("en", 1.0)) if isinstance(speed_map, dict) else 1.0
-    speak_fn = speaker(
-        data_dir / BLUETTS,
-        espeak_voice=espeak_voice,
-        steps=args.steps if args.steps is not None else parsed.get("total_step"),
-        cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
-        cfg_schedule=cfg_schedule,
-        sway=args.sway if args.sway is not None else parsed.get("sway"),
-        speed=args.speed_scale if args.speed_scale is not None else default_speed,
-    )
     hear = None
     if not args.unchecked:
         hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
-    report = evaluate(style, speak_fn, judges, clips[:HEARD], hear=hear)
+    if engine == "pockettts":
+        from jarvis import pockettts
+
+        emb, meta = pockettts.load_voice_npz(voice)
+        speak_fn = pocket_speaker(
+            data_dir / POCKETTTS,
+            temperature=(
+                args.temperature if args.temperature is not None else meta.get("temperature")
+            ),
+            lsd_steps=args.lsd_steps if args.lsd_steps is not None else meta.get("lsd_steps"),
+            precision=args.precision if args.precision is not None else meta.get("precision"),
+        )
+        report = evaluate(emb, speak_fn, judges, clips[:HEARD], hear=hear, rate=POCKET_RATE)
+    else:
+        saved = read_private(voice)
+        if saved is None:
+            msg = f"no voice is called {args.name}: make it with `build {args.name}`"
+            raise CloneError(msg)
+        parsed = json.loads(saved)
+        style = read_style(saved)
+        raw_espeak = parsed.get("espeak_voice")
+        espeak_voice = _espeak_voice(args.accent) or (
+            raw_espeak if isinstance(raw_espeak, str) else ""
+        )
+        cfg_schedule = _parse_cfg_schedule(args.cfg_schedule) or parsed.get("cfg_schedule")
+        speed_map = parsed.get("speed_scale")
+        default_speed = float(speed_map.get("en", 1.0)) if isinstance(speed_map, dict) else 1.0
+        speak_fn = speaker(
+            data_dir / BLUETTS,
+            espeak_voice=espeak_voice,
+            steps=args.steps if args.steps is not None else parsed.get("total_step"),
+            cfg_scale=args.cfg if args.cfg is not None else parsed.get("cfg_scale"),
+            cfg_schedule=cfg_schedule,
+            sway=args.sway if args.sway is not None else parsed.get("sway"),
+            speed=args.speed_scale if args.speed_scale is not None else default_speed,
+        )
+        report = evaluate(style, speak_fn, judges, clips[:HEARD], hear=hear)
     heard = "not checked" if report.wrong is None else f"{report.wrong} wrong words"
     print(
         f"{args.name}: match={report.match:.4f}, referee={report.referee:.4f} "
@@ -412,6 +602,18 @@ def _add_inference_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--speed-scale", type=float, default=None, help="Per-voice English speed scale (e.g. 0.96)"
     )
+    parser.add_argument(
+        "--temperature", type=float, default=None, help="Pocket TTS sampling temperature (0 to 2)"
+    )
+    parser.add_argument(
+        "--lsd-steps", type=int, default=None, help="Pocket TTS flow LSD steps (1 to 16)"
+    )
+    parser.add_argument(
+        "--precision",
+        choices=("mixed", "int8", "fp32"),
+        default=None,
+        help="Pocket TTS ONNX precision override",
+    )
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -421,6 +623,18 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     sub = parser.add_subparsers(required=True)
     made = sub.add_parser("build", help="make a voice")
     made.add_argument("name")
+    made.add_argument(
+        "--engine",
+        choices=("bluetts", "pockettts"),
+        default="bluetts",
+        help="target TTS engine (default: bluetts)",
+    )
+    made.add_argument(
+        "--prompt-seconds",
+        type=float,
+        default=PROMPT_S,
+        help=f"Pocket TTS audio prompt length in seconds (default: {PROMPT_S:g})",
+    )
     made.add_argument("--best", action="store_true", help="choose the recordings that clone best")
     made.add_argument("--fit", action="store_true", help="search for a closer voice (CMA-ES)")
     made.add_argument("--rounds", type=int, default=50, help="Stage 1 search rounds for --fit")
@@ -440,6 +654,9 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     ranked.set_defaults(run=rank)
     checked = sub.add_parser("eval", help="score a built voice in live single-take mode")
     checked.add_argument("name")
+    checked.add_argument(
+        "--engine", choices=("bluetts", "pockettts"), default=None, help="engine (auto by file)"
+    )
     _add_inference_flags(checked)
     checked.add_argument("--unchecked", action="store_true", help="skip speech-to-text WER check")
     checked.set_defaults(run=eval_voice)
@@ -455,6 +672,9 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     spoken.add_argument("text", nargs="+", help="one sentence each")
     spoken.add_argument("--out", type=Path, required=True)
     spoken.add_argument("--language", default="en")
+    spoken.add_argument(
+        "--engine", choices=("bluetts", "pockettts"), default=None, help="engine (auto by file)"
+    )
     _add_inference_flags(spoken)
     spoken.add_argument("--takes", type=int, default=TAKES)
     spoken.add_argument("--unchecked", action="store_true", help="have nobody listen to the words")

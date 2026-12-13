@@ -1,4 +1,4 @@
-"""Device sign-in for the tester CLI (ADR 0060): the store and the web chat's routes."""
+"""Device sign-in for the tester CLI (ADR 0061): the store and the web chat's routes."""
 
 import threading
 from contextlib import contextmanager

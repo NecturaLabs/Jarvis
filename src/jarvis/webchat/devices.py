@@ -1,4 +1,4 @@
-"""Computers signed in to the web chat's model gateway by the device grant (RFC 8628, ADR 0060).
+"""Computers signed in to the web chat's model gateway by the device grant (RFC 8628, ADR 0061).
 
 A tester's `jarvis login` asks for a code, the tester allows it on the web chat's `/device` page
 while signed in, and the computer gets an access token (an hour) and a refresh token (thirty days,

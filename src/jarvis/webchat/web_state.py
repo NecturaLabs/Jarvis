@@ -146,6 +146,8 @@ class WebTurn:
         default_factory=list[dict[str, str]]
     )  # the list it ends with
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
+    prior_summary: dict[str, Any] | None = None  # persisted cross-turn summary loaded before turn
+    summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped
 
 

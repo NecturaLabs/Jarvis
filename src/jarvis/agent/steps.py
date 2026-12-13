@@ -476,9 +476,7 @@ class AgentSteps(AgentCalls):
         lone_reply = len(calls) == 1 and str(obj(calls[0].get("function")).get("name")) == NO_ACTION
         if not lone_reply or (stream is not None and stream.cut):
             self._cut(stream)  # text before even a lone reply call was not the reply
-        turn.messages.append(
-            {"role": "assistant", "content": message_text(message), "tool_calls": calls}
-        )
+        turn.messages.append(_assistant_message(message, calls))
         turn.told = self._narrate(turn, hooks, calls)
         results = self._run_calls(calls, hooks, turn, cut=cut)
         if turn.switch:
@@ -585,9 +583,7 @@ class AgentSteps(AgentCalls):
         turn.call_cut = True
         whole = calls[:-1]
         cut = {**calls[-1], "function": {"name": name, "arguments": "{}"}}
-        turn.messages.append(
-            {"role": "assistant", "content": message_text(message), "tool_calls": [*whole, cut]}
-        )
+        turn.messages.append(_assistant_message(message, [*whole, cut]))
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         raw = obj(calls[-1].get("function")).get("arguments")
         note = CUT_BEFORE_ARGUMENTS if not str(raw or "").strip() else self._cut_note(name)
@@ -600,6 +596,24 @@ class AgentSteps(AgentCalls):
             return ""
         self._show_looks(turn)
         return None
+
+
+def _assistant_message(message: Mapping[str, Any], calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return an assistant tool-call message for the active turn, keeping its reasoning text.
+
+    Keeping `reasoning_content` within one turn preserves interleaved thinking across tool steps
+    and lets Strata continue its KV cache prefix without rolling back past the thought block;
+    `kept_work` drops it when the turn finishes and enters conversation memory.
+    """
+    kept: dict[str, Any] = {
+        "role": "assistant",
+        "content": message_text(message),
+        "tool_calls": calls,
+    }
+    thought = message.get("reasoning_content")
+    if isinstance(thought, str) and thought:
+        kept["reasoning_content"] = thought
+    return kept
 
 
 def _show_thinking(message: dict[str, Any], hooks: Hooks) -> None:

@@ -1,4 +1,4 @@
-"""A profile's workspace files as the web chat and a tester's computer reach them (ADR 0060).
+"""A profile's workspace files as the web chat and a tester's computer reach them (ADR 0061).
 
 The profile is always the signed-in account's, from the server's own sign-in check, never a
 path or ID the client sends; the path inside is checked by `workspaces`, which refuses

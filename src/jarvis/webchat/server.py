@@ -118,9 +118,9 @@ class Site:
     consent: Consent | None = None
     page: str = ""  # the origin that serves the page when it is hosted apart (Netlify), else ""
     google: GoogleAuth | None = None
-    devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0060
-    usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0060
-    artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0060
+    devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0061
+    usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0061
+    artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0061
     testers: TestersConfig = field(default_factory=TestersConfig)
 
     @property
@@ -623,10 +623,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/profile":
             try:
-                bluetts = (
-                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                audio = self._site.chat.speech.cfg.audio if self._site.chat.speech else None
+                profile = preferences(
+                    history.file.parent,
+                    bluetts=audio.bluetts if audio else None,
+                    pockettts=audio.pockettts if audio else None,
                 )
-                profile = preferences(history.file.parent, bluetts=bluetts)
             except ConfigError:
                 self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
                 return
@@ -877,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def standing(self, profile: str) -> Standing:
-        """Say whether an account may use the gateway now (ADR 0060)."""
+        """Say whether an account may use the gateway now (ADR 0061)."""
         return gateway_workspace.account_standing(self._site, profile)
 
     def _dispatch_public_get(self, path: str, query: str) -> bool:
@@ -921,7 +923,7 @@ class Handler(BaseHTTPRequestHandler):
         self._redirect(f"/a/{artifact_id}" if artifact_id else "/", self._set_cookie(VIEWER_COOKIE))
 
     def _gateway(self) -> None:
-        """Answer a signed-in computer's model call: an access token, never a cookie (ADR 0060)."""
+        """Answer a signed-in computer's model call: an access token, never a cookie (ADR 0061)."""
         self.close_connection = True
         site = self._site
         exchange = gateway.Exchange(
@@ -971,7 +973,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(*page_reply(store, self.path, body, profile=profile, session=session))
 
     def _device_cli(self) -> None:
-        """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0060)."""
+        """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0061)."""
         try:
             body = self._body(max_bytes=4096)
         except ValueError, TypeError, TimeoutError:
@@ -1101,10 +1103,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/profile":
             try:
-                bluetts = (
-                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                audio = self._site.chat.speech.cfg.audio if self._site.chat.speech else None
+                change(
+                    self._history(profile).file.parent,
+                    body,
+                    bluetts=audio.bluetts if audio else None,
+                    pockettts=audio.pockettts if audio else None,
                 )
-                change(self._history(profile).file.parent, body, bluetts=bluetts)
             except ValueError, ConfigError, OSError:
                 self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
             else:

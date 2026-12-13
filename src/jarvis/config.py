@@ -21,7 +21,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, logfiles, paths
+from jarvis import config_migrate, logfiles, paths, voiceconfig
 from jarvis.addresses import (
     CONTROL,
     DNS_HOST,
@@ -44,6 +44,13 @@ from jarvis.filedefaults import (
 from jarvis.files import write_atomic
 from jarvis.posixutil import flock_exclusive
 from jarvis.secretfile import private_folder
+from jarvis.voiceconfig import (
+    BlueTtsConfig,
+    BlueTtsVoiceConfig,
+    PocketTtsConfig,
+    PocketTtsVoiceConfig,
+    RvcVoiceName,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -156,9 +163,9 @@ class AgentConfig(_Section):
     memory_idle_s: float = Field(default=900.0, ge=0)  # forget after this long unused; 0 never
     memory_detail: MemoryDetail = "full"
     thinking: Effort = "none"
-    thinking_tokens: int = Field(default=192, ge=32, le=8192)
+    thinking_tokens: int = Field(default=192, ge=32, le=32768)
     thinking_max: Effort = "high"
-    thinking_raised_tokens: int = Field(default=768, ge=32, le=8192)
+    thinking_raised_tokens: int = Field(default=768, ge=32, le=32768)
     browser: bool = False  # offer the headless browser tools (`[browser]`), when installed
     tools: ToolMode = "all"  # offer every tool on every call, or only the groups the model asks for
 
@@ -186,8 +193,8 @@ class ChatConfig(AgentConfig):
     memory_tokens: int | None = Field(default=None, ge=0, le=200000)
     memory_idle_s: float = Field(default=0.0, ge=0)
     memory_detail: MemoryDetail = "full"
-    thinking_tokens: int = Field(default=512, ge=32, le=8192)
-    thinking_raised_tokens: int = Field(default=1024, ge=32, le=8192)
+    thinking_tokens: int = Field(default=1024, ge=32, le=32768)
+    thinking_raised_tokens: int = Field(default=4096, ge=32, le=32768)
     browser: bool = True
     resume: bool = True  # open the chat on the conversation it had last time
     verbosity: Literal["replies", "steps", "everything"] = "steps"
@@ -240,7 +247,7 @@ class StrataConfig(_Section):
     # `--vram-experts-gb`); the rest stay in RAM.
     expert_vram_gib: float = Field(default=1.0, ge=0, le=64)
     idle_unload_s: int = Field(default=86400, ge=30, le=86400)  # stays loaded (#34, decision 2)
-    reasoning_budget_tokens: int = Field(default=4096, gt=0, le=8192)
+    reasoning_budget_tokens: int = Field(default=4096, gt=0, le=32768)
     # Where Strata writes a raised effort (`effort_position`); empty: the run config's own.
     effort_position: Literal["", "start", "end"] = ""
     memory_max: str = Field(default="44G", pattern=r"^\d+[KMGT]?$")
@@ -377,8 +384,8 @@ WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 
 
 RVC_PREFIX = "rvc:"
-RVC_VOICE_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
-RvcVoiceName = Annotated[str, StringConstraints(pattern=RVC_VOICE_PATTERN)]
+RVC_VOICE_PATTERN = voiceconfig.RVC_VOICE_PATTERN
+STOCK_BLUETTS_VOICES = voiceconfig.STOCK_BLUETTS_VOICES
 SpeechLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}$")]
 
 
@@ -440,53 +447,6 @@ class RvcConfig(_Section):
         return self
 
 
-class BlueTtsVoiceConfig(_Section):
-    """One owner-configured local BlueTTS voice: a style JSON file on disk."""
-
-    file: SafePath  # absolute path to a BlueTTS voice .json file
-    about: SafeText = Field(default="", max_length=200)  # what it sounds like, for the catalogue
-    gender: Literal["", "female", "male"] = ""
-    accent: SafeText = Field(default="", max_length=40)  # e.g. "British"
-    espeak_voice: SafeText = Field(default="", max_length=40)  # e.g. "en-gb-x-rp"
-    gain_db: float | None = Field(default=None, ge=-24.0, le=18.0)
-
-    @model_validator(mode="after")
-    def _check(self) -> Self:
-        if not self.file.is_absolute() or self.file.suffix.lower() != ".json":
-            msg = "a BlueTTS voice's file must be the absolute path of a .json file"
-            raise ValueError(msg)
-        return self
-
-
-STOCK_BLUETTS_VOICES: frozenset[str] = frozenset(
-    {"noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara"}
-    | {"adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"}
-)
-
-
-class BlueTtsConfig(_Section):
-    """Owner-configured local BlueTTS voices (`bluetts:<name>`)."""
-
-    voices: dict[RvcVoiceName, BlueTtsVoiceConfig] = Field(
-        default_factory=dict[str, BlueTtsVoiceConfig]
-    )
-
-    @field_serializer("voices", when_used="json")
-    @staticmethod
-    def _dump_voices(voices: dict[str, BlueTtsVoiceConfig]) -> dict[str, dict[str, Any]]:
-        return {
-            name: voice.model_dump(mode="json", exclude_none=True) for name, voice in voices.items()
-        }
-
-    @model_validator(mode="after")
-    def _no_stock_collision(self) -> Self:
-        overlap = sorted(set(self.voices) & STOCK_BLUETTS_VOICES)
-        if overlap:
-            msg = f"custom BlueTTS voice name conflicts with built-in voice: {', '.join(overlap)}"
-            raise ValueError(msg)
-        return self
-
-
 class AudioConfig(_Section):
     """Microphone, wake word, end-of-speech and voice settings."""
 
@@ -544,6 +504,7 @@ class AudioConfig(_Section):
     kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
     bluetts: BlueTtsConfig = Field(default_factory=BlueTtsConfig)
+    pockettts: PocketTtsConfig = Field(default_factory=PocketTtsConfig)
     # A whisper.cpp server on another machine of the owner's, asked first; empty: Voxtype here.
     speech_server: Annotated[str, AfterValidator(speech_server_url)] = Field("", max_length=200)
     # What that server runs, for the web chat's diagnostics only (the server does not report it).
@@ -594,6 +555,13 @@ class AudioConfig(_Section):
         if not self.voice.startswith("bluetts:"):
             return None
         return self.bluetts.voices.get(self.voice.removeprefix("bluetts:"))
+
+    @property
+    def pockettts_voice(self) -> PocketTtsVoiceConfig | None:
+        """The owner-configured Pocket TTS voice `voice` names, or None."""
+        if not self.voice.startswith("pockettts:"):
+            return None
+        return self.pockettts.voices.get(self.voice.removeprefix("pockettts:"))
 
     @property
     def synth_voice(self) -> str:
@@ -1052,7 +1020,7 @@ class CodingChatConfig(_Section):
     thinking: Effort | None = "medium"
     thinking_tokens: int | None = Field(default=2048, ge=32, le=32768)
     thinking_max: Effort | None = None
-    thinking_raised_tokens: int | None = Field(default=4096, ge=32, le=32768)
+    thinking_raised_tokens: int | None = Field(default=8192, ge=32, le=32768)
     auto: bool = True
 
 

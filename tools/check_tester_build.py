@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Jarvis tester wheel contains ZERO owner-only modules, deps, or commands (ADR 0060).
+"""Verify the Jarvis tester wheel contains ZERO owner-only modules, deps, or commands (ADR 0061).
 
 Fails hard if any owner-only module (voice, audio, Spotify, desktop/PC, webchat server, setup,
 etc.), owner-only heavy dependency, or owner CLI command reaches the tester wheel, or if the

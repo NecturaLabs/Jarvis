@@ -137,8 +137,8 @@ def split_utterances(
     rate: int,
     *,
     min_s: float = LEAST_S,
-    max_s: float = 12.0,
-    pause_s: float = 0.25,
+    max_s: float = 8.0,
+    pause_s: float = 0.14,
 ) -> list[NDArray[np.float32]]:
     """Split `samples` on pauses into single-utterance segments between `min_s` and `max_s`."""
     step = round(rate * STEP_S)

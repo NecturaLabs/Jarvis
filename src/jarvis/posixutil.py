@@ -2,7 +2,7 @@
 
 On Linux and macOS every wrapper uses the real POSIX primitive (`fcntl.flock`, `os.fchmod`,
 `os.O_NOFOLLOW`, `os.getuid`, `os.geteuid`) with no behavioural change. On Windows (the tester
-CLI build, ADR 0060), missing POSIX attributes fall back cleanly so the tester CLI runs natively.
+CLI build, ADR 0061), missing POSIX attributes fall back cleanly so the tester CLI runs natively.
 """
 
 from __future__ import annotations

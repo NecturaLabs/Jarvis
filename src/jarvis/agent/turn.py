@@ -65,6 +65,7 @@ def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     work = answered_calls([copy.deepcopy(dict(message)) for message in messages])
     work = [without_pictures(message) for message in work]
     for message in work:
+        message.pop("reasoning_content", None)
         if message.get("role") == "tool" and str(message.get("content")).startswith(_HEARD):
             message["content"] = f"{_HEARD}{HEARD_NOT_KEPT}</data>"
     calls = [index for index, message in enumerate(work) if message.get("tool_calls")]

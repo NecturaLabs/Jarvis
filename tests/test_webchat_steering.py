@@ -154,10 +154,16 @@ def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="high")
     worker.answer(model, [], "Plan a trip.", lambda _t: None, effort="")
     worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="low")
-    chosen, default, coding = payloads
+    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="none")
+    worker.answer(model, [], "Write a program.", lambda _t: None, mode="coding", effort="high")
+    chosen, default, coding_floor, coding_off, coding_high = payloads
     assert chosen["reasoning_effort"] == "high"
+    assert chosen["reasoning_budget_tokens"] == 4096
     assert default["reasoning_effort"] == ChatConfig().thinking
-    assert coding["reasoning_effort"] == "low"
+    assert coding_floor["reasoning_effort"] == "medium"
+    assert coding_off["reasoning_effort"] == "none"
+    assert coding_high["reasoning_effort"] == "high"
+    assert coding_high["reasoning_budget_tokens"] == 8192
 
 
 def test_the_worker_reads_its_request_line_then_steers(

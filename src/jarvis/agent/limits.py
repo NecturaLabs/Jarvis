@@ -16,7 +16,7 @@ from jarvis.agent.constants import (
     REPLY_TOKENS,
     THINKING,
 )
-from jarvis.config import EFFORTS, MemoryDetail, ToolMode
+from jarvis.config import EFFORTS, Effort, MemoryDetail, ToolMode
 from jarvis.jsonutil import obj
 from jarvis.model import Thinking
 
@@ -28,6 +28,28 @@ if TYPE_CHECKING:
     from jarvis.config import AgentConfig
     from jarvis.model import ChatModel
     from jarvis.operations import Registry
+
+
+def thinking_budget(section: AgentConfig, effort: Effort) -> int:
+    """Return the thinking-token cap for `effort` under `section`.
+
+    `thinking_tokens` sets the cap for `low` and `thinking_raised_tokens` the cap for `high`,
+    with `medium` midway between them. A raised effort never thinks less than the starting one,
+    and a lower effort never thinks more than a higher one.
+    """
+    if effort == "none":
+        return 0
+    if section.thinking == "none":
+        high = section.thinking_raised_tokens
+        low = min(section.thinking_tokens, high)
+    else:
+        low = section.thinking_tokens
+        high = max(section.thinking_raised_tokens, low)
+    if effort == "low":
+        return low
+    if effort == "high":
+        return high
+    return (low + high) // 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,10 +112,11 @@ class Limits:
     def of(cls, section: AgentConfig, context_tokens: int) -> Limits:
         """Return the limits a config section sets, for a model with this context window.
 
-        A raised effort never thinks less than the one each request starts at, and a thorough
-        request never looks up less or has less time than any other.
+        Each effort scales between `thinking_tokens` (`low`) and `thinking_raised_tokens` (`high`)
+        via `thinking_budget`, so starting at a higher effort keeps that effort's cap and a raised
+        effort never thinks less than the one each request starts at. A thorough request never
+        looks up less or has less time than any other.
         """
-        started = 0 if section.thinking == "none" else section.thinking_tokens
         return cls(
             section.max_steps,
             section.max_tool_calls,
@@ -106,9 +129,9 @@ class Limits:
             section.memory_detail,
             None
             if section.thinking == "none"
-            else Thinking(section.thinking, section.thinking_tokens),
+            else Thinking(section.thinking, thinking_budget(section, section.thinking)),
             tuple(
-                Thinking(effort, max(section.thinking_raised_tokens, started))
+                Thinking(effort, thinking_budget(section, effort))
                 for effort in THINKING[
                     EFFORTS.index(section.thinking) : EFFORTS.index(section.thinking_max)
                 ]

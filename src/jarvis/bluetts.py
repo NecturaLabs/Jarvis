@@ -48,7 +48,7 @@ MODEL_FILES: tuple[str, ...] = (
 
 _HEBREW = re.compile(r"[\u0590-\u05ff]")
 _LANG_SWITCH = re.compile(r"\([^)]+\)")
-_HAPPY_I = re.compile(r"ɪ(?=(?:[\s.,!?;:\"'()\-]|$))")
+_HAPPY_I = re.compile(r"(?<![aeɔ])ɪ(?=(?:[\s.,!?;:\"'()\-]|$))")
 _SWAY_VEL_STEPS = 100.0
 _MIN_CFG_SCHEDULE = 2
 _MAX_CFG_SCHEDULE = 64
@@ -140,7 +140,12 @@ def _bundle(model_dir: str) -> BlueTtsBundle:
     def _open(name: str) -> ort.InferenceSession:
         return ort.InferenceSession(str(base / name), sess_options=opts, providers=providers)
 
-    vf = _open("vector_estimator.int8.onnx")
+    vf_name = (
+        "vector_estimator.onnx"
+        if (base / "vector_estimator.onnx").is_file()
+        else "vector_estimator.int8.onnx"
+    )
+    vf = _open(vf_name)
     voc = _open("vocoder.onnx")
     tts_cfg = cast("dict[str, Any]", json.loads((base / "tts.json").read_text(encoding="utf-8")))
     vocab_raw = cast(
@@ -203,8 +208,9 @@ def _espeak_ipa(text: str, lang: str, *, espeak_voice: str = "") -> str:
         # espeak-ng attaches trailing palatalization (ʲ) not present in BlueV3's training G2P.
         ipa = ipa.replace("ʲ", "")
         if voice == "en-gb-x-rp":
-            # Modern RP uses /i/ for word-final happy-vowels rather than espeak's lax vowel.
-            ipa = _HAPPY_I.sub("i", ipa)
+            # Modern RP uses /i/ for unstressed word-final happy-vowels (not diphthongs),
+            # and BlueV3's English training G2P uses schwa where espeak-ng RP emits open-mid /a/.
+            ipa = _HAPPY_I.sub("i", ipa).replace("ɐ", "ə")
     return ipa
 
 
@@ -217,7 +223,7 @@ def normalize_ipa(ipa: str, lang: str) -> str:
         text = text.replace("r", "ʁ").replace("g", "ɡ")
     for pattern, ligature in _AFFRICATES:
         text = pattern.sub(ligature, text)
-    if lang == "he":
+    if lang in {"he", "en"}:
         text = text.replace("ʦ", "ts")
     text = re.sub(r"\s+", " ", text).strip()
     if text and not _TERMINAL.search(text):
@@ -578,9 +584,15 @@ class BlueTTS:
         """Return `text` spoken as int16 PCM at SAMPLE_RATE."""
         parts: list[NDArray[np.float32]] = []
         gap = np.zeros(int(self._bundle.sample_rate * 0.12), dtype=np.float32)
+        fade_n = int(self._bundle.sample_rate * 0.006)
         for chunk in chunk_text(text, self._bundle.max_tokens):
             wav = self._synthesize_chunk(chunk)
             if wav.size:
+                if fade_n > 1 and wav.size > 2 * fade_n:
+                    wav = wav.copy()
+                    ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+                    wav[:fade_n] *= ramp
+                    wav[-fade_n:] *= ramp[::-1]
                 parts.extend((wav, gap))
         if not parts:
             return np.zeros(0, dtype=np.int16)

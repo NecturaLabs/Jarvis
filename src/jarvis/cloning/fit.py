@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     # Speaks a sentence in a voice; the same seed gives the same take.
     type Speak = Callable[[Style, str, int], NDArray[np.float32]]
+    type SpeakAny[V] = Callable[[V, str, int], NDArray[np.float32]]
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +72,8 @@ DEV_VAL_LINES = (
 )
 TEST_SEEDS = range(3)
 FIT_SEED = 100  # each round's takes differ from the last one's, and from the test's
-NATURAL_WEIGHT, NATURAL_ENOUGH = 0.14, 4.35
-STRAY_WEIGHT = 0.0015  # what it costs to leave the encoder's manifold
+NATURAL_WEIGHT, NATURAL_ENOUGH = 0.18, 4.45
+STRAY_WEIGHT = 0.0022  # what it costs to leave the encoder's manifold
 OWN_WAYS, STOCK_WAYS = 12, 10  # how many directions `directions` returns
 MANIFOLD_WAYS, STOCK_MANIFOLD_WAYS = 30, 14  # orthonormalized style_ttl directions
 DP_WAYS = 8  # decoupled duration-predictor style directions
@@ -93,9 +94,11 @@ def speech_dbfs(samples: NDArray[np.float32], rate: int) -> float:
     return float(10.0 * np.log10(float(kept.mean()) + 1e-12))
 
 
-def calibrate_gain_db(speak: Speak, style: Style, target_dbfs: float = TARGET_DBFS) -> float:
+def calibrate_gain_db[V](
+    speak: SpeakAny[V], style: V, target_dbfs: float = TARGET_DBFS, *, rate: int = RATE
+) -> float:
     """Return the gain in dB that brings `style` to `target_dbfs` over `TEST_LINES`."""
-    levels = [speech_dbfs(speak(style, line, 0), RATE) for line in TEST_LINES]
+    levels = [speech_dbfs(speak(style, line, 0), rate) for line in TEST_LINES]
     measured = float(np.median(levels))
     return round(float(np.clip(target_dbfs - measured, -18.0, 12.0)), 2)
 
@@ -360,8 +363,8 @@ def search(
     )
 
 
-def _wrong_on_test(
-    speak: Speak, style: Style, hear: Hear | None
+def _wrong_on_test[V](
+    speak: SpeakAny[V], style: V, hear: Hear | None, *, rate: int = RATE
 ) -> tuple[list[NDArray[np.float32]], int | None, float]:
     t0 = time.perf_counter()
     takes = [speak(style, line, 0) for line in TEST_LINES]
@@ -370,22 +373,23 @@ def _wrong_on_test(
         return takes, None, elapsed
     wrong = 0
     for line, take in zip(TEST_LINES, takes, strict=True):
-        pcm = np.rint(np.clip(at_16k(take, RATE), -1, 1) * 32767).astype(np.int16)
+        pcm = np.rint(np.clip(at_16k(take, rate), -1, 1) * 32767).astype(np.int16)
         wrong += wrong_words(line, hear(pcm))
     return takes, wrong, elapsed
 
 
-def evaluate(  # ruff: ignore[too-many-locals] - collects likeness, quality, acoustics and speed
-    style: Style,
-    speak: Speak,
+def evaluate[V](  # ruff: ignore[too-many-locals, too-many-parameters] - collects likeness, quality, acoustics and speed
+    style: V,
+    speak: SpeakAny[V],
     judges: Judges,
     held: Sequence[Clip],
     *,
     hear: Hear | None = None,
+    rate: int = RATE,
 ) -> Report:
     """Return single-take live quality, likeness, acoustics, loudness and speed for `style`."""
-    takes, wrong, elapsed = _wrong_on_test(speak, style, hear)
-    said = [voiced(take, RATE) for take in takes]
+    takes, wrong, elapsed = _wrong_on_test(speak, style, hear, rate=rate)
+    said = [voiced(take, rate) for take in takes]
     real = [voiced(clip.samples, clip.rate) for clip in held]
     ref_target = judges.referee.together(real)
     close = [
@@ -393,14 +397,14 @@ def evaluate(  # ruff: ignore[too-many-locals] - collects likeness, quality, aco
         for model in (*judges.match, judges.referee)
     ]
     ref_utts = [float(judges.referee(s) @ ref_target) for s in said]
-    naturals = [judges.natural(at_16k(take, RATE)) for take in takes]
-    dbfs = float(np.median([speech_dbfs(take, RATE) for take in takes]))
+    naturals = [judges.natural(at_16k(take, rate)) for take in takes]
+    dbfs = float(np.median([speech_dbfs(take, rate) for take in takes]))
     gain_db = round(float(np.clip(TARGET_DBFS - dbfs, -18.0, 12.0)), 2)
-    audio_s = sum(len(take) / RATE for take in takes)
+    audio_s = sum(len(take) / rate for take in takes)
 
     ref_acs = [acoustics(c.samples, c.rate) for c in held[:20]]
     ref_ltas = np.mean([a.ltas for a in ref_acs], axis=0)
-    said_acs = [acoustics(take, RATE) for take in takes]
+    said_acs = [acoustics(take, rate) for take in takes]
     f0s = [a.f0_med for a in said_acs if a.f0_med > 0]
     iqrs = [a.f0_iqr_st for a in said_acs if a.f0_med > 0]
     ltas_mean = np.mean([a.ltas for a in said_acs], axis=0)
@@ -471,10 +475,10 @@ def _rich_objective(m: dict[str, float], target_iqr: float, reg_sq: float) -> fl
     spk_u = 0.5 * (m["cam_u"] + m["res_u"])
     nat = (
         NATURAL_WEIGHT * min(NATURAL_ENOUGH, m["utmos"])
-        + 0.05 * min(4.05, m["utmos_min"])
-        + 0.04 * min(3.65, m["dns_ovr"])
+        + 0.06 * min(4.15, m["utmos_min"])
+        + 0.05 * min(3.75, m["dns_ovr"])
     )
-    expr = 0.012 * min(max(target_iqr, 3.0), m["f0_iqr"]) + 0.005 * min(10.0, m["hnr"])
+    expr = 0.012 * min(max(target_iqr, 3.0), m["f0_iqr"]) + 0.015 * min(13.5, m["hnr"])
     f0_pen = 0.020 * (max(0.0, abs(m["f0_dst"]) - 0.25) ** 2)
     ltas_pen = 0.015 * m["ltas_dist"]
     return spk_c + 0.25 * spk_u + nat + expr - f0_pen - ltas_pen - STRAY_WEIGHT * reg_sq
@@ -559,7 +563,9 @@ def _fit_fast(  # ruff: ignore[too-many-parameters] - two-stage batched CMA-ES
     tangents = encoder.acoustic_tangents(clips[:25])
     ways = manifold_directions(mixes, tangents, encoder.stock)
     start_ttl = first.ttl.ravel().astype(np.float64)
-    fixed_dp = first.dp.copy()
+    # Anchor initial cadence gently toward the clean studio stock manifold when reference DP drifts.
+    stock_dp = np.mean([s.dp for s in encoder.stock], axis=0).astype(np.float32)
+    fixed_dp = (0.35 * stock_dp + 0.65 * first.dp).astype(np.float32)
 
     # Target embeddings and acoustics come strictly from `clips` (never `trial.held`).
     tgt_clips = clips[:HEARD]

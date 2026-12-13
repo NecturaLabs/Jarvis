@@ -107,13 +107,15 @@ def channel_name(value: object) -> str:
 
 
 def message_tokens(message: dict[str, Any]) -> int:
-    """Return the tokens one message takes: its words and the calls it makes, with their arguments.
+    """Return the tokens one message takes: its words, reasoning and calls with their arguments.
 
     A call's arguments can be most of a message (a whole file being written), so they count.
     """
     calls = message.get("tool_calls")
     called = json.dumps(calls, ensure_ascii=False) if calls else ""
-    return tokens(f"{message.get('content') or ''}{called}")
+    thought = message.get("reasoning_content")
+    reasoning = thought if isinstance(thought, str) else ""
+    return tokens(f"{message.get('content') or ''}{reasoning}{called}")
 
 
 def _inert(text: str) -> str:

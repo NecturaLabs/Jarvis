@@ -6,6 +6,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Changed
+
+- Model facilitation, thinking budgets, context use, and Jarvis Web parity:
+  - Thinking budgets now scale cleanly across efforts (`low` at `thinking_tokens`, `medium` halfway, `high` at
+    `thinking_raised_tokens`), raising chat defaults (`1024` / `4096`) and coding chat high (`8192`) so
+    higher efforts are never choked at the `low` cap.
+  - Multi-step turns now keep `reasoning_content` on assistant tool-call messages within the active turn (preserving
+    interleaved thinking and Strata's KV cache continuation) while stripping it when saving turns to memory and
+    reclaiming old intra-turn thoughts before clearing tool results.
+  - Token-ratio calibration (`Agent._calibrate`) now calibrates downward as well as upward (with a 5% cushion and
+    0.65 floor) and scales real-token answer headroom consistently, unlocking the full configured context window.
+  - Shape-specific Strata engines declaring `strata-vision-hip` now keep their own versioned picture reader
+    instead of falling back to an older generic engine, and switching modes no longer restarts Strata when only
+    the profile's fallback `reasoning_budget_tokens` differs.
+  - Supplied `model_client` instances (including Jarvis Web) now apply coding mode's `request_timeout_s` and
+    sampling settings instead of timing out at the normal 120 s limit.
+  - Jarvis Web sandboxed turns no longer truncate history at 32,000 characters, persist cross-turn conversation
+    summaries per chat in SQLite, forward host thinking/reply/tool/memory/format budgets and `logit_bias` to
+    workers, preserve coding mode's effort floor when the UI slider is at default `low`, keep `ledger` and
+    `thorough` across checkpoint restarts, raise the displayed thought cap to 32,000 characters, and stop
+    double-adding `thinking.tokens` to `max_tokens` in preview mode.
+
 ### Added
 
 - Isolated cross-platform tester distribution (`tools/build_tester.py`, `tools/check_tester_build.py`),
@@ -14,7 +36,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   workflow (`.github/workflows/release.yml`) baking `TESTER_SERVER_URL` at release time. The tester
   wheel strips every owner-only module, heavy dependency and owner command, verified by the isolation check.
 
-- Tester remote CLI mode (ADR 0060): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),
+- Tester remote CLI mode (ADR 0061): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),
   `jarvis usage`, and `/usage` in chat. Signed-in testers send only model calls, usage queries, and
   optional remote workspace/artifact operations to the gateway while tools, folder trust, per-command
   shell approval (`y`/`a`/`n`), written-file size notices, `--yolo` (with warning and audit logging),
@@ -39,19 +61,30 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   use, pause it or sign out its computers, each change recorded. A paused account's web chat is refused
   too. `python -m jarvis.webchat --usage` prints every account's use and Strata's cache hit rate.
 
-- The web chat has a gateway for testers' computers (ADR 0060): `/gateway/v1/chat/completions`,
+- The web chat has a gateway for testers' computers (ADR 0061): `/gateway/v1/chat/completions`,
   `/gateway/v1/models` and `/gateway/v1/usage` take a computer's access token and forward its calls to Strata
   with the owner's key, which never leaves the owner's PC. Each account has a tier (T0 to T3, set with
   `--tier`) with a five-hour and a weekly token limit (`[testers]`), shared by the web chat and the CLI:
   over a limit a call is refused with the time it resets, and at 80 % a warning is sent. The gateway keeps
   token counts only, never conversation text.
 
-- A tester's computer can be signed in to the web chat with the device grant (ADR 0060): `/device/start`
+- A tester's computer can be signed in to the web chat with the device grant (ADR 0061): `/device/start`
   and `/device/token` give `jarvis login` an hour's access token and a thirty-day refresh token,
   replaced on every use, once the tester allows the code on the web chat's `/device` page.
   **Connections > Devices** lists and signs out an account's computers. A refresh token used twice
   signs its computer out. Only digests of codes and tokens are kept.
 
+- Local Pocket TTS (`english_2026-04`, CC-BY-4.0) ONNX speech engine (`src/jarvis/pockettts.py`, ADR 0060):
+  zero new Python dependencies (pure-Python SentencePiece Unigram Viterbi tokenizer, mixed-precision ONNX
+  Runtime, cached Flow-LM KV voice prefill, compact `float16` `.npz` voice archives). Configured under
+  `[audio.pockettts.voices.<name>]`, wired across `jarvis voice`, `set_voice`, `jarvis doctor` (with SHA-256
+  pins in `src/jarvis/models.py`), `voicefallback` (English with automatic BlueTTS fallback for Hebrew),
+  the web chat catalogue and live `/api/voice-preview`, `tools/get_speech_tools.py --only pockettts`, and
+  `tools/voice_clone.py --engine pockettts`.
+- BlueTTS v3 smoothness refinements: fixed the English RP `_HAPPY_I` diphthong bug (preserving `/aɪ eɪ ɔɪ/`),
+  mapped RP `ɐ → ə`, split English `-ts` affricates, added 6 ms raised-cosine chunk fades, auto-selected FP32
+  `vector_estimator.onnx` when present, and tuned `jarvis.cloning` utterance splitting, `HNR`/naturalness
+  weights, manifold regularization, and studio-anchored `style_dp`.
 - BlueTTS v3 inference now supports per-voice rising CFG schedules (`cfg_schedule`), sway sampling (`sway`), and
   cleaner English espeak-ng IPA normalization (removing spurious trailing `ʲ` and mapping word-final RP `ɪ` to `i`).
   `jarvis.cloning` and `tools/voice_clone.py` upgrade to full 144-frame (`10.03 s`) natural-pause reference encoding

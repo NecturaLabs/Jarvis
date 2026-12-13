@@ -96,6 +96,12 @@ NATURAL_PARTS = (
     ),
 )
 
+POCKETTTS = "voices/pockettts"
+POCKETTTS_BASE = (
+    HUB + "KevinAHM/pocket-tts-onnx/resolve/"
+    "58a6d00cf13d239b6748cb0769f35c580a8f606c/onnx/english_2026-04/"
+)
+
 # What is an ONNX file already, by where it goes under `data_dir`.
 READY = {
     JUDGES: (
@@ -137,6 +143,56 @@ READY = {
             ENCODER,
         ),
     ),
+    POCKETTTS: (
+        Download(
+            POCKETTTS_BASE + "bundle.json",
+            24_381,
+            "bab643150f437f37df080a710520ff39ed9ebd9a339f8ebdc739f7eddfc28b3f",
+            "bundle.json",
+        ),
+        Download(
+            POCKETTTS_BASE + "bos_before_voice.npy",
+            4_224,
+            "f46edf4f7007b7ba4ea58831f49d003e59e167b4641c44bb3addfe9231a780b1",
+            "bos_before_voice.npy",
+        ),
+        Download(
+            POCKETTTS_BASE + "tokenizer.model",
+            59_339,
+            "d461765ae179566678c93091c5fa6f2984c31bbe990bf1aa62d92c64d91bc3f6",
+            "tokenizer.model",
+        ),
+        Download(
+            POCKETTTS_BASE + "text_conditioner.onnx",
+            16_388_344,
+            "4ecee995fb69f85c7a7493d11f7b5ee15d9950facc7ab3f5c9c49ef1e03847bb",
+            "text_conditioner.onnx",
+        ),
+        Download(
+            POCKETTTS_BASE + "flow_lm_main_int8.onnx",
+            76_341_079,
+            "f9bd8106b79a0192c1c43399ab938fb24900a95c1c599870d75a884e99000116",
+            "flow_lm_main_int8.onnx",
+        ),
+        Download(
+            POCKETTTS_BASE + "flow_lm_flow.onnx",
+            39_097_095,
+            "085d239f68897e28fb06e95c743738ad8b8c092ee6dc55f5491313e81ff08062",
+            "flow_lm_flow.onnx",
+        ),
+        Download(
+            POCKETTTS_BASE + "mimi_decoder.onnx",
+            41_471_926,
+            "86f038caa02a96a0ff9c25526a0ff43a4906c418197ed72d3e30f720ac7ce802",
+            "mimi_decoder.onnx",
+        ),
+        Download(
+            POCKETTTS_BASE + "mimi_encoder.onnx",
+            39_768_446,
+            "853e2ca623b8782d94c3745ec6133bfdff7ce33d9b11128bd29ea03f28d76e3d",
+            "mimi_encoder.onnx",
+        ),
+    ),
 }
 
 
@@ -173,15 +229,22 @@ def export(model: str, parts: tuple[Download, ...], target: Path, client: httpx.
     print(f"made {target}")
 
 
-def install(data_dir: Path, *, only_clean: bool) -> None:
-    """Put every model in place under `data_dir`; `only_clean` leaves the cloning ones out.
+def install(data_dir: Path, *, only: str | None = None, only_clean: bool = False) -> None:
+    """Put every model in place under `data_dir`; `only` selects a single group.
 
     A file that could not be fetched or is not its release raises `DownloadError`, one that
     could not be written an OSError.
     """
+    if only_clean:
+        only = "clean"
     with httpx.Client(follow_redirects=True, timeout=TIMEOUT_S) as client:
+        if only == "pockettts":
+            (data_dir / POCKETTTS).mkdir(parents=True, exist_ok=True)
+            for item in READY[POCKETTTS]:
+                fetch(item, data_dir / POCKETTTS, client)
+            return
         export("cleaner", CLEANER_PARTS, data_dir / CLEANER_MODEL, client)
-        if only_clean:
+        if only == "clean":
             return
         for where, items in READY.items():
             (data_dir / where).mkdir(parents=True, exist_ok=True)
@@ -194,10 +257,12 @@ def main(argv: list[str] | None = None) -> int:
     """Get the models; 0 when they are all in place."""
     parser = argparse.ArgumentParser(description="Get Jarvis's speech cleaning and cloning models.")
     parser.add_argument("--data-dir", type=Path, default=None, help="Jarvis's data folder")
-    parser.add_argument("--only", choices=("clean",), help="the cleaner alone")
+    parser.add_argument(
+        "--only", choices=("clean", "pockettts"), help="fetch only the cleaner or Pocket TTS bundle"
+    )
     args = parser.parse_args(argv)
     try:
-        install(args.data_dir or config.load().data_dir, only_clean=args.only == "clean")
+        install(args.data_dir or config.load().data_dir, only=args.only)
     except (DownloadError, OSError) as exc:
         print(f"get_speech_tools: {exc}", file=sys.stderr)
         return 1

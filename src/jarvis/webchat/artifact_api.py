@@ -1,4 +1,4 @@
-"""Owner management and shared read-only routes for workspace artifacts (ADR 0060).
+"""Owner management and shared read-only routes for workspace artifacts (ADR 0061).
 
 Owner routes (`/api/artifacts*`) require an admitted Jarvis web session and act only on the
 account's own workspace under `artifacts/`. Shared viewer routes (`/a/<id>`, `/api/shared/artifact`)

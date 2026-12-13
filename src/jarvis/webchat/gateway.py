@@ -1,4 +1,4 @@
-"""The gateway a tester's signed-in computer reaches the model through (ADR 0060).
+"""The gateway a tester's signed-in computer reaches the model through (ADR 0061).
 
 Only model calls come here: `/gateway/v1/models` and `/gateway/v1/chat/completions` answer the
 same OpenAI-compatible contract Strata does (ADR 0020), for a valid access token alone, never a
@@ -7,7 +7,7 @@ and be under its usage limits. A call waits in the web chat's own line for a mod
 an account at a time, goes to Strata with the owner's key and no pinned prefix, and is cut off
 when the computer goes away. What a call said is never kept: the usage store keeps who, which
 computer, when and how many tokens. A computer's conversations stay on it; the web chat's stay
-in the web chat (ADR 0060, separate sessions).
+in the web chat (ADR 0061, separate sessions).
 """
 
 import contextlib

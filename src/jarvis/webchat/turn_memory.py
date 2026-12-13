@@ -11,13 +11,15 @@ import json
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis.memory import Turn, saved_turn
+from jarvis.memory import Conversation, Turn, saved_turn
 
 if TYPE_CHECKING:
     from jarvis.webchat.store import Message
 
 MAX_TURN_MEMORY = 96 * 1024  # characters of one kept turn, as JSON
 MAX_SENT_MEMORY = 384 * 1024  # characters of kept turns one request carries, newest first
+MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
+MAX_FOLDED_TURNS = 10_000
 
 
 def _size(memory: dict[str, Any]) -> int:
@@ -84,3 +86,52 @@ def sent_memory(history: list[Message]) -> list[Message]:
         sent.append(line)
     sent.reverse()
     return sent
+
+
+def snapshot_summary(
+    memory: Conversation,
+    folded: int,
+    *,
+    had_summary: bool = False,
+) -> dict[str, Any] | None:
+    """Return a chat's updated cross-turn summary when turns folded or the summary was cleared."""
+    text = memory.summary.strip()
+    if not text:
+        return {"clear": True} if had_summary else None
+    if folded <= 0 or len(text) > MAX_SUMMARY_CHARS:
+        return None
+    return {
+        "summary": text,
+        "outside": bool(memory.summary_outside),
+        "private": bool(memory.summary_private),
+        "folded": folded,
+    }
+
+
+def clean_summary(raw: object) -> dict[str, Any] | None:
+    """Return a bounded, valid cross-turn summary payload from a worker or database."""
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("clear") is True:
+        return {"clear": True}
+    text = raw.get("summary")
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_SUMMARY_CHARS:
+        return None
+    outside, private, folded = (
+        raw.get("outside", False),
+        raw.get("private", False),
+        raw.get("folded", 0),
+    )
+    if (
+        not isinstance(outside, bool)
+        or not isinstance(private, bool)
+        or type(folded) is not int
+        or not (0 <= folded <= MAX_FOLDED_TURNS)
+    ):
+        return None
+    return {
+        "summary": text.strip(),
+        "outside": outside,
+        "private": private,
+        "folded": folded,
+    }

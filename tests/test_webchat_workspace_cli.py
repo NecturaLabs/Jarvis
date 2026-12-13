@@ -1,4 +1,4 @@
-"""CLI workspace CRUD routes and hourly transfer limits (ADR 0060)."""
+"""CLI workspace CRUD routes and hourly transfer limits (ADR 0061)."""
 
 import base64
 import json

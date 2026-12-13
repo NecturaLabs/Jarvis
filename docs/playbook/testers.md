@@ -1,7 +1,7 @@
 # Testers playbook
 
 Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
-([ADR 0060](../adr/0060-testers-run-jarvis-on-their-own-computer.md), [testers.md](../testers.md)).
+([ADR 0061](../adr/0061-testers-run-jarvis-on-their-own-computer.md), [testers.md](../testers.md)).
 
 ## Onboard a tester
 

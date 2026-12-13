@@ -9,7 +9,7 @@ import ssl
 import threading
 import time
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -127,7 +127,7 @@ def _answer(
 
 @dataclass(frozen=True, slots=True)
 class Relayed:
-    """The model server's answer to a call relayed for someone else (the gateway, ADR 0060)."""
+    """The model server's answer to a call relayed for someone else (the gateway, ADR 0061)."""
 
     response: httpx.Response
 
@@ -554,6 +554,17 @@ class StrataModel:
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
 
+    def with_mode_settings(self, cfg: ModelConfig) -> StrataModel:
+        """Return a copy of this client with `cfg`'s sampling and request timeout applied."""
+        updated = self.config.model_copy(
+            update={
+                "temperature": cfg.temperature,
+                "thinking_temperature": cfg.thinking_temperature,
+                "request_timeout_s": cfg.request_timeout_s,
+            }
+        )
+        return self if updated == self.config else replace(self, config=updated)
+
     def file_missing(self) -> bool:
         """Return whether the server's model file is known and not there."""
         file = self.served_file()
@@ -611,7 +622,7 @@ class StrataModel:
     def relay(
         self, method: str, path: str, body: dict[str, Any] | None = None, *, stream: bool = False
     ) -> Generator[Relayed]:
-        """Send someone else's call (the web chat's gateway, ADR 0060) and hold its answer open.
+        """Send someone else's call (the web chat's gateway, ADR 0061) and hold its answer open.
 
         It goes with the key, trust and address checks the model's own calls use. Leaving the
         block closes the answer, which stops a streamed reply on the server's side.

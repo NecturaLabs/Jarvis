@@ -195,7 +195,7 @@ def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
                 "current": v.setting == current,
                 "default": v.setting == default,
             }
-            for v in voices.catalogue(audio.rvc, audio.bluetts)
+            for v in voices.catalogue(audio.rvc, audio.bluetts, audio.pockettts)
         ],
     }
 

@@ -1,4 +1,4 @@
-"""Tester remote CLI mode: creds, trust, gates, gateway client, and CLI commands (ADR 0060)."""
+"""Tester remote CLI mode: creds, trust, gates, gateway client, and CLI commands (ADR 0061)."""
 
 import argparse
 import io

@@ -1,4 +1,4 @@
-"""HTTP client for Jarvis's tester gateway, device grant, usage, and remote workspace (ADR 0060).
+"""HTTP client for Jarvis's tester gateway, device grant, usage, and remote workspace (ADR 0061).
 
 Talks only to the owner's configured web chat gateway with a computer's bearer token. Never
 hardcodes a backend address, never retries HTTP 429 limit refusals, formats reset times in the

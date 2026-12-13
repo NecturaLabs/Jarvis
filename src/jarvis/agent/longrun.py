@@ -245,6 +245,19 @@ class AgentLongRun(AgentUsage):
                 return at
         return starts[-1] if starts else len(turn.messages)
 
+    @staticmethod
+    def _drop_old_thinking(turn: TurnState, tail: int, used: int) -> int:
+        """Drop reasoning text from older tool-call messages before cutting arguments or results."""
+        saved = 0
+        for at in range(turn.first + 1, tail):
+            message = turn.messages[at]
+            if message.get("role") != "assistant" or not message.get("reasoning_content"):
+                continue
+            smaller = {k: v for k, v in message.items() if k != "reasoning_content"}
+            saved += message_cost(message) - message_cost(smaller)
+            turn.messages[at] = smaller
+        return used - saved
+
     def _cut_old_arguments(self, turn: TurnState, tail: int, used: int) -> int:
         """Cut what old calls carried (a file's text, a long command) to its start and size.
 
@@ -452,15 +465,19 @@ class AgentLongRun(AgentUsage):
         (`_compact_request`); last, the newest results too. `schemas` is what the tool
         definitions of this call take: routed, only those it is offered now.
         """
-        limit = int(self._limits.context_tokens / self._ratio)
-        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
+        limit = int(
+            max(0, self._limits.context_tokens - CONTEXT_MARGIN - self._limits.answer_tokens)
+            / self._ratio
+        )
         messages = turn.messages
         used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
         turn.estimate = used
         if used <= limit:
             return
         tail = self._tail(turn, limit)
-        used = self._cut_old_arguments(turn, tail, used)
+        used = self._drop_old_thinking(turn, tail, used)
+        if used > limit:
+            used = self._cut_old_arguments(turn, tail, used)
         if used > limit:  # with room for the next steps too (`CLEAR_ROOM_SHARE`)
             used = self._clear_results(turn, tail, used, int(limit * (1 - CLEAR_ROOM_SHARE)))
         if used > limit:

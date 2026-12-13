@@ -1,6 +1,6 @@
 """Standalone CLI entry point for the tester wheel (`jarvis = jarvis.tester.dispatch:main`).
 
-Ships only the tester commands (ADR 0060) with zero imports of owner-only modules (voice,
+Ships only the tester commands (ADR 0061) with zero imports of owner-only modules (voice,
 audio, Spotify, desktop/Hyprland, webchat server, systemd units). Runs natively on Linux,
 macOS, and Windows.
 """

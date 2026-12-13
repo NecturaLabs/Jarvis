@@ -1,4 +1,4 @@
-"""CLI commands for tester mode: `login`, `logout`, `trust`, `usage` (ADR 0060)."""
+"""CLI commands for tester mode: `login`, `logout`, `trust`, `usage` (ADR 0061)."""
 
 from __future__ import annotations
 

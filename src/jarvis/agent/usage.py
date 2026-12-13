@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import model_failure
 from jarvis.agent.constants import (
+    CALIBRATION_CUSHION,
     CONTEXT_FULL,
     CONTEXT_FULL_AFTER,
     CONTEXT_MARGIN,
     MAX_AUDIT_TEXT,
     MAX_TOKEN_RATIO,
+    MIN_TOKEN_RATIO,
     NO_ACTION,
     RATIO_STEP,
     TOO_LONG_ALONE,
@@ -141,12 +143,15 @@ class AgentUsage(AgentMemory):
         """Take the server's count of a call's prompt as how dense the text is against the estimate.
 
         Text the tokenizer reads at fewer characters a token than `CHARS_PER_TOKEN` (another
-        script, code) costs more than estimated; from then on the window is taken as that much
-        smaller, so the conversation is condensed before a request overflows it.
+        script, code) raises the ratio so the window shrinks before a request overflows it; text
+        read at more characters a token lowers it (with `CALIBRATION_CUSHION`, never below
+        `MIN_TOKEN_RATIO`) so the full context window is usable instead of compacting early.
         """
         if counted is None or estimated <= 0:
             return
-        ratio = min(MAX_TOKEN_RATIO, max(1.0, counted / estimated))
+        raw = counted / estimated
+        target = raw if raw >= 1.0 else min(1.0, raw * CALIBRATION_CUSHION)
+        ratio = min(MAX_TOKEN_RATIO, max(MIN_TOKEN_RATIO, target))
         if abs(ratio - self._ratio) < RATIO_STEP:
             return
         self._ratio = ratio
@@ -165,16 +170,16 @@ class AgentUsage(AgentMemory):
         memory.budget = min(memory.budget, self._memory_budget())
         if counted is not None and turn.estimate:
             limits = self._limits
-            window = int(limits.context_tokens / self._ratio) - limits.answer_tokens
+            room_real = max(0, limits.context_tokens - limits.answer_tokens - CONTEXT_MARGIN)
             remembered = sum(message_cost(message) for message in turn.messages[1 : turn.first])
             # Judged in the server's count, of which the request has its share of the estimate:
             # the estimate alone misses what the server reads denser (a long result, say).
             alone = counted * (turn.estimate - remembered) / turn.estimate
-            if alone > limits.context_tokens - limits.answer_tokens - CONTEXT_MARGIN:
+            if alone > room_real:
                 self._set_budgets()
                 self._audit.record("request_too_long", tokens=counted)
                 return False
-            over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
+            over = max(0, int((counted - room_real) / self._ratio))
             memory.budget = max(0, min(memory.budget, memory.cost() - over))
         dropped = memory.drop_to_fit()
         self._set_budgets()

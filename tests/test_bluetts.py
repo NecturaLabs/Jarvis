@@ -114,8 +114,10 @@ def test_bluetts_synthesizes_hebrew_and_mixed_text_with_gain(
     assert fake_g2p.calls == [("שלום ", 2)]
     assert len(sessions["vf"].calls) == 2
     # Gain for bluetts:noa is -7.1 dB (~0.44x), so 0.5 peak becomes ~0.22 * 32767.
+    # Edge samples fade smoothly from 0 over 6 ms; the chunk plateau reaches the expected level.
     expected = int(0.5 * voices.gain("bluetts:noa") * 32767)
-    assert abs(int(pcm[0]) - expected) <= 2
+    assert int(pcm[0]) == 0
+    assert abs(int(pcm.max()) - expected) <= 2
 
 
 def test_bluetts_rejects_missing_voice_file(tmp_path: Path) -> None:
@@ -374,12 +376,38 @@ def test_bluetts_cfg_schedule_sway_and_rp_ipa_normalization(
     with pytest.raises(ValueError, match="sway out of range"):
         bluetts.BlueTTS(tmp_path, bad_sway)
 
-    # Verify English RP IPA normalization (strips palatal modifier, maps word-final lax vowel).
-    bundle.char_to_id.update({"ˈ": 20, "ɜ": 21, "ː": 22, "l": 23, "i": 24, "ɪ": 25, "ʲ": 26})
-    monkeypatch.setattr(bluetts.espeak, "clauses", lambda _text, _voice: [("ˈɜːlɪʲ", ".", True)])
+    # Verify English RP IPA normalization:
+    # - strips trailing palatalization
+    # - maps unstressed word-final happy-vowel to tense /i/, keeping diphthongs intact
+    # - maps RP open-mid vowel to schwa
+    # - splits English affricate ligature into /t/ + /s/
+    bundle.char_to_id.update(
+        {
+            "ˈ": 20,
+            "ɜ": 21,
+            "ː": 22,
+            "l": 23,
+            "i": 24,
+            "ɪ": 25,
+            "ʲ": 26,
+            "a": 27,
+            "ə": 28,
+            "ɐ": 29,
+            "t": 30,
+            "s": 31,
+        }
+    )
+    monkeypatch.setattr(
+        bluetts.espeak,
+        "clauses",
+        lambda _text, _voice: [("ˈɜːlɪʲ laɪ bɐts", ".", True)],
+    )
     sessions["te"].calls.clear()
-    tts.synthesize("early")
+    tts.synthesize("early lie buts")
     ids = sessions["te"].calls[-1]["text_ids"][0].tolist()
     assert bundle.char_to_id["i"] in ids
-    assert bundle.char_to_id["ɪ"] not in ids
+    assert bundle.char_to_id["ɪ"] in ids  # preserved inside diphthong
+    assert bundle.char_to_id["ə"] in ids  # mapped from RP open-mid vowel
+    assert bundle.char_to_id["ɐ"] not in ids
     assert bundle.char_to_id["ʲ"] not in ids
+    assert bluetts.normalize_ipa("kæts", "en") == "kæts."
