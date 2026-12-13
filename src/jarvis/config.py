@@ -162,9 +162,9 @@ class AgentConfig(_Section):
     memory_idle_s: float = Field(default=900.0, ge=0)  # forget after this long unused; 0 never
     memory_detail: MemoryDetail = "full"
     thinking: Effort = "none"
-    thinking_tokens: int = Field(default=192, ge=32, le=8192)
+    thinking_tokens: int = Field(default=192, ge=32, le=32768)
     thinking_max: Effort = "high"
-    thinking_raised_tokens: int = Field(default=768, ge=32, le=8192)
+    thinking_raised_tokens: int = Field(default=768, ge=32, le=32768)
     browser: bool = False  # offer the headless browser tools (`[browser]`), when installed
     tools: ToolMode = "all"  # offer every tool on every call, or only the groups the model asks for
 
@@ -192,8 +192,8 @@ class ChatConfig(AgentConfig):
     memory_tokens: int | None = Field(default=None, ge=0, le=200000)
     memory_idle_s: float = Field(default=0.0, ge=0)
     memory_detail: MemoryDetail = "full"
-    thinking_tokens: int = Field(default=512, ge=32, le=8192)
-    thinking_raised_tokens: int = Field(default=1024, ge=32, le=8192)
+    thinking_tokens: int = Field(default=1024, ge=32, le=32768)
+    thinking_raised_tokens: int = Field(default=4096, ge=32, le=32768)
     browser: bool = True
     resume: bool = True  # open the chat on the conversation it had last time
     verbosity: Literal["replies", "steps", "everything"] = "steps"
@@ -246,7 +246,7 @@ class StrataConfig(_Section):
     # `--vram-experts-gb`); the rest stay in RAM.
     expert_vram_gib: float = Field(default=1.0, ge=0, le=64)
     idle_unload_s: int = Field(default=86400, ge=30, le=86400)  # stays loaded (#34, decision 2)
-    reasoning_budget_tokens: int = Field(default=4096, gt=0, le=8192)
+    reasoning_budget_tokens: int = Field(default=4096, gt=0, le=32768)
     # Where Strata writes a raised effort (`effort_position`); empty: the run config's own.
     effort_position: Literal["", "start", "end"] = ""
     memory_max: str = Field(default="44G", pattern=r"^\d+[KMGT]?$")
@@ -1019,7 +1019,7 @@ class CodingChatConfig(_Section):
     thinking: Effort | None = "medium"
     thinking_tokens: int | None = Field(default=2048, ge=32, le=32768)
     thinking_max: Effort | None = None
-    thinking_raised_tokens: int | None = Field(default=4096, ge=32, le=32768)
+    thinking_raised_tokens: int | None = Field(default=8192, ge=32, le=32768)
     auto: bool = True
 
 

@@ -5,6 +5,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING
 
 from jarvis import config, voices
+from jarvis.agent.limits import thinking_budget
 from jarvis.model import Thinking
 from jarvis.personaprompt import browser_audience, identity_line, persona_block, voice_note
 from jarvis.webchat.profile import settings_path
@@ -35,7 +36,7 @@ WEB_RULES = files("jarvis").joinpath("prompts", "chat-web.md").read_text(encodin
 def preview_thinking(effort: str) -> Thinking | None:
     """Return how much a preview reply thinks at `effort`: none for "" and "none"."""
     level = next((known for known in ("low", "medium", "high") if known == effort), None)
-    return None if level is None else Thinking(level, config.ChatConfig().thinking_tokens)
+    return None if level is None else Thinking(level, thinking_budget(config.ChatConfig(), level))
 
 
 def _positive_float(value: object) -> float | None:

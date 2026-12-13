@@ -239,10 +239,12 @@ def _snapshot(words: str = "Do the long thing.") -> dict[str, object]:
         "words": words,
         "steers": [],
         "summary": "Half done.",
+        "ledger": [],
         "todos": [{"content": "Plan it", "status": "in_progress"}],
         "mode": "normal",
         "provenance": {},
         "elapsed_s": 1234.0,
+        "thorough": False,
     }
 
 

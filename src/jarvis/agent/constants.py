@@ -114,6 +114,8 @@ CONTEXT_FULL = (
     "That didn't fit in what my model can read at once, so I made room by forgetting the oldest "
     "part of our conversation. Please ask again."
 )
+MIN_TOKEN_RATIO = 0.65  # cautious floor when the tokenizer packs text denser than CHARS_PER_TOKEN
+CALIBRATION_CUSHION = 1.05  # headroom kept when calibrating downward against server counts
 MAX_TOKEN_RATIO = 4.0  # the most the server's token count may exceed the estimate by
 RATIO_STEP = 0.01  # a smaller change of that ratio is not worth re-budgeting for
 MODEL_NO_ROOM = (

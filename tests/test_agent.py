@@ -4772,8 +4772,10 @@ def test_the_window_keeps_room_for_the_thinking_as_well_as_the_reply() -> None:
         (AgentConfig(), None),
         (ChatConfig(), None),
         (AgentConfig(thinking="low"), Thinking("low", 192)),
-        (ChatConfig(thinking="low"), Thinking("low", 512)),
-        (AgentConfig(thinking="medium", thinking_tokens=64), Thinking("medium", 64)),
+        (ChatConfig(thinking="low"), Thinking("low", 1024)),
+        (ChatConfig(thinking="medium"), Thinking("medium", 2560)),
+        (ChatConfig(thinking="high"), Thinking("high", 4096)),
+        (AgentConfig(thinking="medium", thinking_tokens=64), Thinking("medium", 416)),
         (AgentConfig(thinking="none"), None),
     ],
 )
@@ -5040,8 +5042,14 @@ def test_the_window_keeps_room_for_the_largest_thinking_it_may_raise_to() -> Non
 @pytest.mark.parametrize(
     ("section", "expected"),
     [
-        (AgentConfig(), RAISED),
-        (ChatConfig(), tuple(Thinking(level.effort, 1024) for level in RAISED)),
+        (
+            AgentConfig(),
+            (Thinking("low", 192), Thinking("medium", 480), Thinking("high", 768)),
+        ),
+        (
+            ChatConfig(),
+            (Thinking("low", 1024), Thinking("medium", 2560), Thinking("high", 4096)),
+        ),
         (AgentConfig(thinking="medium"), (RAISED[2],)),
         (
             AgentConfig(thinking_max="medium", thinking_raised_tokens=64),
@@ -5420,7 +5428,9 @@ def test_the_thinking_effort_can_change_between_requests() -> None:
     agent, _ = _agent(model, [])
 
     agent.handle("one", NO_HOOKS)
-    agent.set_thinking(ChatConfig(thinking="medium", thinking_tokens=300))
+    agent.set_thinking(
+        ChatConfig(thinking="medium", thinking_tokens=300, thinking_raised_tokens=300)
+    )
     agent.handle("two", NO_HOOKS)
     agent.set_thinking(ChatConfig(thinking="none"))
     agent.handle("three", NO_HOOKS)
@@ -7122,3 +7132,41 @@ def test_finished_before_an_answer_claims_nothing_once_a_call_worked(
 ) -> None:
     assert claims_action(reply, worked=True) is claims
     assert claims_action(reply)  # with nothing done, each of them still claims
+
+
+def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory() -> None:
+    look = Counter().op("look", side_effect=False, text="three results")
+    model = ScriptedModel(
+        [
+            {**_call("look", {"q": "status"}), "reasoning_content": "Check status first."},
+            _say("All green."),
+            _say("Still green."),
+        ]
+    )
+    agent, _ = _agent(model, [look], limits=Limits(memory_detail="full"))
+
+    agent.handle("check status", NO_HOOKS)
+    second_call = model.seen[1]
+    assistant_step = next(m for m in second_call if m.get("role") == "assistant")
+    assert assistant_step.get("reasoning_content") == "Check status first."
+
+    agent.handle("and again", NO_HOOKS)
+    next_turn_messages = model.seen[2]
+    assert all("reasoning_content" not in m for m in next_turn_messages)
+
+
+def test_downward_calibration_expands_budget_with_safety_floor() -> None:
+    limits = Limits(context_tokens=65536, memory_tokens=None)
+    probe, _ = _agent(ScriptedModel([]), [], limits=limits)
+    before = probe.context_use().memory_budget
+    estimated = probe.context_use().used + 20
+    # Server counts 70% of the conservative 3-chars/token estimate.
+    counted = int(estimated * 0.70)
+    model = ScriptedModel(
+        [{**_say("Hi."), "usage": {"prompt_tokens": counted, "completion_tokens": 5}}]
+    )
+    agent, _ = _agent(model, [], limits=limits)
+
+    agent.handle("hi", NO_HOOKS)
+
+    assert agent.context_use().memory_budget > before * 1.2

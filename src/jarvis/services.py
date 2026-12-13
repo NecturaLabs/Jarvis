@@ -386,7 +386,7 @@ def _reader(config: Config, declared: object = None) -> Path:
     root = strata_components(config)
     if isinstance(declared, str) and declared:
         declared_path = Path(declared)
-        if declared_path.name == READER:
+        if declared_path.name in {READER, GPU_READER}:
             try:
                 rel = declared_path.relative_to(root).parts
             except ValueError:
@@ -739,7 +739,7 @@ def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
     if not config.strata.pictures or not isinstance(vision, dict):
         return None
     threads = max(1, min((os.cpu_count() or 8) // 2, READER_THREADS_CAP))
-    cpu = _reader(config, vision.get("exe"))
+    cpu = _reader(config, vision.get("exe") or vision.get("cpu_exe"))
     gpu = cpu.with_name(GPU_READER)
     on_card = config.strata.picture_reader == "gpu" and gpu.is_file()
     profile: dict[str, object] = {

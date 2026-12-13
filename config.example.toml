@@ -88,9 +88,9 @@ tool_text_chars = 8000
 memory_idle_s = 0.0
 memory_detail = "full"
 thinking = "none"
-thinking_tokens = 512
+thinking_tokens = 1024
 thinking_max = "high"
-thinking_raised_tokens = 1024
+thinking_raised_tokens = 4096
 browser = true
 tools = "all"
 resume = true
@@ -175,7 +175,7 @@ tool_text_chars = 20000
 memory_tokens = 40000  # unset: [chat]'s
 thinking = "medium"
 thinking_tokens = 2048
-thinking_raised_tokens = 4096
+thinking_raised_tokens = 8192
 auto = true
 
 # The same for a spoken, `jarvis ask` or scheduled request, laid over [agent]: room to write a

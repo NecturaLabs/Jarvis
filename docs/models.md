@@ -125,11 +125,13 @@ chat](#thinking-in-the-web-chat)).
 ### Thinking
 
 Each request starts with no thinking by default (`[agent]` and `[chat]` `thinking = "none"`). Set to
-`low`, `medium` or `high` (Strata's engine for the Qwen models takes all three), each model call thinks up
-to `thinking_tokens` (192 for speech, 512 in the chat) before it answers. When a request needs careful
+`low`, `medium` or `high`, each effort gets a scaled thinking-token cap between `thinking_tokens` (`low`:
+192 for speech, 1,024 in chat, 2,048 in coding chat) and `thinking_raised_tokens` (`high`: 768 for speech,
+4,096 in chat, 8,192 in coding chat), with `medium` halfway between them. When a request needs careful
 thought, the model raises its own effort for the rest of that request with `think_harder`, up to
-`thinking_max` (`high` by default), and each call after it thinks up to `thinking_raised_tokens` (768 for
-speech, 1024 in the chat); the next request starts at `thinking` again.
+`thinking_max` (`high` by default); the next request starts at `thinking` again. Within a multi-step
+request, each tool-calling step keeps its `reasoning_content` for the rest of that turn so interleaved
+thinking and Strata's KV cache prefix stay intact, and drops it when the turn enters conversation memory.
 
 The owner picks from these four words for every model; what goes to the model is its own (#158). The client
 reads the model's thinking efforts from the chat template in the tokenizer folder the run config names (a

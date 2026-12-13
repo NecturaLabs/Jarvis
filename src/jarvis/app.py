@@ -1540,7 +1540,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             web_owner=web_owner,
         )
         client = (
-            model
+            model.with_mode_settings(cfg.model)
             if model_client is not None or (shared_profile and model.remote)
             else strata_model(cfg, key)
         )

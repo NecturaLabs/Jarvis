@@ -992,6 +992,25 @@ def test_shape_engine_picture_reader_is_used_when_run_config_names_it(tmp_path: 
     assert vision["exe"] == str(shapes / "0.1.74-x" / "strata-vision")
 
 
+def test_shape_engine_gpu_picture_reader_is_kept_when_run_config_names_hip(tmp_path: Path) -> None:
+    _engine(tmp_path, "0.1.73-x")
+    shapes = tmp_path / "components" / "strata" / "components" / "shapes" / "q4_lite" / "engine"
+    (shapes / "0.1.79-x").mkdir(parents=True)
+    (shapes / "0.1.79-x" / "strata-vision").write_bytes(b"")
+    (shapes / "0.1.79-x" / "strata-vision-hip").write_bytes(b"")
+    cfg = _config(tmp_path, picture_reader="gpu")
+    run = tmp_path / "install" / "strata-q4.json"
+    data = json.loads(run.read_text(encoding="utf-8"))
+    data["vision"]["exe"] = str(shapes / "0.1.79-x" / "strata-vision-hip")
+    run.write_text(json.dumps(data), encoding="utf-8")
+
+    profile = services.strata_profile(cfg)
+    vision = profile["vision"]
+    assert isinstance(vision, dict)
+    assert vision["exe"] == str(shapes / "0.1.79-x" / "strata-vision-hip")
+    assert vision["cpu_exe"] == str(shapes / "0.1.79-x" / "strata-vision")
+
+
 @pytest.mark.parametrize("arg", ["--host=192.0.2.1", "--port=9000"])
 def test_an_address_given_with_an_equals_sign_is_refused_too(tmp_path: Path, arg: str) -> None:
     cfg = _config(tmp_path)

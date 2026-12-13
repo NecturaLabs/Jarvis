@@ -9,7 +9,7 @@ import ssl
 import threading
 import time
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -492,6 +492,17 @@ class StrataModel:
     _loads: _Loads = field(default_factory=_Loads, init=False, repr=False, compare=False)
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
+
+    def with_mode_settings(self, cfg: ModelConfig) -> StrataModel:
+        """Return a copy of this client with `cfg`'s sampling and request timeout applied."""
+        updated = self.config.model_copy(
+            update={
+                "temperature": cfg.temperature,
+                "thinking_temperature": cfg.thinking_temperature,
+                "request_timeout_s": cfg.request_timeout_s,
+            }
+        )
+        return self if updated == self.config else replace(self, config=updated)
 
     def file_missing(self) -> bool:
         """Return whether the server's model file is known and not there."""

@@ -515,9 +515,13 @@ keyboard, open the panel with Enter, Space, Up or Down, set the level with the a
 End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the
 panel sits on the message box, as wide as the box; in a short window it leaves out the line on what
 the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
-`chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. Each
-chat keeps its own effort, including one chosen while a reply runs; a new chat starts at **Low**,
-chosen by measurement (see [Thinking in the web chat](models.md#thinking-in-the-web-chat)).
+`chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. In coding
+mode, the browser's default **Low** never downgrades coding mode below its own configured effort
+(**Medium**), while **Off** stays off and **High** raises it further. Each chat keeps its own effort,
+including one chosen while a reply runs; a new chat starts at **Low**, chosen by measurement (see
+[Thinking in the web chat](models.md#thinking-in-the-web-chat)). Long web chats keep their full
+unfolded history and persist cross-turn conversation summaries across workers so earlier turns are not
+truncated or re-summarized on every follow-up.
 
 ### What Jarvis did
 

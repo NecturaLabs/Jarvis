@@ -6,6 +6,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Changed
+
+- Model facilitation, thinking budgets, context use, and Jarvis Web parity:
+  - Thinking budgets now scale cleanly across efforts (`low` at `thinking_tokens`, `medium` halfway, `high` at
+    `thinking_raised_tokens`), raising chat defaults (`1024` / `4096`) and coding chat high (`8192`) so
+    higher efforts are never choked at the `low` cap.
+  - Multi-step turns now keep `reasoning_content` on assistant tool-call messages within the active turn (preserving
+    interleaved thinking and Strata's KV cache continuation) while stripping it when saving turns to memory and
+    reclaiming old intra-turn thoughts before clearing tool results.
+  - Token-ratio calibration (`Agent._calibrate`) now calibrates downward as well as upward (with a 5% cushion and
+    0.65 floor) and scales real-token answer headroom consistently, unlocking the full configured context window.
+  - Shape-specific Strata engines declaring `strata-vision-hip` now keep their own versioned picture reader
+    instead of falling back to an older generic engine, and switching modes no longer restarts Strata when only
+    the profile's fallback `reasoning_budget_tokens` differs.
+  - Supplied `model_client` instances (including Jarvis Web) now apply coding mode's `request_timeout_s` and
+    sampling settings instead of timing out at the normal 120 s limit.
+  - Jarvis Web sandboxed turns no longer truncate history at 32,000 characters, persist cross-turn conversation
+    summaries per chat in SQLite, forward host thinking/reply/tool/memory/format budgets and `logit_bias` to
+    workers, preserve coding mode's effort floor when the UI slider is at default `low`, keep `ledger` and
+    `thorough` across checkpoint restarts, raise the displayed thought cap to 32,000 characters, and stop
+    double-adding `thinking.tokens` to `max_tokens` in preview mode.
+
 ### Added
 
 - Local Pocket TTS (`english_2026-04`, CC-BY-4.0) ONNX speech engine (`src/jarvis/pockettts.py`, ADR 0060):

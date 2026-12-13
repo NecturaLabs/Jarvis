@@ -33,7 +33,12 @@ from jarvis.webchat import shell
 from jarvis.webchat.reply_images import ShownImages
 from jarvis.webchat.shell import operation
 from jarvis.webchat.steps import COMPACTING, OperationSteps
-from jarvis.webchat.turn_memory import remembered_turn, snapshot_turn
+from jarvis.webchat.turn_memory import (
+    clean_summary,
+    remembered_turn,
+    snapshot_summary,
+    snapshot_turn,
+)
 from jarvis.webchat.videos import VideoRelay
 from jarvis.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -164,7 +169,16 @@ _LIMIT_FIELDS = (
     "thorough_seconds",
     "thorough_lookups",
     "no_progress_calls",
+    "reply_tokens",
+    "tool_text_chars",
+    "memory_tokens",
+    "thinking_tokens",
+    "thinking_raised_tokens",
+    "response_format",
 )
+_RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
+MAX_LOGIT_BIAS = 128
+MAX_BIAS_WEIGHT = 100.0
 
 
 def _limit(value: object) -> bool:
@@ -180,18 +194,24 @@ def _limit(value: object) -> bool:
 
 
 def apply_limits[T: config.ChatConfig | config.CodingChatConfig](section: T, raw: object) -> T:
-    """Return `section` with the budgets the server sent, each a number this version has.
+    """Return `section` with the budgets the server sent, each a value this version has.
 
     The server's `[chat]` and `[coding.chat]` hold, not the profile's own config, which the
     sandbox can write. A name this version's section does not have, or a value that is not a
-    budget, is left out.
+    valid budget, is left out.
     """
     if not isinstance(raw, dict):
         return section
     update: dict[str, object] = {}
     for name in _LIMIT_FIELDS:
-        if name in type(section).model_fields and name in raw and _limit(raw[name]):
-            update[name] = raw[name]
+        if name not in type(section).model_fields or name not in raw:
+            continue
+        value = raw[name]
+        if name == "response_format":
+            if isinstance(value, str) and value in _RESPONSE_FORMATS:
+                update[name] = value
+        elif _limit(value):
+            update[name] = value
     return section.model_copy(update=update) if update else section
 
 
@@ -402,6 +422,35 @@ def effort_limits(chat: config.ChatConfig, effort: str) -> dict[str, Effort]:
     return {"thinking": level, "thinking_max": ceiling}
 
 
+def _coding_effort(coding: config.CodingChatConfig, chosen: Effort) -> Effort:
+    """Keep coding mode's effort floor when the browser runs at a lower thinking level.
+
+    Explicitly turning thinking off (`none`) stays off; otherwise coding mode uses at least its
+    own configured thinking effort (`medium` by default) so the browser's default `low` slider
+    never downgrades coding work.
+    """
+    if chosen == "none" or coding.thinking is None:
+        return chosen
+    if config.EFFORTS.index(chosen) < config.EFFORTS.index(coding.thinking):
+        return coding.thinking
+    return chosen
+
+
+def _clean_logit_bias(raw: object) -> dict[str, float]:
+    """Return a bounded, validated token-ID logit bias map from the request."""
+    if not isinstance(raw, dict) or len(raw) > MAX_LOGIT_BIAS:
+        return {}
+    clean: dict[str, float] = {}
+    for token_id, weight in raw.items():
+        if not isinstance(token_id, str) or not token_id.isdigit():
+            continue
+        if isinstance(weight, int | float) and not isinstance(weight, bool):
+            value = float(weight)
+            if math.isfinite(value) and -MAX_BIAS_WEIGHT <= value <= MAX_BIAS_WEIGHT:
+                clean[token_id] = value
+    return clean
+
+
 def served_window(window: object) -> int | None:
     """Return the context window the server sent, or None when it sent none Strata could serve."""
     if type(window) is int and config.STRATA_CONTEXT_MIN <= window <= config.STRATA_CONTEXT_MAX:
@@ -507,6 +556,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     report: Callable[[dict[str, object]], None] | None = None,
     window: int | None = None,
     remembered: dict[str, object] | None = None,
+    summary: dict[str, object] | None = None,
 ) -> str:
     """Use normal written Jarvis with this process's config, memory and skills.
 
@@ -549,7 +599,13 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
                     "shell": saved.coding.shell.model_copy(update={"enabled": False}),
                     "write_roots": [],
                     "chat": coding_limits.model_copy(
-                        update={**({"thinking": thinking["thinking"]} if thinking else {})}
+                        update={
+                            **(
+                                {"thinking": _coding_effort(coding_limits, thinking["thinking"])}
+                                if thinking
+                                else {}
+                            )
+                        }
                     ),
                 }
             ),
@@ -582,7 +638,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     agent = jarvis.agent
     if report is not None and jarvis.todos is not None:
         jarvis.todos.subscribe(lambda items: report({"todos": [_todo_row(item) for item in items]}))
-    before = _restore(agent, history, session)
+    restored = _restore(agent, history, session, summary=summary)
     hooks = build_hooks(preview, shown, on_step, steers, turns=turns, report=report)
     try:
         reply = agent.handle(words, hooks, pictures=pictures, resume=resume or None)
@@ -591,31 +647,56 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     if stats is not None:
         stats.update(_stats(agent))
     if remembered is not None:
-        _keep_newest(agent, before, remembered)
+        _keep_newest(agent, restored[0], remembered, had_summary=restored[1])
     return web_reply(reply)
 
 
-def _restore(agent: Agent, history: list[Message], session: str) -> list[Turn]:
-    """Rebuild the chat's conversation in `agent`'s memory; return the turns it then holds.
+def _restore(
+    agent: Agent,
+    history: list[Message],
+    session: str,
+    *,
+    summary: dict[str, object] | None = None,
+) -> tuple[list[Turn], bool]:
+    """Rebuild the chat's conversation in `agent`'s memory; return its turns and if summarised.
 
     Each earlier reply comes back with the turn its worker kept (`remembered_turn`), else by its
-    words alone.
+    words alone. A persisted cross-turn `summary` restores the folded prefix before `history`.
     """
     agent.memory.clear()
     if SESSION_ID.fullmatch(session):
         agent.memory.session = session
+    cleaned = clean_summary(summary)
+    had_summary = cleaned is not None and not cleaned.get("clear")
+    if cleaned is not None and not cleaned.get("clear"):
+        agent.memory.summary = str(cleaned["summary"])
+        agent.memory.summary_outside = bool(cleaned["outside"])
+        agent.memory.summary_private = bool(cleaned["private"])
     for user, assistant in zip(history[::2], history[1::2], strict=True):
         agent.memory.add(remembered_turn(user, assistant))
-    return list(agent.memory.turns)
+    return list(agent.memory.turns), had_summary
 
 
-def _keep_newest(agent: Agent, before: list[Turn], remembered: dict[str, object]) -> None:
-    """Put the turn this request added to memory, as the chat keeps it, in `remembered`."""
+def _keep_newest(
+    agent: Agent,
+    before: list[Turn],
+    remembered: dict[str, object],
+    *,
+    had_summary: bool = False,
+) -> None:
+    """Put the turn this request added and any updated summary into `remembered`."""
     newest = agent.memory.turns[-1] if agent.memory.turns else None
-    if newest is None or any(newest is turn for turn in before):
-        return
-    if (kept := snapshot_turn(newest)) is not None:
+    if (
+        newest is not None
+        and not any(newest is turn for turn in before)
+        and (kept := snapshot_turn(newest)) is not None
+    ):
         remembered["memory"] = kept
+    folded = sum(1 for old in before if not any(old is kept for kept in agent.memory.turns))
+    if (
+        kept_summary := snapshot_summary(agent.memory, folded, had_summary=had_summary)
+    ) is not None:
+        remembered["summary"] = kept_summary
 
 
 def main() -> None:
@@ -648,6 +729,7 @@ def _serve_request() -> None:
         config.ModelConfig.model_validate(request["model"]),
         request["key"],
         pin_prefix=False,
+        logit_bias=_clean_logit_bias(request.get("logit_bias")),
         efforts=routing,  # the server's, from the run config its Strata serves (#158)
     )
     stats: dict[str, object] = {}
@@ -689,6 +771,7 @@ def _serve_request() -> None:
         report=emit,
         window=served_window(request.get("window")),
         remembered=remembered,
+        summary=request.get("summary") if isinstance(request.get("summary"), dict) else None,
     )
     emit({"web_state": snapshot_web_state(found)})
     emit({"mode": mode})  # the mode the chat ends in, switched or not

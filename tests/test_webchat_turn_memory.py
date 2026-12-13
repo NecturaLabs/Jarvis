@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 
-from jarvis.config import ModelConfig
+from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import saved_turn
 from jarvis.model import StrataModel
 from jarvis.webchat import worker
 from jarvis.webchat import worker as worker_module
 from jarvis.webchat.chat import ChatService
-from jarvis.webchat.sandbox import WorkerEvents
+from jarvis.webchat.sandbox import Limits, WorkerEvents
 from jarvis.webchat.store import Chats
 from jarvis.webchat.turn_memory import (
     MAX_SENT_MEMORY,
@@ -27,13 +27,13 @@ from jarvis.webchat.turn_memory import (
     clean_turn_memory,
     sent_memory,
 )
+from jarvis.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     from jarvis.webchat.store import Message
-    from jarvis.webchat.web_state import WebTurn
 
 pytestmark = pytest.mark.usefixtures("model_turns_granted")
 
@@ -269,3 +269,141 @@ def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) 
     assert sandbox.histories[0] == []
     assert sandbox.histories[1][1].get("memory") == kept
     assert chats.context(chat) == {"used": 10300, "window": 66048}  # what a reload shows
+
+
+def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add("c1", "Long", "turn 1", "reply 1", 1)
+    chats.add("c1", "Long", "turn 2", "reply 2", 2)
+    chats.add(
+        "c1",
+        "Long",
+        "turn 3",
+        "reply 3",
+        3,
+        summary={
+            "summary": "Discussed turns 1 and 2.",
+            "outside": False,
+            "private": True,
+            "folded": 2,
+        },
+    )
+
+    loaded = chats.memory_summary("c1")
+    assert loaded == {
+        "summary": "Discussed turns 1 and 2.",
+        "outside": False,
+        "private": True,
+        "folded": 2,
+    }
+
+    web_turn = WebTurn(prior_summary=loaded)
+    events = WorkerEvents(lambda _d: None, None, web_turn)
+    events.accept(
+        json.dumps(
+            {
+                "done": "reply 4",
+                "summary": {
+                    "summary": "Discussed turns 1 to 3.",
+                    "outside": True,
+                    "private": True,
+                    "folded": 1,
+                },
+            }
+        ).encode()
+    )
+    assert web_turn.summary == {
+        "summary": "Discussed turns 1 to 3.",
+        "outside": True,
+        "private": True,
+        "folded": 3,
+    }
+
+
+def test_sandbox_reply_passes_full_history_over_32k_chars(tmp_path: Path) -> None:
+    big = "x" * 20_000
+    seen_histories: list[list[Message]] = []
+
+    class _Capture:
+        @staticmethod
+        def reply(
+            _profile: object,
+            _model: object,
+            history: list[Message],
+            *_a: object,
+            **_kw: object,
+        ) -> str:
+            seen_histories.append(history)
+            return "Got all of it."
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        return httpx.Response(500)
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    service = ChatService(model, sandbox=cast("Any", _Capture()))
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add("c1", "Big", big, big, 1)
+    chats.add("c1", "Big", big, big, 2)
+
+    with service.claim("p", "a" * 32, threading.Event()):
+        service.reply(chats, "c1", "Follow-up", lambda: False, lambda _k, **_d: None)
+
+    assert len(seen_histories[0]) == 4  # neither earlier turn was cut at 32,000 chars
+
+
+def test_preview_does_not_double_add_thinking_tokens_to_max_tokens(tmp_path: Path) -> None:
+    seen_bodies: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        seen_bodies.append(json.loads(request.content))
+        piece = {"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    service = ChatService(model)
+    chats = Chats(tmp_path / "chat.sqlite3")
+    with service.claim("p", "a" * 32, threading.Event()):
+        service.reply(chats, None, "Hello", lambda: False, lambda _k, **_d: None, effort="high")
+
+    assert seen_bodies[0]["reasoning_budget_tokens"] == 4096
+    assert seen_bodies[0]["max_tokens"] == 1024 + 4096  # added once by StrataModel.chat, not twice
+
+
+def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
+    cfg = Config(
+        chat=ChatConfig(
+            reply_tokens=3072,
+            tool_text_chars=12000,
+            thinking_tokens=1536,
+            thinking_raised_tokens=6144,
+            response_format="normal",
+        ),
+        coding=Config().coding.model_copy(
+            update={"chat": CodingChatConfig(thinking_raised_tokens=12288)}
+        ),
+    )
+    sent = Limits.from_config(cfg).request()
+    chat, coding = worker.server_limits(Config(), sent)
+
+    assert chat.reply_tokens == 3072
+    assert chat.tool_text_chars == 12000
+    assert chat.thinking_tokens == 1536
+    assert chat.thinking_raised_tokens == 6144
+    assert chat.response_format == "normal"
+    assert coding.thinking_raised_tokens == 12288

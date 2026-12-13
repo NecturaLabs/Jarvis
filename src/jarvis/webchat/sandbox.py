@@ -22,7 +22,7 @@ from jarvis.modes import MODES
 from jarvis.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis.webchat.steps import COMPACTING, clean_operation_step
-from jarvis.webchat.turn_memory import clean_turn_memory, sent_memory
+from jarvis.webchat.turn_memory import clean_summary, clean_turn_memory, sent_memory
 from jarvis.webchat.turns import TurnRelay, Turns
 from jarvis.webchat.usrview import view
 from jarvis.webchat.videos import TurnVideos
@@ -72,8 +72,15 @@ LIMIT_KEYS = frozenset(
         "thorough_seconds",
         "thorough_lookups",
         "no_progress_calls",
+        "reply_tokens",
+        "tool_text_chars",
+        "memory_tokens",
+        "thinking_tokens",
+        "thinking_raised_tokens",
+        "response_format",
     }
 )
+_RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
 WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -100,12 +107,15 @@ def find_agent_browser(explicit: Path | None = None) -> Path | None:
     return resolved if resolved.is_file() else None
 
 
-def _budgets(section: BaseModel) -> dict[str, float | int | None]:
+def _budgets(section: BaseModel) -> dict[str, float | int | str | None]:
     """Return the limits a config section sets, by name: only the ones this version has."""
-    found: dict[str, float | int | None] = {}
+    found: dict[str, float | int | str | None] = {}
     for name in LIMIT_KEYS & set(type(section).model_fields):
         value = getattr(section, name, None)
-        if value is None or (isinstance(value, int | float) and not isinstance(value, bool)):
+        if name == "response_format":
+            if isinstance(value, str) and value in _RESPONSE_FORMATS:
+                found[name] = value
+        elif value is None or (isinstance(value, int | float) and not isinstance(value, bool)):
             found[name] = value
     return found
 
@@ -119,8 +129,8 @@ class Limits:
     budget the request may reach (`worker_s`).
     """
 
-    chat: dict[str, float | int | None]
-    coding: dict[str, float | int | None]
+    chat: dict[str, float | int | str | None]
+    coding: dict[str, float | int | str | None]
     shell_s: int = 180
 
     @classmethod
@@ -136,9 +146,12 @@ class Limits:
         """
         day = 86_400.0
 
-        def longest(budgets: dict[str, float | int | None], *names: str) -> float:
+        def longest(budgets: dict[str, float | int | str | None], *names: str) -> float:
             values = [budgets[name] for name in names if name in budgets]
-            return max((day if v is None else float(v) for v in values), default=0.0)
+            return max(
+                (day if v is None else float(v) for v in values if not isinstance(v, str)),
+                default=0.0,
+            )
 
         return (
             longest(self.chat, "max_seconds", "thorough_seconds")
@@ -209,12 +222,22 @@ class Sandbox:
             WorkspaceError: the workspace or worker pipes are unavailable.
         """
         workspace = self.workspaces.mount(profile.name)
+        prior = web_turn.prior_summary if web_turn is not None else None
+        folded = (
+            int(prior["folded"])
+            if isinstance(prior, dict) and type(prior.get("folded")) is int and prior["folded"] > 0
+            else 0
+        )
+        unfolded = history[folded * 2 :] if folded else history
+        bias = model.logit_bias if model.bias_of is None else model.bias_of()
         request = json.dumps(
             {
                 "model": model.config.model_dump(mode="json"),
                 "key": model.api_key,
                 "efforts": list(model.efforts.words),  # the served model's own, least first
-                "history": sent_memory(history),  # with the newest kept turns (`turn_memory`)
+                **({"logit_bias": dict(bias)} if bias else {}),
+                "history": sent_memory(unfolded),  # with the newest kept turns (`turn_memory`)
+                **({"summary": prior} if prior is not None else {}),
                 "words": words,
                 "shell": True,
                 "spotify": self.spotify_client_id,
@@ -616,9 +639,20 @@ class WorkerEvents:
 
     def _done(self, event: dict[str, object]) -> str:
         self.memory = clean_turn_memory(event.get("memory"))
+        summary = clean_summary(event.get("summary"))
         if self.web_turn is not None:
             self.web_turn.current = self.web_state
             self.web_turn.memory = self.memory
+            if summary is not None:
+                if not summary.get("clear"):
+                    prior = self.web_turn.prior_summary
+                    prior_folded = (
+                        int(prior["folded"])
+                        if isinstance(prior, dict) and type(prior.get("folded")) is int
+                        else 0
+                    )
+                    summary["folded"] = prior_folded + int(summary["folded"])
+                self.web_turn.summary = summary
         if self.stats is not None:
             self.stats.update(clean_stats(event.get("stats")))
         return str(event["done"])

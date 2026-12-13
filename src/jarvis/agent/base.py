@@ -155,7 +155,7 @@ class AgentBase:
         self._priming, self._primed = threading.Lock(), ""
         # Forget the conversation once this request ends, and what the prompt and tools take.
         self._forget_next, self._fixed = False, tokens(system_prompt) + self._schemas
-        # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
+        # How many tokens the server counted for each estimated one (`_calibrate`).
         self._ratio = 1.0
         # Every mode's operations this agent worked with, and the tools whose `first_note` this
         # conversation has had.
@@ -254,8 +254,10 @@ class AgentBase:
         """
         limits = self._limits
         work = 2 * tokens("x" * limits.tool_text_chars)
-        window = int(limits.context_tokens / self._ratio)  # in estimated tokens
-        room = window - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
+        window = int(
+            max(0, limits.context_tokens - CONTEXT_MARGIN - limits.answer_tokens) / self._ratio
+        )  # in estimated tokens
+        room = window - self._fixed - work
         wanted = room if limits.memory_tokens is None else int(limits.memory_tokens / self._ratio)
         return max(0, min(wanted, room))
 
