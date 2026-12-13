@@ -1,27 +1,34 @@
 """Where Jarvis keeps its config, state and downloaded files (XDG base directories)."""
 
 import os
+import tempfile
 from pathlib import Path
 
 
-def _xdg(name: str, fallback: str) -> Path:
+def _xdg(name: str, fallback: str, *, win_env: str = "") -> Path:
     value = os.environ.get(name, "")
-    return Path(value) if value and Path(value).is_absolute() else Path.home() / fallback
+    if value and Path(value).is_absolute():
+        return Path(value)
+    if os.name == "nt" and win_env:
+        win_val = os.environ.get(win_env, "")
+        if win_val and Path(win_val).is_absolute():
+            return Path(win_val)
+    return Path.home() / fallback
 
 
 def xdg_config_home() -> Path:
-    """Return `$XDG_CONFIG_HOME` (default `~/.config`)."""
-    return _xdg("XDG_CONFIG_HOME", ".config")
+    """Return `$XDG_CONFIG_HOME` (default `~/.config`, or `%APPDATA%` on Windows)."""
+    return _xdg("XDG_CONFIG_HOME", ".config", win_env="APPDATA")
 
 
 def xdg_data_home() -> Path:
-    """Return `$XDG_DATA_HOME` (default `~/.local/share`)."""
-    return _xdg("XDG_DATA_HOME", ".local/share")
+    """Return `$XDG_DATA_HOME` (default `~/.local/share`, or `%LOCALAPPDATA%` on Windows)."""
+    return _xdg("XDG_DATA_HOME", ".local/share", win_env="LOCALAPPDATA")
 
 
 def xdg_state_home() -> Path:
-    """Return `$XDG_STATE_HOME` (default `~/.local/state`)."""
-    return _xdg("XDG_STATE_HOME", ".local/state")
+    """Return `$XDG_STATE_HOME` (default `~/.local/state`, or `%LOCALAPPDATA%` on Windows)."""
+    return _xdg("XDG_STATE_HOME", ".local/state", win_env="LOCALAPPDATA")
 
 
 LIVE = "live"
@@ -98,7 +105,12 @@ def logs_dir() -> Path:
 def runtime_dir() -> Path:
     """Return `$XDG_RUNTIME_DIR/jarvis` (the user's runtime folder, emptied at logout)."""
     value = os.environ.get("XDG_RUNTIME_DIR", "")
-    base = Path(value) if value and Path(value).is_absolute() else Path(f"/run/user/{os.getuid()}")
+    if value and Path(value).is_absolute():
+        base = Path(value)
+    elif hasattr(os, "getuid"):
+        base = Path(f"/run/user/{os.getuid()}")
+    else:
+        base = Path(tempfile.gettempdir())
     return base / "jarvis"
 
 

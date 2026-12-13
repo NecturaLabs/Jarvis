@@ -21,7 +21,6 @@ the chat's `/forget all`. `search` reads them back for the `search_transcripts` 
 """
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import logging
@@ -52,6 +51,7 @@ from jarvis.operations import (
     one_line,
 )
 from jarvis.policy import Origin
+from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
 from jarvis.redact import redact_value
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
@@ -375,15 +375,13 @@ class Transcript:
         """
         if create:
             _private_folder(path.parent)
-        flags = (
-            os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
-        )
+        flags = os.O_RDWR | os.O_APPEND | O_NOFOLLOW | O_CLOEXEC | (os.O_CREAT if create else 0)
         fd = os.open(path, flags, _PRIVATE)
         try:
             deadline = time.monotonic() + self.lock_wait_s
             while True:
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    flock_exclusive(fd, nonblocking=True)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
@@ -482,7 +480,7 @@ def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
     if path.name.endswith(COLD_SUFFIX):
         return _read_cold(path, budget, tail=tail)
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     except OSError:
         return [], 0
     try:
@@ -521,7 +519,7 @@ def _read_cold(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
 def _regular_bytes(path: Path) -> bytes | None:
     """Return a regular file's bytes, never through a link; None when it cannot be read."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     except OSError:
         return None
     try:

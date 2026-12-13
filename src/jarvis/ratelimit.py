@@ -13,7 +13,6 @@ for one window and no longer.
 """
 
 import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -23,6 +22,13 @@ import time
 from typing import TYPE_CHECKING, cast
 
 from jarvis.jsonutil import obj
+from jarvis.posixutil import (
+    HAS_POSIX_PERMS,
+    O_CLOEXEC,
+    O_NOFOLLOW,
+    fchmod_if_supported,
+    flock_exclusive,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -101,7 +107,7 @@ class ActionRate:
                 longer than `lock_wait_s` (`TimeoutError`), or the write fails.
         """
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+        flags = os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
         fd = os.open(path, flags, _PRIVATE)
         try:
             self._lock_file(fd, path)
@@ -109,8 +115,8 @@ class ActionRate:
             if not stat.S_ISREG(status.st_mode):
                 msg = f"{path} is not a regular file"
                 raise OSError(msg)
-            if stat.S_IMODE(status.st_mode) != _PRIVATE:
-                os.fchmod(fd, _PRIVATE)
+            if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) != _PRIVATE:
+                fchmod_if_supported(fd, _PRIVATE)
             now = self._clock()
             read = self._read(fd, path)
             taken = self._recent(read or [], now)
@@ -133,7 +139,7 @@ class ActionRate:
         deadline = time.monotonic() + self._lock_wait_s
         while True:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                flock_exclusive(fd, nonblocking=True)
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     msg = f"{path} stayed locked for {self._lock_wait_s} s"

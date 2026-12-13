@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Isolated cross-platform tester distribution (`tools/build_tester.py`, `tools/check_tester_build.py`),
+  one-line install scripts (`scripts/install-tester.sh` for Linux/macOS, `scripts/install-tester.ps1`
+  for Windows), cross-OS file/lock compatibility (`src/jarvis/posixutil.py`), and the GitHub release
+  workflow (`.github/workflows/release.yml`) baking `TESTER_SERVER_URL` at release time. The tester
+  wheel strips every owner-only module, heavy dependency and owner command, verified by the isolation check.
+
 - Tester remote CLI mode (ADR 0060): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),
   `jarvis usage`, and `/usage` in chat. Signed-in testers send only model calls, usage queries, and
   optional remote workspace/artifact operations to the gateway while tools, folder trust, per-command

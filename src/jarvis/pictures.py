@@ -20,6 +20,8 @@ from urllib.parse import unquote, urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from jarvis.posixutil import O_NOFOLLOW
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -250,7 +252,7 @@ class PictureCache:
             os.utime(path)
         else:
             temp = path.with_suffix(".part")
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(picture.data)
             temp.replace(path)

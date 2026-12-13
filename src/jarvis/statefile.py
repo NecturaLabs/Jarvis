@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.jsonutil import obj
+from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
 from jarvis.secretfile import read_private, write_private
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ def _narrow(path: Path) -> None:
         OSError: the file could not be opened or changed.
     """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             return
@@ -77,7 +78,7 @@ def _narrow(path: Path) -> None:
         path.chmod(0o600)  # its mode lets nobody open it; a link would have said ELOOP
         return
     try:
-        os.fchmod(fd, 0o600)
+        fchmod_if_supported(fd, 0o600)
     finally:
         os.close(fd)
 

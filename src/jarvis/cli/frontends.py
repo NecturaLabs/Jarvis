@@ -637,7 +637,8 @@ def _run_tester_chat_window(*, yolo: bool = False) -> int:
     from jarvis.chat.app import ChatApp, Services
 
     folder = Path.cwd().resolve()
-    audit = AuditLog(paths.audit_file())
+    cfg = load_config()
+    audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
     if not ensure_folder_trusted(folder, yolo=yolo, io=TrustPrompt(audit=audit)):
         return 2
     lock = chat_window_lock()
@@ -646,7 +647,6 @@ def _run_tester_chat_window(*, yolo: bool = False) -> int:
         return 1
     try:
         setup_logging("chat", stderr="none")
-        cfg = load_config()
         session_id = secrets.token_hex(8)
         agent = None
         unavailable = ""

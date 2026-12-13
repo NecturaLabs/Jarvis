@@ -206,7 +206,7 @@ def run_tester_ask(
     target = (folder or Path.cwd()).resolve()
     out = sys.stderr if opts.stream is None else opts.stream
     audit_path = (opts.state_dir / "audit.jsonl") if opts.state_dir else paths.audit_file()
-    audit = AuditLog(audit_path)
+    audit = AuditLog(audit_path, privacy=config.load().privacy)
     io = TrustPrompt(prompt=opts.prompt, stream=out, audit=audit, state_dir=opts.state_dir)
     if not ensure_folder_trusted(target, yolo=yolo, io=io):
         return 2

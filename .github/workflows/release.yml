@@ -1,0 +1,74 @@
+name: Tester Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload assets to (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  tester-release:
+    name: Build and publish tester package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    env:
+      UV_PYTHON_PREFERENCE: managed
+      TESTER_SERVER_URL: ${{ vars.TESTER_SERVER_URL }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python 3.14
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          tools=$RUNNER_TEMP/ci-tools
+          mkdir -p "$tools/bin"
+          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
+          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/"
+          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Sync environment
+        run: uv sync --locked
+
+      - name: Build tester wheel
+        run: |
+          set -euo pipefail
+          uv run python tools/build_tester.py --out dist/tester --server-url "${TESTER_SERVER_URL:-}"
+
+      - name: Verify tester wheel isolation
+        run: |
+          set -euo pipefail
+          wheel=$(find dist/tester -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
+          uv run python tools/check_tester_build.py --wheel "$wheel"
+
+      - name: Publish tester assets to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            dist/tester/jarvis_tester-*.whl \
+            dist/tester/jarvis_tester-*.whl.sha256 \
+            scripts/install-tester.sh \
+            scripts/install-tester.ps1 \
+            --clobber

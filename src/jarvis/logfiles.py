@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
 from jarvis.secretfile import private_folder
 
@@ -198,7 +199,7 @@ class LogFiles(logging.Handler):
         private_folder(self._root)
         private_folder(folder)
         stamp = _local(created).strftime("%H-%M-%S")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | O_CLOEXEC | O_NOFOLLOW
         # Two files begun in one second: the later one's name sorts after the first.
         for number in range(1000):
             name = f"{stamp}{f'.{number:03d}' if number else ''}-{self._name}.jsonl"

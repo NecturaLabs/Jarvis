@@ -9,6 +9,15 @@ import stat
 from typing import TYPE_CHECKING
 
 from jarvis.files import write_atomic
+from jarvis.posixutil import (
+    HAS_POSIX_PERMS,
+    O_CLOEXEC,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    fchmod_if_supported,
+    is_effective_owner_uid,
+    is_owner_uid,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,9 +41,10 @@ def private_folder(folder: Path) -> None:
     A folder that belongs to someone else is left as it is.
     """
     _make_folders(folder)
-    status = folder.stat()
-    if status.st_uid == os.geteuid() and stat.S_IMODE(status.st_mode) & 0o077:
-        folder.chmod(0o700)
+    if HAS_POSIX_PERMS:
+        status = folder.stat()
+        if is_effective_owner_uid(status.st_uid) and stat.S_IMODE(status.st_mode) & 0o077:
+            folder.chmod(0o700)
 
 
 def ensure_private_file(path: Path) -> None:
@@ -44,11 +54,12 @@ def ensure_private_file(path: Path) -> None:
     it private; a wider one of your own is narrowed. A link is never followed: it is an `OSError`,
     as is a file that cannot be made or opened.
     """
-    fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    fd = os.open(path, os.O_RDONLY | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
     try:
-        status = os.fstat(fd)
-        if status.st_uid == os.geteuid() and stat.S_IMODE(status.st_mode) & 0o077:
-            os.fchmod(fd, 0o600)
+        if HAS_POSIX_PERMS:
+            status = os.fstat(fd)
+            if is_effective_owner_uid(status.st_uid) and stat.S_IMODE(status.st_mode) & 0o077:
+                fchmod_if_supported(fd, 0o600)
     finally:
         os.close(fd)
 
@@ -71,7 +82,7 @@ def read_private(path: Path) -> str | None:
         OSError: the file could not be opened or is not text, for another reason.
     """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -81,10 +92,10 @@ def read_private(path: Path) -> str | None:
         raise PermissionError(msg) from exc
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
         status = os.fstat(handle.fileno())
-        if not stat.S_ISREG(status.st_mode) or status.st_uid != os.getuid():
+        if not stat.S_ISREG(status.st_mode) or not is_owner_uid(status.st_uid):
             msg = f"{path} must be a regular file of your own"
             raise PermissionError(msg)
-        if status.st_mode & 0o077:
+        if HAS_POSIX_PERMS and status.st_mode & 0o077:
             msg = f"{path} must be private (chmod 600)"
             raise PermissionError(msg)
         try:

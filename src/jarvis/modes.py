@@ -13,7 +13,6 @@ Jarvis process answers a request (`Answering`).
 
 import contextlib
 import dataclasses
-import fcntl
 import json
 import math
 import os
@@ -25,6 +24,13 @@ from typing import TYPE_CHECKING, Literal, Protocol, Self, cast
 
 from jarvis import paths, services
 from jarvis.config import EFFORTS, CodingChatConfig, ConfigError
+from jarvis.posixutil import (
+    O_CLOEXEC,
+    O_NOFOLLOW,
+    flock_exclusive,
+    flock_shared,
+    flock_unlock,
+)
 from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
@@ -283,7 +289,7 @@ def _locked(*, wait: bool = True) -> Generator[bool]:
     fd = _open_lock(_lock_file())
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            flock_exclusive(fd, nonblocking=not wait)
         except BlockingIOError:
             yield False
         else:
@@ -298,7 +304,7 @@ def _answering_file() -> Path:
 
 def _open_lock(path: Path) -> int:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    return os.open(path, os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
 
 
 class Answering:
@@ -329,14 +335,14 @@ class Answering:
             if self._depth == 0:
                 fd = _open_lock(_answering_file())
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_SH)
+                    flock_shared(fd)
                 except BaseException:
                     os.close(fd)
                     raise
                 self._fd = fd
                 self._held = True
             elif not self._held and self._fd is not None:
-                fcntl.flock(self._fd, fcntl.LOCK_SH)
+                flock_shared(self._fd)
                 self._held = True
             self._depth += 1
         return self
@@ -360,7 +366,7 @@ class Answering:
         with self._own:
             if self._fd is None or self._depth != 1 or not self._held:
                 return False
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            flock_unlock(self._fd)
             self._held = False
             return True
 
@@ -372,36 +378,39 @@ class Answering:
         """
         with self._own:
             if self._fd is not None:
-                fcntl.flock(self._fd, fcntl.LOCK_SH)
+                flock_shared(self._fd)
                 self._held = True
 
 
 @contextlib.contextmanager
 def _nobody_answering() -> Generator[bool]:
-    with _try_lock(_answering_file(), fcntl.LOCK_EX) as free:
+    with _try_lock(_answering_file(), exclusive=True) as free:
         yield free
 
 
 @contextlib.contextmanager
 def voice_request() -> Generator[bool]:
     """Mark the voice request from capture through playback, unless maintenance is underway."""
-    with _try_lock(paths.state_dir() / "voice-request.lock", fcntl.LOCK_SH) as admitted:
+    with _try_lock(paths.state_dir() / "voice-request.lock", exclusive=False) as admitted:
         yield admitted
 
 
 @contextlib.contextmanager
 def voice_idle() -> Generator[bool]:
     """Keep voice requests out while applying an update; yield False if one was admitted."""
-    with _try_lock(paths.state_dir() / "voice-request.lock", fcntl.LOCK_EX) as idle:
+    with _try_lock(paths.state_dir() / "voice-request.lock", exclusive=True) as idle:
         yield idle
 
 
 @contextlib.contextmanager
-def _try_lock(path: Path, mode: int) -> Generator[bool]:
+def _try_lock(path: Path, *, exclusive: bool) -> Generator[bool]:
     fd = _open_lock(path)
     try:
         try:
-            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+            if exclusive:
+                flock_exclusive(fd, nonblocking=True)
+            else:
+                flock_shared(fd, nonblocking=True)
         except BlockingIOError:
             yield False
         else:

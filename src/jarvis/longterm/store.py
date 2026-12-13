@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from jarvis.longterm.words import grammar_words
+from jarvis.posixutil import HAS_POSIX_PERMS, O_CLOEXEC, O_NOFOLLOW, is_effective_owner_uid
 from jarvis.redact import redact
 from jarvis.secretfile import private_folder
 
@@ -357,10 +358,10 @@ class MemoryStore:
         if stat.S_ISLNK(status.st_mode):
             msg = "the memory file is a link, which Jarvis does not follow"
             raise StoreError(msg)
-        if not stat.S_ISREG(status.st_mode) or status.st_uid != os.geteuid():
+        if not stat.S_ISREG(status.st_mode) or not is_effective_owner_uid(status.st_uid):
             msg = "the memory file is not a file of the owner's own"
             raise StoreError(msg)
-        if status.st_mode & 0o077:
+        if HAS_POSIX_PERMS and status.st_mode & 0o077:
             msg = "the memory file is not private (others can read it)"
             raise StoreError(msg)
         return status
@@ -379,10 +380,10 @@ class MemoryStore:
         except OSError as exc:
             msg = f"the memory folder could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
-        if status.st_uid != os.geteuid():
+        if not is_effective_owner_uid(status.st_uid):
             msg = "the memory folder is not a folder of the owner's own"
             raise StoreError(msg)
-        if stat.S_IMODE(status.st_mode) & 0o077:
+        if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) & 0o077:
             try:
                 folder.chmod(0o700)
             except OSError as exc:
@@ -427,7 +428,7 @@ class MemoryStore:
 
     def _create(self) -> None:
         private_folder(self._path.parent)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC
         with contextlib.suppress(FileExistsError):  # the other front end made it just now
             os.close(os.open(self._path, flags, 0o600))
 

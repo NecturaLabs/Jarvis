@@ -1,6 +1,5 @@
 """`config.toml`: versioned, validated settings with documented defaults."""
 
-import fcntl
 import os
 import re
 import time
@@ -43,6 +42,7 @@ from jarvis.filedefaults import (
     deny_pattern,
 )
 from jarvis.files import write_atomic
+from jarvis.posixutil import flock_exclusive
 from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
@@ -1455,7 +1455,7 @@ def _lock(fd: int, target: Path) -> None:
     deadline = time.monotonic() + SAVE_LOCK_WAIT_S
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock_exclusive(fd, nonblocking=True)
         except BlockingIOError:
             if time.monotonic() >= deadline:
                 msg = f"{target} stayed locked for {SAVE_LOCK_WAIT_S} s"

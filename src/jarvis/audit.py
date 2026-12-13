@@ -17,7 +17,6 @@ once, never an endless one.
 """
 
 import contextlib
-import fcntl
 import hashlib
 import itertools
 import json
@@ -31,6 +30,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj
+from jarvis.posixutil import (
+    HAS_POSIX_PERMS,
+    O_CLOEXEC,
+    O_NOFOLLOW,
+    fchmod_if_supported,
+    flock_exclusive,
+)
 from jarvis.redact import redact_value
 
 if TYPE_CHECKING:
@@ -145,7 +151,7 @@ def _lock_until(fd: int, path: Path, deadline: float) -> None:
     """
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock_exclusive(fd, nonblocking=True)
         except BlockingIOError:
             if time.monotonic() >= deadline:
                 msg = f"{path} stayed locked past the wait"
@@ -296,7 +302,7 @@ class AuditLog:
         Retries while another writer replaces the log. A lock held to the deadline is a
         `TimeoutError`.
         """
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
         while True:
             fd = os.open(path, flags, _PRIVATE)
             try:
@@ -306,8 +312,8 @@ class AuditLog:
                 os.close(fd)
                 raise
             if _is_current(path, status):
-                if stat.S_IMODE(status.st_mode) != _PRIVATE:
-                    os.fchmod(fd, _PRIVATE)
+                if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) != _PRIVATE:
+                    fchmod_if_supported(fd, _PRIVATE)
                 return fd
             os.close(fd)  # rotated while waiting: the log is a new file now
 

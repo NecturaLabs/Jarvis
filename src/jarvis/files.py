@@ -4,9 +4,11 @@ import os
 import tempfile
 from pathlib import Path
 
+from jarvis.posixutil import fchmod_if_supported
+
 
 def _fill(fd: int, data: bytes, mode: int) -> None:
-    os.fchmod(fd, mode)
+    fchmod_if_supported(fd, mode)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
         handle.flush()

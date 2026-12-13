@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast, override
 import pytest
 from strata_fixture import engine_run_config, install_engine, touch
 
-from jarvis import modes, paths, services
+from jarvis import modes, paths, posixutil, services
 from jarvis.config import CodingConfig, Config, StrataConfig
 
 if TYPE_CHECKING:
@@ -711,7 +711,8 @@ def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
 
     monkeypatch.setattr(os, "close", close)
     monkeypatch.setattr(modes, "_open_lock", open_lock)
-    monkeypatch.setattr(modes.fcntl, "flock", refuse)
+    assert posixutil.fcntl is not None
+    monkeypatch.setattr(posixutil.fcntl, "flock", refuse)
     mark = modes.Answering()
 
     with pytest.raises(OSError, match="no lock to be had"), mark:

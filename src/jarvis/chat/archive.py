@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis.acpstore import ForgetError
 from jarvis.files import write_atomic
 from jarvis.jsonutil import objs
+from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.statefile import BAD_MARK, NewerStateError, StateFile, set_aside_copies
 
 if TYPE_CHECKING:
@@ -73,7 +74,7 @@ def _lines(entries: list[dict[str, object]]) -> str:
 
 def _append(path: Path, text: str) -> None:
     """Add `text` to the end of the private file `path`, made 0600 when it is new."""
-    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
     with os.fdopen(os.open(path, flags, 0o600), "a+b") as handle:
         size = handle.seek(0, os.SEEK_END)
         if size:  # a write cut short left half a line: the next entry starts on its own line
