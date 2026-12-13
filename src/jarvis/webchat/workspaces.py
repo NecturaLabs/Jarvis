@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -12,7 +13,6 @@ import threading
 import time
 import unicodedata
 import zipfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -20,6 +20,7 @@ from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from pathlib import Path
 
 WORKSPACE_BYTES = 10_000_000_000
 MAX_LIST_ENTRIES = 200
@@ -79,8 +80,8 @@ def _leaf(name: str) -> str:
     Raises:
         ValueError: the name is empty, a dot segment or a multi-part path.
     """
-    leaf = Path(name).name
-    if leaf != name or leaf in {"", ".", ".."}:
+    leaf = posixpath.basename(name)
+    if leaf != name or leaf in {"", ".", ".."} or "\\" in leaf or "\x00" in leaf:
         raise ValueError
     return leaf
 
@@ -623,7 +624,9 @@ def _walk_zip(  # ruff: ignore[too-many-parameters] - bounded recursive director
     with os.scandir(dir_fd) as it:
         entries = sorted(it, key=lambda item: item.name)
     for entry in entries:
-        if is_root and entry.name in _SYSTEM_DIRS:
+        # The sandbox can create POSIX names that become paths or alternate data
+        # streams on Windows. Keep those and internal folders out of the archive.
+        if (is_root and entry.name in _SYSTEM_DIRS) or "\\" in entry.name or ":" in entry.name:
             continue
         try:
             info = entry.stat(follow_symlinks=False)

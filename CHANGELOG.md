@@ -43,7 +43,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shell approval (`y`/`a`/`n`), written-file size notices, `--yolo` (with warning and audit logging),
   180-second command timeout, and local chat history stay on the tester's computer. Token refresh
   rotates atomically, 80% warnings surface once per window, and HTTP 429 limit refusals are never
-  retried and format reset times in local clock time.
+  retried and format reset times in local clock time. Trust listings and folder audit entries mask named
+  credentials. Workspace ZIPs omit filenames with Windows path separators or colons.
 
 - Workspace artifacts (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`), saved sorted
   under `artifacts/<category>/` (`research`, `plans`, `code`, `html`, `notes`) and used by default for research

@@ -7,13 +7,21 @@ runs with `--yolo`). Trusted canonical paths live in `paths.state_dir() / "trust
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Final
 
 from jarvis import paths
+from jarvis.redact import MARK, redact
 from jarvis.tester.creds import write_private_json
 
 TRUST_FILE: Final = "trusted-folders.json"
+_NAMED_SECRET = re.compile(r"(?i)(\b(?:[\w-]*token|api[_-]?key|password|secret)=)[^/\\]+")
+
+
+def display_folder(path: str) -> str:
+    """Mask credentials for display and auditing only. Trust always uses the full path."""
+    return _NAMED_SECRET.sub(r"\1" + MARK, redact(path))
 
 
 def trust_path(state_dir: Path | None = None) -> Path:

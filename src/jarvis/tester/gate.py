@@ -84,7 +84,7 @@ def ensure_folder_trusted(
     if yolo:
         print(YOLO_WARNING, file=out)
         if cfg.audit is not None:
-            cfg.audit.record("tester_yolo_session", folder=str(resolved))
+            cfg.audit.record("tester_yolo_session", folder=trust.display_folder(str(resolved)))
         return True
     if trust.is_trusted(resolved, state_dir=cfg.state_dir):
         return True
@@ -96,11 +96,11 @@ def ensure_folder_trusted(
     if answer.strip().lower() not in {"y", "yes"}:
         print("Folder not trusted; exiting.", file=out)
         if cfg.audit is not None:
-            cfg.audit.record("tester_folder_refused", folder=str(resolved))
+            cfg.audit.record("tester_folder_refused", folder=trust.display_folder(str(resolved)))
         return False
     trust.trust(resolved, state_dir=cfg.state_dir)
     if cfg.audit is not None:
-        cfg.audit.record("tester_folder_trusted", folder=str(resolved))
+        cfg.audit.record("tester_folder_trusted", folder=trust.display_folder(str(resolved)))
     return True
 
 

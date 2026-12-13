@@ -1,8 +1,10 @@
 """CLI workspace CRUD routes and hourly transfer limits (ADR 0061)."""
 
 import base64
+import io
 import json
 import threading
+import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, override
@@ -30,6 +32,7 @@ from jarvis.webchat.workspaces import (
     WorkspaceTooLargeError,
     create_file,
     delete_file,
+    download_zip,
     meter_written,
     update_file,
 )
@@ -411,3 +414,13 @@ def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServe
                 reply = client.get(f"/gateway/v1/workspace/{route}", params={"path": path})
                 assert reply.status_code == 404
                 assert b"private" not in reply.content
+
+
+def test_zip_omits_names_that_change_paths_on_windows(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_bytes(b"ok")
+    (tmp_path / r"..\outside.txt").write_bytes(b"bad")
+    (tmp_path / "C:folder").mkdir()
+    (tmp_path / "C:folder" / "file").write_bytes(b"bad")
+    _, data = download_zip(tmp_path)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.namelist() == ["notes.txt"]

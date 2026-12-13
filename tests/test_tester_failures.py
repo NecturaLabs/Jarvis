@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from jarvis import paths
+from jarvis.audit import AuditLog
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.tester import creds, dispatch, trust
@@ -334,3 +335,20 @@ def test_trust_listing_rejects_non_paths_and_masks_secrets(
     for flags in ([], ["--agent"]):
         assert dispatch.main(["trust", *flags]) == 0
         assert hidden not in capsys.readouterr().out
+
+
+def test_trust_hides_named_secrets_in_folder_components(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "token=example-value" / "project"
+    audit_path = tmp_path / "audit.jsonl"
+    prompt = TrustPrompt(prompt=lambda _: "y", audit=AuditLog(audit_path))
+    assert ensure_folder_trusted(folder, io=prompt)
+    assert trust.is_trusted(folder)
+    assert "example-value" not in audit_path.read_text()
+    for flags in ([], ["--agent"], ["--remove", str(folder)]):
+        assert dispatch.main(["trust", *flags]) == 0
+        output = capsys.readouterr().out
+        assert "example-value" not in output
+        assert "project" in output
+    assert not trust.is_trusted(folder)

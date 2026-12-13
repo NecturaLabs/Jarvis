@@ -55,6 +55,9 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 Tools: run a command, list, read, search and write files, read a web page. No voice, wake word, Spotify or
 desktop tools, and no web search at first.
 
+The trust list and audit log mask token-shaped secrets and credentials such as `token=…` in folder
+names. The approval prompt shows the exact folder so you can check what you are authorizing.
+
 The first time Jarvis works in a folder it asks whether to trust it; no means it exits. After that, before
 each command it asks: `y` runs it, `a` runs it and every command for the rest of the session, `n` refuses it.
 Every file it writes is shown with its path and size. `jarvis --yolo` skips the folder question and every
@@ -87,6 +90,8 @@ limit. Both appear as bars beside token usage. A signed-in computer can also lis
 rename and delete files in its own workspace through `/gateway/v1/workspace/`; the server always binds each
 call to the signed-in account's own workspace and enforces the same transfer limits. Web chat and CLI
 conversations stay separate: only the account, sign-in, limits and workspace files are shared.
+Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
+path separators, drive names or alternate data streams.
 
 ## Workspace artifacts and sharing
 
