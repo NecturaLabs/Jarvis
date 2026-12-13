@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     from jarvis.bluetts import BlueTTS
     from jarvis.kokoro import Kokoro
+    from jarvis.pockettts import PocketTTS
     from jarvis.voice.parts import VadModel
 
 log = logging.getLogger(__name__)
@@ -191,6 +192,7 @@ class Speech:
     _listening_profiles: set[str] = field(default_factory=set[str])
     _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
     _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
+    _pocket_voices: dict[str, PocketTTS] = field(default_factory=dict[str, "PocketTTS"])
     _previews: dict[str, bytes] = field(default_factory=dict[str, bytes])
     _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
     _streams_done: threading.Condition = field(default_factory=threading.Condition)
@@ -506,7 +508,13 @@ class Speech:
     def _warm_models(self) -> None:
         candidates: list[str] = []
         for setting in (self.cfg.audio.synth_voice, self.cfg.audio.fallback_voice):
-            chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts) if setting else None
+            chosen = (
+                voices.find(
+                    setting, bluetts=self.cfg.audio.bluetts, pockettts=self.cfg.audio.pockettts
+                )
+                if setting
+                else None
+            )
             if chosen is not None and chosen.prefix in _WEB_PREFIXES:
                 candidates.append(chosen.setting)
         if not any(c.startswith(voices.KOKORO) for c in candidates):
@@ -516,18 +524,23 @@ class Speech:
         for setting in candidates:
             with self._speaking:
                 try:
-                    if (
-                        setting.startswith(voices.KOKORO)
-                        and (self.cfg.data_dir / "voices" / "kokoro").is_dir()
-                    ):
-                        self._kokoro(setting)
-                    elif (
-                        setting.startswith(voices.BLUETTS)
-                        and (self.cfg.data_dir / "voices" / "bluetts").is_dir()
-                    ):
-                        self._bluetts(setting)
+                    self._warm_one(setting)
                 except (OSError, ValueError, RuntimeError) as exc:
                     log.debug("could not pre-warm %s: %s", setting, exc)
+
+    def _warm_one(self, setting: str) -> None:
+        if setting.startswith(voices.KOKORO) and (self.cfg.data_dir / "voices" / "kokoro").is_dir():
+            self._kokoro(setting)
+        elif (
+            setting.startswith(voices.BLUETTS)
+            and (self.cfg.data_dir / "voices" / "bluetts").is_dir()
+        ):
+            self._bluetts(setting)
+        elif (
+            setting.startswith(voices.POCKETTTS)
+            and (self.cfg.data_dir / "voices" / "pockettts").is_dir()
+        ):
+            self._pockettts(setting)
 
     def preview_voice(self, setting: str) -> bytes:
         """Synthesize a short WAV preview for an owner-configured custom voice, cached in memory.
@@ -535,8 +548,14 @@ class Speech:
         Raises:
             SpeechError: The voice is not a custom voice or could not be synthesized.
         """
-        chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts)
-        if chosen is None or chosen.prefix != voices.BLUETTS or chosen.grade != "custom":
+        chosen = voices.find(
+            setting, bluetts=self.cfg.audio.bluetts, pockettts=self.cfg.audio.pockettts
+        )
+        if (
+            chosen is None
+            or chosen.prefix not in {voices.BLUETTS, voices.POCKETTTS}
+            or chosen.grade != "custom"
+        ):
             msg = "voice could not be previewed"
             raise SpeechError(msg)
         sample = "Good morning. All systems are operational and ready for your command."
@@ -572,6 +591,7 @@ class Speech:
             self.cfg.data_dir,
             fallback=fallback,
             bluetts=self.cfg.audio.bluetts,
+            pockettts=self.cfg.audio.pockettts,
         )
         if target.startswith(voices.BLUETTS):
             from jarvis.bluetts import SAMPLE_RATE as BLUETTS_RATE
@@ -581,6 +601,14 @@ class Speech:
                 msg = "nothing was spoken"
                 raise ValueError(msg)
             return pcm, BLUETTS_RATE
+        if target.startswith(voices.POCKETTTS):
+            from jarvis.pockettts import SAMPLE_RATE as POCKETTTS_RATE
+
+            pcm = self._pockettts(target).synthesize(words)
+            if not len(pcm):
+                msg = "nothing was spoken"
+                raise ValueError(msg)
+            return pcm, POCKETTTS_RATE
         from jarvis.kokoro import SAMPLE_RATE as KOKORO_RATE
 
         pcm = self._kokoro(target).synthesize(words)
@@ -588,6 +616,33 @@ class Speech:
             msg = "nothing was spoken"
             raise ValueError(msg)
         return pcm, KOKORO_RATE
+
+    def _pockettts(self, setting: str) -> PocketTTS:
+        if (loaded := self._pocket_voices.get(setting)) is not None:
+            return loaded
+        from jarvis.pockettts import PocketTTS
+
+        chosen = voices.find(setting, pockettts=self.cfg.audio.pockettts)
+        if chosen is None or chosen.prefix != voices.POCKETTTS:
+            msg = "not a Pocket TTS voice"
+            raise ValueError(msg)
+        custom = self.cfg.audio.pockettts.voices.get(chosen.id)
+        if custom is None:
+            msg = "unknown Pocket TTS voice"
+            raise ValueError(msg)
+        pocket = PocketTTS(
+            self.cfg.data_dir / "voices" / "pockettts",
+            custom.file,
+            speed=self.cfg.audio.speech_speed,
+            gain_db=custom.gain_db,
+            temperature=custom.temperature,
+            lsd_steps=custom.lsd_steps,
+            precision=custom.precision or None,
+        )
+        if len(self._pocket_voices) >= MAX_CACHED_VOICES:
+            self._pocket_voices.clear()
+        self._pocket_voices[setting] = pocket
+        return pocket
 
     def _bluetts(self, setting: str) -> BlueTTS:
         if (loaded := self._blue_voices.get(setting)) is not None:
@@ -640,6 +695,7 @@ class Speech:
             self.speaker is not None
             or bool(self._voices)
             or bool(self._blue_voices)
+            or bool(self._pocket_voices)
             or _voice_files(self.cfg)
         )
 
@@ -693,13 +749,15 @@ def _vad(cfg: config.Config) -> VadModel:
 
 
 def _voice_files(cfg: config.Config) -> bool:
-    """Say whether a Kokoro or BlueTTS model is on disk, without loading it."""
-    return (cfg.data_dir / "voices" / "kokoro").is_dir() or (
-        cfg.data_dir / "voices" / "bluetts"
-    ).is_dir()
+    """Say whether a Kokoro, BlueTTS or Pocket TTS model is on disk, without loading it."""
+    return (
+        (cfg.data_dir / "voices" / "kokoro").is_dir()
+        or (cfg.data_dir / "voices" / "bluetts").is_dir()
+        or (cfg.data_dir / "voices" / "pockettts").is_dir()
+    )
 
 
-_WEB_PREFIXES = frozenset({voices.KOKORO, voices.BLUETTS})
+_WEB_PREFIXES = frozenset({voices.KOKORO, voices.BLUETTS, voices.POCKETTTS})
 
 
 def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
@@ -709,18 +767,19 @@ def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
     except config.ConfigError:
         setting, fb = "", ""
     bluetts = cfg.audio.bluetts
-    chosen = voices.find(setting, bluetts=bluetts) if setting else None
+    pockettts = cfg.audio.pockettts
+    chosen = voices.find(setting, bluetts=bluetts, pockettts=pockettts) if setting else None
     if chosen is None or chosen.prefix not in _WEB_PREFIXES:
-        chosen = voices.find(cfg.audio.synth_voice, bluetts=bluetts)
+        chosen = voices.find(cfg.audio.synth_voice, bluetts=bluetts, pockettts=pockettts)
     primary = (
         chosen.setting
         if chosen is not None and chosen.prefix in _WEB_PREFIXES
         else "kokoro:af_heart"
     )
     fb_chosen = (
-        voices.find(fb, bluetts=bluetts)
+        voices.find(fb, bluetts=bluetts, pockettts=pockettts)
         if fb
-        else voices.find(cfg.audio.fallback_voice, bluetts=bluetts)
+        else voices.find(cfg.audio.fallback_voice, bluetts=bluetts, pockettts=pockettts)
     )
     fallback = (
         fb_chosen.setting if fb_chosen is not None and fb_chosen.prefix in _WEB_PREFIXES else ""

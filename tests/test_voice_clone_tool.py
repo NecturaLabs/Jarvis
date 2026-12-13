@@ -49,6 +49,17 @@ def test_missing_models_are_named_with_what_fetches_them(
     assert not list(data_dir.iterdir())
 
 
+def test_pockettts_build_reports_missing_models(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert voice_clone.main(["build", "me", "--engine", "pockettts", "--mic"]) == 1
+
+    said = capsys.readouterr().err
+    assert "mimi_encoder.onnx" in said
+    assert "tools/get_speech_tools.py" in said
+    assert not list(data_dir.iterdir())
+
+
 def test_a_voice_never_made_cannot_speak(
     data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Local Pocket TTS (`english_2026-04`, CC-BY-4.0) ONNX speech engine (`src/jarvis/pockettts.py`, ADR 0060):
+  zero new Python dependencies (pure-Python SentencePiece Unigram Viterbi tokenizer, mixed-precision ONNX
+  Runtime, cached Flow-LM KV voice prefill, compact `float16` `.npz` voice archives). Configured under
+  `[audio.pockettts.voices.<name>]`, wired across `jarvis voice`, `set_voice`, `jarvis doctor` (with SHA-256
+  pins in `src/jarvis/models.py`), `voicefallback` (English with automatic BlueTTS fallback for Hebrew),
+  the web chat catalogue and live `/api/voice-preview`, `tools/get_speech_tools.py --only pockettts`, and
+  `tools/voice_clone.py --engine pockettts`.
+- BlueTTS v3 smoothness refinements: fixed the English RP `_HAPPY_I` diphthong bug (preserving `/aɪ eɪ ɔɪ/`),
+  mapped RP `ɐ → ə`, split English `-ts` affricates, added 6 ms raised-cosine chunk fades, auto-selected FP32
+  `vector_estimator.onnx` when present, and tuned `jarvis.cloning` utterance splitting, `HNR`/naturalness
+  weights, manifold regularization, and studio-anchored `style_dp`.
+
 - BlueTTS v3 inference now supports per-voice rising CFG schedules (`cfg_schedule`), sway sampling (`sway`), and
   cleaner English espeak-ng IPA normalization (removing spurious trailing `ʲ` and mapping word-final RP `ɪ` to `i`).
   `jarvis.cloning` and `tools/voice_clone.py` upgrade to full 144-frame (`10.03 s`) natural-pause reference encoding

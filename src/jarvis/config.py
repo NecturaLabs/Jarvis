@@ -22,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, logfiles, paths
+from jarvis import config_migrate, logfiles, paths, voiceconfig
 from jarvis.addresses import (
     CONTROL,
     DNS_HOST,
@@ -43,6 +43,13 @@ from jarvis.filedefaults import (
 )
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
+from jarvis.voiceconfig import (
+    BlueTtsConfig,
+    BlueTtsVoiceConfig,
+    PocketTtsConfig,
+    PocketTtsVoiceConfig,
+    RvcVoiceName,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -376,8 +383,8 @@ WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 
 
 RVC_PREFIX = "rvc:"
-RVC_VOICE_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
-RvcVoiceName = Annotated[str, StringConstraints(pattern=RVC_VOICE_PATTERN)]
+RVC_VOICE_PATTERN = voiceconfig.RVC_VOICE_PATTERN
+STOCK_BLUETTS_VOICES = voiceconfig.STOCK_BLUETTS_VOICES
 SpeechLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}$")]
 
 
@@ -439,53 +446,6 @@ class RvcConfig(_Section):
         return self
 
 
-class BlueTtsVoiceConfig(_Section):
-    """One owner-configured local BlueTTS voice: a style JSON file on disk."""
-
-    file: SafePath  # absolute path to a BlueTTS voice .json file
-    about: SafeText = Field(default="", max_length=200)  # what it sounds like, for the catalogue
-    gender: Literal["", "female", "male"] = ""
-    accent: SafeText = Field(default="", max_length=40)  # e.g. "British"
-    espeak_voice: SafeText = Field(default="", max_length=40)  # e.g. "en-gb-x-rp"
-    gain_db: float | None = Field(default=None, ge=-24.0, le=18.0)
-
-    @model_validator(mode="after")
-    def _check(self) -> Self:
-        if not self.file.is_absolute() or self.file.suffix.lower() != ".json":
-            msg = "a BlueTTS voice's file must be the absolute path of a .json file"
-            raise ValueError(msg)
-        return self
-
-
-STOCK_BLUETTS_VOICES: frozenset[str] = frozenset(
-    {"noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara"}
-    | {"adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"}
-)
-
-
-class BlueTtsConfig(_Section):
-    """Owner-configured local BlueTTS voices (`bluetts:<name>`)."""
-
-    voices: dict[RvcVoiceName, BlueTtsVoiceConfig] = Field(
-        default_factory=dict[str, BlueTtsVoiceConfig]
-    )
-
-    @field_serializer("voices", when_used="json")
-    @staticmethod
-    def _dump_voices(voices: dict[str, BlueTtsVoiceConfig]) -> dict[str, dict[str, Any]]:
-        return {
-            name: voice.model_dump(mode="json", exclude_none=True) for name, voice in voices.items()
-        }
-
-    @model_validator(mode="after")
-    def _no_stock_collision(self) -> Self:
-        overlap = sorted(set(self.voices) & STOCK_BLUETTS_VOICES)
-        if overlap:
-            msg = f"custom BlueTTS voice name conflicts with built-in voice: {', '.join(overlap)}"
-            raise ValueError(msg)
-        return self
-
-
 class AudioConfig(_Section):
     """Microphone, wake word, end-of-speech and voice settings."""
 
@@ -543,6 +503,7 @@ class AudioConfig(_Section):
     kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
     bluetts: BlueTtsConfig = Field(default_factory=BlueTtsConfig)
+    pockettts: PocketTtsConfig = Field(default_factory=PocketTtsConfig)
     # A whisper.cpp server on another machine of the owner's, asked first; empty: Voxtype here.
     speech_server: Annotated[str, AfterValidator(speech_server_url)] = Field("", max_length=200)
     # What that server runs, for the web chat's diagnostics only (the server does not report it).
@@ -593,6 +554,13 @@ class AudioConfig(_Section):
         if not self.voice.startswith("bluetts:"):
             return None
         return self.bluetts.voices.get(self.voice.removeprefix("bluetts:"))
+
+    @property
+    def pockettts_voice(self) -> PocketTtsVoiceConfig | None:
+        """The owner-configured Pocket TTS voice `voice` names, or None."""
+        if not self.voice.startswith("pockettts:"):
+            return None
+        return self.pockettts.voices.get(self.voice.removeprefix("pockettts:"))
 
     @property
     def synth_voice(self) -> str:

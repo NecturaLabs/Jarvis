@@ -72,7 +72,12 @@ def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
 
 def _model_files(cfg: config.Config) -> list[tuple[str, Path]]:
     """Return the (role, file) pairs the doctor can check against a known release."""
-    from jarvis.audio import BLUETTS_PREFIX, KOKORO_PREFIX, voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+        BLUETTS_PREFIX,
+        KOKORO_PREFIX,
+        POCKETTTS_PREFIX,
+        voice_files,
+    )
     from jarvis.sing.engines import singer_files  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as above
 
     found = [*(("wake", path) for path in wake_files(cfg)), ("vad", cfg.data_dir / VAD_MODEL)]
@@ -87,6 +92,15 @@ def _model_files(cfg: config.Config) -> list[tuple[str, Path]]:
             ("bluetts-flow", base / "vector_estimator.int8.onnx"),
             ("bluetts-vocoder", base / "vocoder.onnx"),
             ("bluetts-renikud", base / "renikud_int8.onnx"),
+        ]
+    elif cfg.audio.synth_voice.startswith(POCKETTTS_PREFIX):
+        base = cfg.data_dir / "voices" / "pockettts"
+        found += [
+            ("pockettts-text-cond", base / "text_conditioner.onnx"),
+            ("pockettts-flow-main", base / "flow_lm_main_int8.onnx"),
+            ("pockettts-flow-net", base / "flow_lm_flow.onnx"),
+            ("pockettts-mimi-decoder", base / "mimi_decoder.onnx"),
+            ("pockettts-mimi-encoder", base / "mimi_encoder.onnx"),
         ]
     found += singer_files(cfg)
     if cfg.strata.mode == "local":
@@ -479,7 +493,12 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
     sing_checks, sing_notes = doctor_checks(cfg)
     files = [
         cfg.data_dir / VAD_MODEL,
-        *voice_files(cfg.data_dir, cfg.audio.synth_voice, bluetts=cfg.audio.bluetts),
+        *voice_files(
+            cfg.data_dir,
+            cfg.audio.synth_voice,
+            bluetts=cfg.audio.bluetts,
+            pockettts=cfg.audio.pockettts,
+        ),
     ]
     local = cfg.strata.mode == "local"
     return [

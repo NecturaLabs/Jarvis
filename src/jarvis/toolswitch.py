@@ -70,7 +70,10 @@ def tool_settings(config: Config, spotify: list[Operation]) -> list[ToolSetting]
     """Return every tool of the voice service and the chat with its setting, by name."""
     ops = {
         SET_VOICE: VoiceControl(
-            config.audio.voice, rvc=config.audio.rvc, bluetts=config.audio.bluetts
+            config.audio.voice,
+            rvc=config.audio.rvc,
+            bluetts=config.audio.bluetts,
+            pockettts=config.audio.pockettts,
         ).operation()
     }
     for channel, coding in CHANNEL_VIEWS:

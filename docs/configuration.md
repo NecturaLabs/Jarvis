@@ -1074,6 +1074,25 @@ Add local BlueTTS style JSON files under `[audio.bluetts.voices.<name>]` (see
 | `espeak_voice` | empty | up to 40 characters | Optional espeak-ng voice for English phonemization (for example, `"en-gb-x-rp"`). Empty uses the voice file's own `espeak_voice` or `"en-us"`. |
 | `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
 
+### Custom Pocket TTS voices
+
+Add local Pocket TTS `.npz` voice embedding files under `[audio.pockettts.voices.<name>]` (see
+[ADR 0060](adr/0060-pockettts-local-voices.md)). `jarvis voice` and the web chat catalogue list each as
+`pockettts:<name>`. Pocket TTS speaks English only; non-English replies automatically fall back to
+`audio.fallback_voice` or a gender-matched installed BlueTTS/Kokoro voice. Restart the voice service after
+editing these tables.
+
+| `[audio.pockettts.voices.<name>]` key | Default | Range | What it does |
+|---|---|---|---|
+| `file` | required | absolute `.npz` path | Local Pocket TTS voice embedding archive (`voice_embeddings` + metadata). |
+| `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
+| `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
+| `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
+| `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+| `temperature` | automatic | 0 to 2 | Flow sampling temperature. Omit to use the voice file's setting (default `0.50`). |
+| `lsd_steps` | automatic | integer, 1 to 16 | Flow-matching steps per latent frame. Omit to use the voice file's setting (default `6`). |
+| `precision` | automatic | `"mixed"`, `"int8"`, `"fp32"` | ONNX precision mode (`"mixed"` uses `flow_lm_main_int8.onnx` with FP32 flow head and Mimi decoder). Omit to use the voice file's setting (default `"mixed"`). |
+
 ### Dictation and meetings
 
 Jarvis follows Voxtype's own status with one long-lived `voxtype status --follow --format json --extended`

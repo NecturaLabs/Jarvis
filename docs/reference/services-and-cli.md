@@ -330,6 +330,12 @@ over the control socket as `reload_pc_audio`. Voice and speed changes update the
 
 **Must not.** Accept an unknown key or a value with a control character, or save a whole snapshot over a file another command may have changed.
 
+### `voiceconfig.py`
+
+**Owns.** The immutable settings for local BlueTTS and Pocket TTS voices, including voice names, file paths and synthesis overrides.
+
+**Must not.** Load voice files or models while validating settings.
+
 ### `config_merge.py`
 
 **Owns.** How a save writes onto the TOML file (`merge_toml`: only what differs, a key back at its default taken out, comments kept) and what a save with a `base` takes onto the file as it is now (`changed_since`, `changed_entries`: only what the caller changed).

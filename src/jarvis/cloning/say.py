@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.cloning.fit import Speak
+    from jarvis.cloning.fit import Speak, SpeakAny
     from jarvis.cloning.voice import Style
 
     # What is heard in 16 kHz sound.
@@ -229,25 +229,26 @@ def wrong_words(written: str, heard: str) -> int:
 
 
 @dataclass(frozen=True, slots=True)
-class Booth:
+class Booth[V]:
     """What a sentence is spoken and judged with."""
 
-    speak: Speak
-    alike: Callable[[NDArray[np.float32]], float]  # how much sound at `RATE` is like the person
+    speak: SpeakAny[V]
+    alike: Callable[[NDArray[np.float32]], float]  # how much sound at `rate` is like the person
     hear: Hear | None  # speech to text, None to leave the words unchecked
+    rate: int = RATE
 
-    def best_take(self, text: str, style: Style, takes: int = TAKES) -> Take:
+    def best_take(self, text: str, style: V, takes: int = TAKES) -> Take:
         """Speak `text` `takes` times; of those with the fewest wrong words return the most alike.
 
-        BlueTTS starts each take from noise, so no two are the same and one may stumble on a word.
+        BlueTTS and Pocket TTS start each take from noise, so no two are the same.
         """
         tried = [self._take(text, style, seed) for seed in range(max(1, takes))]
         return max(tried, key=lambda take: (-(take.wrong or 0), take.likeness))
 
-    def _take(self, text: str, style: Style, seed: int) -> Take:
+    def _take(self, text: str, style: V, seed: int) -> Take:
         sound = self.speak(style, text, seed)
         wrong = None
         if self.hear is not None:
-            pcm = np.rint(np.clip(at_16k(sound, RATE), -1, 1) * 32767).astype(np.int16)
+            pcm = np.rint(np.clip(at_16k(sound, self.rate), -1, 1) * 32767).astype(np.int16)
             wrong = wrong_words(text, self.hear(pcm))
         return Take(sound, wrong, self.alike(sound))

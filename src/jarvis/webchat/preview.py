@@ -101,7 +101,12 @@ def persona_prompt(root: Path, *, web_owner: bool = False) -> str:
             WEB_RULES,
             persona_block(saved.persona, described=True, owner=web_owner),
             voice_note(
-                voices.gender(saved.audio.voice, saved.audio.rvc, saved.audio.bluetts)
+                voices.gender(
+                    saved.audio.voice,
+                    saved.audio.rvc,
+                    saved.audio.bluetts,
+                    saved.audio.pockettts,
+                )
             ).strip(),
         )
         if part

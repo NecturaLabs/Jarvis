@@ -34,6 +34,7 @@ known-first-party = ["jarvis"]
 "tests/test_chat.py" = ["TID253"]
 "tests/test_cli.py" = ["TID253"]
 "tests/test_kokoro.py" = ["TID253"]
+"tests/test_pockettts.py" = ["TID253"]
 "tests/test_sing_psola.py" = ["TID253"]
 
 # These modules are heavy to import (Textual, ONNX models, Piper, LiveKit, an HTML extractor, Praat,
@@ -47,6 +48,7 @@ banned-module-level-imports = [
   "jarvis.bluetts",
   "jarvis.chat.app",
   "jarvis.kokoro",
+  "jarvis.pockettts",
   "livekit",
   "parselmouth",
   "piper",

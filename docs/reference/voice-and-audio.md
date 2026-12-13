@@ -239,9 +239,15 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 **Must not.** Play audio. It returns samples.
 
+### `pockettts.py`
+
+**Owns.** Pocket TTS (`english_2026-04`) English text to speech on ONNX Runtime at 24 kHz ([ADR 0060](../adr/0060-pockettts-local-voices.md)), with a pure-Python SentencePiece Unigram Viterbi tokenizer, cached Flow-LM KV voice prefill, mixed-precision ONNX loading and `.npz` voice archive validation (`load_voice_npz`, `save_voice_npz`).
+
+**Must not.** Play audio or download models. It returns int16 PCM samples.
+
 ### `cloning/`
 
-**Owns.** A BlueTTS voice made from recordings of a person who agreed to it ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md)). `recordings.py` finds them (folders, or the voice library's), cleans and levels them, cuts pauses and keeps the one person most of them hold. `voice.py` is BlueV3's reference encoder: `Encoder.voice` averages the voice heard in `MIXES` random 9-second mixes, with the treble a 16 kHz recording lacks rebuilt. `judges.py` holds the models that mark sound and likeness. `fit.py` keeps good recordings apart to judge by (`split`), finds the share of an archive that clones best (`pick`) and searches for a closer voice (`fit`), which is used only when the `referee`, a speaker model the search never sees, finds it closer too. `say.py` speaks a sentence several times and keeps the closest take without wrong words. `tools/voice_clone.py` is its only user.
+**Owns.** BlueTTS and Pocket TTS voices made from recordings of a person who agreed to it ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md), [ADR 0060](../adr/0060-pockettts-local-voices.md)). `recordings.py` finds them (folders, or the voice library's), cleans and levels them, splits pauses and keeps the one person consensus models agree on. `voice.py` is BlueV3's reference encoder; `pocket.py` is Pocket TTS's Mimi 24 kHz reference encoder and prompt selector. `judges.py` holds the models that mark sound, acoustics and likeness. `fit.py` keeps good recordings apart to judge by (`split`), finds the share of an archive that clones best (`pick`), searches for a closer voice (`fit`) gated by the independent `referee`, and scores voices in single-take mode (`evaluate`). `say.py` speaks a sentence several times and keeps the closest take without wrong words. `tools/voice_clone.py` is its only user.
 
 **Must not.** Be imported by anything in `src/jarvis` outside the package; put a voice in a list of voices; send a recording anywhere.
 

@@ -38,7 +38,7 @@ flowchart LR
    - **Rising CFG schedule (`cfg_schedule`, e.g. `[2.0, 3.6]`)**: Lower guidance on noisy early flow steps prevents trajectory distortion; higher guidance on late steps locks in speaker timbre cleanly without oversaturation.
    - **Sway sampling (`sway`, e.g. `-0.2`)**: Concentrates slightly more step resolution early in the ODE trajectory at zero extra latency.
    - **Flow steps (`total_step`, `8` or `10`) and cadence (`speed_scale`, e.g. `{"en": 0.96}`)**: `10` steps with gentle rising CFG gives cleaner worst-take naturalness and zero-error pronunciation at ~160–180 ms/sentence on CPU (~22× real-time); `8` steps runs at ~130 ms/sentence (~28× real-time).
-   - **English espeak-ng IPA cleanup**: Strips spurious trailing palatalization `ʲ` (absent from BlueV3's training G2P) and maps conservative word-final `ɪ` to modern RP `i` when `espeak_voice = "en-gb-x-rp"`.
+   - **English espeak-ng IPA cleanup & chunk smoothing**: Strips spurious trailing palatalization `ʲ`, maps unstressed word-final happy-vowel `ɪ → i` (guarding `/aɪ eɪ ɔɪ/` diphthongs) and RP `ɐ → ə` when `espeak_voice = "en-gb-x-rp"`, splits English `-ts` affricates, automatically prefers FP32 `vector_estimator.onnx` if present, and applies 6 ms raised-cosine edge fades per chunk.
 
 ## Standard workflow
 
@@ -91,11 +91,27 @@ Read these together:
 
 See [configuration.md](../configuration.md#custom-bluetts-voices) for `[audio.bluetts.voices.<name>]`. The voice JSON itself carries `espeak_voice`, `gain_db`, `total_step`, `cfg_scale`, `cfg_schedule`, `sway` and `speed_scale`; `BlueTTS` validates and applies all of them automatically at runtime.
 
-## Future enhancement notes (alternative engines)
+## Pocket TTS zero-shot voices (`--engine pockettts`)
 
-BlueTTS v3 stays Jarvis's default local cloning backend because it runs on CPU at 44.1 kHz (~22–30× real-time), uses zero VRAM (leaving the GPU free for Strata and games), needs no network hop, and supports English plus Hebrew/DE/ES/IT.
+Prefer original recordings. A prompt built from another engine’s output can carry over its pronunciation errors. When comparing prompts, render the same unseen sentences with each voice and check the weakest take as well as the average.
 
-If a future voice requires stronger dynamic emotional expressiveness or zero-shot accent transfer directly from audio without relying on espeak-ng phonemes:
-- **CPU-first flow/streaming candidates**: Pocket TTS (~100M, ~6× RT on CPU, ~200 ms TTFA) and LuxTTS / ZipVoice (48 kHz flow-matching, fast on CPU).
-- **LAN/GPU speech-LM candidates** (e.g. a dedicated local speech host with 6+ GB VRAM alongside Whisper): Qwen3-TTS or Chatterbox Turbo (higher dynamic expressiveness and native accent copying, at the cost of GPU VRAM and network/server dependency).
-Any new runtime engine requires an ADR, licence verification against GPL-3.0-or-later, and head-to-head benchmarking on the same locked held-out speaker/unseen-sentence suite.
+To copy the accent and rhythm of an English recording without espeak-ng ([ADR 0060](../adr/0060-pockettts-local-voices.md)), fetch the CC-BY-4.0 Pocket TTS ONNX bundle once:
+
+```sh
+uv run tools/get_speech_tools.py --only pockettts
+```
+
+Then build a compact `float16` `.npz` voice from clean recordings (`--best` picks the strongest prompt window on `heard` clips and evaluates once on `held` clips + `ECAPA512`):
+
+```sh
+PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent \
+  uv run python tools/voice_clone.py build myvoice-pocket /path/to/recordings \
+    --engine pockettts --split --best --prompt-seconds 10 --temperature 0.50 --lsd-steps 6
+```
+
+`eval` and `say` auto-detect `.npz` vs `.json` voices (or take `--engine pockettts`). Register `.npz` voices under `[audio.pockettts.voices.<name>]` in `config.toml` (see [configuration.md](../configuration.md#custom-pocket-tts-voices)). Pocket TTS runs at `~6.6–7.0×` real-time on CPU (`24 kHz`, English-only; Hebrew replies fall back to BlueTTS automatically).
+
+## Choosing between BlueTTS v3 and Pocket TTS
+
+- **Use BlueTTS v3 (`bluetts:<name>`)** for lowest CPU latency (`~160 ms/sentence`, `~30× RT`), `44.1 kHz` output, or bilingual Hebrew + English speech in the same voice.
+- **Use Pocket TTS (`pockettts:<name>`)** for smoothest English timbre (`~10+ dB` HNR), natural conversational prosody, and zero-shot accent fidelity without espeak-ng phonemes, with automatic BlueTTS fallback when Hebrew is spoken.

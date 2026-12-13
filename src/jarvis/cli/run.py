@@ -339,6 +339,7 @@ def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]
         language=PersonaStore(paths.persona_file()).language,  # the language set_persona chose
         fallback_voice=cfg.audio.fallback_voice,
         bluetts=cfg.audio.bluetts,
+        pockettts=cfg.audio.pockettts,
     )
 
 
@@ -435,7 +436,12 @@ def set_speech_speed(speaker: Speaker, running: config.Config, speed: float) -> 
     failed = "I couldn't change how fast I speak."
     try:
         current = config.load()
-        chosen = voices.find(current.audio.voice, current.audio.rvc, current.audio.bluetts)
+        chosen = voices.find(
+            current.audio.voice,
+            current.audio.rvc,
+            current.audio.bluetts,
+            current.audio.pockettts,
+        )
         if chosen is None:
             raise OperationError(failed)
         synthesize, converter = _load_voice(_at_speed(running, speed), chosen, cancelled)
@@ -473,7 +479,9 @@ def _reload_speech(
         speaker.set_synthesizer(synthesize, keep_converter=True)
         return active_voice
 
-    chosen = voices.find(saved.voice, running.audio.rvc, running.audio.bluetts)
+    chosen = voices.find(
+        saved.voice, running.audio.rvc, running.audio.bluetts, running.audio.pockettts
+    )
     if chosen is None:
         msg = "the saved voice is unavailable to the running speaker"
         raise OperationError(msg)
@@ -780,6 +788,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         cfg.audio.rvc,
         respeed=lambda speed: set_speech_speed(speaker, cfg, speed),
         bluetts=cfg.audio.bluetts,
+        pockettts=cfg.audio.pockettts,
     )
     try:
         jarvis = build(

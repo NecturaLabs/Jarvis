@@ -1159,7 +1159,8 @@ the sentences before and after it can.
   English, Spanish, German and Italian use `piper-tts`'s `espeak-ng`, including inline Latin runs
   inside Hebrew sentences.
 - Files under `<data_dir>/voices/bluetts/`: `duration_predictor_style.onnx` (1.5 MB),
-  `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB), `vocoder.onnx` (101 MB),
+  `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB; if an FP32 `vector_estimator.onnx`
+  is placed alongside it, `BlueTTS` automatically prefers it), `vocoder.onnx` (101 MB),
   `stats.npz`, `uncond.npz`, `vocab.json`, `tts.json`, `renikud_int8.onnx` (312 MB), and voice JSONs
   under `voices/<name>.json` (0.29 MB each). `jarvis doctor` verifies the five ONNX files against the
   sha256 pins in `src/jarvis/models.py`.
@@ -1173,7 +1174,38 @@ the sentences before and after it can.
   (0.25 s TTS + 0.23 s RenikudPlus), English 647–688 ms (**32.5–34.3× real-time**, vs Kokoro
   `af_heart` 1,691 ms / 14.2×), Hebrew including G2P 906–952 ms (**26.0–27.4× real-time**). Voices
   carry per-voice `gain_db` (-5.5 to -9.2 dB) in `src/jarvis/voices.py` to match Kokoro's -22.04 dBFS
-  level.
+  level. On 2026-12-13, fixing English RP IPA normalization (diphthong guard on happy-vowel `ɪ → i`,
+  `ɐ → ə`, splitting English `-ts` affricates) and adding 6 ms raised-cosine chunk fades lifted a
+  cloned British voice on 6 unseen sentences to **4.274 UTMOS** (min `4.17`), `8.08 dB` HNR, at
+  `163 ms/sentence` (`30.6× RT`).
+
+### Pocket TTS (`pockettts:<name>`)
+
+- Kyutai Pocket TTS (`english_2026-04`, 100M Flow-LM + Mimi 24 kHz codec, exported to ONNX in
+  `KevinAHM/pocket-tts-onnx`, pinned at `58a6d00cf13d239b6748cb0769f35c580a8f606c`) for smooth,
+  zero-shot English cloned voices on CPU (`src/jarvis/pockettts.py`,
+  [ADR 0060](adr/0060-pockettts-local-voices.md)). Runs directly on `onnxruntime`, `numpy` and
+  Python's standard library (pure-Python SentencePiece Unigram Viterbi tokenizer, zero PyTorch or
+  `sentencepiece` native dependency). Speaks English only; Hebrew and other languages fall back
+  automatically through `voicefallback.py` to `audio.fallback_voice` or a gender-matched BlueTTS
+  or Kokoro voice.
+- Files under `<data_dir>/voices/pockettts/` (213 MB total, fetched by
+  `uv run tools/get_speech_tools.py --only pockettts` with pinned sizes and sha256 digests):
+  `bundle.json` (24 KB), `bos_before_voice.npy` (4 KB), `tokenizer.model` (59 KB),
+  `text_conditioner.onnx` (16 MB), `flow_lm_main_int8.onnx` (76 MB), `flow_lm_flow.onnx` (39 MB),
+  `mimi_decoder.onnx` (41 MB), and `mimi_encoder.onnx` (40 MB, used only during cloning).
+  `jarvis doctor` verifies the five ONNX files against `src/jarvis/models.py`. Local cloned voices
+  live as compact `float16` `.npz` files (about 0.3 MB each) registered under
+  `[audio.pockettts.voices.<name>]`.
+- Licence (checked 2026-12-13 against `KevinAHM/pocket-tts-onnx/onnx/LICENSE`): **CC-BY-4.0** for
+  all weights and tokenizer assets (compatible with GPL-3.0-or-later). Jarvis ships none of the files.
+- Measured on 2026-12-13 on the reference machine (Ryzen 7 9800X3D CPU, ONNX Runtime, mixed precision
+  `flow_lm_main_int8` + FP32 flow head & Mimi decoder, `temperature=0.50`, `lsd_steps=6`, 6 unseen
+  English sentences / 74 words): cold bundle load `165 ms`, voice KV prefill `117 ms` (112 frames),
+  `529–732 ms/sentence` (**6.6–6.9× real-time**), **4.19–4.39 UTMOS** (min `4.11–4.33`),
+  **10.0–10.4 dB HNR** (smoother harmonic clarity than BlueTTS's `8.1 dB`), and **0/74 wrong words**
+  (`0.0%` WER). Increasing `lsd_steps` from `4` to `6` added `28 ms/sentence` while lifting worst-take
+  UTMOS from `3.79` to `4.11` and independent `ECAPA512` likeness from `0.604` to `0.647`.
 
 #### Cloning a voice
 

@@ -544,10 +544,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/profile":
             try:
-                bluetts = (
-                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                audio = self._site.chat.speech.cfg.audio if self._site.chat.speech else None
+                profile = preferences(
+                    history.file.parent,
+                    bluetts=audio.bluetts if audio else None,
+                    pockettts=audio.pockettts if audio else None,
                 )
-                profile = preferences(history.file.parent, bluetts=bluetts)
             except ConfigError:
                 self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
                 return
@@ -1053,10 +1055,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/profile":
             try:
-                bluetts = (
-                    self._site.chat.speech.cfg.audio.bluetts if self._site.chat.speech else None
+                audio = self._site.chat.speech.cfg.audio if self._site.chat.speech else None
+                change(
+                    self._history(profile).file.parent,
+                    body,
+                    bluetts=audio.bluetts if audio else None,
+                    pockettts=audio.pockettts if audio else None,
                 )
-                change(self._history(profile).file.parent, body, bluetts=bluetts)
             except ValueError, ConfigError, OSError:
                 self._error(HTTPStatus.BAD_REQUEST, "Use a valid personality and voice.")
             else:

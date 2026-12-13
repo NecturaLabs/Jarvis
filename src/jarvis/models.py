@@ -126,6 +126,66 @@ KNOWN_MODELS: tuple[KnownModel, ...] = (
         file="voices/bluetts/renikud_int8.onnx",
     ),
     KnownModel(
+        role="pockettts-text-cond",
+        project=(
+            "Pocket TTS text conditioner "
+            "(KevinAHM/pocket-tts-onnx english_2026-04 text_conditioner.onnx)"
+        ),
+        version="58a6d00cf13d239b6748cb0769f35c580a8f606c",
+        sha256="4ecee995fb69f85c7a7493d11f7b5ee15d9950facc7ab3f5c9c49ef1e03847bb",
+        licence="CC-BY-4.0",
+        size=16_388_344,
+        file="voices/pockettts/text_conditioner.onnx",
+    ),
+    KnownModel(
+        role="pockettts-flow-main",
+        project=(
+            "Pocket TTS Flow-LM transformer "
+            "(KevinAHM/pocket-tts-onnx english_2026-04 flow_lm_main_int8.onnx)"
+        ),
+        version="58a6d00cf13d239b6748cb0769f35c580a8f606c",
+        sha256="f9bd8106b79a0192c1c43399ab938fb24900a95c1c599870d75a884e99000116",
+        licence="CC-BY-4.0",
+        size=76_341_079,
+        file="voices/pockettts/flow_lm_main_int8.onnx",
+    ),
+    KnownModel(
+        role="pockettts-flow-net",
+        project=(
+            "Pocket TTS flow matching head "
+            "(KevinAHM/pocket-tts-onnx english_2026-04 flow_lm_flow.onnx)"
+        ),
+        version="58a6d00cf13d239b6748cb0769f35c580a8f606c",
+        sha256="085d239f68897e28fb06e95c743738ad8b8c092ee6dc55f5491313e81ff08062",
+        licence="CC-BY-4.0",
+        size=39_097_095,
+        file="voices/pockettts/flow_lm_flow.onnx",
+    ),
+    KnownModel(
+        role="pockettts-mimi-decoder",
+        project=(
+            "Pocket TTS Mimi 24 kHz decoder "
+            "(KevinAHM/pocket-tts-onnx english_2026-04 mimi_decoder.onnx)"
+        ),
+        version="58a6d00cf13d239b6748cb0769f35c580a8f606c",
+        sha256="86f038caa02a96a0ff9c25526a0ff43a4906c418197ed72d3e30f720ac7ce802",
+        licence="CC-BY-4.0",
+        size=41_471_926,
+        file="voices/pockettts/mimi_decoder.onnx",
+    ),
+    KnownModel(
+        role="pockettts-mimi-encoder",
+        project=(
+            "Pocket TTS Mimi reference encoder "
+            "(KevinAHM/pocket-tts-onnx english_2026-04 mimi_encoder.onnx)"
+        ),
+        version="58a6d00cf13d239b6748cb0769f35c580a8f606c",
+        sha256="853e2ca623b8782d94c3745ec6133bfdff7ce33d9b11128bd29ea03f28d76e3d",
+        licence="CC-BY-4.0",
+        size=39_768_446,
+        file="voices/pockettts/mimi_encoder.onnx",
+    ),
+    KnownModel(
         role="vision",
         project="Qwen4-35B-A3B picture reader (unsloth/Qwen4-35B-A3B-GGUF mmproj-BF16.gguf)",
         version="85a51187d937d87d799be9a10fa30732ee31432c",

@@ -60,11 +60,12 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.config import BlueTtsConfig
+    from jarvis.config import BlueTtsConfig, PocketTtsConfig
 
 
 KOKORO_PREFIX = "kokoro:"
 BLUETTS_PREFIX = "bluetts:"
+POCKETTTS_PREFIX = "pockettts:"
 BLUETTS_FILES: tuple[str, ...] = (
     "duration_predictor_style.onnx",
     "text_encoder.onnx",
@@ -76,12 +77,27 @@ BLUETTS_FILES: tuple[str, ...] = (
     "tts.json",
     "renikud_int8.onnx",
 )
+POCKETTTS_FILES: tuple[str, ...] = (
+    "bundle.json",
+    "bos_before_voice.npy",
+    "tokenizer.model",
+    "text_conditioner.onnx",
+    "flow_lm_main_int8.onnx",
+    "flow_lm_flow.onnx",
+    "mimi_decoder.onnx",
+)
 BOOST_FRESH_S = 2.0  # how long one reading of whether other audio plays is used
 SPEECH_BOOST_DB = 3.0  # how much louder speech is while another program plays audio
 
 
-def voice_files(data_dir: Path, voice: str, *, bluetts: BlueTtsConfig | None = None) -> list[Path]:
-    """Return the files a voice setting needs (`kokoro:`, `bluetts:`, or a Piper voice name)."""
+def voice_files(
+    data_dir: Path,
+    voice: str,
+    *,
+    bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
+) -> list[Path]:
+    """Return the files a voice setting needs (`kokoro:`, `bluetts:`, `pockettts:`, or Piper)."""
     if voice.startswith(KOKORO_PREFIX):
         base = data_dir / "voices" / "kokoro"
         return [base / "kokoro-v1.0.onnx", base / "voices-v1.0.bin"]
@@ -91,6 +107,12 @@ def voice_files(data_dir: Path, voice: str, *, bluetts: BlueTtsConfig | None = N
         custom = bluetts.voices.get(name) if bluetts is not None else None
         voice_path = custom.file if custom is not None else base / "voices" / f"{name}.json"
         return [*(base / file for file in BLUETTS_FILES), voice_path]
+    if voice.startswith(POCKETTTS_PREFIX):
+        base = data_dir / "voices" / "pockettts"
+        name = voice.removeprefix(POCKETTTS_PREFIX)
+        custom = pockettts.voices.get(name) if pockettts is not None else None
+        voice_path = custom.file if custom is not None else base / "voices" / f"{name}.npz"
+        return [*(base / file for file in POCKETTTS_FILES), voice_path]
     return [data_dir / "voices" / f"{voice}.onnx", data_dir / "voices" / f"{voice}.onnx.json"]
 
 
@@ -150,7 +172,7 @@ class SpeechBoost:
             return self._factor if self._others else 1.0
 
 
-def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and custom BlueTTS config
+def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and custom voice configs
     data_dir: Path,
     voice: str,
     speed: float,
@@ -158,8 +180,9 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
     phoneme_map: bool = False,
     language: Callable[[], str] = str,
     bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
 ) -> Callable[[str], tuple[bytes, int]]:
-    files = voice_files(data_dir, voice, bluetts=bluetts)
+    files = voice_files(data_dir, voice, bluetts=bluetts, pockettts=pockettts)
     if voice.startswith(KOKORO_PREFIX):
         from jarvis.kokoro import SAMPLE_RATE, Kokoro
 
@@ -187,6 +210,27 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
             gain_db=custom.gain_db if custom is not None else None,
         )
         return lambda text: (blue.synthesize(text).tobytes(), BLUETTS_RATE)
+    if voice.startswith(POCKETTTS_PREFIX):
+        from jarvis.pockettts import SAMPLE_RATE as POCKETTTS_RATE
+        from jarvis.pockettts import PocketTTS
+
+        name = voice.removeprefix(POCKETTTS_PREFIX)
+        custom = pockettts.voices.get(name) if pockettts is not None else None
+        voice_path = (
+            custom.file
+            if custom is not None
+            else data_dir / "voices" / "pockettts" / "voices" / f"{name}.npz"
+        )
+        pocket = PocketTTS(
+            data_dir / "voices" / "pockettts",
+            voice_path,
+            speed=speed,
+            gain_db=custom.gain_db if custom is not None else None,
+            temperature=custom.temperature if custom is not None else None,
+            lsd_steps=custom.lsd_steps if custom is not None else None,
+            precision=(custom.precision or None) if custom is not None else None,
+        )
+        return lambda text: (pocket.synthesize(text).tobytes(), POCKETTTS_RATE)
     from piper_tts import PiperVoice, SynthesisConfig
 
     piper = PiperVoice.load(files[0])
@@ -211,6 +255,7 @@ def make_synthesizer(  # ruff: ignore[too-many-parameters] - the voice, its fall
     language: Callable[[], str] = str,
     fallback_voice: str = "",
     bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
 ) -> Callable[[str], tuple[bytes, int]]:
     """Return text -> (int16 PCM bytes, sample rate) for the configured voice.
 
@@ -220,20 +265,38 @@ def make_synthesizer(  # ruff: ignore[too-many-parameters] - the voice, its fall
     from jarvis.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when building a speaker
 
     primary = _build_synthesizer(
-        data_dir, voice, speed, phoneme_map=phoneme_map, language=language, bluetts=bluetts
+        data_dir,
+        voice,
+        speed,
+        phoneme_map=phoneme_map,
+        language=language,
+        bluetts=bluetts,
+        pockettts=pockettts,
     )
     fallbacks: dict[str, Callable[[str], tuple[bytes, int]]] = {}
 
     def speak(text: str) -> tuple[bytes, int]:
         target, spoken = resolve_voice(
-            voice, text, language(), data_dir, fallback=fallback_voice, bluetts=bluetts
+            voice,
+            text,
+            language(),
+            data_dir,
+            fallback=fallback_voice,
+            bluetts=bluetts,
+            pockettts=pockettts,
         )
         if target == voice:
             return primary(spoken)
         runner = fallbacks.get(target)
         if runner is None:
             runner = _build_synthesizer(
-                data_dir, target, speed, phoneme_map=phoneme_map, language=language, bluetts=bluetts
+                data_dir,
+                target,
+                speed,
+                phoneme_map=phoneme_map,
+                language=language,
+                bluetts=bluetts,
+                pockettts=pockettts,
             )
             fallbacks[target] = runner
         return runner(spoken)

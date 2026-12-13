@@ -68,3 +68,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0057](0057-speech-server.md) | Speech to text may run on another machine of the owner's, so this PC's graphics card stays the model's (amends 0005, 0020) | accepted; amended 2026-12-10: `large-v3` with beam search, long recordings in parts |
 | [0058](0058-webchat-live-speech.md) | The web chat hears speech while it is said, and its wake word runs in the browser (amends 0046) | accepted |
 | [0059](0059-clean-speech-and-clone-voices.md) | Turn noise down before transcribing, and make voices only with a maintainer's tool | accepted; amended 2026-12-11 (web chat); amended 2026-12-13 (owner-configured local BlueTTS voices) |
+| [0060](0060-pockettts-local-voices.md) | Add Pocket TTS as a local CPU voice engine for smooth English clones | proposed |
