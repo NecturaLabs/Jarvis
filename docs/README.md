@@ -25,6 +25,7 @@ here; `tools/check_docs.py` fails when one is not.
 | Probing the web chat's steer, queue and stop on the live service | [playbook/webchat-live-probe.md](playbook/webchat-live-probe.md) |
 | Making and judging a refusal-projection vector for the local model | [playbook/projection-vector.md](playbook/projection-vector.md) |
 | Building, optimizing and benchmarking local cloned BlueTTS voices | [playbook/voice-cloning.md](playbook/voice-cloning.md) |
+| Onboarding testers, monitoring limits, artifact sharing and cutting tester releases | [playbook/testers.md](playbook/testers.md) |
 | Checking the opt-in shell operation's limits and cleanup | [playbook/shell.md](playbook/shell.md) |
 | What to work on next | [GitHub Issues](https://github.com/NecturaLabs/Jarvis/issues), the only backlog |
 

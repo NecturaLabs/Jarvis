@@ -77,6 +77,7 @@ step "licence information (REUSE)" uv run reuse lint
 step "dependency licences and sources" uv run python tools/check_licences.py
 step "docs" uv run python tools/check_docs.py
 step "no private details" uv run python tools/check_private.py
+step "tester build isolation" uv run python tools/check_tester_build.py
 
 if getent hosts pypi.org >/dev/null 2>&1; then
   step "known vulnerabilities" audit

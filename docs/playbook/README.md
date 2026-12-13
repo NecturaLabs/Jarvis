@@ -43,6 +43,8 @@ traps found along the way. Add a trap the moment it costs time.
   instructions, soft refusals).
 - [voice-cloning.md](voice-cloning.md): building, fitting (two-stage CMA-ES), benchmarking and tuning local
   BlueTTS v3 voices, plus inference settings (`cfg_schedule`, `sway`, `speed_scale`) and future engine notes.
+- [testers.md](testers.md): onboarding testers, tiers, transfer limits, artifact sharing, revocation and
+  cutting tester CLI releases.
 
 ## First-audio timing
 

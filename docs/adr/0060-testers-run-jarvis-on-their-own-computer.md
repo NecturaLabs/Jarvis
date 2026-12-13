@@ -86,3 +86,23 @@ the tester's files never leave their computer except as the conversation they ch
 - [ADR 0041](0041-nothing-asks-before-an-action.md): still holds for the owner's build.
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md): still holds everywhere.
 - [Testers](../testers.md): how the owner invites a tester and what the tester installs.
+
+## Amendment (2026-12-13): transfer limits, CLI workspace API, and workspace artifacts
+
+- **Hourly workspace transfer limits.** Non-T0 accounts have configurable hourly workspace transfer
+  limits under `[testers]`: 2 GB/hour for uploads plus Jarvis workspace writes
+  (`upload_bytes_per_hour`) and 10 GB/hour for downloads (`download_bytes_per_hour`). T0 is unlimited.
+  Both appear as usage bars beside token usage in **Profile settings > Usage**, **Accounts**,
+  `jarvis usage` and `/usage`.
+- **CLI workspace files, separate sessions.** Signed-in computers may list, read, create, update,
+  rename, download and delete files in their own account's workspace via `/gateway/v1/workspace/*`
+  using bearer-token authentication. The server binds every call strictly to the token's own profile
+  and enforces the same transfer limits. CLI conversations stay local and separate from web chat
+  conversations.
+- **Workspace artifacts and isolated read-only sharing.** Chat offers typed `artifact_create`,
+  `artifact_update`, `artifact_list` and `artifact_delete` tools saving files sorted under
+  `artifacts/{research,plans,code,html,notes}/` (used by default for research and plans). Jarvis web
+  adds an **Artifacts** tab for previewing markdown, sandboxed `<iframe sandbox="">` HTML and code,
+  inline editing and sharing as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google
+  emails or Discord IDs). Whitelisted visitors sign in via isolated `/artifact-auth/*` routes that
+  issue a separate `jarvis-viewer` cookie and never touch `access.sqlite3` or grant Jarvis web access.
