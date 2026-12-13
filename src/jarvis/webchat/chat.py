@@ -40,7 +40,7 @@ from jarvis.webchat.store import MAX_TURNS
 from jarvis.webchat.titles import TITLE_QUEUE_LIMIT, TITLE_WAIT_S, infer_title, provisional_title
 from jarvis.webchat.usage import Spent
 from jarvis.webchat.web_state import WebTurn
-from jarvis.webchat.workspaces import WorkspaceError
+from jarvis.webchat.workspaces import WorkspaceError, meter_written
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -246,6 +246,7 @@ class ChatService:
     queues: Queues = field(default_factory=Queues)  # what each chat sends next (ADR 0055)
     # Told of the tokens each request spent, by profile, for its usage limits (ADR 0060)
     on_spent: Callable[[str, Spent], object] | None = None
+    on_workspace_written: Callable[[str, int], object] | None = None
     draining: bool = False
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
@@ -1414,32 +1415,34 @@ class ChatService:
         def model_wait(ahead: int | None) -> None:
             send("model_wait", waiting=ahead is not None, ahead=ahead or 0)
 
-        return sandbox.reply(
-            chats.file.parent,
-            self.model,
-            recent_turns(history, words),
-            words,
-            cancelled=cancelled,
-            draft=relay,
-            session=session,
-            vision=self.vision_enabled(),
-            pictures=pictures,
-            stats=stats,
-            web_turn=web_turn,
-            step=relay_step,
-            effort=effort,
-            steering=steering,
-            steered=lambda count: send("steered", count=count),
-            mode=lambda mode: send("mode", mode=mode),
-            turns=self.turns(ticket) if ticket is not None else None,
-            model_wait=model_wait,
-            context=lambda info: send("context", **info),
-            compacted=lambda info: send("compacted", **info),
-            todos=relay_todos,
-            checkpoint=checkpoint,
-            resume=resume.checkpoint if resume is not None else None,
-            window=self.model_status().context,
-        )
+        workspaces = getattr(sandbox, "workspaces", None)
+        with meter_written(workspaces, chats.file.parent.name, self.on_workspace_written):
+            return sandbox.reply(
+                chats.file.parent,
+                self.model,
+                recent_turns(history, words),
+                words,
+                cancelled=cancelled,
+                draft=relay,
+                session=session,
+                vision=self.vision_enabled(),
+                pictures=pictures,
+                stats=stats,
+                web_turn=web_turn,
+                step=relay_step,
+                effort=effort,
+                steering=steering,
+                steered=lambda count: send("steered", count=count),
+                mode=lambda mode: send("mode", mode=mode),
+                turns=self.turns(ticket) if ticket is not None else None,
+                model_wait=model_wait,
+                context=lambda info: send("context", **info),
+                compacted=lambda info: send("compacted", **info),
+                todos=relay_todos,
+                checkpoint=checkpoint,
+                resume=resume.checkpoint if resume is not None else None,
+                window=self.model_status().context,
+            )
 
     def _preview(  # ruff: ignore[too-many-parameters] - preview generation with optional images
         self,

@@ -5,6 +5,10 @@ path or ID the client sends; the path inside is checked by `workspaces`, which r
 traversal and never follows a symlink. Each function returns an `Answer` the server only sends.
 """
 
+import base64
+import binascii
+import math
+import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -12,15 +16,19 @@ from urllib.parse import parse_qs
 
 from jarvis.webchat.chat import ChatBusyError
 from jarvis.webchat.workspaces import (
+    MAX_UPLOAD_BYTES,
     WORKSPACE_BYTES,
     WorkspaceError,
     WorkspaceStaleError,
     WorkspaceTooLargeError,
+    create_file,
+    delete_file,
     download_file,
     download_zip,
     list_dir,
     read_preview,
     rename_file,
+    update_file,
     write_file,
 )
 
@@ -29,10 +37,38 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.webchat.chat import ChatService
+    from jarvis.webchat.usage import TransferDirection, UsageStore
 
 UNAVAILABLE = "Workspace files are unavailable here."
 BUSY = "Wait for the current chat or file change to finish."
 NOT_MOUNTED = "This workspace is unavailable."
+_TOO_LARGE_UPLOAD = f"This file is too large ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit)."
+
+
+@dataclass(frozen=True, slots=True)
+class Meter:
+    """Hourly transfer limit accounting for one channel (`web` or `cli`)."""
+
+    usage: UsageStore
+    source: str = "web"
+    clock_time: bool = True
+
+    def charge(self, profile: str, direction: TransferDirection, amount: int) -> Answer | None:
+        """Charge `amount` bytes; return a 429 Answer when over the hourly limit, else None."""
+        if amount <= 0:
+            return None
+        words, resets = self.usage.charge_transfer(
+            profile, direction, amount, source=self.source, clock_time=self.clock_time
+        )
+        if not words:
+            return None
+        extra: tuple[tuple[str, str], ...] = ()
+        more: dict[str, object] = {"limit": direction}
+        if resets is not None:
+            wait = str(max(1, math.ceil(resets - time.time())))
+            extra = (("Retry-After", wait),)
+            more["resets_at"] = resets
+        return Answer.error(HTTPStatus.TOO_MANY_REQUESTS, words, extra=extra, more=more)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,11 +80,19 @@ class Answer:
     data: bytes = b""
     mime: str = ""
     name: str = ""
+    extra: tuple[tuple[str, str], ...] = ()
 
     @classmethod
-    def error(cls, status: int, message: str) -> Answer:
+    def error(
+        cls,
+        status: int,
+        message: str,
+        *,
+        extra: tuple[tuple[str, str], ...] = (),
+        more: dict[str, object] | None = None,
+    ) -> Answer:
         """An error reply in the web chat's usual shape."""
-        return cls(status, {"error": message})
+        return cls(status, {"error": message, **(more or {})}, extra=extra)
 
 
 def _params(query: str, *names: str) -> list[str] | None:
@@ -70,7 +114,14 @@ def _mount(chat: ChatService, profile: str) -> Path | Answer:
         return Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, NOT_MOUNTED)
 
 
-def files(chat: ChatService, profile: str, path: str, query: str) -> Answer:
+def files(
+    chat: ChatService,
+    profile: str,
+    path: str,
+    query: str,
+    *,
+    meter: Meter | None = None,
+) -> Answer:
     """List a folder (`/api/files`) or preview a file (`/api/file`) of the profile's workspace."""
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
@@ -80,15 +131,19 @@ def files(chat: ChatService, profile: str, path: str, query: str) -> Answer:
     mount = _mount(chat, profile)
     if isinstance(mount, Answer):
         return mount
+    is_list = path.endswith("/files")
     try:
-        data = (
-            list_dir(mount, params[0]) if path == "/api/files" else read_preview(mount, params[0])
-        )
+        data = list_dir(mount, params[0]) if is_list else read_preview(mount, params[0])
     except ValueError, OSError:
         return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
-    if path == "/api/files":
+    if is_list:
         data["used"] = chat.sandbox.workspaces.used(profile)
         data["size"] = WORKSPACE_BYTES
+    elif meter is not None:
+        content = data.get("content")
+        size = len(content.encode("utf-8")) if isinstance(content, str) else 0
+        if refused := meter.charge(profile, "download", size):
+            return refused
     return Answer(HTTPStatus.OK, data)
 
 
@@ -111,6 +166,31 @@ _SAVE_ERRORS: dict[type[Exception], Answer] = {
     ),
     ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Enter valid text without null bytes."),
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be saved."),
+}
+_CREATE_ERRORS: dict[type[Exception], Answer] = {
+    **_CHANGE_ERRORS,
+    WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
+    FileExistsError: Answer.error(HTTPStatus.CONFLICT, "A file at that path already exists."),
+    ValueError: Answer.error(
+        HTTPStatus.BAD_REQUEST, "Use a valid workspace path and file content."
+    ),
+    OSError: Answer.error(HTTPStatus.BAD_REQUEST, "This file could not be created."),
+}
+_UPDATE_ERRORS: dict[type[Exception], Answer] = {
+    **_CHANGE_ERRORS,
+    WorkspaceStaleError: Answer.error(
+        HTTPStatus.CONFLICT, "This file changed. Read it again before updating."
+    ),
+    WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
+    ValueError: Answer.error(
+        HTTPStatus.BAD_REQUEST, "Use a valid workspace path and file content."
+    ),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be updated."),
+}
+_DELETE_ERRORS: dict[type[Exception], Answer] = {
+    **_CHANGE_ERRORS,
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Use a valid workspace path to delete."),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be deleted."),
 }
 _RENAME_ERRORS: dict[type[Exception], Answer] = {
     **_CHANGE_ERRORS,
@@ -146,13 +226,40 @@ def _change(
     try:
         with chat.workspace_change(profile):
             return Answer(HTTPStatus.OK, change(workspaces.mount(profile)))
-    except (ChatBusyError, WorkspaceError, WorkspaceStaleError, ValueError, OSError) as error:
+    except (
+        ChatBusyError,
+        WorkspaceError,
+        WorkspaceStaleError,
+        FileExistsError,
+        ValueError,
+        OSError,
+    ) as error:
         return _failed(error, errors)
     except WorkspaceTooLargeError as error:
         return _failed(error, errors)
 
 
-def download(chat: ChatService, profile: str, query: str) -> Answer:
+def _decode_content(body: dict[str, object]) -> bytes | None:
+    """Decode `content` from a create/update body (`utf-8` by default, or `base64`)."""
+    content = body.get("content")
+    encoding = body.get("encoding", "utf-8")
+    if not isinstance(content, str) or encoding not in {"utf-8", "base64"}:
+        return None
+    if encoding == "utf-8":
+        return content.encode("utf-8")
+    try:
+        return base64.b64decode(content, validate=True)
+    except binascii.Error, ValueError:
+        return None
+
+
+def download(
+    chat: ChatService,
+    profile: str,
+    query: str,
+    *,
+    meter: Meter | None = None,
+) -> Answer:
     """One file, or a folder as a zip, of the profile's workspace."""
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
@@ -167,6 +274,8 @@ def download(chat: ChatService, profile: str, query: str) -> Answer:
         name, data = download_zip(mount, rel) if fmt == "zip" else download_file(mount, rel)
     except (WorkspaceTooLargeError, WorkspaceError, ValueError, OSError) as error:
         return _failed(error, _DOWNLOAD_ERRORS)
+    if meter is not None and (refused := meter.charge(profile, "download", len(data))):
+        return refused
     safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name).strip("._")
     zipped = fmt == "zip"
     return Answer(
@@ -177,7 +286,13 @@ def download(chat: ChatService, profile: str, query: str) -> Answer:
     )
 
 
-def save(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
+def save(
+    chat: ChatService,
+    profile: str,
+    body: dict[str, object],
+    *,
+    meter: Meter | None = None,
+) -> Answer:
     """Save edited text over a workspace file whose revision still matches."""
     rel, content, revision = body.get("path"), body.get("content"), body.get("revision")
     if not isinstance(rel, str) or not isinstance(content, str) or not isinstance(revision, str):
@@ -186,8 +301,90 @@ def save(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
         return Answer.error(
             HTTPStatus.BAD_REQUEST, "Choose a file and provide text content to save."
         )
+    if chat.sandbox is None:
+        return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
+    if meter is not None and (refused := meter.charge(profile, "upload", len(content.encode()))):
+        return refused
     return _change(
         chat, profile, lambda mount: write_file(mount, rel, content, revision), _SAVE_ERRORS
+    )
+
+
+def create(
+    chat: ChatService,
+    profile: str,
+    body: dict[str, object],
+    *,
+    meter: Meter | None = None,
+) -> Answer:
+    """Create a new workspace file (creating missing folders), enforcing the hourly upload limit."""
+    if chat.sandbox is None:
+        return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
+    rel = body.get("path")
+    overwrite = body.get("overwrite", False)
+    data = _decode_content(body)
+    if not isinstance(rel, str) or not isinstance(overwrite, bool) or data is None:
+        return Answer.error(
+            HTTPStatus.BAD_REQUEST, "Provide a workspace path and valid file content."
+        )
+    if len(data) > MAX_UPLOAD_BYTES:
+        return Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD)
+    if meter is not None and (refused := meter.charge(profile, "upload", len(data))):
+        return refused
+    return _change(
+        chat,
+        profile,
+        lambda mount: create_file(mount, rel, data, overwrite=overwrite),
+        _CREATE_ERRORS,
+    )
+
+
+def update(
+    chat: ChatService,
+    profile: str,
+    body: dict[str, object],
+    *,
+    meter: Meter | None = None,
+) -> Answer:
+    """Update an existing workspace file, enforcing the hourly upload limit."""
+    if chat.sandbox is None:
+        return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
+    rel = body.get("path")
+    revision = body.get("revision")
+    data = _decode_content(body)
+    if (
+        not isinstance(rel, str)
+        or (revision is not None and not isinstance(revision, str))
+        or data is None
+    ):
+        return Answer.error(
+            HTTPStatus.BAD_REQUEST, "Provide a workspace path and valid file content."
+        )
+    if len(data) > MAX_UPLOAD_BYTES:
+        return Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD)
+    if meter is not None and (refused := meter.charge(profile, "upload", len(data))):
+        return refused
+    return _change(
+        chat,
+        profile,
+        lambda mount: update_file(mount, rel, data, revision=revision),
+        _UPDATE_ERRORS,
+    )
+
+
+def delete(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
+    """Delete a file or folder in the profile's workspace."""
+    if chat.sandbox is None:
+        return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
+    rel = body.get("path")
+    recursive = body.get("recursive", False)
+    if not isinstance(rel, str) or not isinstance(recursive, bool):
+        return Answer.error(HTTPStatus.BAD_REQUEST, "Choose a workspace path to delete.")
+    return _change(
+        chat,
+        profile,
+        lambda mount: delete_file(mount, rel, recursive=recursive),
+        _DELETE_ERRORS,
     )
 
 

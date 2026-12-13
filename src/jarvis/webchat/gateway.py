@@ -51,7 +51,7 @@ CHARS_A_TOKEN = 4  # a guess, for a call whose computer left before Strata said 
 # Strata's answers a computer may see as they are: a request it refused (a prompt too long),
 # and the model still loading. Anything else is the owner's server's business.
 _PASSED_ON = frozenset({HTTPStatus.BAD_REQUEST, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, 503})
-_STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
+STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     "revoked": (
         HTTPStatus.UNAUTHORIZED,
         "invalid_token",
@@ -202,7 +202,7 @@ class Gateway:
         if state != "ok":
             if state == "revoked":
                 self.devices.revoke(computer.id)
-            status, kind, words = _STANDING_REFUSALS[state]
+            status, kind, words = STANDING_REFUSALS[state]
             exchange.answer(status, error(words, kind))
             return
         used = self.usage.usage(computer.profile)

@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Hourly workspace transfer limits per account (`[testers]`, default 2 GB/hour for uploads plus what
+  Jarvis writes into the workspace, 10 GB/hour for downloads; T0 unlimited), shown as bars in **Profile
+  settings > Usage** and **Whitelist & users > Accounts**. Signed-in computers can also list, read,
+  create, update, rename, download and delete files in their own workspace through `/gateway/v1/workspace/`,
+  enforced on the server with bearer-token auth and the same transfer limits.
+
 - The web chat's **Profile settings > Usage** shows your own use of the five-hour and weekly limits,
   and owners get an **Accounts** list under **Whitelist & users** to change an account's tier, reset its
   use, pause it or sign out its computers, each change recorded. A paused account's web chat is refused

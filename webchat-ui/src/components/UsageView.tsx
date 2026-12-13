@@ -166,6 +166,12 @@ function AccountItem({
         <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "week" })}>
           Reset week
         </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "upload" })}>
+          Reset uploads
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "download" })}>
+          Reset downloads
+        </Button>
         {row.owner ? null : (
           <Button
             size="sm"

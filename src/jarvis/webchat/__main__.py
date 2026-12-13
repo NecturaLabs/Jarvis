@@ -284,6 +284,9 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
             Speech(cfg),
             vision=services.reads_pictures(cfg),
             on_spent=lambda profile, spent: usage.record(profile, spent, channel="web"),
+            on_workspace_written=lambda profile, amount: usage.record_transfer(
+                profile, "upload", amount, source="agent"
+            ),
         ),
         discord,
         loopback,

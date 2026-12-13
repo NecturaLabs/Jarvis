@@ -1,0 +1,385 @@
+"""CLI workspace CRUD routes and hourly transfer limits (ADR 0060)."""
+
+import base64
+import json
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, override
+
+import httpx
+import pytest
+
+from jarvis import config_testers
+from jarvis.config import ModelConfig
+from jarvis.config_testers import TierLimits
+from jarvis.model import StrataModel
+from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis.webchat.chat import ChatService
+from jarvis.webchat.devices import DeviceStore, Tokens
+from jarvis.webchat.sandbox import Sandbox
+from jarvis.webchat.server import Server, Site
+from jarvis.webchat.terms import TERMS_VERSION
+from jarvis.webchat.usage import UsageStore
+from jarvis.webchat.workspaces import (
+    MAX_UPLOAD_BYTES,
+    Workspaces,
+    WorkspaceStaleError,
+    WorkspaceTooLargeError,
+    create_file,
+    delete_file,
+    meter_written,
+    update_file,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
+
+OWNER = Identity("1000", "Owner", email="owner@example.com")
+TESTER_A = Identity("1301", "Tester A", email="a@example.com")
+TESTER_B = Identity("1302", "Tester B", email="b@example.com")
+SMALL_LIMITS = config_testers.TestersConfig(
+    t1=TierLimits(five_hours=1000, week=5000),
+    upload_bytes_per_hour=500,
+    download_bytes_per_hour=600,
+)
+
+
+class FakeWorkspaces(Workspaces):
+    """In-directory workspaces for hermetic tests (no FUSE or ext4 image needed)."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, root / "fuse")
+        self.reported_used: dict[str, int] = {}
+
+    @override
+    def mount(self, profile: str) -> Path:
+        folder = self.root / profile / "workspace"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    @override
+    def used(self, profile: str) -> int | None:
+        return self.reported_used.get(profile, 0)
+
+
+@dataclass(frozen=True)
+class WorkspaceServer:
+    origin: str
+    site: Site
+    store: AuthStore
+    workspaces: FakeWorkspaces
+    owner_profile: str
+    owner_token: str
+    tester_a_profile: str
+    tester_a_token: str
+    tester_a_cookie: str
+    tester_b_profile: str
+    tester_b_token: str
+
+    def cli(self, token: str) -> httpx.Client:
+        return httpx.Client(
+            base_url=self.origin,
+            trust_env=False,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def page(self, cookie: str) -> httpx.Client:
+        return httpx.Client(
+            base_url=self.origin,
+            trust_env=False,
+            headers={"Cookie": f"{SESSION_COOKIE}={cookie}", "Origin": self.origin},
+        )
+
+
+def _signed_in(devices: DeviceStore, profile: str) -> str:
+    device, code = devices.start("laptop", "Linux", "0.1.0")
+    assert devices.decide(code, "session", profile, allow=True)
+    tokens = devices.poll(device)
+    assert isinstance(tokens, Tokens)
+    return tokens.access
+
+
+def _seed_accounts(store: AuthStore) -> tuple[list[Identity], list[str]]:
+    store.allow_discord("1000", permitted=True, owner=True)
+    store.allow_discord("1301", permitted=True)
+    store.allow_discord("1302", permitted=True)
+    cookies = [store.grant(person) or "" for person in (OWNER, TESTER_A, TESTER_B)]
+    users: list[Identity] = []
+    for cookie in cookies:
+        user = store.session(cookie)
+        assert user is not None
+        users.append(user)
+    return users, cookies
+
+
+@contextmanager
+def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    (owner, tester_a, tester_b), cookies = _seed_accounts(store)
+    workspaces = FakeWorkspaces(tmp_path / "workspaces")
+    model = StrataModel(ModelConfig(base_url="http://127.0.0.1:9/v1"), "key")
+    devices = DeviceStore(tmp_path / "devices.sqlite3")
+    usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
+    chat = ChatService(
+        model,
+        sandbox=Sandbox(workspaces),
+        on_workspace_written=lambda profile, amount: usage.record_transfer(
+            profile, "upload", amount, source="agent"
+        ),
+    )
+    site = Site("", tmp_path, chat, devices=devices, testers=SMALL_LIMITS, usage=usage)
+    for person in (owner, tester_a, tester_b):
+        site.terms().accept(person.profile, TERMS_VERSION)
+    tokens = [_signed_in(devices, p.profile) for p in (owner, tester_a, tester_b)]
+    with Server(0, site) as srv:
+        origin = f"http://127.0.0.1:{srv.server_address[1]}"
+        srv.site = replace(
+            site,
+            origin=origin,
+            auth=DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store),
+        )
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield WorkspaceServer(
+                origin=origin,
+                site=srv.site,
+                store=store,
+                workspaces=workspaces,
+                owner_profile=owner.profile,
+                owner_token=tokens[0],
+                tester_a_profile=tester_a.profile,
+                tester_a_token=tokens[1],
+                tester_a_cookie=cookies[1],
+                tester_b_profile=tester_b.profile,
+                tester_b_token=tokens[2],
+            )
+        finally:
+            srv.shutdown()
+            thread.join(timeout=5)
+
+
+@pytest.fixture
+def ws_server(tmp_path: Path) -> Generator[WorkspaceServer]:
+    with _running(tmp_path) as running:
+        yield running
+
+
+def test_workspace_crud_unit_safety(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    created = create_file(root, "notes/plan.md", b"# Plan\n")
+    assert created["path"] == "notes/plan.md"
+    assert created["size"] == 7
+    with pytest.raises(FileExistsError):
+        create_file(root, "notes/plan.md", b"again")
+    replaced = create_file(root, "notes/plan.md", b"# Plan 2\n", overwrite=True)
+    assert replaced["size"] == 9
+    rev = str(replaced["revision"])
+    updated = update_file(root, "notes/plan.md", b"# Plan 3\n", revision=rev)
+    assert updated["size"] == 9
+    with pytest.raises(WorkspaceStaleError):
+        update_file(root, "notes/plan.md", b"stale", revision="0" * 64)
+    with pytest.raises(ValueError, match=r"^$"):
+        create_file(root, ".tmp/escape.txt", b"no")
+    with pytest.raises(ValueError, match=r"^$"):
+        create_file(root, "../escape.txt", b"no")
+    with pytest.raises(WorkspaceTooLargeError):
+        create_file(root, "huge.bin", b"x" * (MAX_UPLOAD_BYTES + 1))
+
+    # Symlinks are never followed on create, update, or delete
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (root / "link.txt").symlink_to(outside)
+    with pytest.raises(OSError, match=r"^$"):
+        create_file(root, "link.txt", b"pwn", overwrite=True)
+    with pytest.raises(OSError, match=r"^$"):
+        update_file(root, "link.txt", b"pwn")
+    with pytest.raises(OSError, match=r"^$"):
+        delete_file(root, "link.txt")
+    assert outside.read_text(encoding="utf-8") == "secret"
+
+    # Non-empty directory refuses without recursive=True
+    with pytest.raises(OSError, match="not empty"):
+        delete_file(root, "notes")
+    assert delete_file(root, "notes", recursive=True) == {"deleted": "notes"}
+    assert not (root / "notes").exists()
+
+
+def test_cli_workspace_requires_bearer_and_isolates_accounts(ws_server: WorkspaceServer) -> None:
+    # Cookie-only request to gateway workspace route is refused with 401
+    with ws_server.page(ws_server.tester_a_cookie) as page:
+        denied = page.get("/gateway/v1/workspace/files")
+        assert denied.status_code == 401
+        assert "Bearer" in denied.headers.get("WWW-Authenticate", "")
+
+    # Tester A creates a file in their own workspace
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        created = cli_a.post(
+            "/gateway/v1/workspace/create",
+            json={"path": "docs/hello.txt", "content": "hello from A"},
+        )
+        assert created.status_code == 200
+        body = created.json()
+        assert body["path"] == "docs/hello.txt"
+
+        # Tester A can list, read, update, rename, download, and delete
+        listed = cli_a.get("/gateway/v1/workspace/files", params={"path": "docs"})
+        assert listed.status_code == 200
+        assert [e["name"] for e in listed.json()["entries"]] == ["hello.txt"]
+
+        preview = cli_a.get("/gateway/v1/workspace/file", params={"path": "docs/hello.txt"})
+        assert preview.status_code == 200
+        assert preview.json()["content"] == "hello from A"
+        rev = preview.json()["revision"]
+
+        updated = cli_a.post(
+            "/gateway/v1/workspace/update",
+            json={"path": "docs/hello.txt", "content": "updated A", "revision": rev},
+        )
+        assert updated.status_code == 200
+        rev2 = updated.json()["revision"]
+
+        renamed = cli_a.post(
+            "/gateway/v1/workspace/rename",
+            json={"path": "docs/hello.txt", "name": "renamed.txt", "revision": rev2},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["path"] == "docs/renamed.txt"
+
+        dl = cli_a.get("/gateway/v1/workspace/download", params={"path": "docs/renamed.txt"})
+        assert dl.status_code == 200
+        assert dl.content == b"updated A"
+
+        # Binary base64 create
+        raw = b"\x00\x01\x02binary"
+        b64_res = cli_a.post(
+            "/gateway/v1/workspace/create",
+            json={
+                "path": "bin/data.bin",
+                "content": base64.b64encode(raw).decode(),
+                "encoding": "base64",
+            },
+        )
+        assert b64_res.status_code == 200
+        assert (
+            cli_a.get("/gateway/v1/workspace/download", params={"path": "bin/data.bin"}).content
+            == raw
+        )
+
+    # Tester B cannot see Tester A's files
+    with ws_server.cli(ws_server.tester_b_token) as cli_b:
+        assert cli_b.get("/gateway/v1/workspace/files").json()["entries"] == []
+        assert (
+            cli_b.get("/gateway/v1/workspace/file", params={"path": "docs/renamed.txt"}).status_code
+            == 404
+        )
+        assert (
+            cli_b.post(
+                "/gateway/v1/workspace/delete", json={"path": "docs/renamed.txt"}
+            ).status_code
+            == 404
+        )
+
+    # Tester A deletes their file
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        deleted = cli_a.post("/gateway/v1/workspace/delete", json={"path": "docs/renamed.txt"})
+        assert deleted.status_code == 200
+        assert deleted.json() == {"deleted": "docs/renamed.txt"}
+
+
+def test_cli_workspace_checks_standing(ws_server: WorkspaceServer) -> None:
+    ws_server.site.usage_store().pause(ws_server.tester_a_profile, paused=True, actor="owner")
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        res = cli_a.get("/gateway/v1/workspace/files")
+        assert res.status_code == 403
+        assert res.json()["error"]["type"] == "paused"
+    ws_server.site.usage_store().pause(ws_server.tester_a_profile, paused=False, actor="owner")
+    ws_server.store.allow_discord("1301", permitted=False)
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        res = cli_a.post("/gateway/v1/workspace/create", json={"path": "a.txt", "content": "x"})
+        assert res.status_code == 401
+
+
+def test_hourly_transfer_limits_enforced_and_t0_unlimited(ws_server: WorkspaceServer) -> None:
+    # Tester A has 500 B/hour upload and 600 B/hour download
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        ok = cli_a.post(
+            "/gateway/v1/workspace/create", json={"path": "a.txt", "content": "x" * 400}
+        )
+        assert ok.status_code == 200
+        over = cli_a.post(
+            "/gateway/v1/workspace/create", json={"path": "b.txt", "content": "y" * 200}
+        )
+        assert over.status_code == 429
+        assert "Retry-After" in over.headers
+        assert over.json()["limit"] == "upload"
+
+        # Download limit: 400 B ok, second 400 B -> 429
+        dl1 = cli_a.get("/gateway/v1/workspace/download", params={"path": "a.txt"})
+        assert dl1.status_code == 200
+        dl2 = cli_a.get("/gateway/v1/workspace/download", params={"path": "a.txt"})
+        assert dl2.status_code == 429
+        assert dl2.json()["limit"] == "download"
+
+    # Usage endpoint exposes upload and download bars
+    with ws_server.page(ws_server.tester_a_cookie) as page:
+        usage = page.get("/api/usage").json()["usage"]
+        assert usage["upload"]["used"] == 400
+        assert usage["upload"]["limit"] == 500
+        assert usage["download"]["used"] == 400
+        assert usage["download"]["limit"] == 600
+
+    # Owner (T0) is unlimited for both upload and download
+    with ws_server.cli(ws_server.owner_token) as cli_owner:
+        big = "z" * 2000
+        assert (
+            cli_owner.post(
+                "/gateway/v1/workspace/create", json={"path": "big.txt", "content": big}
+            ).status_code
+            == 200
+        )
+        assert (
+            cli_owner.get("/gateway/v1/workspace/download", params={"path": "big.txt"}).status_code
+            == 200
+        )
+        owner_usage = ws_server.site.usage_store().usage(ws_server.owner_profile)
+        assert owner_usage.upload.limit is None
+        assert owner_usage.download.limit is None
+        assert owner_usage.upload.used == 2000
+        assert owner_usage.download.used == 2000
+
+
+def test_meter_written_records_jarvis_workspace_growth(ws_server: WorkspaceServer) -> None:
+    profile = ws_server.tester_b_profile
+    ws_server.workspaces.reported_used[profile] = 100
+    usage = ws_server.site.usage_store()
+
+    def on_written(p: str, n: int) -> object:
+        return usage.record_transfer(p, "upload", n, source="agent")
+
+    with meter_written(ws_server.workspaces, profile, on_written):
+        ws_server.workspaces.reported_used[profile] = 350
+    assert usage.usage(profile).upload.used == 250
+    entries = usage.transfers(profile)
+    assert entries[0]["direction"] == "upload"
+    assert entries[0]["bytes"] == 250
+    assert entries[0]["source"] == "agent"
+
+
+def test_bad_cli_workspace_json_returns_400(ws_server: WorkspaceServer) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli_a:
+        bad = cli_a.post(
+            "/gateway/v1/workspace/create",
+            content=b"not-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad.status_code == 400
+        arr = cli_a.post(
+            "/gateway/v1/workspace/create",
+            content=json.dumps([1, 2, 3]).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert arr.status_code == 400

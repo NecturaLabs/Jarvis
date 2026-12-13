@@ -33,3 +33,5 @@ class TestersConfig(_Section):
     reply_tokens: int = Field(default=32768, ge=256, le=262144)
     warn_at: float = Field(default=0.8, gt=0, lt=1)
     cached_weight: float = Field(default=0.1, ge=0, le=1)
+    upload_bytes_per_hour: int = Field(default=2_000_000_000, ge=1)
+    download_bytes_per_hour: int = Field(default=10_000_000_000, ge=1)

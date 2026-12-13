@@ -1,5 +1,6 @@
 """Each account's use of its tier's limits (ADR 0060): windows, tiers, refusals and the log."""
 
+import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,6 +10,7 @@ from jarvis.config_testers import TierLimits
 from jarvis.webchat.sandbox import WorkerEvents
 from jarvis.webchat.usage import (
     FIVE_HOURS,
+    HOUR,
     WEEK,
     Spent,
     UsageStore,
@@ -177,3 +179,62 @@ def test_the_workers_token_report_is_checked_and_added_up() -> None:
     for _call in range(2):
         assert events.accept(b'{"spent": {"prompt": 10, "completion": 2, "cached": 4}}') is None
     assert stats["spent"] == Spent(20, 4, 8)
+
+
+def test_hourly_transfer_limits_window_reset_and_t0_unlimited(tmp_path: Path, clock: Clock) -> None:
+    limits = config.TestersConfig(upload_bytes_per_hour=1000, download_bytes_per_hour=2000)
+    store = UsageStore(tmp_path / "usage.sqlite3", limits, lambda p: p == "owner", clock)
+
+    # Single transfer larger than limit is refused without starting the window
+    words, resets = store.charge_transfer("tester", "upload", 1500, clock_time=False)
+    assert "larger than your hourly upload limit" in words
+    assert resets is None
+    assert store.usage("tester").upload.used == 0
+
+    # Within limit starts the 1-hour window
+    assert store.charge_transfer("tester", "upload", 700, source="cli") == ("", None)
+    words, resets = store.charge_transfer("tester", "upload", 400, clock_time=False)
+    assert "hourly upload limit" in words
+    assert resets == START + HOUR
+    assert store.usage("tester").upload.used == 700
+
+    # Advancing 1 hour resets the window
+    clock.now = START + HOUR
+    assert store.usage("tester").upload.used == 0
+    assert store.charge_transfer("tester", "upload", 800, source="web") == ("", None)
+
+    # Owner reset empties upload/download windows
+    store.reset("tester", "upload", actor="owner")
+    assert store.usage("tester").upload.used == 0
+    store.record_transfer("tester", "download", 500, source="web")
+    assert store.usage("tester").download.used == 500
+    store.reset("tester", "download", actor="owner")
+    assert store.usage("tester").download.used == 0
+
+    # T0 is unlimited
+    assert store.charge_transfer("owner", "upload", 50_000) == ("", None)
+    assert store.charge_transfer("owner", "download", 50_000) == ("", None)
+    assert store.usage("owner").upload.limit is None
+    assert store.usage("owner").download.limit is None
+
+
+def test_usage_store_migrates_older_account_table(tmp_path: Path, clock: Clock) -> None:
+    db_path = tmp_path / "usage.sqlite3"
+    db = sqlite3.connect(db_path)
+    db.execute(
+        "CREATE TABLE account ("
+        "profile TEXT PRIMARY KEY, tier TEXT, paused INTEGER NOT NULL DEFAULT 0, "
+        "five_start REAL, five_used INTEGER NOT NULL DEFAULT 0, "
+        "week_anchor REAL, week_start REAL, week_used INTEGER NOT NULL DEFAULT 0)"
+    )
+    db.execute("INSERT INTO account (profile, tier, five_used) VALUES ('tester', 'T2', 42)")
+    db.commit()
+    db.close()
+
+    store = _store(tmp_path, clock)
+    used = store.usage("tester")
+    assert used.tier == "T2"
+    assert used.upload.used == 0
+    assert used.download.used == 0
+    assert store.charge_transfer("tester", "upload", 100) == ("", None)
+    assert store.usage("tester").upload.used == 100

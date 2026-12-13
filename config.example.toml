@@ -359,6 +359,8 @@ audit_text = "full"
 reply_tokens = 32768
 warn_at = 0.8
 cached_weight = 0.1
+upload_bytes_per_hour = 2000000000
+download_bytes_per_hour = 10000000000
 
 [testers.t1]
 five_hours = 1000000

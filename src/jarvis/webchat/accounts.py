@@ -91,7 +91,7 @@ def _tier(profile: str, body: dict[str, object], usage: UsageStore, _devices: De
 def _reset(profile: str, body: dict[str, object], usage: UsageStore, _devices: DeviceStore) -> str:
     window = body.get("window")
     if window not in get_args(WindowName):
-        return "Choose the five-hour or the weekly count."
+        return "Choose the five-hour, weekly, upload or download count."
     usage.reset(profile, cast("WindowName", window), actor=ACTOR)
     return ""
 

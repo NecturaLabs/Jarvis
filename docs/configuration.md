@@ -1416,6 +1416,8 @@ says what a tester sees.
 | `reply_tokens` | `32768` | 256 to 262144 | The most tokens one gateway call may write (`max_tokens`, thinking included). A call that asks for more, or for none, is sent with this cap. |
 | `warn_at` | `0.8` | above 0, below 1 | The share of a limit at which the CLI and the web chat warn the account. |
 | `cached_weight` | `0.1` | 0 to 1 | What one prompt token Strata read from its cache counts as. A call whose answer gives no cached count counts every prompt token in full. |
+| `upload_bytes_per_hour` | `2000000000` | at least 1 | Bytes an account may upload or Jarvis may write into its workspace per hour (2 GB by default). T0 has no limit. |
+| `download_bytes_per_hour` | `10000000000` | at least 1 | Bytes an account may download from its workspace per hour (10 GB by default). T0 has no limit. |
 
 Each tier's limits, in tokens. A window left out (`unset`) has no limit.
 

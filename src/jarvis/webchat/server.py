@@ -16,7 +16,15 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__
 from jarvis.config import EFFORTS, ConfigError, TestersConfig
 from jarvis.spotify.auth import SpotifyAuthError
-from jarvis.webchat import accounts, admin, gateway, listen, run_control, workspace_api
+from jarvis.webchat import (
+    accounts,
+    admin,
+    gateway,
+    gateway_workspace,
+    listen,
+    run_control,
+    workspace_api,
+)
 from jarvis.webchat.auth import (
     FLOW_AGE,
     SESSION_AGE,
@@ -454,8 +462,8 @@ class Handler(BaseHTTPRequestHandler):
             self._login(self._site.google, url.path, url.query)
         elif url.path in {"/spotify/start", "/spotify/callback"}:
             self._spotify(url.path, url.query)
-        elif url.path in gateway.GATEWAY_ROUTES:
-            self._gateway()
+        elif url.path in gateway.GATEWAY_ROUTES | gateway_workspace.GET_ROUTES:
+            self._gateway_get(url.path)
         elif url.path == "/api/status":
             self._json(self._status())
         elif url.path == "/api/listen":
@@ -554,7 +562,12 @@ class Handler(BaseHTTPRequestHandler):
             "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace(
-                workspace_api.download(self._site.chat, self._profile(user), query)
+                workspace_api.download(
+                    self._site.chat,
+                    self._profile(user),
+                    query,
+                    meter=workspace_api.Meter(self._site.usage_store()),
+                )
             ),
             "/api/reply-image": lambda: self._reply_image(history, query),
             "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
@@ -596,7 +609,15 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if path in {"/api/files", "/api/file"}:
-            self._workspace(workspace_api.files(self._site.chat, self._profile(user), path, query))
+            self._workspace(
+                workspace_api.files(
+                    self._site.chat,
+                    self._profile(user),
+                    path,
+                    query,
+                    meter=workspace_api.Meter(self._site.usage_store()),
+                )
+            )
             return
         key = ""
         try:
@@ -771,8 +792,7 @@ class Handler(BaseHTTPRequestHandler):
         """Accept only same-origin mutations, and the CLI's own sign-in and model calls."""
         site = self._site
         origin = self._origin()
-        if origin and self.path in CLI_ROUTES | gateway.GATEWAY_ROUTES:
-            self._device_cli() if self.path in CLI_ROUTES else self._gateway()
+        if origin and self._post_cli():
             return
         if not origin or (self.headers.get_all("Origin") != [origin] and not self._from_page()):
             self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
@@ -785,7 +805,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self._body(
-                max_bytes=MAX_EDIT_BODY if self.path == "/api/files/save" else MAX_BODY
+                max_bytes=MAX_EDIT_BODY
+                if self.path in {"/api/files/save", "/api/files/create"}
+                else MAX_BODY
             )
         except ValueError, TypeError, TimeoutError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
@@ -828,6 +850,48 @@ class Handler(BaseHTTPRequestHandler):
         gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers).serve(
             exchange, self.standing
         )
+
+    def _gateway_get(self, path: str) -> None:
+        if path in gateway.GATEWAY_ROUTES:
+            self._gateway()
+        else:
+            self._gateway_workspace(post=False)
+
+    def _post_cli(self) -> bool:
+        """Handle bearer/CLI routes that take no browser cookie; return whether matched."""
+        if self.path in CLI_ROUTES:
+            self._device_cli()
+        elif self.path in gateway.GATEWAY_ROUTES:
+            self._gateway()
+        elif self.path in gateway_workspace.POST_ROUTES:
+            self._gateway_workspace(post=True)
+        else:
+            return False
+        return True
+
+    def _gateway_workspace(self, *, post: bool) -> None:
+        """Answer a signed-in computer's workspace request: bearer token, own workspace only."""
+        site = self._site
+        ws = gateway_workspace.WorkspaceGateway(site.computers(), site.usage_store(), site.chat)
+        answer = (
+            ws.serve_post(self.headers, self.path, self._raw_json_body, self.standing)
+            if post
+            else ws.serve_get(self.headers, self.path, self.standing)
+        )
+        self._workspace(answer)
+
+    def _raw_json_body(self, max_bytes: int) -> bytes:
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            len(lengths) != 1
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() != "application/json"
+            or not lengths[0].isdigit()
+            or not 0 < int(lengths[0]) <= max_bytes
+        ):
+            raise ValueError
+        length = int(lengths[0])
+        return self._read_exact(length, deadline_s=self.upload_deadline(length))
 
     def _devices_page(self, profile: str, body: dict[str, object]) -> None:
         """Answer the `/device` page and the Devices list for a signed-in account."""
@@ -926,7 +990,23 @@ class Handler(BaseHTTPRequestHandler):
             )[1],
             "/api/files/save": lambda: (
                 self._note_activity(user, "Edited workspace"),
-                self._workspace(workspace_api.save(site.chat, profile, body)),
+                self._workspace(
+                    workspace_api.save(
+                        site.chat, profile, body, meter=workspace_api.Meter(site.usage_store())
+                    )
+                ),
+            )[1],
+            "/api/files/create": lambda: (
+                self._note_activity(user, "Edited workspace"),
+                self._workspace(
+                    workspace_api.create(
+                        site.chat, profile, body, meter=workspace_api.Meter(site.usage_store())
+                    )
+                ),
+            )[1],
+            "/api/files/delete": lambda: (
+                self._note_activity(user, "Edited workspace"),
+                self._workspace(workspace_api.delete(site.chat, profile, body)),
             )[1],
         }
         simple.update(dict.fromkeys(PAGE_ROUTES, lambda: self._devices_page(profile, body)))
@@ -1245,14 +1325,17 @@ class Handler(BaseHTTPRequestHandler):
     def _workspace(self, answer: workspace_api.Answer) -> None:
         """Send what a workspace request gave: JSON, or a file to download."""
         if answer.body is not None:
-            self._json(answer.body, answer.status)
+            payload = json.dumps(answer.body).encode()
+            self._headers(answer.status, "application/json", len(payload), extra=answer.extra)
+            write_in_pieces(self.wfile, payload)
+            self.wfile.flush()
             return
         disposition = f'attachment; filename="{answer.name}"'
         self._headers(
             answer.status,
             answer.mime,
             len(answer.data),
-            extra=(("Content-Disposition", disposition),),
+            extra=(("Content-Disposition", disposition), *answer.extra),
         )
         write_in_pieces(self.wfile, answer.data)
 
@@ -1263,6 +1346,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(answer.data)
 
+    def _receive_pending_image(self, profile: str) -> workspace_api.Answer:
+        """Read, charge transfer quota, and store one pending uploaded image."""
+        images = self._site.chat.images
+        with images.admit(profile):
+            raw = self._image_upload()
+            if refused := workspace_api.Meter(self._site.usage_store()).charge(
+                profile, "upload", len(raw)
+            ):
+                return refused
+            return workspace_api.Answer(
+                HTTPStatus.OK, images.store_pending(self._history(profile).file.parent, raw)
+            )
+
     def _upload_image(self) -> None:
         """Validate, re-encode, and hold one uploaded image until its message is sent."""
         user = self._admitted()
@@ -1271,43 +1367,35 @@ class Handler(BaseHTTPRequestHandler):
         if not self._site.chat.vision_enabled():
             self._error(HTTPStatus.NOT_FOUND, "Image uploads are unavailable here.")
             return
-        profile = self._profile(user)
-        images = self._site.chat.images
-        failure: tuple[HTTPStatus, str] | None = None
-        result: dict[str, object] = {}
         try:
-            with images.admit(profile):
-                raw = self._image_upload()
-                result = images.store_pending(self._history(profile).file.parent, raw)
+            answer = self._receive_pending_image(self._profile(user))
         except TimeoutError:
-            failure = (
+            self._error(
                 HTTPStatus.REQUEST_TIMEOUT,
                 "The image took too long to arrive. Try a smaller one.",
             )
         except ValueError:
             self.close_connection = True
-            failure = HTTPStatus.BAD_REQUEST, "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB."
+            self._error(HTTPStatus.BAD_REQUEST, "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB.")
         except ImageBusyError:
             self.close_connection = True
-            failure = HTTPStatus.TOO_MANY_REQUESTS, "Wait for your current upload to finish."
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, "Wait for your current upload to finish.")
         except ImageRateError:
             self.close_connection = True
-            failure = (
+            self._error(
                 HTTPStatus.TOO_MANY_REQUESTS,
                 "That's a lot of images at once. Try again in a few minutes.",
             )
         except ImageUploadError as exc:
-            failure = HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
         except OSError as exc:  # the disk, or the connection: the error names no path
             LOG.warning("A web image could not be received or kept (%s).", type(exc).__name__)
-            failure = (
+            self._error(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 "Jarvis couldn't keep that image. Try again.",
             )
-        if failure is None:
-            self._json(result)
         else:
-            self._error(*failure)
+            self._workspace(answer)
 
     def _voice_preview(self, query: str) -> None:
         """Send a short WAV preview for a voice in the catalogue."""

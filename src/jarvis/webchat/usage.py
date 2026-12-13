@@ -24,7 +24,9 @@ if TYPE_CHECKING:
 
 Tier = Literal["T0", "T1", "T2", "T3"]
 TIERS: tuple[Tier, ...] = get_args(Tier)
-WindowName = Literal["five", "week"]
+TransferDirection = Literal["upload", "download"]
+WindowName = Literal["five", "week", "upload", "download"]
+HOUR = 3600
 FIVE_HOURS = 5 * 3600
 WEEK = 7 * 86400
 MAX_TOKENS_A_CALL = 10_000_000  # what one call may report: more is a damaged count, not a call
@@ -33,7 +35,9 @@ _SCHEMA = (
         "CREATE TABLE IF NOT EXISTS account ("
         "profile TEXT PRIMARY KEY, tier TEXT, paused INTEGER NOT NULL DEFAULT 0, "
         "five_start REAL, five_used INTEGER NOT NULL DEFAULT 0, "
-        "week_anchor REAL, week_start REAL, week_used INTEGER NOT NULL DEFAULT 0)"
+        "week_anchor REAL, week_start REAL, week_used INTEGER NOT NULL DEFAULT 0, "
+        "upload_start REAL, upload_used INTEGER NOT NULL DEFAULT 0, "
+        "download_start REAL, download_used INTEGER NOT NULL DEFAULT 0)"
     ),
     (
         "CREATE TABLE IF NOT EXISTS call ("
@@ -43,16 +47,31 @@ _SCHEMA = (
     ),
     "CREATE INDEX IF NOT EXISTS call_profile ON call (profile, at)",
     (
+        "CREATE TABLE IF NOT EXISTS transfer ("
+        "id INTEGER PRIMARY KEY, at REAL NOT NULL, profile TEXT NOT NULL, "
+        "direction TEXT NOT NULL, bytes INTEGER NOT NULL, source TEXT NOT NULL)"
+    ),
+    "CREATE INDEX IF NOT EXISTS transfer_profile ON transfer (profile, at)",
+    (
         "CREATE TABLE IF NOT EXISTS change ("
         "id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL, profile TEXT NOT NULL, "
         "action TEXT NOT NULL, detail TEXT NOT NULL)"
     ),
 )
+_ACCOUNT_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("upload_start", "REAL"),
+    ("upload_used", "INTEGER NOT NULL DEFAULT 0"),
+    ("download_start", "REAL"),
+    ("download_used", "INTEGER NOT NULL DEFAULT 0"),
+)
 _RESETS: dict[str, str] = {
     "five": "UPDATE account SET five_start = NULL, five_used = 0 WHERE profile = ?",
     "week": "UPDATE account SET week_used = 0 WHERE profile = ?",
+    "upload": "UPDATE account SET upload_start = NULL, upload_used = 0 WHERE profile = ?",
+    "download": "UPDATE account SET download_start = NULL, download_used = 0 WHERE profile = ?",
 }
-_WINDOW_WORDS: dict[WindowName, str] = {"five": "5-hour", "week": "weekly"}
+_WINDOW_WORDS: dict[str, str] = {"five": "5-hour", "week": "weekly"}
+_TRANSFER_WORDS: dict[TransferDirection, str] = {"upload": "upload", "download": "download"}
 
 
 def _count(value: object) -> int:
@@ -160,7 +179,7 @@ def reset_words(resets: float, now: float, *, clock_time: bool = True) -> str:
     return f"{day}at {when:%H:%M}, in {wait}"
 
 
-def refusal_words(window: WindowName, resets: float, now: float, *, clock_time: bool = True) -> str:
+def refusal_words(window: str, resets: float, now: float, *, clock_time: bool = True) -> str:
     """The words that refuse a call over a limit."""
     return (
         f"You've reached your {_WINDOW_WORDS[window]} limit. "
@@ -168,18 +187,36 @@ def refusal_words(window: WindowName, resets: float, now: float, *, clock_time: 
     )
 
 
+def transfer_refusal_words(
+    direction: TransferDirection, resets: float | None, now: float, *, clock_time: bool = True
+) -> str:
+    """The words that refuse a workspace transfer over the hourly limit."""
+    kind = _TRANSFER_WORDS[direction]
+    if resets is None:
+        return f"That {kind} is larger than your hourly {kind} limit."
+    return (
+        f"You've reached your hourly {kind} limit. "
+        f"It resets {reset_words(resets, now, clock_time=clock_time)}."
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Usage:
-    """An account's tier and both its windows now."""
+    """An account's tier, token windows and hourly transfer windows now."""
 
     tier: Tier
     paused: bool
     five: Window
     week: Window
+    upload: Window = field(default_factory=lambda: Window(0, None, None))
+    download: Window = field(default_factory=lambda: Window(0, None, None))
 
-    def blocking(self) -> tuple[WindowName, float] | None:
+    def blocking(self) -> tuple[Literal["five", "week"], float] | None:
         """The full window that resets last, and when: the one that keeps the account out."""
-        windows: tuple[tuple[WindowName, Window], ...] = (("five", self.five), ("week", self.week))
+        windows: tuple[tuple[Literal["five", "week"], Window], ...] = (
+            ("five", self.five),
+            ("week", self.week),
+        )
         full = [
             (name, window.resets)
             for name, window in windows
@@ -208,6 +245,8 @@ class Usage:
             "paused": self.paused,
             "five_hours": self.five.entry(),
             "week": self.week.entry(),
+            "upload": self.upload.entry(),
+            "download": self.download.entry(),
         }
 
 
@@ -220,10 +259,23 @@ class _Row:
     week_anchor: float | None = None
     week_start: float | None = None
     week_used: int = 0
+    upload_start: float | None = None
+    upload_used: int = 0
+    download_start: float | None = None
+    download_used: int = 0
 
 
 def _week_start(anchor: float, now: float) -> float:
     return anchor + math.floor((now - anchor) / WEEK) * WEEK
+
+
+@dataclass(frozen=True, slots=True)
+class _Transfer:
+    direction: TransferDirection
+    amount: int
+    source: str
+    enforce: bool = True
+    clock_time: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +301,10 @@ class UsageStore:
             db.execute("PRAGMA journal_mode=WAL")
             for statement in _SCHEMA:
                 db.execute(statement)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(account)").fetchall()}
+            for name, kind in _ACCOUNT_MIGRATIONS:
+                if name not in columns:
+                    db.execute(f"ALTER TABLE account ADD COLUMN {name} {kind}")
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
@@ -262,14 +318,39 @@ class UsageStore:
     @staticmethod
     def _row(db: sqlite3.Connection, profile: str) -> _Row:
         found = db.execute(
-            "SELECT tier, paused, five_start, five_used, week_anchor, week_start, week_used "
+            "SELECT tier, paused, five_start, five_used, week_anchor, week_start, week_used, "
+            "upload_start, upload_used, download_start, download_used "
             "FROM account WHERE profile = ?",
             (profile,),
         ).fetchone()
         if found is None:
             return _Row()
-        tier, paused, five_start, five_used, anchor, week_start, week_used = found
-        return _Row(tier, bool(paused), five_start, five_used, anchor, week_start, week_used)
+        (
+            tier,
+            paused,
+            five_start,
+            five_used,
+            anchor,
+            week_start,
+            week_used,
+            upload_start,
+            upload_used,
+            download_start,
+            download_used,
+        ) = found
+        return _Row(
+            tier,
+            bool(paused),
+            five_start,
+            five_used,
+            anchor,
+            week_start,
+            week_used,
+            upload_start,
+            upload_used,
+            download_start,
+            download_used,
+        )
 
     def _tier(self, profile: str, row: _Row) -> Tier:
         if row.tier in TIERS:
@@ -280,6 +361,21 @@ class UsageStore:
         if tier == "T0":
             return TierLimits()
         return getattr(self.limits, tier.lower())
+
+    def _transfer_limit(self, tier: Tier, direction: TransferDirection) -> int | None:
+        if tier == "T0":
+            return None
+        return (
+            self.limits.upload_bytes_per_hour
+            if direction == "upload"
+            else self.limits.download_bytes_per_hour
+        )
+
+    @staticmethod
+    def _hour_window(start: float | None, used: int, limit: int | None, now: float) -> Window:
+        if start is not None and now < start + HOUR:
+            return Window(used, limit, start + HOUR)
+        return Window(0, limit, None)
 
     def _usage(self, profile: str, row: _Row, now: float) -> Usage:
         tier = self._tier(profile, row)
@@ -295,7 +391,13 @@ class UsageStore:
             start = _week_start(row.week_anchor, now)
             used = row.week_used if row.week_start == start else 0
             week = Window(used, limits.week, start + WEEK)
-        return Usage(tier, row.paused, five, week)
+        upload = self._hour_window(
+            row.upload_start, row.upload_used, self._transfer_limit(tier, "upload"), now
+        )
+        download = self._hour_window(
+            row.download_start, row.download_used, self._transfer_limit(tier, "download"), now
+        )
+        return Usage(tier, row.paused, five, week, upload, download)
 
     def usage(self, profile: str) -> Usage:
         """The account's tier and windows now."""
@@ -432,3 +534,88 @@ class UsageStore:
                 (since,),
             ).fetchone()
         return cached / prompt if prompt else None
+
+    def _write_transfer(
+        self, db: sqlite3.Connection, profile: str, op: _Transfer, now: float
+    ) -> tuple[str, float | None]:
+        row = self._row(db, profile)
+        tier = self._tier(profile, row)
+        limit = self._transfer_limit(tier, op.direction)
+        start = row.upload_start if op.direction == "upload" else row.download_start
+        used = row.upload_used if op.direction == "upload" else row.download_used
+        if start is None or now >= start + HOUR:
+            start, used = None, 0
+        if op.enforce and limit is not None and used + op.amount > limit:
+            resets = start + HOUR if start is not None else None
+            return transfer_refusal_words(op.direction, resets, now, clock_time=op.clock_time), (
+                resets
+            )
+        new_start = now if start is None else start
+        new_used = used + op.amount
+        if op.direction == "upload":
+            db.execute(
+                "INSERT INTO account (profile, upload_start, upload_used) VALUES (?, ?, ?) "
+                "ON CONFLICT(profile) DO UPDATE SET "
+                "upload_start = excluded.upload_start, upload_used = excluded.upload_used",
+                (profile, new_start, new_used),
+            )
+        else:
+            db.execute(
+                "INSERT INTO account (profile, download_start, download_used) VALUES (?, ?, ?) "
+                "ON CONFLICT(profile) DO UPDATE SET "
+                "download_start = excluded.download_start, download_used = excluded.download_used",
+                (profile, new_start, new_used),
+            )
+        db.execute(
+            "INSERT INTO transfer (at, profile, direction, bytes, source) VALUES (?, ?, ?, ?, ?)",
+            (now, profile, op.direction, op.amount, op.source),
+        )
+        return "", None
+
+    def charge_transfer(
+        self,
+        profile: str,
+        direction: TransferDirection,
+        amount: int,
+        *,
+        source: str = "web",
+        clock_time: bool = True,
+    ) -> tuple[str, float | None]:
+        """Check and charge `amount` bytes against the hourly transfer limit.
+
+        Returns `(refusal_message, resets_at)`: empty string when allowed (and charged), or the
+        refusal message with reset timestamp when over the hourly limit (nothing charged).
+        """
+        if amount <= 0:
+            return "", None
+        op = _Transfer(direction, amount, source, enforce=True, clock_time=clock_time)
+        with self._open() as db:
+            return self._write_transfer(db, profile, op, self.clock())
+
+    def record_transfer(
+        self,
+        profile: str,
+        direction: TransferDirection,
+        amount: int,
+        *,
+        source: str = "agent",
+    ) -> Usage:
+        """Record `amount` bytes already written into or read from a workspace, returning usage."""
+        now = self.clock()
+        with self._open() as db:
+            if amount > 0:
+                self._write_transfer(
+                    db, profile, _Transfer(direction, amount, source, enforce=False), now
+                )
+            return self._usage(profile, self._row(db, profile), now)
+
+    def transfers(self, profile: str | None = None, limit: int = 100) -> list[dict[str, object]]:
+        """The newest workspace transfers, all or one account's (counts only, never paths)."""
+        with self._open() as db:
+            rows = db.execute(
+                "SELECT at, profile, direction, bytes, source FROM transfer "
+                "WHERE ? IS NULL OR profile = ? ORDER BY id DESC LIMIT ?",
+                (profile, profile, limit),
+            ).fetchall()
+        keys = ("at", "profile", "direction", "bytes", "source")
+        return [dict(zip(keys, row, strict=True)) for row in rows]

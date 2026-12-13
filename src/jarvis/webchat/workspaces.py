@@ -18,6 +18,7 @@ from uuid import uuid4
 from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 WORKSPACE_BYTES = 10_000_000_000
@@ -25,6 +26,7 @@ MAX_LIST_ENTRIES = 200
 MAX_PREVIEW_BYTES = 131_072
 MAX_EDIT_BYTES = MAX_PREVIEW_BYTES
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+MAX_UPLOAD_BYTES = MAX_DOWNLOAD_BYTES
 MAX_ZIP_FILES = 1000
 MAX_REL_PATH = 512
 MAX_PATH_DEPTH = 16
@@ -346,6 +348,194 @@ def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, o
     return read_preview(root, "/".join(parts))
 
 
+def _clean_segment(raw: str) -> str:
+    """Validate one path segment for workspace creation: no controls, slashes or edge spaces.
+
+    Raises:
+        ValueError: the segment is empty, dot-relative, too long or holds unsafe characters.
+    """
+    name = unicodedata.normalize("NFC", raw)
+    checked = unicodedata.normalize("NFKC", name)
+    bad = not checked or checked in {".", ".."} or any(c in _PATH_MARKS for c in checked)
+    hidden_text = any(unicodedata.category(c) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for c in name)
+    if bad or hidden_text or checked != checked.strip() or len(name.encode()) > MAX_NAME_BYTES:
+        raise ValueError
+    return name
+
+
+def _clean_write_parts(rel: str) -> list[str]:
+    """Validate a workspace-relative path for create/update/delete, rejecting system folders.
+
+    Raises:
+        ValueError: the path is empty, too long, or targets a system folder.
+    """
+    parts = [_clean_segment(part) for part in _clean_parts(rel)]
+    if not parts or parts[0] in _SYSTEM_DIRS or len("/".join(parts)) > MAX_REL_PATH:
+        raise ValueError
+    return parts
+
+
+def _ensure_dir(root: Path, parts: list[str]) -> int:
+    """Walk or create `parts` below `root` without following any symlink; caller closes the fd."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(root, flags)
+    try:
+        for part in parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=fd)
+            nxt = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _file_meta(parent_fd: int, parts: list[str]) -> dict[str, object]:
+    """Return metadata for a regular file in `parent_fd` without following symlinks.
+
+    Raises:
+        OSError: the entry is not a regular file.
+    """
+    leaf = parts[-1]
+    info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError
+    return {
+        "path": "/".join(parts),
+        "name": leaf,
+        "size": info.st_size,
+        "mtime": int(info.st_mtime),
+        "revision": _file_revision(info),
+    }
+
+
+def _place_new(parent_fd: int, temporary: str, leaf: str, *, overwrite: bool) -> None:
+    """Move `temporary` into `leaf` without following symlinks or replacing a folder/symlink.
+
+    Raises:
+        OSError: an existing entry is not a single-link regular file.
+    """
+    if not overwrite:
+        os.link(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+        os.unlink(temporary, dir_fd=parent_fd)
+        return
+    try:
+        existing = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
+            raise OSError
+    os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+
+def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -> dict[str, object]:
+    """Create a regular file inside `root` (creating missing folders), never following symlinks.
+
+    Raises:
+        WorkspaceTooLargeError: `data` exceeds `MAX_UPLOAD_BYTES`.
+    """
+    parts = _clean_write_parts(rel)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise WorkspaceTooLargeError
+    parent_fd = _ensure_dir(root, parts[:-1])
+    temporary = f".jarvis-create-{uuid4().hex}.tmp"
+    try:
+        _write_temp_file(parent_fd, temporary, 0o600, data)
+        try:
+            _place_new(parent_fd, temporary, parts[-1], overwrite=overwrite)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary, dir_fd=parent_fd)
+            raise
+        return _file_meta(parent_fd, parts)
+    finally:
+        os.close(parent_fd)
+
+
+def _expect_regular_file(parent_fd: int, leaf: str, revision: str | None) -> os.stat_result:
+    """Stat `leaf`, ensuring a single-link regular file matching `revision` when given.
+
+    Raises:
+        OSError: the entry is not a single-link regular file.
+        WorkspaceStaleError: `revision` no longer matches the file.
+    """
+    info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OSError
+    if revision is not None and _file_revision(info) != revision:
+        raise WorkspaceStaleError
+    return info
+
+
+def _replace_regular(parent_fd: int, leaf: str, data: bytes, revision: str | None) -> None:
+    """Write `data` to a temp file and atomically replace `leaf` after checking `revision`."""
+    before = _expect_regular_file(parent_fd, leaf, revision)
+    temporary = f".jarvis-update-{uuid4().hex}.tmp"
+    _write_temp_file(parent_fd, temporary, stat.S_IMODE(before.st_mode), data)
+    try:
+        _expect_regular_file(parent_fd, leaf, revision)
+        os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=parent_fd)
+        raise
+
+
+def update_file(
+    root: Path, rel: str, data: bytes, *, revision: str | None = None
+) -> dict[str, object]:
+    """Atomically replace an existing regular workspace file without following symlinks.
+
+    Raises:
+        ValueError: the revision format is invalid.
+        WorkspaceTooLargeError: `data` exceeds `MAX_UPLOAD_BYTES`.
+    """
+    parts = _clean_write_parts(rel)
+    if revision is not None and not re.fullmatch(r"[0-9a-f]{64}", revision):
+        raise ValueError
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise WorkspaceTooLargeError
+    parent_fd = _open_dir(root, parts[:-1])
+    try:
+        _replace_regular(parent_fd, parts[-1], data, revision)
+        return _file_meta(parent_fd, parts)
+    finally:
+        os.close(parent_fd)
+
+
+def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
+    """Remove `leaf` in `parent_fd`: a regular file or folder, never a symlink.
+
+    Raises:
+        OSError: the entry is not a regular file or removable folder.
+    """
+    info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    if stat.S_ISREG(info.st_mode):
+        os.unlink(leaf, dir_fd=parent_fd)
+    elif stat.S_ISDIR(info.st_mode):
+        if recursive:
+            if not _remove(parent_fd, leaf):
+                raise OSError
+        else:
+            os.rmdir(leaf, dir_fd=parent_fd)
+    else:
+        raise OSError
+
+
+def delete_file(root: Path, rel: str, *, recursive: bool = False) -> dict[str, object]:
+    """Delete a regular file or folder inside `root` without following symlinks."""
+    parts = _clean_write_parts(rel)
+    parent_fd = _open_dir(root, parts[:-1])
+    try:
+        _delete_entry(parent_fd, parts[-1], recursive=recursive)
+    finally:
+        os.close(parent_fd)
+    return {"deleted": "/".join(parts)}
+
+
 def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:
     """Read one regular file inside `parent_fd` without following symlinks, up to `limit` bytes.
 
@@ -471,6 +661,27 @@ def download_zip(
 
 class WorkspaceError(Exception):
     """A profile's disk could not be mounted."""
+
+
+@contextlib.contextmanager
+def meter_written(
+    workspaces: Workspaces | None, profile: str, on_written: Callable[[str, int], object] | None
+) -> Generator[None]:
+    """Measure workspace growth during a sandbox turn and report positive deltas."""
+    if on_written is None or workspaces is None:
+        yield
+        return
+    before = workspaces.used(profile)
+    if before is None:
+        with contextlib.suppress(WorkspaceError):
+            workspaces.mount(profile)
+            before = workspaces.used(profile)
+    try:
+        yield
+    finally:
+        after = workspaces.used(profile)
+        if before is not None and after is not None and after > before:
+            on_written(profile, after - before)
 
 
 class Workspaces:
