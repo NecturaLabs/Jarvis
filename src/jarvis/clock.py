@@ -1,8 +1,10 @@
-"""The boot clock: time that keeps running while the PC sleeps."""
+"""Elapsed time for deadlines, including suspend on Linux."""
 
 import time
 
 
 def boot_clock() -> float:
-    """Seconds since boot, suspend included: a wait cannot outlast its time by a sleep."""
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
+    """Prefer Linux boot time. Other tester platforms use their monotonic clock."""
+    if hasattr(time, "clock_gettime") and hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()

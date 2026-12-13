@@ -3,6 +3,7 @@
 import io
 import subprocess
 import sys
+import time
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -11,7 +12,7 @@ import check_tester_build
 import httpx
 import pytest
 
-from jarvis import paths, posixutil
+from jarvis import clock, paths, posixutil
 from jarvis.tester import creds as creds_mod
 from jarvis.tester import dispatch
 from jarvis.tester.chat_cli import run_tester_chat
@@ -139,6 +140,13 @@ def test_tester_chat_repl_handles_slash_commands_and_chat(tmp_path: Path) -> Non
     assert "Tier: T1" in text
     assert "Started a new local conversation." in text
     assert "hi back" in text
+
+
+@pytest.mark.parametrize("missing", ["clock_gettime", "CLOCK_BOOTTIME"])
+def test_chat_clock_without_linux_boot_time(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    monkeypatch.delattr(time, missing, raising=False)
+    before = time.monotonic()
+    assert before <= clock.boot_clock() <= time.monotonic()
 
 
 def test_posixutil_helpers_work_cleanly(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   one-line install scripts (`scripts/install-tester.sh` for Linux/macOS, `scripts/install-tester.ps1`
   for Windows), cross-OS file/lock compatibility (`src/jarvis/posixutil.py`), and the GitHub release
   workflow (`.github/workflows/release.yml`) baking `TESTER_SERVER_URL` at release time. The tester
+  chat uses the system monotonic clock on Windows and macOS and counts suspend time on Linux. The tester
   wheel strips every owner-only module, heavy dependency and owner command, verified by the isolation check.
 
 - Tester remote CLI mode (ADR 0061): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),

@@ -5,6 +5,9 @@ and its questions run there. The gateway on your PC receives model requests, inc
 command output the agent puts in the conversation. It also handles sign-in, usage and remote workspace
 requests. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
+Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic
+clock, which may pause during sleep.
+
 ## What you do once
 
 1. Follow [web-chat.md](web-chat.md) to serve the web chat over HTTPS. Grant your account owner access
