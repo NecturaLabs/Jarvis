@@ -103,13 +103,20 @@ account (T0) shows no limit.
 Owners also get an **Accounts** list in **Whitelist & users**: each account's tier, its use in both
 windows, when it was last active and how many computers are signed in. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
-resumed) or sign out all its computers. Every change is written to the audit list under the list. The
+resumed) or sign out all its computers. Every change is recorded in the account audit log. The
 list never shows anyone's chats or workspace files. Both are `/api/usage` and `/api/accounts`; the
-changes are `POST /api/accounts/tier`, `/reset`, `/pause` and `/unlink`, owner-only (HTTP 404
+changes are `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`, owner-only (HTTP 404
 otherwise).
+
+Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
+counters or just the five-hour, weekly, upload or download counter, then confirm. A bulk reset covers
+the approved accounts with profiles, including paused accounts. It records a change for each profile
+in one transaction. The weekly reset time, tiers, pauses, linked computers and usage history stay intact.
 
 On the server, `python -m jarvis.webchat --state-dir … --usage` prints every account's tier and use,
 and the share of prompt tokens Strata answered from its cache in the last day.
+Replace `--usage` with `--reset-usage ACCOUNT` for a Google email or Discord ID, or `--reset-all-usage`
+for everyone. Both commands reset all four counters immediately.
 
 ### Computers signed in with `jarvis login`
 

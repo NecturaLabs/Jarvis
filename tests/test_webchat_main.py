@@ -138,3 +138,26 @@ def test_preview_wires_unlimited_account_and_usage_recording(
     assert used.tier == "T0"
     assert used.five.used == 12
     assert used.upload.used == 21
+
+
+def test_reset_usage_for_an_account_or_everyone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    usage = UsageStore(tmp_path / "usage.sqlite3")
+    for identity in ("1234", "5678"):
+        run_admin(monkeypatch, tmp_path, "--allow", identity)
+        assert store.grant(Identity(identity, "Tester", email=f"{identity}@example.com"))
+        usage.record(store.profiles_of(identity)[0], Spent(500))
+    first, second = (store.profiles_of(identity)[0] for identity in ("1234", "5678"))
+    for account in ("bad", "9999", "all"):
+        with pytest.raises(SystemExit):
+            run_admin(monkeypatch, tmp_path, "--reset-usage", account)
+    assert usage.changes() == []
+    run_admin(monkeypatch, tmp_path, "--reset-usage", "1234")
+    assert usage.usage(first).week.used == 0
+    assert usage.usage(second).week.used == 500
+    usage.record(first, Spent(300))
+    run_admin(monkeypatch, tmp_path, "--reset-all-usage")
+    assert usage.usage(first).week.used == usage.usage(second).week.used == 0
+    assert len(usage.changes()) == 3

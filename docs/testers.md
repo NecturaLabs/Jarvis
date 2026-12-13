@@ -93,6 +93,9 @@ conversations stay separate: only the account, sign-in, limits and workspace fil
 Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
 path separators, drive names or alternate data streams.
 
+In **Whitelist & users > Accounts**, the owner can reset one account or everyone, for all four
+counters or one window. See [usage resets and server commands](web-chat.md#usage-and-the-owners-accounts-list).
+
 ## Workspace artifacts and sharing
 
 Jarvis provides four typed chat tools (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`)

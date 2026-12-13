@@ -120,6 +120,88 @@ export function UsageSection() {
 
 type Accounts = { accounts: AccountRow[]; changes: Change[] };
 
+type AccountAction = (path: string, body: Record<string, unknown>) => Promise<void>;
+
+function ResetUsage({ row, busy, act }: { row: AccountRow | null; busy: boolean; act: AccountAction }) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const title = React.useId();
+  const [window, setWindow] = React.useState("all");
+  const [error, setError] = React.useState("");
+  const [saved, setSaved] = React.useState(false);
+  React.useEffect(() => {
+    if (!saved) return;
+    // The trigger must be enabled again before close() returns focus to it.
+    dialog.current?.close();
+    const timer = setTimeout(() => setSaved(false), 3500);
+    return () => clearTimeout(timer);
+  }, [saved]);
+  const scope = row === null ? "everyone" : row.label;
+  const reset = async () => {
+    setError("");
+    try {
+      if (row === null) await act("/api/accounts/reset-all", { window, confirm: true });
+      else await act("/api/accounts/reset", { profile: row.profile, window });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t reset usage. Try again.");
+    }
+  };
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        aria-haspopup="dialog"
+        aria-label={`Reset usage for ${scope}`}
+        onClick={() => {
+          setError("");
+          setSaved(false);
+          setWindow("all");
+          dialog.current?.showModal();
+        }}
+      >
+        {row === null ? "Reset usage for everyone" : "Reset usage"}
+      </Button>
+      <dialog
+        ref={dialog}
+        aria-labelledby={title}
+        className="m-auto max-h-[90dvh] w-[min(24rem,calc(100%-2rem))] overscroll-contain rounded-xl border border-border bg-surface p-5 text-foreground shadow-dialog backdrop:bg-[var(--scrim)]"
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <h4 id={title} className="text-base font-semibold wrap-anywhere">Reset usage for {scope}?</h4>
+        <p className="mt-2 text-sm text-muted-foreground">
+          This clears the selected counters across web chat and linked computers. Tiers, pauses and usage history stay the same.
+        </p>
+        <label className="mt-4 grid gap-1.5 text-sm font-medium">
+          Usage to reset
+          <select
+            value={window}
+            onChange={(event) => setWindow(event.target.value)}
+            disabled={busy}
+            className="min-h-10 w-full rounded-lg border border-border-strong bg-surface px-2 font-normal"
+          >
+            <option value="all">All token and transfer counters</option>
+            <option value="five">Current 5 hours</option>
+            <option value="week">This week</option>
+            <option value="upload">Uploads this hour</option>
+            <option value="download">Downloads this hour</option>
+          </select>
+        </label>
+        {error ? <p role="alert" className="mt-3 text-sm text-error-text">{error}</p> : null}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>Cancel</Button>
+          <Button type="button" disabled={busy} onClick={reset}>
+            {busy ? "Resetting…" : row === null ? "Reset for everyone" : "Reset usage"}
+          </Button>
+        </div>
+      </dialog>
+      <span role="status" className="self-center text-xs text-muted-foreground empty:hidden">{saved ? "Usage reset." : ""}</span>
+    </>
+  );
+}
+
 function AccountItem({
   row,
   busy,
@@ -128,7 +210,7 @@ function AccountItem({
 }: {
   row: AccountRow;
   busy: boolean;
-  act: (path: string, body: Record<string, unknown>) => void;
+  act: AccountAction;
   now: number;
 }) {
   const profile = row.profile;
@@ -160,18 +242,7 @@ function AccountItem({
       </div>
       <UsageBars usage={row.usage} now={now} />
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "five" })}>
-          Reset 5 hours
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "week" })}>
-          Reset week
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "upload" })}>
-          Reset uploads
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => act("/api/accounts/reset", { profile, window: "download" })}>
-          Reset downloads
-        </Button>
+        <ResetUsage row={row} busy={busy} act={act} />
         {row.owner ? null : (
           <Button
             size="sm"
@@ -218,21 +289,26 @@ export function AccountsSection() {
       live = false;
     };
   }, []);
-  const act = (path: string, body: Record<string, unknown>) => {
+  const act: AccountAction = async (path, body) => {
     setBusy(true);
     setError("");
-    request<Accounts>(path, body)
-      .then(setData)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Couldn’t change that account."))
-      .finally(() => setBusy(false));
+    try {
+      setData(await request<Accounts>(path, body));
+    } catch (err) {
+      if (path === "/api/accounts/reset" || path === "/api/accounts/reset-all") throw err;
+      setError(err instanceof Error ? err.message : "Couldn’t change that account.");
+    } finally {
+      setBusy(false);
+    }
   };
   const now = Date.now() / 1000;
   return (
     <section aria-labelledby="accounts-title" className="mt-3.5 overflow-hidden rounded-xl border border-border bg-subtle">
       <div className="border-b border-border bg-surface/60 px-4 py-3">
-        <h3 id="accounts-title" className="text-xs font-semibold text-muted-foreground">
-          Accounts
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="accounts-title" className="text-sm font-semibold">Accounts</h3>
+          {data?.accounts.length ? <ResetUsage row={null} busy={busy} act={act} /> : null}
+        </div>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           Tiers, usage and linked computers. Every change is recorded.
         </p>

@@ -59,6 +59,12 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--usage", action="store_true", help="print each account's use and the cache hit rate"
     )
+    mode.add_argument(
+        "--reset-usage", metavar="ACCOUNT", help="clear usage for a Google email or Discord ID"
+    )
+    mode.add_argument(
+        "--reset-all-usage", action="store_true", help="clear usage for every approved account"
+    )
     parser.add_argument("--discord", type=Path, help="private Discord credentials JSON")
     parser.add_argument("--google", type=Path, help="private Google OAuth credentials JSON")
     parser.add_argument("--origin", type=_origin, help="backend origin for OAuth callbacks")
@@ -111,12 +117,26 @@ def main() -> None:
     )
     change = next((entry for entry in changes if entry[0] is not None), None)
     providers = bool(args.discord or args.google)
-    if providers == (args.local or change is not None or bool(args.tier) or args.usage):
+    resetting = args.reset_usage is not None or args.reset_all_usage
+    if providers == (
+        args.local or change is not None or bool(args.tier) or args.usage or resetting
+    ):
         parser.error("Choose --local, OAuth credentials, or an allowlist command.")
     if args.owner and (change is None or not change[2]):
         parser.error("--owner requires --allow or --allow-google.")
     os.umask(0o077)
     store = AuthStore(args.state_dir / "access.sqlite3")
+    if resetting:
+        profiles = (
+            {profile for _, accounts in store.accounts() for profile in accounts}
+            if args.reset_all_usage
+            else set(_profiles(parser, store, args.reset_usage))
+        )
+        usage = UsageStore(args.state_dir / "usage.sqlite3")
+        usage.reset_many(profiles, "all", actor="server command")
+        noun = "account" if len(profiles) == 1 else "accounts"
+        print(f"Usage reset for {len(profiles)} {noun}.")
+        return
     if args.tier:
         _set_tier(parser, args.state_dir, store, args.tier)
         return
@@ -138,6 +158,17 @@ def main() -> None:
         _serve(parser, args, store)
 
 
+def _profiles(parser: argparse.ArgumentParser, store: AuthStore, account: str) -> list[str]:
+    """Find every signed-in profile linked to one approved account."""
+    try:
+        profiles = store.profiles_of(account)
+    except ValueError:
+        parser.error("Use the primary Google email or numeric Discord ID.")
+    if not profiles:
+        parser.error("No approved account that has signed in matched. Try again after sign-in.")
+    return profiles
+
+
 def _set_tier(
     parser: argparse.ArgumentParser, state_dir: Path, store: AuthStore, change: list[str]
 ) -> None:
@@ -145,12 +176,7 @@ def _set_tier(
     tier, account = change
     if tier not in TIERS:
         parser.error(f"Use one of {', '.join(TIERS)}.")
-    try:
-        profiles = store.profiles_of(account)
-    except ValueError:
-        parser.error("Use the primary Google email or numeric Discord ID.")
-    if not profiles:
-        parser.error("No approved account that has signed in matched. Set its tier after it does.")
+    profiles = _profiles(parser, store, account)
     usage = UsageStore(state_dir / "usage.sqlite3", config.load().testers, store.is_owner)
     for profile in profiles:
         usage.set_tier(profile, tier, actor="server command")

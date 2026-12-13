@@ -30,6 +30,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Owners can reset usage for one account or everyone in **Whitelist & users > Accounts**.
+  Select one counter or all four. The server commands `--reset-usage ACCOUNT` and
+  `--reset-all-usage` reset all four. Each reset keeps the account's tier, pause and usage history.
+
 - Isolated cross-platform tester distribution (`tools/build_tester.py`, `tools/check_tester_build.py`),
   one-line install scripts (`scripts/install-tester.sh` for Linux/macOS, `scripts/install-tester.ps1`
   for Windows), cross-OS file/lock compatibility (`src/jarvis/posixutil.py`), and the GitHub release

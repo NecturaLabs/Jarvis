@@ -238,3 +238,21 @@ def test_usage_store_migrates_older_account_table(tmp_path: Path, clock: Clock) 
     assert used.download.used == 0
     assert store.charge_transfer("tester", "upload", 100) == ("", None)
     assert store.usage("tester").upload.used == 100
+
+
+def test_bulk_reset_rolls_back_counters_and_log_together(tmp_path: Path, clock: Clock) -> None:
+    store = _store(tmp_path, clock)
+    for profile in ("first", "second"):
+        store.record(profile, Spent(100))
+    db = sqlite3.connect(store.file)
+    try:
+        db.execute(
+            "CREATE TRIGGER fail_second BEFORE INSERT ON change WHEN NEW.profile = 'second' "
+            "BEGIN SELECT RAISE(ABORT, 'log unavailable'); END"
+        )
+    finally:
+        db.close()
+    with pytest.raises(sqlite3.IntegrityError, match="log unavailable"):
+        store.reset_many({"first", "second"}, "all", actor="owner")
+    assert store.usage("first").week.used == store.usage("second").week.used == 100
+    assert store.changes() == []

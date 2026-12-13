@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 Tier = Literal["T0", "T1", "T2", "T3"]
 TIERS: tuple[Tier, ...] = get_args(Tier)
 TransferDirection = Literal["upload", "download"]
-WindowName = Literal["five", "week", "upload", "download"]
+WindowName = Literal["five", "week", "upload", "download", "all"]
 HOUR = 3600
 FIVE_HOURS = 5 * 3600
 WEEK = 7 * 86400
@@ -65,6 +65,11 @@ _ACCOUNT_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("download_used", "INTEGER NOT NULL DEFAULT 0"),
 )
 _RESETS: dict[str, str] = {
+    "all": (
+        "UPDATE account SET five_start = NULL, five_used = 0, week_used = 0, "
+        "upload_start = NULL, upload_used = 0, download_start = NULL, download_used = 0 "
+        "WHERE profile = ?"
+    ),
     "five": "UPDATE account SET five_start = NULL, five_used = 0 WHERE profile = ?",
     "week": "UPDATE account SET week_used = 0 WHERE profile = ?",
     "upload": "UPDATE account SET upload_start = NULL, upload_used = 0 WHERE profile = ?",
@@ -486,18 +491,23 @@ class UsageStore:
             return self._row(db, profile).paused
 
     def reset(self, profile: str, window: WindowName, *, actor: str) -> None:
-        """Empty one window now (its next call starts it again; the week keeps its reset time).
+        """Reset the selected counters for one account."""
+        self.reset_many({profile}, window, actor=actor)
+
+    def reset_many(self, profiles: set[str], window: WindowName, *, actor: str) -> None:
+        """Reset counters and log each change in one transaction, preserving weekly anchors.
 
         Raises:
-            ValueError: `window` is neither `five` nor `week`.
+            ValueError: the window is unknown.
         """
         statement = _RESETS.get(window)
         if statement is None:
-            msg = "Reset the five-hour or the weekly window."
+            msg = "Choose a usage window or all counters."
             raise ValueError(msg)
         with self._open() as db:
-            db.execute(statement, (profile,))
-            self._change(db, actor, profile, "reset", window)
+            for profile in sorted(profiles):
+                db.execute(statement, (profile,))
+                self._change(db, actor, profile, "reset", window)
 
     def calls(self, profile: str | None = None, limit: int = 100) -> list[dict[str, object]]:
         """The newest calls, all or one account's: who, which computer, when, how many tokens."""

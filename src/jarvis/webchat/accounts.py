@@ -23,7 +23,13 @@ type Reply = tuple[dict[str, object], int]
 
 READS: Final = frozenset({"/api/usage", "/api/accounts"})
 WRITES: Final = frozenset(
-    {"/api/accounts/tier", "/api/accounts/reset", "/api/accounts/pause", "/api/accounts/unlink"}
+    {
+        "/api/accounts/tier",
+        "/api/accounts/reset",
+        "/api/accounts/reset-all",
+        "/api/accounts/pause",
+        "/api/accounts/unlink",
+    }
 )
 ACTOR: Final = "owner on Jarvis web"
 _NOT_FOUND: Final[Reply] = ({"error": "Page not found."}, HTTPStatus.NOT_FOUND)
@@ -37,16 +43,23 @@ def read(site: Site, user: Identity, profile: str, path: str) -> Reply:
 
 
 def write(site: Site, user: Identity, path: str, body: dict[str, object]) -> Reply:
-    """Answer one of `WRITES`: a change the owner makes to one account, then the new page."""
+    """Answer one of `WRITES`: a change the owner makes to accounts, then the new page."""
     store, usage, devices = site.auth_store, site.usage_store(), site.computers()
-    change = _CHANGES.get(path)
-    if store is None or not user.owner or change is None:
+    if store is None or not user.owner or path not in WRITES:
         return _NOT_FOUND
     profile = body.get("profile")
     known = {profile for _person, profiles in store.accounts() for profile in profiles}
-    if not isinstance(profile, str) or profile not in known:
+    if path == "/api/accounts/reset-all":
+        if body.get("confirm") is not True or set(body) != {"confirm", "window"}:
+            return {"error": "Confirm the reset for everyone."}, HTTPStatus.BAD_REQUEST
+        error = _reset(known, body, usage)
+    elif not isinstance(profile, str) or profile not in known:
         return {"error": "Choose an account."}, HTTPStatus.BAD_REQUEST
-    if error := change(profile, body, usage, devices):
+    elif path == "/api/accounts/reset":
+        error = _reset({profile}, body, usage)
+    else:
+        error = _CHANGES[path](profile, body, usage, devices)
+    if error:
         return {"error": error}, HTTPStatus.BAD_REQUEST
     return accounts_page(store, user, usage, devices)
 
@@ -88,11 +101,11 @@ def _tier(profile: str, body: dict[str, object], usage: UsageStore, _devices: De
     return ""
 
 
-def _reset(profile: str, body: dict[str, object], usage: UsageStore, _devices: DeviceStore) -> str:
+def _reset(profiles: set[str], body: dict[str, object], usage: UsageStore) -> str:
     window = body.get("window")
     if window not in get_args(WindowName):
-        return "Choose the five-hour, weekly, upload or download count."
-    usage.reset(profile, cast("WindowName", window), actor=ACTOR)
+        return "Choose a usage window or all counters."
+    usage.reset_many(profiles, cast("WindowName", window), actor=ACTOR)
     return ""
 
 
@@ -116,7 +129,6 @@ def _unlink(profile: str, body: dict[str, object], _usage: UsageStore, devices: 
 
 _CHANGES: Final[dict[str, Callable[[str, dict[str, object], UsageStore, DeviceStore], str]]] = {
     "/api/accounts/tier": _tier,
-    "/api/accounts/reset": _reset,
     "/api/accounts/pause": _pause,
     "/api/accounts/unlink": _unlink,
 }
