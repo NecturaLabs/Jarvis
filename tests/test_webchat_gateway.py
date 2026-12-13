@@ -13,6 +13,15 @@ from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis.tester.client import (
+    GatewayError,
+    GatewayModel,
+    TokenSession,
+    format_local_reset,
+    format_usage_lines,
+    get_usage,
+)
+from jarvis.tester.creds import Credentials
 from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.devices import DeviceStore, Tokens
@@ -275,3 +284,16 @@ def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> Non
     assert refused.status_code == 400  # a prompt Strata refused is the computer's to hear
     assert refused.json()["error"]["message"] == "prompt too long"
     assert not served.usage().calls(served.profile)
+
+
+def test_cli_renders_server_usage_resets_and_rate_limit_code(served: Served) -> None:
+    served.usage().record(served.profile, Spent(prompt=1000))
+    session = TokenSession(Credentials(served.origin, served.access, "unused", 9e9))
+    data = get_usage(session)
+    reset = served.usage().usage(served.profile).five.resets
+    assert reset is not None
+    assert format_local_reset(reset) in format_usage_lines(data)[1]
+    with pytest.raises(GatewayError) as exc:
+        GatewayModel(session).chat([{"role": "user", "content": "hello"}], [])
+    assert exc.value.code == "usage_limit"
+    assert not served.strata.sent

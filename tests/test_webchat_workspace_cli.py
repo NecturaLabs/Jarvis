@@ -14,6 +14,8 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis.tester.client import RemoteWorkspaceClient, TokenSession
+from jarvis.tester.creds import Credentials
 from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis.webchat.chat import ChatService
 from jarvis.webchat.devices import DeviceStore, Tokens
@@ -383,3 +385,29 @@ def test_bad_cli_workspace_json_returns_400(ws_server: WorkspaceServer) -> None:
             headers={"Content-Type": "application/json"},
         )
         assert arr.status_code == 400
+
+
+def test_remote_client_uses_workspace_wire_format(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv:
+        saved = Credentials(srv.origin, srv.tester_a_token, "unused", 9e9)
+        workspace = RemoteWorkspaceClient(TokenSession(saved))
+        ops = {op.name: op for op in workspace.workspace_operations()}
+        assert ops["workspace_write"].run({"path": "first.txt", "content": "first"}).acted
+        assert ops["workspace_read"].run({"path": "first.txt"}).text == "first"
+        assert "first.txt" in ops["workspace_list"].run({}).text
+        assert workspace.rename_file("first.txt", "next.txt")["path"] == "next.txt"
+        assert ops["workspace_delete"].run({"path": "next.txt"}).acted
+        assert not ops["workspace_read"].run({"path": "next.txt"}).ok
+
+
+def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServer) -> None:
+    root = ws_server.workspaces.mount(ws_server.tester_a_profile)
+    with ws_server.cli(ws_server.tester_a_token) as client:
+        for folder in (".tmp", "lost+found"):
+            (root / folder).mkdir()
+            (root / folder / "example.txt").write_bytes(b"private")
+            for route in ("files", "file", "download"):
+                path = folder if route == "files" else f"{folder}/example.txt"
+                reply = client.get(f"/gateway/v1/workspace/{route}", params={"path": path})
+                assert reply.status_code == 404
+                assert b"private" not in reply.content

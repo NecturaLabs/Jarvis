@@ -46,6 +46,11 @@ _SCHEMA = (
         "UNIQUE(profile, path))"
     ),
     (
+        "CREATE TABLE IF NOT EXISTS artifact_content ("
+        "artifact_id TEXT PRIMARY KEY REFERENCES artifact_share(id) ON DELETE CASCADE, "
+        "digest TEXT NOT NULL)"
+    ),
+    (
         "CREATE TABLE IF NOT EXISTS artifact_whitelist ("
         "artifact_id TEXT NOT NULL REFERENCES artifact_share(id) ON DELETE CASCADE, "
         "provider TEXT NOT NULL, "
@@ -189,6 +194,14 @@ def can_view(
 
 
 @dataclass(frozen=True, slots=True)
+class Publication:
+    """The title and fingerprint of the exact content approved for sharing."""
+
+    title: str | None = None
+    digest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ArtifactStore:
     """Persistence for artifact sharing rules and isolated view-only sessions."""
 
@@ -302,8 +315,8 @@ class ArtifactStore:
         path: str,
         *,
         mode: str,
-        title: str | None = None,
         whitelist: list[tuple[str, str]] | None = None,
+        publication: Publication = Publication(),
     ) -> ArtifactShare:
         """Update sharing mode and optional per-artifact whitelist for one owned artifact.
 
@@ -311,6 +324,7 @@ class ArtifactStore:
             ValueError: `path`, `mode`, or a whitelist entry is invalid, or whitelist is too large.
         """
         validate_artifact_path(path)
+        title = publication.title
         if mode not in SHARE_MODES:
             msg = "Choose private, public, or whitelist."
             raise ValueError(msg)
@@ -342,6 +356,10 @@ class ArtifactStore:
                     "UPDATE artifact_share SET mode = ?, title = ?, updated_at = ? WHERE id = ?",
                     (mode, new_title, now, artifact_id),
                 )
+            db.execute(
+                "INSERT OR REPLACE INTO artifact_content (artifact_id, digest) VALUES (?, ?)",
+                (artifact_id, publication.digest),
+            )
             if cleaned_list is not None:
                 db.execute("DELETE FROM artifact_whitelist WHERE artifact_id = ?", (artifact_id,))
                 db.executemany(
@@ -355,6 +373,16 @@ class ArtifactStore:
                 (artifact_id,),
             ).fetchone()
             return self._hydrate(db, row)
+
+    def matches_content(self, share: ArtifactShare, content: bytes) -> bool:
+        """Never publish a replacement file through an earlier grant for the same path."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT digest FROM artifact_content JOIN artifact_share ON artifact_id = id "
+                "WHERE id = ? AND mode = ? AND updated_at = ?",
+                (share.id, share.mode, share.updated_at),
+            ).fetchone()
+        return row is not None and row[0] == hashlib.sha256(content).hexdigest()
 
     def remove(self, profile: str, path: str) -> None:
         """Delete any share record and whitelist for `(profile, path)`."""

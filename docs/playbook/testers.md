@@ -5,9 +5,10 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 
 ## Onboard a tester
 
-1. Start the web chat backend with HTTPS and `--owner <account>` (see [web-chat.md](../web-chat.md)).
-2. Approve the tester's Discord or Google account:
-   `uv run python -m jarvis.webchat --state-dir <dir> --allow <account>`.
+1. Start the HTTPS backend as in [web-chat.md](../web-chat.md). Use `--owner` only when approving
+   your own account with `--allow` or `--allow-google`.
+2. Run `uv run python -m jarvis.webchat --state-dir <dir> --allow <id>` for a Discord account.
+   For a Google account replace `--allow <id>` with `--allow-google <email>`.
 3. Have them open the web chat once, sign in and accept the current terms of use.
 4. Set a tier if different from T1 (default):
    `uv run python -m jarvis.webchat --state-dir <dir> --tier T2 <account>` or use **Whitelist & users > Accounts**.
@@ -17,7 +18,7 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 
 ## Monitor usage and cache hits
 
-- Print every account's tier, token use, transfer use and Strata cache hit rate:
+- Print every account's tier and token use, followed by Strata's cache hit rate
   `uv run python -m jarvis.webchat --state-dir <dir> --usage`.
 - In the web chat, open **Whitelist & users > Accounts** to inspect bars, change tiers, reset token
   or transfer windows, pause/unpause an account, or revoke signed-in computers.
@@ -28,7 +29,7 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 
 - One computer: tester runs `jarvis logout`, or revoke it from **Connections > Devices** or **Accounts**.
 - Temporary pause: pause the account in **Accounts** (blocks both web chat and CLI immediately).
-- Permanent removal: `uv run python -m jarvis.webchat --state-dir <dir> --revoke <account>`.
+- Revoke access with `--revoke <id>` for Discord or `--revoke-google <email>` for Google.
 - Terms update: bumping `TERMS_VERSION` pauses every computer until its owner accepts the new terms.
 
 ## Artifacts and isolated sharing
@@ -40,6 +41,13 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
   emails or Discord IDs) uses `artifacts.sqlite3` and an isolated `jarvis-viewer` cookie kept strictly
   separate from `access.sqlite3` and Jarvis web chat approval.
 - Shared HTML artifacts render only inside a sandboxed `<iframe sandbox="" srcdoc="...">`.
+
+## Check the tester package
+
+Run the three **Tester CLI** jobs before publishing. Each installs the wheel into a fresh Python 3.14
+environment and checks it with `tools/check_tester_build.py`. Running the checks in the owner environment
+alone can hide missing distribution metadata or dependencies. The wheel tests need both `pytest` and
+`pytest-timeout` at the versions pinned in `pyproject.toml`.
 
 ## Cut a tester release
 

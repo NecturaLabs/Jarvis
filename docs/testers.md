@@ -1,15 +1,16 @@
 # Testers: Jarvis on someone else's computer
 
 A tester runs the tester build of Jarvis on their own computer (Linux, Windows or macOS). The agent, its tools
-and its questions run there. Only the model calls travel, to the web chat's gateway on your PC, which signs
-each computer in, keeps each account to its usage limits and forwards the calls to Strata with your key. The
-key never leaves your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
+and its questions run there. The gateway on your PC receives model requests, including file contents and
+command output the agent puts in the conversation. It also handles sign-in, usage and remote workspace
+requests. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
 ## What you do once
 
-1. Run the web chat with HTTPS on an address the tester can reach (see [web-chat.md](web-chat.md)), with
-   `--owner` set to your own account.
-2. Approve the tester's account as for the web chat: `python -m jarvis.webchat --state-dir … --allow <id>`.
+1. Follow [web-chat.md](web-chat.md) to serve the web chat over HTTPS. Grant your account owner access
+   with `--owner` on the allowlist command.
+2. Run `python -m jarvis.webchat --state-dir … --allow <id>` for a tester's Discord ID.
+   For a Google account use `--allow-google <email>` instead.
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `python -m jarvis.webchat --state-dir … --tier T2 <id>`, or
    use the Accounts page.
@@ -32,6 +33,10 @@ jarvis                    # opens the chat
 
 `jarvis login` prints an eight-letter code and a link. The tester opens the link in a browser signed in to the
 web chat, checks that the code matches and presses Allow.
+
+The tester package keeps its configuration and local data under `jarvis-tester` in the platform's
+config and state folders. The owner's package uses `jarvis`. Install each in its own Python environment.
+Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the server.
 
 ## What a tester can do
 
@@ -94,6 +99,9 @@ in Jarvis web:
   Visitors sign in through an isolated view-only flow (`/artifact-auth/{google,discord}/start`) that sets a
   separate `jarvis-viewer` cookie and never grants Jarvis web chat approval or access. Shared views count against
   the artifact owner's hourly download limit.
+
+A link works only for the content you shared. After an edit or replacement, share the new version
+from the Artifacts tab if you want people to see it.
 
 ## Taking access away
 

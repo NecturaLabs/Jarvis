@@ -1,6 +1,8 @@
 """Tests for the isolated Jarvis tester wheel, cross-OS helpers, and tester CLI dispatch."""
 
 import io
+import subprocess
+import sys
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -9,7 +11,7 @@ import check_tester_build
 import httpx
 import pytest
 
-from jarvis import posixutil
+from jarvis import paths, posixutil
 from jarvis.tester import creds as creds_mod
 from jarvis.tester import dispatch
 from jarvis.tester.chat_cli import run_tester_chat
@@ -149,3 +151,65 @@ def test_posixutil_helpers_work_cleanly(tmp_path: Path) -> None:
         posixutil.flock_unlock(handle.fileno())
     assert posixutil.is_owner_uid(probe.stat().st_uid) is True
     assert posixutil.is_effective_owner_uid(probe.stat().st_uid) is True
+
+
+def test_wheel_uses_its_own_distribution(tmp_path: Path) -> None:
+    wheel = build_tester.build_wheel(tmp_path)
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(tmp_path)
+    probe = (
+        "import importlib.metadata as metadata\n"
+        "version = metadata.version\n"
+        "metadata.version = lambda name: 'owner' if name == 'jarvis' else version(name)\n"
+        "import jarvis\n"
+        "assert jarvis.__version__ == version('jarvis-tester')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=tmp_path, capture_output=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_tester_state_is_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = paths.xdg_state_home() / "jarvis"
+    owner.mkdir()
+    sentinel = owner / "chat-conversation.json"
+    sentinel.write_bytes(b"owner")
+    monkeypatch.setattr(dispatch.build_info, "TESTER_BUILD", True)
+    assert paths.state_dir() != owner
+    assert paths.config_dir() != paths.xdg_config_home() / "jarvis"
+    creds_mod.save(creds_mod.Credentials("https://example.com", "a", "r", 100))
+    assert dispatch.main(["uninstall"]) == 0
+    assert creds_mod.load() is not None
+    assert dispatch.main(["uninstall", "--yes"]) == 0
+    assert creds_mod.load() is None
+    assert sentinel.read_bytes() == b"owner"
+
+
+@pytest.mark.parametrize("command", ["ask", "chat"])
+def test_yolo_on_either_side_of_command(command: str) -> None:
+    parser = dispatch.build_parser()
+    tail = ["hello"] if command == "ask" else []
+    assert parser.parse_args(["--yolo", command, *tail]).yolo
+    assert parser.parse_args([command, "--yolo", *tail]).yolo
+    assert not parser.parse_args([command, *tail]).yolo
+
+
+def test_archive_uses_actual_history_and_refuses_overwrite(tmp_path: Path) -> None:
+    history = paths.chat_conversation_file()
+    history.parent.mkdir(parents=True)
+    history.write_bytes(b"conversation")
+    paths.audit_file().write_bytes(b"events")
+    creds_mod.save(creds_mod.Credentials("https://example.com", "a", "r", 100))
+    dest = tmp_path / "export.zip"
+    assert dispatch.main(["archive", str(dest), "--agent"]) == 0
+    with zipfile.ZipFile(dest) as saved:
+        assert sorted(saved.namelist()) == ["audit.jsonl", history.name]
+        assert saved.read(history.name) == b"conversation"
+    original = dest.read_bytes()
+    assert dispatch.main(["forget", "--everything"]) == 0
+    assert not history.exists()
+    assert not paths.audit_file().exists()
+    assert creds_mod.load() is not None
+    assert dispatch.main(["archive", str(dest)]) == 1
+    assert dest.read_bytes() == original

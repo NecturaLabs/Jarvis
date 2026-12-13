@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from jarvis.tester import build_info
+
 
 def _xdg(name: str, fallback: str, *, win_env: str = "") -> Path:
     value = os.environ.get(name, "")
@@ -59,12 +61,12 @@ def select_profile(name: str) -> None:
 
 def live_config_dir() -> Path:
     """Return `$XDG_CONFIG_HOME/jarvis`, live's config folder (sandbox's lies inside it)."""
-    return xdg_config_home() / "jarvis"
+    return xdg_config_home() / ("jarvis-tester" if build_info.TESTER_BUILD else "jarvis")
 
 
 def live_state_dir() -> Path:
     """Return `$XDG_STATE_HOME/jarvis`, live's state folder (sandbox's lies inside it)."""
-    return xdg_state_home() / "jarvis"
+    return xdg_state_home() / ("jarvis-tester" if build_info.TESTER_BUILD else "jarvis")
 
 
 def sandbox_config_dir() -> Path:

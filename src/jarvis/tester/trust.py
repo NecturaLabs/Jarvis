@@ -38,7 +38,13 @@ def list_trusted(state_dir: Path | None = None) -> list[str]:
     entries = raw.get("folders") if isinstance(raw, dict) else None
     if not isinstance(entries, list):
         return []
-    return sorted({str(item) for item in entries if isinstance(item, str) and item.strip()})
+    return sorted(
+        {
+            item
+            for item in entries
+            if isinstance(item, str) and Path(item).is_absolute() and "\x00" not in item
+        }
+    )
 
 
 def is_trusted(folder: Path | str, state_dir: Path | None = None) -> bool:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO
 
 from jarvis import cliout
+from jarvis.redact import redact
 from jarvis.tester import build_info, trust
 from jarvis.tester import creds as creds_mod
 from jarvis.tester.client import (
@@ -19,6 +20,7 @@ from jarvis.tester.client import (
     poll_device_token,
     start_device_login,
 )
+from jarvis.tester.gate import terminal_text
 
 if TYPE_CHECKING:
     import argparse
@@ -107,22 +109,22 @@ def cmd_trust(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     env = ctx or CliContext()
     remove = getattr(args, "remove", None)
     if remove:
-        normalized = trust.normalize_folder(remove)
+        normalized = redact(trust.normalize_folder(remove))
         removed = trust.untrust(remove, state_dir=env.state_dir)
-        folders = trust.list_trusted(state_dir=env.state_dir)
+        folders = [redact(path) for path in trust.list_trusted(state_dir=env.state_dir)]
         args.trust_answer = {"folders": folders, "removed": normalized if removed else None}
         if removed:
-            print(cliout.check(f"removed {normalized}", ok=True))
+            print(cliout.check(f"removed {terminal_text(normalized)}", ok=True))
             return 0
-        print(cliout.check(f"{normalized} was not in the trusted list", ok=False))
+        print(cliout.check(f"{terminal_text(normalized)} was not in the trusted list", ok=False))
         return 1
-    folders = trust.list_trusted(state_dir=env.state_dir)
+    folders = [redact(path) for path in trust.list_trusted(state_dir=env.state_dir)]
     args.trust_answer = {"folders": folders, "removed": None}
     if not folders:
         print(cliout.note("No trusted folders yet."))
         return 0
     for folder in folders:
-        print(folder)
+        print(terminal_text(folder))
     return 0
 
 

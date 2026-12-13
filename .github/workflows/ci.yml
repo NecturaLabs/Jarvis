@@ -183,7 +183,7 @@ jobs:
           uv venv --python 3.14 "$RUNNER_TEMP/tester-venv"
           "$RUNNER_TEMP/tester-venv/bin/python" tools/build_tester.py --out "$RUNNER_TEMP/dist"
           wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0
+          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
           "$RUNNER_TEMP/tester-venv/bin/python" tools/check_tester_build.py --wheel "$wheel"
           "$RUNNER_TEMP/tester-venv/bin/jarvis" --help >/dev/null
           "$RUNNER_TEMP/tester-venv/bin/jarvis" status --agent
@@ -227,7 +227,7 @@ jobs:
           uv venv --python 3.14 "$RUNNER_TEMP/tester-venv"
           "$RUNNER_TEMP/tester-venv/bin/python" tools/build_tester.py --out "$RUNNER_TEMP/dist"
           wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0
+          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
           "$RUNNER_TEMP/tester-venv/bin/python" tools/check_tester_build.py --wheel "$wheel"
           "$RUNNER_TEMP/tester-venv/bin/jarvis" --help >/dev/null
           "$RUNNER_TEMP/tester-venv/bin/jarvis" status --agent
@@ -283,7 +283,7 @@ jobs:
           $jarvis = Join-Path $venv "Scripts\jarvis.exe"
           & $py tools/build_tester.py --out $dist
           $wheel = (Get-ChildItem -Path $dist -Filter "jarvis_tester-*.whl" | Select-Object -First 1).FullName
-          uv pip install --python $py $wheel "pytest==9.2.0"
+          uv pip install --python $py $wheel "pytest==9.2.0" "pytest-timeout==2.4.0"
           & $py tools/check_tester_build.py --wheel $wheel
           & $jarvis --help | Out-Null
           & $jarvis status --agent

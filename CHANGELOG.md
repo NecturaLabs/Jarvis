@@ -441,6 +441,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tester package starts without the owner package and keeps separate local data. Archive includes
+  the saved conversation and refuses to replace an existing file.
+- The tester CLI shows the gateway's reset times, sends the file revision on rename, and reports
+  interrupted responses. Command and folder prompts display control characters visibly.
+- Artifact links no longer expose replacement content. Direct workspace requests cannot read
+  internal scratch folders.
+
 - The Omarchy panel can enable PC audio while Jarvis runs. The microphone, speaker, and model stay
   running. The listening switch in chat settings and `jarvis pc-audio on` or `off` also apply live.
 - Changing voice or speaking speed in the Omarchy panel or on the command line updates the speaker

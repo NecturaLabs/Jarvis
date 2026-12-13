@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import shutil
+import os
 import sys
 import traceback
 import zipfile
@@ -125,8 +125,10 @@ def build_parser() -> argparse.ArgumentParser:
             help=f"answer in one line of JSON (or set {cliout.AGENT_ENV}=1)",
         )
     made["ask"].add_argument("text", nargs="+", metavar="words", help="the request to send")
-    made["ask"].add_argument("--yolo", action="store_true", help=yolo_help)
-    made["chat"].add_argument("--yolo", action="store_true", help=yolo_help)
+    for name in ("ask", "chat"):
+        made[name].add_argument(
+            "--yolo", action="store_true", default=argparse.SUPPRESS, help=yolo_help
+        )
     made["login"].add_argument("--server", metavar="URL", default=None, help="gateway HTTPS URL")
     made["trust"].add_argument("--remove", metavar="FOLDER", default=None, help="forget a folder")
     made["status"].add_argument("--json", action="store_true", help="print JSON status")
@@ -239,15 +241,20 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 def _cmd_archive(args: argparse.Namespace) -> int:
     dest: Path = args.destination
-    state = paths.state_dir()
     written = 0
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name in ("chat.json", "audit.jsonl"):
-            src = state / name
-            if src.is_file():
-                zf.write(src, arcname=name)
-                written += 1
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with (
+            os.fdopen(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output,
+            zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zf,
+        ):
+            for src in (paths.chat_conversation_file(), paths.audit_file()):
+                if src.is_file() and not src.is_symlink():
+                    zf.write(src, arcname=src.name)
+                    written += 1
+    except OSError as exc:
+        print(cliout.check(str(exc), ok=False))
+        return 1
     args.archive_summary = {"path": str(dest), "files": written}
     print(cliout.check(f"wrote {dest} ({written} file(s))", ok=True))
     return 0
@@ -280,9 +287,7 @@ def _cmd_update(_args: argparse.Namespace) -> int:
 def _cmd_uninstall(args: argparse.Namespace) -> int:
     if getattr(args, "yes", False):
         creds_mod.clear()
-        state = paths.state_dir()
-        if state.is_dir():
-            shutil.rmtree(state, ignore_errors=True)
+        _cmd_forget(args)
         print(cliout.check("cleared local tester data", ok=True))
         print(cliout.note("Remove the installed tool with `uv tool uninstall jarvis-tester`."))
         return 0

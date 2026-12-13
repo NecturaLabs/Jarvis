@@ -15,6 +15,7 @@ from jarvis.audit import AuditLog
 from jarvis.chat import commands as chat_commands
 from jarvis.cli import entry, parser
 from jarvis.model import Delta, Thinking
+from jarvis.policy import Origin
 from jarvis.tester import build_info, trust
 from jarvis.tester import creds as creds_mod
 from jarvis.tester.cli import CliContext, cmd_login, cmd_logout, cmd_trust, cmd_usage
@@ -451,3 +452,36 @@ def test_cli_commands_and_tester_parser_filtering(
     assert "speech-test" not in tester_help
     assert "login" in entry.INTERACTIVE
     assert {"logout", "trust", "usage"} <= set(entry.AGENT_FIELDS)
+
+
+def test_command_and_listings_keep_outside_provenance(tmp_path: Path) -> None:
+    assert run_local_command("echo test", tmp_path).origin == Origin.SHELL
+    (tmp_path / "file").touch()
+    local = {op.name: op for op in file_operations(tmp_path)}
+    assert local["list_files"].run({}).origin == Origin.FILE
+    gateway = FakeGateway()
+    session = TokenSession(
+        creds_mod.Credentials("https://example.com", "acc-2", "ref-2", 9e9),
+        transport=gateway.transport(),
+    )
+    workspace = RemoteWorkspaceClient(session)
+    workspace.create_file("artifacts/notes/file.md", "one")
+    remote = {op.name: op for op in workspace.workspace_operations()}
+    artifacts = {op.name: op for op in ArtifactOps(workspace).operations()}
+    assert remote["workspace_list"].run({"path": "artifacts/notes"}).origin == Origin.FILE
+    assert artifacts["artifact_list"].run({}).origin == Origin.FILE
+
+
+def test_terminal_control_characters_cannot_hide_command_or_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = io.StringIO()
+    command = "echo one\rsecond\x1b[2K"
+    gate = CommandGate(prompt=lambda _: "n", stream=out)
+    assert not gate.approve(command)
+    assert "\r" not in out.getvalue()
+    assert "\x1b" not in out.getvalue()
+    assert "second" in out.getvalue()
+    trust.trust(tmp_path / "text\x1b[2K")
+    assert cmd_trust(argparse.Namespace()) == 0
+    assert "\x1b" not in capsys.readouterr().out

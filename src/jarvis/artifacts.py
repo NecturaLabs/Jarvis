@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis.files import write_atomic_bytes
 from jarvis.operations import Operation, OperationError, Result
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -391,7 +392,7 @@ class ArtifactOps:
             scope = f" under artifacts/{category}/" if category else ""
             return Result(f"No saved artifacts{scope}.")
         lines = [f"- {item.path} ({item.kind}, {item.size:,} bytes)" for item in entries]
-        return Result("\n".join(lines))
+        return Result("\n".join(lines), origin=Origin.FILE)
 
     def _delete(self, args: dict[str, Any]) -> Result:
         rel = str(args["path"])

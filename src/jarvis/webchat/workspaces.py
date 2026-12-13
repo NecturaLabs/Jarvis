@@ -12,6 +12,7 @@ import threading
 import time
 import unicodedata
 import zipfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -19,7 +20,6 @@ from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
 WORKSPACE_BYTES = 10_000_000_000
 MAX_LIST_ENTRIES = 200
@@ -68,7 +68,21 @@ def _clean_parts(rel: str) -> list[str]:
     parts = [part for part in rel.split("/") if part]
     if len(parts) > MAX_PATH_DEPTH or any(part in {".", ".."} for part in parts):
         raise ValueError
+    if parts and parts[0] in _SYSTEM_DIRS:
+        raise ValueError
     return parts
+
+
+def _leaf(name: str) -> str:
+    """An fd-relative open must consume exactly one child name.
+
+    Raises:
+        ValueError: the name is empty, a dot segment or a multi-part path.
+    """
+    leaf = Path(name).name
+    if leaf != name or leaf in {"", ".", ".."}:
+        raise ValueError
+    return leaf
 
 
 def _open_dir(root: Path, parts: list[str]) -> int:
@@ -77,7 +91,7 @@ def _open_dir(root: Path, parts: list[str]) -> int:
     fd = os.open(root, flags)
     try:
         for part in parts:
-            nxt = os.open(part, flags, dir_fd=fd)
+            nxt = os.open(_leaf(part), flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
     except BaseException:
@@ -142,7 +156,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
     file_fd = -1
     try:
         file_fd = os.open(
-            leaf,
+            _leaf(leaf),
             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
             dir_fd=parent_fd,
         )
@@ -383,7 +397,7 @@ def _ensure_dir(root: Path, parts: list[str]) -> int:
         for part in parts:
             with contextlib.suppress(FileExistsError):
                 os.mkdir(part, 0o700, dir_fd=fd)
-            nxt = os.open(part, flags, dir_fd=fd)
+            nxt = os.open(_leaf(part), flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
     except BaseException:
@@ -544,7 +558,7 @@ def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:
         WorkspaceTooLargeError: the file exceeds `limit` bytes.
     """
     file_fd = os.open(
-        name,
+        _leaf(name),
         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
         dir_fd=parent_fd,
     )

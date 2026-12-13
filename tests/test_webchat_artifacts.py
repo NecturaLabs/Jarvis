@@ -481,3 +481,53 @@ def test_shared_artifact_enforces_owners_download_transfer_limit(tmp_path: Path)
         blocked = anon.get(share_url)
         assert blocked.status_code == 429
         assert "Retry-After" in blocked.headers
+
+
+def test_old_link_never_serves_replacement_at_same_path(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as anon:
+        body = {"title": "Plan", "category": "plans", "kind": "markdown", "content": "shared"}
+        path = owner.post("/api/artifacts/create", json=body).json()["path"]
+        share = owner.post("/api/artifacts/share", json={"path": path, "mode": "public"})
+        link = share.json()["share"]["share_url"]
+        assert anon.get(link).status_code == 200
+        replaced = owner.post(
+            "/api/artifacts/create", json={**body, "overwrite": True, "content": "private"}
+        )
+        assert replaced.status_code == 200
+        assert anon.get(link).status_code == 404
+        assert (
+            anon.get("/api/shared/artifact", params={"id": share.json()["share"]["id"]}).status_code
+            == 404
+        )
+        assert replaced.json()["share"]["mode"] == "private"
+
+
+def test_sharing_requires_an_existing_artifact(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        path = "artifacts/plans/unknown.md"
+        assert (
+            owner.post("/api/artifacts/share", json={"path": path, "mode": "public"}).status_code
+            == 404
+        )
+        for bad in ("wrong", [None], [{}], [{"provider": "discord", "target": "bad"}]):
+            response = owner.post(
+                "/api/artifacts/share", json={"path": path, "mode": "whitelist", "whitelist": bad}
+            )
+            assert response.status_code == 400
+
+
+def test_workspace_changes_do_not_republish_content(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as anon:
+        body = {"title": "Plan", "category": "plans", "kind": "markdown", "content": "shared"}
+        path = owner.post("/api/artifacts/create", json=body).json()["path"]
+        share = owner.post("/api/artifacts/share", json={"path": path, "mode": "public"}).json()[
+            "share"
+        ]
+        assert anon.get(share["share_url"]).status_code == 200
+        user = srv.store.session(srv.owner_cookie)
+        assert user is not None
+        assert srv.site.chat.sandbox is not None
+        root = srv.site.chat.sandbox.workspaces.mount(user.profile)
+        (root / path).write_bytes(b"other")
+        assert anon.get(share["share_url"]).status_code == 404
+        assert anon.get("/api/shared/artifact", params={"id": share["id"]}).status_code == 404

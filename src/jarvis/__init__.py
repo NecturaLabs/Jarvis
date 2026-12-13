@@ -2,4 +2,6 @@
 
 from importlib.metadata import version
 
-__version__ = version("jarvis")
+from jarvis.tester.build_info import TESTER_BUILD
+
+__version__ = version("jarvis-tester" if TESTER_BUILD else "jarvis")

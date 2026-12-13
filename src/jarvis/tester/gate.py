@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO
 
+from jarvis import paths
+from jarvis.files import write_atomic_bytes
 from jarvis.operations import Operation, Result
 from jarvis.policy import Origin
 from jarvis.tester import trust
@@ -39,6 +41,11 @@ YOLO_WARNING: Final = (
 )
 
 
+def terminal_text(value: str) -> str:
+    """Keep control characters visible in approval prompts and file names."""
+    return value if value.isprintable() else repr(value)
+
+
 def format_size(size: int) -> str:
     """Format a byte count concisely for written-file notices."""
     if size >= _ONE_MB:
@@ -51,7 +58,7 @@ def format_size(size: int) -> str:
 def report_written_file(path: Path | str, size: int, *, stream: TextIO | None = None) -> None:
     """Print the path and size of every file written by tester mode."""
     out = sys.stderr if stream is None else stream
-    print(f"[wrote] {path} ({format_size(size)})", file=out)
+    print(f"[wrote] {terminal_text(str(path))} ({format_size(size)})", file=out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +89,8 @@ def ensure_folder_trusted(
     if trust.is_trusted(resolved, state_dir=cfg.state_dir):
         return True
     try:
-        answer = cfg.prompt(f"Trust folder {resolved}? Jarvis may read and edit files here [y/N]: ")
+        label = terminal_text(str(resolved))
+        answer = cfg.prompt(f"Trust folder {label}? Jarvis may read and edit files here [y/N]: ")
     except EOFError, KeyboardInterrupt:
         return False
     if answer.strip().lower() not in {"y", "yes"}:
@@ -119,7 +127,7 @@ class CommandGate:
             self._record("tester_command_allowed", command, mode="session")
             return True
         out = sys.stderr if self.stream is None else self.stream
-        print(f"\nRun command: {command}", file=out)
+        print(f"\nRun command: {terminal_text(command)}", file=out)
         try:
             choice = self.prompt("Allow? [y]es once / [a]ll this session / [n]o: ").strip().lower()
         except EOFError, KeyboardInterrupt:
@@ -133,6 +141,10 @@ class CommandGate:
             return True
         self._record("tester_command_refused", command)
         return False
+
+
+def _protected(path: Path) -> bool:
+    return any(path.is_relative_to(folder.resolve()) for folder in paths.protected_dirs())
 
 
 def _resolve_in_folder(root: Path, rel: str) -> Path:
@@ -157,7 +169,7 @@ def _resolve_in_folder(root: Path, rel: str) -> Path:
             msg = "Symlinks inside the trusted folder are not followed."
             raise ValueError(msg)
     resolved = current.resolve()
-    if resolved != base and base not in resolved.parents:
+    if _protected(resolved) or not resolved.is_relative_to(base):
         msg = "Paths must stay inside the trusted folder."
         raise ValueError(msg)
     return resolved
@@ -195,7 +207,7 @@ def run_local_command(command: str, cwd: Path, *, timeout_s: int = DEFAULT_TIMEO
         combined = combined[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
     header = f"exit {proc.returncode}"
     body = f"{header}\n{combined}".strip() if combined else header
-    return Result(body, ok=proc.returncode == 0, acted=True)
+    return Result(body, ok=proc.returncode == 0, acted=True, origin=Origin.SHELL)
 
 
 def shell_operation(
@@ -234,7 +246,7 @@ def shell_operation(
 def _list_folder(root: Path, args: dict[str, Any]) -> Result:
     sub = str(args.get("path") or ".").strip() or "."
     try:
-        target = root.resolve() if sub == "." else _resolve_in_folder(root, sub)
+        target = _resolve_in_folder(root, sub)
     except ValueError as exc:
         return Result(str(exc), ok=False)
     if not target.is_dir():
@@ -245,7 +257,7 @@ def _list_folder(root: Path, args: dict[str, Any]) -> Result:
         rel = entry.relative_to(root.resolve()).as_posix()
         size = entry.stat().st_size if entry.is_file() and not entry.is_symlink() else 0
         lines.append(f"{kind:4} {rel}" + (f" ({format_size(size)})" if kind == "file" else ""))
-    return Result("\n".join(lines) if lines else "Folder is empty.")
+    return Result("\n".join(lines) if lines else "Folder is empty.", origin=Origin.FILE)
 
 
 def _read_folder_file(root: Path, args: dict[str, Any]) -> Result:
@@ -255,12 +267,13 @@ def _read_folder_file(root: Path, args: dict[str, Any]) -> Result:
         return Result(str(exc), ok=False)
     if not target.is_file():
         return Result(f"{args['path']} does not exist.", ok=False)
-    raw = target.read_bytes()[:MAX_READ_BYTES]
+    with target.open("rb") as handle:
+        raw = handle.read(MAX_READ_BYTES)
     return Result(raw.decode("utf-8", errors="replace"), origin=Origin.FILE)
 
 
 def _file_hits(file: Path, base: Path, query: str, limit: int) -> list[str]:
-    if file.is_symlink():
+    if file.is_symlink() or not file.is_file() or _protected(file):
         return []
     try:
         if file.stat().st_size > MAX_READ_BYTES:
@@ -305,8 +318,10 @@ def _write_folder_file(
     encoded = str(args["content"]).encode("utf-8")
     if len(encoded) > MAX_WRITE_BYTES:
         return Result(f"File exceeds the {format_size(MAX_WRITE_BYTES)} write limit.", ok=False)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(encoded)
+    if target.exists() and not target.is_file():
+        return Result("Choose a regular file.", ok=False)
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+    write_atomic_bytes(target, encoded, mode)
     rel = target.relative_to(root.resolve())
     notify(rel, len(encoded))
     return Result(f"Wrote {rel.as_posix()} ({format_size(len(encoded))}).", acted=True)

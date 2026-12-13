@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
-from jarvis import config
+from jarvis import config, paths
 from jarvis.agent import Hooks
 from jarvis.audit import AuditLog
 from jarvis.tester.client import GatewayError
@@ -79,8 +79,8 @@ def run_tester_chat(
     stdout = sys.stdout if out is None else out
     stderr = sys.stderr if opts.stream is None else opts.stream
     target = (folder or Path.cwd()).resolve()
-    audit_path = (opts.state_dir / "audit.jsonl") if opts.state_dir else None
-    audit = AuditLog(audit_path, privacy=config.load().privacy) if audit_path else None
+    audit_path = (opts.state_dir / "audit.jsonl") if opts.state_dir else paths.audit_file()
+    audit = AuditLog(audit_path, privacy=config.load().privacy)
     io = TrustPrompt(prompt=opts.prompt, stream=stderr, audit=audit, state_dir=opts.state_dir)
     if not ensure_folder_trusted(target, yolo=yolo, io=io):
         return 2

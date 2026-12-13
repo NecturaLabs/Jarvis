@@ -131,7 +131,7 @@ def _window_line(label: str, raw: object, *, unit: str, now: float | None = None
     used = int(raw.get("used") or 0)
     limit = raw.get("limit")
     limit_int = int(limit) if isinstance(limit, (int, float)) else None
-    resets_raw = raw.get("resets_at")
+    resets_raw = raw.get("resets", raw.get("resets_at"))
     resets_at = float(resets_raw) if isinstance(resets_raw, (int, float)) else None
     bar = _bar(used, limit_int)
     used_s = _format_amount(used, unit=unit)
@@ -166,7 +166,7 @@ def _error_parts(payload: object) -> tuple[str, str, float | None]:
     message = ""
     resets_at: float | None = None
     if isinstance(err, dict):
-        code = str(err.get("code") or "")
+        code = str(err.get("code") or err.get("type") or "")
         message = str(err.get("message") or "")
         raw_reset = err.get("resets_at")
         resets_at = float(raw_reset) if isinstance(raw_reset, (int, float)) else None
@@ -223,7 +223,7 @@ def start_device_login(
     if resp.is_error:
         code, message = _extract_error(resp)
         raise GatewayError(message, code=code, status=resp.status_code)
-    data = resp.json()
+    data = _json_object(resp)
     return DeviceStart(
         device_code=str(data["device_code"]),
         user_code=str(data["user_code"]),
@@ -261,7 +261,7 @@ def poll_device_token(
                 msg = f"Could not reach {normalized}: {exc}"
                 raise GatewayError(msg, code="network") from exc
             if resp.status_code == HTTPStatus.OK:
-                body = resp.json()
+                body = _json_object(resp)
                 return creds_mod.Credentials(
                     server=normalized,
                     access_token=str(body["access_token"]),
@@ -319,7 +319,7 @@ def refresh_credentials(
         if code in {"invalid_grant", "invalid_token"} and not message:
             message = "This computer's sign-in is no longer valid. Run `jarvis login` again."
         raise GatewayError(message, code=code, status=resp.status_code)
-    body = resp.json()
+    body = _json_object(resp)
     updated = creds_mod.Credentials(
         server=creds.server,
         access_token=str(body["access_token"]),
@@ -439,11 +439,18 @@ def get_usage(session: TokenSession) -> dict[str, object]:
     if resp.is_error:
         code, message = _extract_error(resp)
         raise GatewayError(message, code=code, status=resp.status_code)
-    data = resp.json()
+    return _json_object(resp)
+
+
+def _json_object(resp: httpx.Response) -> dict[str, Any]:
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
     if not isinstance(data, dict):
-        msg = "Gateway returned an unexpected usage payload."
+        msg = "Gateway returned an unexpected response."
         raise GatewayError(msg)
-    return cast("dict[str, object]", data)
+    return cast("dict[str, Any]", data)
 
 
 def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
@@ -566,10 +573,12 @@ class GatewayModel:
             _, message = _extract_error(resp, now=self._clock())
             return ModelStatus(reachable=False, latency_ms=latency, issue=message)
         try:
-            listed = resp.json().get("data")
-        except ValueError:
+            listed = _json_object(resp).get("data")
+        except GatewayError:
             listed = None
-        if not isinstance(listed, list) or not listed or not isinstance(listed[0], dict):
+        if not isinstance(listed, list) or (listed and not isinstance(listed[0], dict)):
+            return ModelStatus(reachable=False, latency_ms=latency, issue="Invalid model list")
+        if not listed:
             return ModelStatus(reachable=True, latency_ms=latency, state="unloaded")
         first = listed[0]
         state_obj = first.get("status")
@@ -698,6 +707,8 @@ class GatewayModel:
                 raise GatewayError(msg) from exc
             if isinstance(event, dict):
                 state.feed(event, on_delta)
+        msg = "Gateway closed the stream before the answer finished."
+        raise GatewayError(msg)
 
     def _chat_stream(
         self,
@@ -743,11 +754,7 @@ class RemoteWorkspaceClient:
         if resp.is_error:
             code, message = _extract_error(resp)
             raise GatewayError(message, code=code, status=resp.status_code)
-        data = resp.json()
-        if not isinstance(data, dict):
-            msg = "Gateway returned an unexpected workspace reply."
-            raise GatewayError(msg)
-        return cast("dict[str, Any]", data)
+        return _json_object(resp)
 
     def list_dir(self, path: str = "") -> dict[str, Any]:
         """List one directory inside the tester's remote workspace."""
@@ -775,10 +782,11 @@ class RemoteWorkspaceClient:
 
     def rename_file(self, path: str, new_name: str) -> dict[str, Any]:
         """Rename a file in the remote workspace."""
+        revision = self.read_file(path)["revision"]
         return self._call(
             "POST",
             "/gateway/v1/workspace/rename",
-            json_body={"path": path, "new_name": new_name},
+            json_body={"path": path, "name": new_name, "revision": revision},
         )
 
     def delete_file(self, path: str) -> dict[str, Any]:
@@ -826,14 +834,20 @@ class RemoteWorkspaceClient:
         )
 
     def list_all(self, category: str | None = None) -> list[ArtifactEntry]:
-        """List saved artifacts under `artifacts/` in the tester's remote workspace."""
+        """List saved artifacts under `artifacts/` in the tester's remote workspace.
+
+        Raises:
+            OperationError: a directory could not be listed.
+        """
         cats = (category,) if category else CATEGORIES
         items: list[ArtifactEntry] = []
         for cat in cats:
             try:
                 listing = self.list_dir(f"{ARTIFACTS_DIR}/{cat}")
-            except GatewayError:
-                continue
+            except GatewayError as exc:
+                if exc.status == HTTPStatus.NOT_FOUND:
+                    continue
+                raise OperationError(str(exc)) from exc
             entries = listing.get("entries")
             if not isinstance(entries, list):
                 continue
@@ -874,7 +888,8 @@ class RemoteWorkspaceClient:
         lines = [
             f"{e['kind']:4} {e['path']} ({e['size']} B)" for e in entries if isinstance(e, dict)
         ]
-        return Result("\n".join(lines) if lines else "Workspace folder is empty.")
+        listing = "\n".join(lines) if lines else "Workspace folder is empty."
+        return Result(listing, origin=Origin.FILE)
 
     def _op_read(self, args: dict[str, Any]) -> Result:
         try:

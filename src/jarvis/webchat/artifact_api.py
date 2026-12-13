@@ -8,6 +8,7 @@ an admitted session, and enforce the owner's hourly download transfer limit.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
@@ -17,6 +18,7 @@ from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
     KINDS,
+    MAX_ARTIFACT_BYTES,
     artifact_extension,
     artifact_kind,
     slugify,
@@ -27,8 +29,10 @@ from jarvis.webchat.artifact_store import (
     ARTIFACT_ID,
     ArtifactShare,
     ArtifactStore,
+    Publication,
     ViewerIdentity,
     can_view,
+    normalize_target,
 )
 from jarvis.webchat.artifact_view import render_artifact_page, render_signin_gate
 from jarvis.webchat.workspaces import (
@@ -109,6 +113,10 @@ def list_artifacts(chat: ChatService, store: ArtifactStore, profile: str) -> wor
             if not isinstance(entry, dict) or entry.get("kind") != "file":
                 continue
             rel = str(entry["path"])
+            try:
+                validate_artifact_path(rel)
+            except ValueError:
+                continue
             share = shares.get(rel) or store.ensure(profile, rel)
             items.append(
                 {
@@ -181,6 +189,7 @@ def create_artifact(
     )
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
+    store.remove(profile, rel)
     share = store.ensure(profile, rel, title=title.strip())
     return workspace_api.Answer(
         HTTPStatus.OK,
@@ -206,7 +215,7 @@ def save_artifact(
     answer = workspace_api.save(chat, profile, body, meter=workspace_api.Meter(usage))
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
-    share = store.ensure(profile, rel)
+    share = store.set_share(profile, rel, mode="private")
     return workspace_api.Answer(
         HTTPStatus.OK,
         {**answer.body, "kind": artifact_kind(rel), "share": share.entry()},
@@ -230,20 +239,23 @@ def delete_artifact(
     return answer
 
 
-def update_share(
-    store: ArtifactStore, profile: str, body: dict[str, object]
-) -> workspace_api.Answer:
-    """Update sharing mode (`private`, `public`, `whitelist`) and optional whitelist entries."""
-    rel = body.get("path")
-    mode = body.get("mode")
-    title = body.get("title")
-    raw_list = body.get("whitelist")
-    if (
-        not isinstance(rel, str)
-        or not isinstance(mode, str)
-        or (title is not None and not isinstance(title, str))
-    ):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact and mode.")
+def _publication(
+    chat: ChatService, profile: str, rel: str, mode: str, title: str | None
+) -> Publication | workspace_api.Answer:
+    validate_artifact_path(rel)
+    if mode == "private":
+        return Publication(title)
+    mount = _mount(chat, profile)
+    if isinstance(mount, workspace_api.Answer):
+        return mount
+    try:
+        _, content = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES)
+    except WorkspaceTooLargeError, OSError:
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact unavailable.")
+    return Publication(title, hashlib.sha256(content).hexdigest())
+
+
+def _parse_targets(raw_list: object) -> list[tuple[str, str]] | workspace_api.Answer | None:
     parsed_list: list[tuple[str, str]] | None = None
     if raw_list is not None:
         if not isinstance(raw_list, list):
@@ -259,9 +271,37 @@ def update_share(
                 return workspace_api.Answer.error(
                     HTTPStatus.BAD_REQUEST, "Each entry needs a provider and target."
                 )
-            parsed_list.append((prov, target))
+            try:
+                parsed_list.append(normalize_target(prov, target))
+            except ValueError as exc:
+                return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, str(exc))
+    return parsed_list
+
+
+def update_share(
+    chat: ChatService, store: ArtifactStore, profile: str, body: dict[str, object]
+) -> workspace_api.Answer:
+    """Update sharing mode (`private`, `public`, `whitelist`) and optional whitelist entries."""
+    rel = body.get("path")
+    mode = body.get("mode")
+    title = body.get("title")
+    raw_list = body.get("whitelist")
+    if (
+        not isinstance(rel, str)
+        or not isinstance(mode, str)
+        or (title is not None and not isinstance(title, str))
+    ):
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact and mode.")
+    parsed_list = _parse_targets(raw_list)
+    if isinstance(parsed_list, workspace_api.Answer):
+        return parsed_list
     try:
-        share = store.set_share(profile, rel, mode=mode, title=title, whitelist=parsed_list)
+        publication = _publication(chat, profile, rel, mode, title)
+        if isinstance(publication, workspace_api.Answer):
+            return publication
+        share = store.set_share(
+            profile, rel, mode=mode, whitelist=parsed_list, publication=publication
+        )
     except ValueError as exc:
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, str(exc))
     return workspace_api.Answer(HTTPStatus.OK, {"share": share.entry()})
@@ -285,8 +325,10 @@ def _read_shared_content(
     if isinstance(mount, workspace_api.Answer):
         return "", mount
     try:
-        _, raw = download_file(mount, share.path)
+        _, raw = download_file(mount, share.path, max_bytes=MAX_ARTIFACT_BYTES)
     except WorkspaceTooLargeError, ValueError, OSError:
+        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+    if share.mode != "private" and not ctx.store.matches_content(share, raw):
         return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
     if refused := workspace_api.Meter(ctx.usage, source="web").charge(
         share.profile, "download", len(raw)
@@ -414,7 +456,7 @@ def owner_write(
         return save_artifact(site.chat, store, profile, body, site.usage_store())
     if path == "/api/artifacts/delete":
         return delete_artifact(site.chat, store, profile, body)
-    return update_share(store, profile, body)
+    return update_share(site.chat, store, profile, body)
 
 
 def grant_viewer_for(store: ArtifactStore, user: Identity) -> str:

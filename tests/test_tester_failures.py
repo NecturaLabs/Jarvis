@@ -1,0 +1,336 @@
+"""The tester build must fail closed when a gateway refuses or interrupts a request."""
+
+import argparse
+import io
+import json
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+
+from jarvis import paths
+from jarvis.operations import OperationError
+from jarvis.policy import Origin
+from jarvis.tester import creds, dispatch, trust
+from jarvis.tester.chat_cli import run_tester_chat
+from jarvis.tester.cli import CliContext, cmd_login, cmd_logout, cmd_usage
+from jarvis.tester.client import (
+    DeviceStart,
+    GatewayError,
+    GatewayModel,
+    RemoteWorkspaceClient,
+    TokenSession,
+    get_usage,
+    logout_device,
+    poll_device_token,
+    refresh_credentials,
+    start_device_login,
+)
+from jarvis.tester.gate import (
+    CommandGate,
+    TrustPrompt,
+    ensure_folder_trusted,
+    file_operations,
+    shell_operation,
+)
+from jarvis.tester.runtime import (
+    RuntimeOptions,
+    build_tester_runtime,
+    run_tester_ask,
+)
+from jarvis.tester.runtime import tester_usage_lines as usage_lines
+from jarvis.web.page import PageReader
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from jarvis.model import Delta
+
+SERVER = "https://example.com"
+SAVED = creds.Credentials(SERVER, "access", "refresh", 9e9)
+START = DeviceStart("device", "ABCD-EFGH", SERVER, "", 15, 2)
+
+
+def session_for(handler: Callable[[httpx.Request], httpx.Response]) -> TokenSession:
+    return TokenSession(SAVED, transport=httpx.MockTransport(handler))
+
+
+def offline(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("offline")
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_transport_failures_are_gateway_errors(stream: bool) -> None:
+    model = GatewayModel(session_for(offline))
+    assert not model.is_loaded()
+    with pytest.raises(GatewayError) as caught:
+        model.chat([], [], on_delta=(lambda _: None) if stream else None)
+    assert caught.value.code == "network"
+
+
+@pytest.mark.parametrize("payload", [b"data: bad\n", b'data: {"choices":[]}\n', b""])
+def test_invalid_or_incomplete_stream_cannot_be_used(payload: bytes) -> None:
+    model = GatewayModel(session_for(lambda _: httpx.Response(200, content=payload)))
+    with pytest.raises(GatewayError):
+        model.chat([], [], on_delta=lambda _: None)
+
+
+@pytest.mark.parametrize("payload", [b"null", b"[]", b"not json"])
+def test_bad_replies_fail_as_gateway_errors(payload: bytes) -> None:
+    session = session_for(lambda _: httpx.Response(200, content=payload))
+    model = GatewayModel(session)
+    assert not model.probe().reachable
+    with pytest.raises(GatewayError):
+        model.chat([], [])
+    with pytest.raises(GatewayError):
+        get_usage(session)
+    with pytest.raises(GatewayError):
+        RemoteWorkspaceClient(session).list_dir()
+
+
+def test_error_listing_artifacts_does_not_look_like_an_empty_workspace() -> None:
+    remote = RemoteWorkspaceClient(session_for(offline))
+    with pytest.raises(OperationError):
+        remote.list_all("plans")
+
+
+def test_local_file_tools_never_read_or_write_jarvis_state() -> None:
+    creds.save(SAVED)
+    root = paths.state_dir().parent
+    relative = creds.auth_path().relative_to(root).as_posix()
+    ops = {op.name: op for op in file_operations(root)}
+    assert not ops["read_file"].run({"path": relative}).ok
+    assert not ops["write_file"].run({"path": relative, "content": "bad"}).ok
+    assert not ops["list_files"].run({"path": paths.state_dir().name}).ok
+    assert "access_token" not in ops["search_files"].run({"query": "access_token"}).text
+    assert creds.load() == SAVED
+
+
+@pytest.mark.parametrize("reason", ["access_denied", "expired_token", "invalid_grant"])
+def test_device_refusal_never_persists_tokens(reason: str) -> None:
+    def reject(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/device/start":
+            return httpx.Response(
+                200, json={"user_code": "code", "device_code": "d", "verification_uri": SERVER}
+            )
+        return httpx.Response(400, json={"error": reason, "error_description": "denied"})
+
+    transport = httpx.MockTransport(reject)
+    ctx = CliContext(prompt=lambda _: SERVER, transport=transport, stream=io.StringIO())
+    assert cmd_login(argparse.Namespace(), ctx=ctx) == 1
+    assert not creds.auth_path().exists()
+    with pytest.raises(GatewayError) as caught:
+        refresh_credentials(SAVED, transport=transport)
+    assert caught.value.code == reason
+
+
+def test_device_backoff_and_expiry() -> None:
+    pauses: list[float] = []
+    transport = httpx.MockTransport(lambda _: httpx.Response(400, json={"error": "slow_down"}))
+    with pytest.raises(GatewayError) as caught:
+        poll_device_token(
+            SERVER, START, transport=transport, clock=lambda: sum(pauses), sleep=pauses.append
+        )
+    assert pauses == [7, 12]
+    assert caught.value.code == "expired_token"
+
+
+def test_offline_sign_in_and_logout() -> None:
+    transport = httpx.MockTransport(offline)
+    for call in (
+        lambda: start_device_login(SERVER, transport=transport),
+        lambda: poll_device_token(SERVER, START, transport=transport),
+        lambda: refresh_credentials(SAVED, transport=transport),
+    ):
+        with pytest.raises(GatewayError) as caught:
+            call()
+        assert caught.value.code == "network"
+    assert not logout_device(SAVED, transport=transport)
+    ctx = CliContext(transport=transport)
+    assert cmd_login(argparse.Namespace(server=SERVER), ctx=ctx) == 1
+    creds.save(SAVED)
+    args = argparse.Namespace()
+    assert cmd_usage(args, ctx=ctx) == 1
+    assert args.usage_answer == {}
+    assert cmd_logout(args, ctx=ctx) == 0
+    assert not args.logout_answer["revoked"]
+    assert creds.load() is None
+    assert cmd_logout(args, ctx=ctx) == 0
+    assert not args.logout_answer["signed_out"]
+
+
+def test_refresh_once_on_refusal_and_before_expiry() -> None:
+    attempts: list[str] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/device/token":
+            return httpx.Response(200, json={"access_token": "next", "refresh_token": "rotated"})
+        attempts.append(request.headers["Authorization"])
+        return httpx.Response(401, json={"error": {"type": "invalid_token"}})
+
+    session = session_for(reply)
+    with pytest.raises(GatewayError) as denied:
+        get_usage(session)
+    assert denied.value.status == 401
+    assert attempts == ["Bearer access", "Bearer next"]
+    assert session.refresh_after_401("access").refresh_token == "rotated"
+    elapsed = TokenSession(SAVED, clock=lambda: 9e9, transport=httpx.MockTransport(reply))
+    assert elapsed.current().expires_at == pytest.approx(9e9 + 3600, abs=0)
+    assert creds.load() == elapsed.current()
+
+
+def test_stream_assembles_tool_arguments_and_usage() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["tool_choice"]["function"]["name"] == "list_files"
+        call = {"index": 0, "id": "one", "function": {"name": "list_files", "arguments": "{"}}
+        events = [
+            {"choices": [{"delta": {"tool_calls": [call]}}]},
+            {
+                "choices": [
+                    {
+                        "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]},
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+            {"usage": {"prompt_tokens": 12}, "timings": {"predicted_ms": 25}, "choices": []},
+        ]
+        chunks = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, text=f": keep-alive\n{chunks}data: [DONE]\n")
+
+    deltas: list[Delta] = []
+    model = GatewayModel(session_for(reply))
+    result = model.chat(
+        [], [{"type": "function"}], require_tool="list_files", on_delta=deltas.append
+    )
+    assert result["tool_calls"] == [
+        {"id": "one", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    ]
+    assert result["usage"]["prompt_tokens"] == 12
+    assert result["timings"]["predicted_ms"] == 25
+    assert result["finish_reason"] == "tool_calls"
+    assert "".join(d.arguments for d in deltas) == "{}"
+
+
+def test_rejected_operations_never_report_success() -> None:
+    session = session_for(lambda _: httpx.Response(403, text="unavailable"))
+    assert not GatewayModel(session).probe().reachable
+    assert "403" in usage_lines(session)[0]
+    with pytest.raises(GatewayError) as caught:
+        GatewayModel(session).chat([], [], on_delta=lambda _: None)
+    assert caught.value.status == 403
+    workspace = RemoteWorkspaceClient(session)
+    path = "artifacts/notes/x.md"
+    for op in workspace.workspace_operations():
+        result = op.run({"path": path, "content": "text"})
+        assert not result.ok
+        assert not result.acted
+    for call in (
+        lambda: workspace.create(path, b"x", overwrite=True),
+        lambda: workspace.update(path, b"x"),
+        lambda: workspace.delete(path),
+    ):
+        with pytest.raises(OperationError):
+            call()
+
+
+def cancel(_prompt: str) -> str:
+    raise EOFError
+
+
+def test_cancelled_prompts_fail_closed(tmp_path: Path) -> None:
+    assert cmd_login(argparse.Namespace(), ctx=CliContext(prompt=cancel)) == 2
+    assert cmd_login(argparse.Namespace(), ctx=CliContext(prompt=lambda _: "")) == 2
+    assert not ensure_folder_trusted(tmp_path, io=TrustPrompt(prompt=cancel))
+    assert not trust.is_trusted(tmp_path)
+    assert (
+        not shell_operation(tmp_path, CommandGate(prompt=cancel))
+        .run({"command": "echo test"})
+        .acted
+    )
+    opts = RuntimeOptions(prompt=cancel)
+    assert run_tester_ask("hi", folder=tmp_path, options=opts) == 2
+    assert run_tester_chat(folder=tmp_path, options=opts) == 2
+    trust.trust(tmp_path)
+    assert run_tester_ask("hi", folder=tmp_path, options=opts) == 2
+    assert run_tester_chat(folder=tmp_path, options=opts) == 2
+
+
+def test_web_read_marks_outside_text_and_reports_refusals(tmp_path: Path) -> None:
+    creds.save(SAVED)
+
+    def page(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200 if request.url.path == "/" else 403,
+            headers={"Content-Type": "text/plain"},
+            stream=httpx.ByteStream(b"outside"),
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(page)) as http:
+        opts = RuntimeOptions(reader=PageReader(http))
+        op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+        assert op is not None
+        assert op.run({"url": SERVER}).origin == Origin.WEB
+        assert not op.run({"url": SERVER + "/denied"}).ok
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        (["status"], 0),
+        (["doctor"], 1),
+        (["model"], 1),
+        (["usage"], 1),
+        (["trust"], 0),
+        (["trust", "--remove", "missing"], 1),
+        (["update"], 0),
+        (["unknown"], 2),
+        (["--help"], 0),
+    ],
+)
+def test_signed_out_agent_contract(
+    command: list[str], code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert dispatch.main(["--agent", *command]) == code
+    record = json.loads(capsys.readouterr().out)
+    assert record["ok"] is (code == 0)
+    assert record["exit"] == code
+
+
+def test_signed_in_cli_probes_only_models(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    creds.save(SAVED)
+
+    def probe(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/gateway/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "test-model", "context_length": 256}]})
+
+    monkeypatch.setattr(dispatch, "TokenSession", lambda _: session_for(probe))
+    assert dispatch.main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["reachable"]
+    assert dispatch.main(["status", "--agent"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "test-model"
+    assert dispatch.main(["model", "--agent"]) == 0
+    assert json.loads(capsys.readouterr().out)["context"] == 256
+    assert dispatch.main(["doctor", "--agent"]) == 0
+    assert {check["status"] for check in json.loads(capsys.readouterr().out)["checks"]} == {"ok"}
+    monkeypatch.setattr(dispatch, "TokenSession", lambda _: session_for(offline))
+    assert dispatch.main(["model"]) == 1
+    assert dispatch.main(["doctor"]) == 1
+
+
+def test_trust_listing_rejects_non_paths_and_masks_secrets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hidden = "Bearer " + "x" * 24
+    folder = str(tmp_path / hidden)
+    path = trust.trust_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"folders": ["relative", "", None, folder]}))
+    assert trust.list_trusted() == [folder]
+    for flags in ([], ["--agent"]):
+        assert dispatch.main(["trust", *flags]) == 0
+        assert hidden not in capsys.readouterr().out
