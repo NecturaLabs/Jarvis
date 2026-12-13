@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, get_args
 
-from jarvis.config import TestersConfig, TierLimits
+from jarvis.config_testers import TestersConfig, TierLimits
 
 if TYPE_CHECKING:
     from pathlib import Path

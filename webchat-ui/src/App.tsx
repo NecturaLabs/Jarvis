@@ -1880,30 +1880,55 @@ export function App() {
         return;
       }
       stopAudio();
+      const entry = settingsData?.voices.find((v) => v.id === voiceId);
+      const isCustom = entry?.grade === "custom";
       const demoFile = voiceId.startsWith("bluetts:")
         ? `bluetts_${voiceId.slice("bluetts:".length)}`
         : voiceId.replace(/^kokoro:/, "");
-      if (!/^[a-z0-9_]+$/.test(demoFile)) return;
+      if (!isCustom && !/^[a-z0-9_]+$/.test(demoFile)) return;
       const req = ++audioReqIdRef.current;
       setPreviewLoadingVoiceId(voiceId);
+      let objectUrl: string | null = null;
       try {
         if (!(await mayStart(req))) return;
-        const audio = new Audio(`/voice-demos/${demoFile}.mp3`);
+        let url = `/voice-demos/${demoFile}.mp3`;
+        if (isCustom) {
+          const res = await call(`/api/voice-preview?voice=${encodeURIComponent(voiceId)}`);
+          if (!res.ok) throw new Error("Voice preview failed.");
+          objectUrl = URL.createObjectURL(await res.blob());
+          if (req !== audioReqIdRef.current) {
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          url = objectUrl;
+        }
+        const audio = new Audio(url);
         if (listeningRef.current) playThroughPage(audio);
         audioRef.current = audio;
         setPreviewVoiceId(voiceId);
-        audio.addEventListener("ended", stopAudio);
+        const cleanup = () => {
+          if (objectUrl) {
+            URL.revokeObjectURL(objectUrl);
+            objectUrl = null;
+          }
+        };
+        audio.addEventListener("ended", () => {
+          cleanup();
+          stopAudio();
+        });
         audio.addEventListener("error", () => {
+          cleanup();
           if (req === audioReqIdRef.current) stopAudio();
         });
         await audio.play();
       } catch {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
         if (req === audioReqIdRef.current) stopAudio();
       } finally {
         if (req === audioReqIdRef.current) setPreviewLoadingVoiceId(null);
       }
     },
-    [previewVoiceId, stopAudio, mayStart],
+    [previewVoiceId, stopAudio, mayStart, settingsData, call],
   );
 
   const transcribeWhole = React.useCallback(async (samples: Int16Array): Promise<Heard | null> => {

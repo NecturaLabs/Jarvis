@@ -68,7 +68,11 @@ def _summary(op: Operation) -> str:
 
 def tool_settings(config: Config, spotify: list[Operation]) -> list[ToolSetting]:
     """Return every tool of the voice service and the chat with its setting, by name."""
-    ops = {SET_VOICE: VoiceControl(config.audio.voice, rvc=config.audio.rvc).operation()}
+    ops = {
+        SET_VOICE: VoiceControl(
+            config.audio.voice, rvc=config.audio.rvc, bluetts=config.audio.bluetts
+        ).operation()
+    }
     for channel, coding in CHANNEL_VIEWS:
         registry = channel_registry(
             config, spotify, channel_limits(config, channel), channel, coding=coding

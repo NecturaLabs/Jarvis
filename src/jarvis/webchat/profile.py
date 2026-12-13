@@ -16,6 +16,7 @@ MAX_PERSONALITY = config.MAX_PERSONALITY
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from jarvis.config import BlueTtsConfig
     from jarvis.webchat.auth import AuthStore
 
 
@@ -29,7 +30,7 @@ def spotify_path(root: Path) -> Path:
     return root / "state" / "jarvis" / "spotify-token.json"
 
 
-def preferences(root: Path) -> dict[str, object]:
+def preferences(root: Path, *, bluetts: BlueTtsConfig | None = None) -> dict[str, object]:
     """Return just the visible profile settings and catalogue."""
     cfg = config.load(settings_path(root))
     return {
@@ -37,7 +38,7 @@ def preferences(root: Path) -> dict[str, object]:
         "personality": cfg.persona.personality,
         "voice": cfg.audio.voice,
         "fallback_voice": cfg.audio.fallback_voice,
-        "voices": [_voice_choice(voice) for voice in voices.catalogue()],
+        "voices": [_voice_choice(voice) for voice in voices.catalogue(bluetts=bluetts)],
     }
 
 
@@ -59,7 +60,7 @@ def _voice_choice(voice: voices.Voice) -> dict[str, str]:
     }
 
 
-def change(root: Path, body: dict[str, object]) -> None:
+def change(root: Path, body: dict[str, object], *, bluetts: BlueTtsConfig | None = None) -> None:
     """Save only personality, primary voice and fallback voice without touching other settings.
 
     Raises:
@@ -67,7 +68,7 @@ def change(root: Path, body: dict[str, object]) -> None:
     """
     file = settings_path(root)
     saved = config.load(file)
-    known = {item.setting for item in voices.catalogue()}
+    known = {item.setting for item in voices.catalogue(bluetts=bluetts)}
     personality = body.get("personality", saved.persona.personality)
     voice = body.get("voice", saved.audio.voice)
     fallback_voice = body.get("fallback_voice", saved.audio.fallback_voice)

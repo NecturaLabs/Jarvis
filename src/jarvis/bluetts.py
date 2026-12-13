@@ -14,6 +14,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
@@ -23,7 +24,6 @@ from jarvis import espeak, voices
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from numpy.typing import NDArray
 
@@ -48,6 +48,11 @@ MODEL_FILES: tuple[str, ...] = (
 
 _HEBREW = re.compile(r"[\u0590-\u05ff]")
 _LANG_SWITCH = re.compile(r"\([^)]+\)")
+_HAPPY_I = re.compile(r"ɪ(?=(?:[\s.,!?;:\"'()\-]|$))")
+_SWAY_VEL_STEPS = 100.0
+_MIN_CFG_SCHEDULE = 2
+_MAX_CFG_SCHEDULE = 64
+_SWAY_EPS = 1e-6
 _LATIN_WORD = (
     r"\d*[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f\d]*(?:['’.\-][A-Za-z\u00c0-\u024f\d]+)*"
 )
@@ -186,14 +191,21 @@ def _renikud(model_path: str) -> _Phonemizer:
     return cast("_Phonemizer", G2P(model_path, sess_options=session_options()))
 
 
-def _espeak_ipa(text: str, lang: str) -> str:
-    voice = _ESPEAK_LANG.get(lang, "en-us")
-    spoken = espeak.letter_a(text) if voice == "en-us" else text
+def _espeak_ipa(text: str, lang: str, *, espeak_voice: str = "") -> str:
+    voice = espeak_voice if (lang == "en" and espeak_voice) else _ESPEAK_LANG.get(lang, "en-us")
+    spoken = espeak.letter_a(text) if voice.startswith("en") else text
     parts: list[str] = []
     for phonemes, terminator, _eos in espeak.clauses(spoken, voice):
         cleaned = _LANG_SWITCH.sub("", phonemes)
         parts.append(cleaned + terminator)
-    return " ".join(parts).strip()
+    ipa = " ".join(parts).strip()
+    if voice.startswith("en"):
+        # espeak-ng attaches trailing palatalization (ʲ) not present in BlueV3's training G2P.
+        ipa = ipa.replace("ʲ", "")
+        if voice == "en-gb-x-rp":
+            # Modern RP uses /i/ for word-final happy-vowels rather than espeak's lax vowel.
+            ipa = _HAPPY_I.sub("i", ipa)
+    return ipa
 
 
 def normalize_ipa(ipa: str, lang: str) -> str:
@@ -259,42 +271,153 @@ def _voice_file(model_dir: Path, voice: str) -> dict[str, Any]:
     return cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))
 
 
+def _parse_style_array(style_data: dict[str, Any], key: str) -> NDArray[np.float32]:
+    part = style_data.get(key)
+    if not isinstance(part, dict) or "data" not in part or "dims" not in part:
+        msg = f"malformed BlueTTS voice JSON: missing {key}"
+        raise ValueError(msg)
+    try:
+        return np.asarray(part["data"], dtype=np.float32).reshape(part["dims"])
+    except (TypeError, ValueError) as exc:
+        msg = f"malformed BlueTTS voice JSON: invalid {key}"
+        raise ValueError(msg) from exc
+
+
+def _bounded_float(value: object, name: str, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"malformed BlueTTS voice JSON: {name} must be a number"
+        raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - malformed JSON is ValueError
+    result = float(value)
+    if not math.isfinite(result) or not low <= result <= high:
+        msg = f"malformed BlueTTS voice JSON: {name} out of range [{low}, {high}]"
+        raise ValueError(msg)
+    return result
+
+
+def _bounded_int(value: object, name: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        msg = f"malformed BlueTTS voice JSON: {name} must be an integer"
+        raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - malformed JSON is ValueError
+    if not low <= value <= high:
+        msg = f"malformed BlueTTS voice JSON: {name} out of range [{low}, {high}]"
+        raise ValueError(msg)
+    return value
+
+
+def _bounded_schedule(value: object, name: str) -> tuple[float, ...]:
+    if not isinstance(value, (list, tuple)) or not (
+        _MIN_CFG_SCHEDULE <= len(value) <= _MAX_CFG_SCHEDULE
+    ):
+        msg = f"malformed BlueTTS voice JSON: {name} must be a list of 2 to 64 numbers"
+        raise ValueError(msg)
+    return tuple(_bounded_float(item, f"{name}[{i}]", 0.0, 20.0) for i, item in enumerate(value))
+
+
+def _resolve_cfg_schedule(
+    schedule: Sequence[float] | None, fallback: float, total_step: int
+) -> list[float]:
+    if not schedule:
+        return [fallback] * total_step
+    if len(schedule) == total_step:
+        return list(schedule)
+    src = np.linspace(0.0, 1.0, len(schedule))
+    dst = np.linspace(0.0, 1.0, total_step)
+    return [float(x) for x in np.interp(dst, src, schedule)]
+
+
+def _sway_grid(total_step: int, sway: float) -> NDArray[np.float64]:
+    u = np.linspace(0.0, 1.0, total_step + 1)
+    ts = u + sway * (np.cos(0.5 * np.pi * u) - 1.0 + u)
+    ts[0], ts[-1] = 0.0, 1.0
+    return ts
+
+
 class BlueTTS:
     """One BlueV3 voice; `synthesize` returns int16 PCM at 44.1 kHz."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - voice options and per-voice overrides
         self,
         model_dir: Path,
-        voice: str | dict[str, Any],
+        voice: str | Path | dict[str, Any],
         *,
         speed: float = 1.0,
         language: Callable[[], str] = str,
         seed: int | None = None,
+        espeak_voice: str = "",
+        gain_db: float | None = None,
+        steps: int | None = None,
+        cfg_scale: float | None = None,
+        cfg_schedule: Sequence[float] | None = None,
+        sway: float | None = None,
     ) -> None:
         """Load the shared BlueV3 ONNX bundle and `voice` style JSON from `model_dir`.
 
-        `voice` is the name of a file under `model_dir / "voices"` (a ValueError without one), or
-        the content of a voice file kept elsewhere (`jarvis.cloning`). With a `seed` the same text
-        always sounds the same.
+        `voice` is the name of a file under `model_dir / "voices"`, an absolute `Path` to a local
+        voice JSON, or the parsed content of a voice file. With a `seed` the same text always
+        sounds the same.
+
+        Raises:
+            ValueError: The named or pathed voice JSON file does not exist or is malformed.
         """
         super().__init__()
-        style_data = voice if isinstance(voice, dict) else _voice_file(model_dir, voice)
-        name = "" if isinstance(voice, dict) else voice
+        if isinstance(voice, dict):
+            style_data, name = voice, ""
+        elif isinstance(voice, Path):
+            if not voice.is_file():
+                msg = f"unknown BlueTTS voice file {voice}"
+                raise ValueError(msg)
+            raw = json.loads(voice.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                msg = f"malformed BlueTTS voice JSON at {voice}"
+                raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - malformed JSON is ValueError
+            style_data, name = cast("dict[str, Any]", raw), ""
+        else:
+            style_data, name = _voice_file(model_dir, voice), voice
         self._seed = seed
         self._bundle = _bundle(str(model_dir))
         self._renikud_path = str(model_dir / "renikud_int8.onnx")
-        self._ttl = np.asarray(style_data["style_ttl"]["data"], dtype=np.float32).reshape(
-            style_data["style_ttl"]["dims"]
+        self._ttl = _parse_style_array(style_data, "style_ttl")
+        self._dp = _parse_style_array(style_data, "style_dp")
+        raw_speed = style_data.get("speed_scale")
+        self._speed_scale = (
+            {
+                k: _bounded_float(v, f"speed_scale.{k}", 0.1, 4.0)
+                for k, v in raw_speed.items()
+                if isinstance(k, str)
+            }
+            if isinstance(raw_speed, dict)
+            else {}
         )
-        self._dp = np.asarray(style_data["style_dp"]["data"], dtype=np.float32).reshape(
-            style_data["style_dp"]["dims"]
+        raw_espeak = style_data.get("espeak_voice")
+        self._espeak_voice = espeak_voice or (raw_espeak if isinstance(raw_espeak, str) else "")
+        raw_steps = steps if steps is not None else style_data.get("total_step")
+        self._steps = (
+            _bounded_int(raw_steps, "total_step", 1, 64) if raw_steps is not None else None
         )
-        self._speed_scale = cast("dict[str, float]", style_data.get("speed_scale", {}))
+        raw_cfg = cfg_scale if cfg_scale is not None else style_data.get("cfg_scale")
+        self._cfg_scale = (
+            _bounded_float(raw_cfg, "cfg_scale", 0.0, 20.0) if raw_cfg is not None else None
+        )
+        raw_sched = cfg_schedule if cfg_schedule is not None else style_data.get("cfg_schedule")
+        self._cfg_schedule = (
+            _bounded_schedule(raw_sched, "cfg_schedule") if raw_sched is not None else None
+        )
+        raw_sway = sway if sway is not None else style_data.get("sway")
+        self._sway = _bounded_float(raw_sway, "sway", -0.9, 0.9) if raw_sway is not None else 0.0
         self._speed = speed
         self._language = language
-        self._gain = voices.gain(voices.BLUETTS + name)
-        found = voices.find(voices.BLUETTS + name)
-        self._speaker_hint = 1 if found and found.gender == "male" else 2
+        if gain_db is not None:
+            self._gain = 10 ** (_bounded_float(gain_db, "gain_db", -24.0, 18.0) / 20)
+        elif name:
+            self._gain = voices.gain(voices.BLUETTS + name)
+        elif style_data.get("gain_db") is not None:
+            self._gain = 10 ** (_bounded_float(style_data["gain_db"], "gain_db", -24.0, 18.0) / 20)
+        else:
+            self._gain = 1.0
+        found = voices.find(voices.BLUETTS + name) if name else None
+        raw_gender = style_data.get("gender")
+        gender = found.gender if found else (raw_gender if isinstance(raw_gender, str) else "")
+        self._speaker_hint = 1 if gender == "male" else 2
 
     def _phonemize_hebrew(self, text: str) -> str:
         g2p = _renikud(self._renikud_path)
@@ -305,7 +428,7 @@ class BlueTTS:
             if before.strip():
                 parts.append(g2p.phonemize(before, speaker=self._speaker_hint))
             latin = _CAPS_TAIL.sub(" ", match.group(0))
-            parts.append(_espeak_ipa(latin, "en"))
+            parts.append(_espeak_ipa(latin, "en", espeak_voice=self._espeak_voice))
             pos = match.end()
         tail = text[pos:]
         if tail.strip():
@@ -317,6 +440,39 @@ class BlueTTS:
             return "he"
         chosen = self._language()
         return chosen if chosen in _ESPEAK_LANG else "en"
+
+    def _sample_sway(
+        self,
+        xt: NDArray[np.float32],
+        text_emb: NDArray[np.float32],
+        text_mask: NDArray[np.float32],
+        latent_mask: NDArray[np.float32],
+        cfgs: Sequence[float],
+    ) -> NDArray[np.float32]:
+        ts = _sway_grid(len(cfgs), self._sway)
+        vel_steps = np.array([_SWAY_VEL_STEPS], dtype=np.float32)
+        for step, step_cfg in enumerate(cfgs):
+            dt = float(ts[step + 1] - ts[step])
+            pred = np.asarray(
+                self._bundle.vector_est.run(
+                    None,
+                    {
+                        "noisy_latent": xt,
+                        "text_emb": text_emb,
+                        "style_ttl": self._ttl,
+                        "text_mask": text_mask,
+                        "latent_mask": latent_mask,
+                        "current_step": np.array(
+                            [float(ts[step]) * _SWAY_VEL_STEPS], dtype=np.float32
+                        ),
+                        "total_step": vel_steps,
+                        "cfg_scale": np.array([step_cfg], dtype=np.float32),
+                    },
+                )[0],
+                dtype=np.float32,
+            )
+            xt += np.float32(dt * _SWAY_VEL_STEPS) * (pred - xt)
+        return xt
 
     def _sample_flow(
         self,
@@ -331,10 +487,14 @@ class BlueTTS:
             .astype(np.float32)
         )
         latent_mask = np.ones((1, 1, latent_len), dtype=np.float32)
-        total_step_np = np.array([b.total_step], dtype=np.float32)
-        cfg_np = np.array([b.cfg_scale], dtype=np.float32)
+        total_step = int(self._steps) if self._steps is not None else b.total_step
+        cfg_scale = float(self._cfg_scale) if self._cfg_scale is not None else b.cfg_scale
+        cfgs = _resolve_cfg_schedule(self._cfg_schedule, cfg_scale, total_step)
+        if b.vf_has_cfg and abs(self._sway) > _SWAY_EPS:
+            return self._sample_sway(xt, text_emb, text_mask, latent_mask, cfgs)
+        total_step_np = np.array([total_step], dtype=np.float32)
         u_mask = np.ones((1, 1, 1), dtype=np.float32)
-        for step in range(b.total_step):
+        for step, step_cfg in enumerate(cfgs):
             cur = np.array([step], dtype=np.float32)
             cond: dict[str, Any] = {
                 "noisy_latent": xt,
@@ -346,7 +506,7 @@ class BlueTTS:
                 "total_step": total_step_np,
             }
             if b.vf_has_cfg:
-                cond["cfg_scale"] = cfg_np
+                cond["cfg_scale"] = np.array([step_cfg], dtype=np.float32)
                 xt = np.asarray(b.vector_est.run(None, cond)[0], dtype=np.float32)
             else:
                 v_cond = np.asarray(b.vector_est.run(None, cond)[0], dtype=np.float32)
@@ -365,13 +525,17 @@ class BlueTTS:
                     )[0],
                     dtype=np.float32,
                 )
-                xt = v_uncond + b.cfg_scale * (v_cond - v_uncond)
+                xt = v_uncond + step_cfg * (v_cond - v_uncond)
         return xt
 
     def _synthesize_chunk(self, chunk: str) -> NDArray[np.float32]:
         b = self._bundle
         lang = self._lang_for(chunk)
-        ipa = self._phonemize_hebrew(chunk) if lang == "he" else _espeak_ipa(chunk, lang)
+        ipa = (
+            self._phonemize_hebrew(chunk)
+            if lang == "he"
+            else _espeak_ipa(chunk, lang, espeak_voice=self._espeak_voice)
+        )
         ids = encode_ipa(ipa, lang, b.char_to_id)
         if not ids:
             return np.zeros(0, dtype=np.float32)

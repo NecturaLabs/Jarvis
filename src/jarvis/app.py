@@ -1392,7 +1392,7 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     It is read for each request: the voice and the style can change while Jarvis runs.
     """
     voice = config.audio.voice if voice_control is None else voice_control.setting()
-    return voice_note(voices.gender(voice, config.audio.rvc)) + persona.note()
+    return voice_note(voices.gender(voice, config.audio.rvc, config.audio.bluetts)) + persona.note()
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes

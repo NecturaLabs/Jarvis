@@ -35,6 +35,7 @@ from jarvis.addresses import (
     speech_server_url,
 )
 from jarvis.config_merge import changed_since, merge_toml
+from jarvis.config_testers import TestersConfig
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -439,6 +440,53 @@ class RvcConfig(_Section):
         return self
 
 
+class BlueTtsVoiceConfig(_Section):
+    """One owner-configured local BlueTTS voice: a style JSON file on disk."""
+
+    file: SafePath  # absolute path to a BlueTTS voice .json file
+    about: SafeText = Field(default="", max_length=200)  # what it sounds like, for the catalogue
+    gender: Literal["", "female", "male"] = ""
+    accent: SafeText = Field(default="", max_length=40)  # e.g. "British"
+    espeak_voice: SafeText = Field(default="", max_length=40)  # e.g. "en-gb-x-rp"
+    gain_db: float | None = Field(default=None, ge=-24.0, le=18.0)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not self.file.is_absolute() or self.file.suffix.lower() != ".json":
+            msg = "a BlueTTS voice's file must be the absolute path of a .json file"
+            raise ValueError(msg)
+        return self
+
+
+STOCK_BLUETTS_VOICES: frozenset[str] = frozenset(
+    {"noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara"}
+    | {"adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"}
+)
+
+
+class BlueTtsConfig(_Section):
+    """Owner-configured local BlueTTS voices (`bluetts:<name>`)."""
+
+    voices: dict[RvcVoiceName, BlueTtsVoiceConfig] = Field(
+        default_factory=dict[str, BlueTtsVoiceConfig]
+    )
+
+    @field_serializer("voices", when_used="json")
+    @staticmethod
+    def _dump_voices(voices: dict[str, BlueTtsVoiceConfig]) -> dict[str, dict[str, Any]]:
+        return {
+            name: voice.model_dump(mode="json", exclude_none=True) for name, voice in voices.items()
+        }
+
+    @model_validator(mode="after")
+    def _no_stock_collision(self) -> Self:
+        overlap = sorted(set(self.voices) & STOCK_BLUETTS_VOICES)
+        if overlap:
+            msg = f"custom BlueTTS voice name conflicts with built-in voice: {', '.join(overlap)}"
+            raise ValueError(msg)
+        return self
+
+
 class AudioConfig(_Section):
     """Microphone, wake word, end-of-speech and voice settings."""
 
@@ -495,6 +543,7 @@ class AudioConfig(_Section):
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
     kokoro_phoneme_map: bool = False  # rewrite espeak phonemes to Kokoro symbols; off until helpful
     rvc: RvcConfig = Field(default_factory=RvcConfig)
+    bluetts: BlueTtsConfig = Field(default_factory=BlueTtsConfig)
     # A whisper.cpp server on another machine of the owner's, asked first; empty: Voxtype here.
     speech_server: Annotated[str, AfterValidator(speech_server_url)] = Field("", max_length=200)
     # What that server runs, for the web chat's diagnostics only (the server does not report it).
@@ -538,6 +587,13 @@ class AudioConfig(_Section):
         if not self.voice.startswith(RVC_PREFIX):
             return None
         return self.rvc.voices[self.voice.removeprefix(RVC_PREFIX)]
+
+    @property
+    def bluetts_voice(self) -> BlueTtsVoiceConfig | None:
+        """The owner-configured BlueTTS voice `voice` names, or None."""
+        if not self.voice.startswith("bluetts:"):
+            return None
+        return self.bluetts.voices.get(self.voice.removeprefix("bluetts:"))
 
     @property
     def synth_voice(self) -> str:
@@ -1228,34 +1284,6 @@ class PluginsConfig(_Section):
     # Days a repository's new commit waits, counted from when Jarvis first saw it (never from the
     # commit's own date), before its text is used; `jarvis plugins review --accept` ends the wait.
     cooldown_days: int = Field(default=7, ge=0, le=90)
-
-
-class TierLimits(_Section):
-    """One tier's usage limits, in tokens; unset is no limit for that window (ADR 0060)."""
-
-    five_hours: int | None = Field(default=None, ge=1)
-    week: int | None = Field(default=None, ge=1)
-
-
-class TestersConfig(_Section):
-    """What a tester account may use through the web chat's gateway and web chat (ADR 0060).
-
-    Each account has a tier: T0 has no limit (the owner's account is T0), T1 is the default.
-    Tokens are those Strata reports, prompt and reply together; a prompt token Strata read from
-    its cache counts as `cached_weight` of one. `warn_at` is the share of a limit at which the CLI
-    and the web chat warn. `reply_tokens` caps what one gateway call may write.
-    """
-
-    t1: TierLimits = Field(
-        default_factory=lambda: TierLimits(five_hours=1_000_000, week=12_000_000)
-    )
-    t2: TierLimits = Field(
-        default_factory=lambda: TierLimits(five_hours=5_000_000, week=60_000_000)
-    )
-    t3: TierLimits = Field(default_factory=lambda: TierLimits(week=120_000_000))
-    reply_tokens: int = Field(default=32768, ge=256, le=262144)
-    warn_at: float = Field(default=0.8, gt=0, lt=1)
-    cached_weight: float = Field(default=0.1, ge=0, le=1)
 
 
 class Config(_Section):

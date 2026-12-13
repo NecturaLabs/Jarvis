@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis import config
-from jarvis.config import TierLimits
+from jarvis.config_testers import TierLimits
 from jarvis.webchat.sandbox import WorkerEvents
 from jarvis.webchat.usage import (
     FIVE_HOURS,

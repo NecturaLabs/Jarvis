@@ -335,3 +335,9 @@ over the control socket as `reload_pc_audio`. Voice and speed changes update the
 **Owns.** How a save writes onto the TOML file (`merge_toml`: only what differs, a key back at its default taken out, comments kept) and what a save with a `base` takes onto the file as it is now (`changed_since`, `changed_entries`: only what the caller changed).
 
 **Must not.** Know `Config` or read or write a file: `config.save` does both.
+
+### `config_testers.py`
+
+**Owns.** The `[testers]` configuration models (`TierLimits`, `TestersConfig`): each tier's five-hour and weekly token limits, reply cap, warning threshold and cached-token weight (ADR 0060).
+
+**Must not.** Read or write files, or hold account state or secrets.

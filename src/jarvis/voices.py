@@ -36,7 +36,7 @@ from jarvis.operations import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.config import Config, RvcConfig
+    from jarvis.config import BlueTtsConfig, Config, RvcConfig
 
 KOKORO = "kokoro:"
 BLUETTS = "bluetts:"
@@ -93,7 +93,8 @@ class Voice:
         if self.prefix == RVC:
             return f"{self.about or 'an RVC voice'} (RVC)"
         if self.prefix == BLUETTS:
-            return f"BlueTTS {self.gender}, {self.about}"
+            kind = f"BlueTTS {self.gender}" if self.gender else "BlueTTS"
+            return f"{kind}, {self.about}"
         return f"{self.accent} {self.gender}, {self.about}"
 
 
@@ -181,9 +182,31 @@ def rvc_voices(rvc: RvcConfig) -> tuple[Voice, ...]:
     )
 
 
-def catalogue(rvc: RvcConfig | None = None) -> tuple[Voice, ...]:
-    """Return every voice: Kokoro, BlueTTS, then the RVC voices of `rvc`."""
-    base = VOICES + BLUETTS_VOICES
+def custom_bluetts_voices(bluetts: BlueTtsConfig | None) -> tuple[Voice, ...]:
+    """Return the owner's configured local BlueTTS voices, by name."""
+    if bluetts is None or not bluetts.voices:
+        return ()
+    stock_ids = {v.id for v in BLUETTS_VOICES}
+    return tuple(
+        Voice(
+            name,
+            voice.accent or "BlueTTS",
+            voice.gender,
+            "custom",
+            voice.about or "a local BlueTTS voice",
+            voice.gain_db or 0.0,
+            BLUETTS,
+        )
+        for name, voice in sorted(bluetts.voices.items())
+        if name not in stock_ids
+    )
+
+
+def catalogue(
+    rvc: RvcConfig | None = None, bluetts: BlueTtsConfig | None = None
+) -> tuple[Voice, ...]:
+    """Return every voice: Kokoro, BlueTTS (stock + custom), then RVC voices."""
+    base = VOICES + BLUETTS_VOICES + custom_bluetts_voices(bluetts)
     return base if rvc is None else base + rvc_voices(rvc)
 
 
@@ -240,7 +263,9 @@ def _blend(parts: tuple[tuple[str, float], ...]) -> Voice:
     )
 
 
-def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
+def find(
+    name: str, rvc: RvcConfig | None = None, bluetts: BlueTtsConfig | None = None
+) -> Voice | None:
     """Return the catalogue voice called `name`, else None.
 
     A Kokoro voice is named by its id or its plain name ("heart"), with or without `kokoro:`;
@@ -252,7 +277,8 @@ def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     if wanted.startswith(RVC):
         return next((v for v in rvc_voices(rvc) if v.setting == wanted), None) if rvc else None
     if wanted.startswith(BLUETTS):
-        return next((v for v in BLUETTS_VOICES if v.setting == wanted), None)
+        all_blue = BLUETTS_VOICES + custom_bluetts_voices(bluetts)
+        return next((v for v in all_blue if v.setting == wanted), None)
     parts = blend_parts(wanted)
     if parts is not None:
         return _blend(parts)
@@ -264,7 +290,7 @@ def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     )
     if kokoro_match is not None or name.strip().lower().startswith(KOKORO):
         return kokoro_match
-    extra = catalogue(rvc)[len(VOICES) :]
+    extra = catalogue(rvc, bluetts)[len(VOICES) :]
     by_id = next((v for v in extra if v.id == wanted), None)
     return by_id or next((v for v in extra if v.name.casefold() == wanted), None)
 
@@ -302,8 +328,9 @@ class VoiceControl:
         rvc: RvcConfig | None = None,
         *,
         respeed: Callable[[float], None] | None = None,
+        bluetts: BlueTtsConfig | None = None,
     ) -> None:
-        """Start with `setting`; `rvc` adds its voices. A settings listing has no live speaker.
+        """Start with `setting`; `rvc` and `bluetts` add custom voices.
 
         `switch` changes the voice and `respeed` how fast it speaks (`audio.speech_speed`).
         """
@@ -312,8 +339,9 @@ class VoiceControl:
         self._changing = threading.Lock()
         self._switch = switch
         self._respeed = respeed
-        self._voices = catalogue(rvc)
+        self._voices = catalogue(rvc, bluetts)
         self._rvc = rvc
+        self._bluetts = bluetts
 
     def setting(self) -> str:
         """Return the current speaking voice setting (for example, `kokoro:bf_emma`)."""
@@ -350,7 +378,7 @@ class VoiceControl:
             if self._switch is None:
                 msg = "the voice can only be switched while the voice service runs"
                 raise OperationError(msg)
-            chosen = find(str(args["voice"]), self._rvc)
+            chosen = find(str(args["voice"]), self._rvc, self._bluetts)
             if chosen is None:
                 msg = "that voice is not in the catalogue. Choose one of the listed voices."
                 raise OperationError(msg)
@@ -363,7 +391,7 @@ class VoiceControl:
         """The words of a question about a voice: its plain name, never its ID."""
         if "voice" not in args:
             return f"speak at {float(args.get('speed', 1.0)):g} times the voice's pace"
-        chosen = find(str(args["voice"]), self._rvc)
+        chosen = find(str(args["voice"]), self._rvc, self._bluetts)
         return f"switch my speaking voice to {chosen.name if chosen else args['voice']}"
 
     def operation(self) -> Operation:
@@ -395,9 +423,9 @@ class VoiceControl:
         )
 
 
-def gender(setting: str, rvc: RvcConfig | None = None) -> str:
+def gender(setting: str, rvc: RvcConfig | None = None, bluetts: BlueTtsConfig | None = None) -> str:
     """Return the gender of the voice `setting` names: "female", "male", "mixed", or "" for none."""
-    found = find(setting, rvc)
+    found = find(setting, rvc, bluetts)
     return "" if found is None else found.gender
 
 

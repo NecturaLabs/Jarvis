@@ -31,6 +31,7 @@
 /src/jarvis/secretfile.py        @Nectura
 /src/jarvis/services.py          @Nectura
 /src/jarvis/config.py            @Nectura
+/src/jarvis/config_testers.py    @Nectura
 /src/jarvis/addresses.py         @Nectura
 /src/jarvis/config_merge.py      @Nectura
 /src/jarvis/filedefaults.py      @Nectura

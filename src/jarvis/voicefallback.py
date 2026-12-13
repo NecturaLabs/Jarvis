@@ -14,6 +14,8 @@ from jarvis import voices
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from jarvis.config import BlueTtsConfig
+
 KOKORO_LANGS: frozenset[str] = frozenset({"", "en", "es", "fr", "hi", "it", "ja", "pt-br", "zh"})
 BLUETTS_LANGS: frozenset[str] = frozenset({"", "en", "he", "es", "de", "it"})
 
@@ -61,19 +63,21 @@ def can_speak(setting: str, lang: str) -> bool:
     return code in {"", "en"}
 
 
-def _preferred_gender(setting: str) -> str:
-    found = voices.find(setting)
+def _preferred_gender(setting: str, bluetts: BlueTtsConfig | None = None) -> str:
+    found = voices.find(setting, bluetts=bluetts)
     if found is not None and found.gender == "male":
         return "male"
     return "female"
 
 
-def _has_bluetts(data_dir: Path, voice_id: str) -> bool:
+def _has_bluetts(data_dir: Path, voice_id: str, bluetts: BlueTtsConfig | None = None) -> bool:
     base = data_dir / "voices" / "bluetts"
+    custom = bluetts.voices.get(voice_id) if bluetts is not None else None
+    voice_path = custom.file if custom is not None else base / "voices" / f"{voice_id}.json"
     return (
         (base / "vocoder.onnx").is_file()
         and (base / "renikud_int8.onnx").is_file()
-        and (base / "voices" / f"{voice_id}.json").is_file()
+        and voice_path.is_file()
     )
 
 
@@ -82,21 +86,22 @@ def _has_kokoro(data_dir: Path) -> bool:
     return (base / "kokoro-v1.0.onnx").is_file() and (base / "voices-v1.0.bin").is_file()
 
 
-def _is_installed(setting: str, data_dir: Path) -> bool:
+def _is_installed(setting: str, data_dir: Path, bluetts: BlueTtsConfig | None = None) -> bool:
     if setting.startswith(voices.BLUETTS):
-        return _has_bluetts(data_dir, setting.removeprefix(voices.BLUETTS))
+        return _has_bluetts(data_dir, setting.removeprefix(voices.BLUETTS), bluetts)
     if setting.startswith(voices.KOKORO):
         return _has_kokoro(data_dir)
     return False
 
 
-def resolve_voice(
+def resolve_voice(  # ruff: ignore[too-many-parameters] - language fallback and custom BlueTTS config
     primary: str,
     text: str,
     chosen_lang: str,
     data_dir: Path,
     *,
     fallback: str = "",
+    bluetts: BlueTtsConfig | None = None,
 ) -> tuple[str, str]:
     """Return `(voice_setting, spoken_text)` for `text` under `primary` and `chosen_lang`.
 
@@ -108,12 +113,12 @@ def resolve_voice(
     lang = inferred_language(text, chosen_lang)
     if can_speak(primary, lang):
         return primary, text
-    if fallback and can_speak(fallback, lang) and _is_installed(fallback, data_dir):
+    if fallback and can_speak(fallback, lang) and _is_installed(fallback, data_dir, bluetts):
         return fallback, text
-    gender = _preferred_gender(primary)
+    gender = _preferred_gender(primary, bluetts)
     if lang in BLUETTS_LANGS:
         candidate = FALLBACK_BLUETTS[gender]
-        if _has_bluetts(data_dir, candidate.removeprefix(voices.BLUETTS)):
+        if _has_bluetts(data_dir, candidate.removeprefix(voices.BLUETTS), bluetts):
             return candidate, text
     if lang in KOKORO_LANGS and _has_kokoro(data_dir):
         return FALLBACK_KOKORO[gender], text

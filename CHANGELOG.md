@@ -26,6 +26,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   **Connections > Devices** lists and signs out an account's computers. A refresh token used twice
   signs its computer out. Only digests of codes and tokens are kept.
 
+- BlueTTS v3 inference now supports per-voice rising CFG schedules (`cfg_schedule`), sway sampling (`sway`), and
+  cleaner English espeak-ng IPA normalization (removing spurious trailing `ʲ` and mapping word-final RP `ɪ` to `i`).
+  `jarvis.cloning` and `tools/voice_clone.py` upgrade to full 144-frame (`10.03 s`) natural-pause reference encoding
+  with 15 ms cosine splice fades and `-20 dBFS` levelling, multi-model consensus speaker filtering, curated quality
+  ranking, batched two-stage CMA-ES with an orthonormal acoustic-tangent manifold basis, 50-token and `style_dp`
+  cadence refinement, and acoustic fidelity reporting (`F0`, `F0 IQR`, `LTAS`), documented in
+  `docs/playbook/voice-cloning.md`.
+
+- Local BlueTTS v3 voice files can be added under `[audio.bluetts.voices.<name>]` (ADR 0059, amended 2026-12-13),
+  with optional accent (`espeak_voice`, such as `en-gb-x-rp` for British English) and loudness trim (`gain_db`).
+  They appear in `jarvis voice`, `set_voice` and the web chat's voice list, where the Play button previews them.
+  `tools/voice_clone.py` can split long recordings on pauses (`--split`), mix archives with different sample rates,
+  pick an English accent (`--accent`), guard `--fit` against misheard words (`--check-words`), record the voice's
+  loudness trim, and score a built voice on one take per sentence (`eval`).
 - The noise behind your speech is turned down before it is transcribed (`audio.clean_speech`, ADR 0059), once its model
   is fetched with `uv run tools/get_speech_tools.py --only clean`. In a noisy room Whisper got a fifth fewer words wrong;
   in a quiet one nothing changes. It takes about 0.1 s per second of speech. In the web chat it replaces the

@@ -10,7 +10,8 @@ import httpx
 import pytest
 
 from jarvis import config
-from jarvis.config import ModelConfig, TierLimits
+from jarvis.config import ModelConfig
+from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
 from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis.webchat.chat import ChatService

@@ -5,7 +5,9 @@ alike two voices are, 1 being the same. `match` is the pair a voice is fitted to
 no part in fitting, so its mark shows whether the voice came closer or only pleased the pair.
 """
 
-from typing import TYPE_CHECKING, NamedTuple
+import concurrent.futures
+import math
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -15,7 +17,7 @@ from jarvis.audio.fbank import fbank
 from jarvis.cloning.recordings import Clip, at_16k, spoken
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -52,6 +54,15 @@ class Quality(NamedTuple):
     top_hz: float
 
 
+class Acoustics(NamedTuple):
+    """Pitch, pitch range, harmonic clarity and 24-band spectral envelope (80 Hz to 14 kHz)."""
+
+    f0_med: float
+    f0_iqr_st: float
+    hnr: float
+    ltas: NDArray[np.float64]
+
+
 def unit(vector: NDArray[np.float32]) -> NDArray[np.float32]:
     """Return `vector` at length 1."""
     return vector / np.linalg.norm(vector)
@@ -60,10 +71,12 @@ def unit(vector: NDArray[np.float32]) -> NDArray[np.float32]:
 class Speaker:
     """One speaker model: sound in, a unit vector for who is speaking out."""
 
-    def __init__(self, model: Path, window: Window, scale: float) -> None:
+    def __init__(
+        self, model: Path, window: Window, scale: float, *, threads: int = THREADS
+    ) -> None:
         """Load `model`, trained on bands behind `window` of samples up to `scale`."""
         super().__init__()
-        self._session = _session(model)
+        self._session = _session(model, threads)
         self._window: Window = window
         self._scale = np.float32(scale)
 
@@ -79,22 +92,25 @@ class Speaker:
         return unit(np.mean([self(sound) for sound in sounds], axis=0))
 
 
-def _session(model: Path) -> ort.InferenceSession:
+def _session(model: Path, threads: int = THREADS) -> ort.InferenceSession:
     return ort.InferenceSession(
-        str(model), quiet_session_options(THREADS), providers=["CPUExecutionProvider"]
+        str(model), quiet_session_options(threads), providers=["CPUExecutionProvider"]
     )
 
 
 class Judges:
     """Every judge, loaded once."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, threads: int = THREADS) -> None:
         """Load the models in `folder` (`JUDGES` under `data_dir`)."""
         super().__init__()
-        self._noise = _session(folder / NOISE)
-        self._natural = _session(folder / NATURAL)
-        self.match = [Speaker(folder / name, window, scale) for name, window, scale in MATCH]
-        self.referee = Speaker(folder / REFEREE, "hamming", 32768.0)
+        self.folder = folder
+        self._noise = _session(folder / NOISE, threads)
+        self._natural = _session(folder / NATURAL, threads)
+        self.match = [
+            Speaker(folder / name, window, scale, threads=threads) for name, window, scale in MATCH
+        ]
+        self.referee = Speaker(folder / REFEREE, "hamming", 32768.0, threads=threads)
 
     def noise(self, samples: NDArray[np.float32]) -> tuple[float, float, float]:
         """Return the marks for speech, background and overall of 16 kHz `samples`."""
@@ -140,6 +156,110 @@ def best_first(qualities: Sequence[Quality]) -> list[int]:
     spread = np.maximum(marks.std(axis=0), 1e-9)
     score = ((marks - marks.mean(axis=0)) / spread).sum(axis=1)
     return [int(i) for i in np.argsort(-score, kind="stable")]
+
+
+def best_first_curated(
+    qualities: Sequence[Quality],
+    speaker_sims: Sequence[float],
+    durations: Sequence[float],
+) -> list[int]:
+    """Rank clips by speech cleanliness, naturalness, speaker centrality and duration."""
+    if not qualities:
+        return []
+    marks = np.array(
+        [
+            (
+                q.speech,
+                q.background,
+                q.overall,
+                q.natural,
+                sim,
+                math.log(min(max(dur, 0.5), 10.0)),
+            )
+            for q, sim, dur in zip(qualities, speaker_sims, durations, strict=True)
+        ],
+        dtype=np.float64,
+    )
+    spread = np.maximum(marks.std(axis=0), 1e-9)
+    weights = np.array([1.2, 1.2, 1.5, 1.0, 2.5, 0.8], dtype=np.float64)
+    score = ((marks - marks.mean(axis=0)) / spread) @ weights
+    return [int(i) for i in np.argsort(-score, kind="stable")]
+
+
+_MIN_VOICED_F0 = 5
+_HNR_VALID_DB = -100.0
+
+
+def _ltas_24(active: NDArray[np.float32], rate: int) -> NDArray[np.float64]:
+    n_fft, hop = 2048, 512
+    padded = np.pad(active, (0, max(0, n_fft - len(active))))
+    frames = np.lib.stride_tricks.sliding_window_view(padded, n_fft)[::hop]
+    win = np.hanning(n_fft).astype(np.float32)
+    power = (np.abs(np.fft.rfft(frames * win, axis=1)) ** 2).mean(axis=0)
+    hz = np.fft.rfftfreq(n_fft, 1.0 / rate)
+    edges = np.geomspace(80.0, 14000.0, 25)
+    ltas = np.array(
+        [
+            10.0 * math.log10(float(power[(hz >= edges[i]) & (hz < edges[i + 1])].sum()) + 1e-12)
+            for i in range(24)
+        ],
+        dtype=np.float64,
+    )
+    ltas -= ltas.mean()
+    return ltas
+
+
+def acoustics(samples: NDArray[np.float32], rate: int) -> Acoustics:
+    """Return F0 median, F0 IQR (semitones), HNR (dB) and 24-band LTAS (80 Hz to 14 kHz)."""
+    import parselmouth
+    from parselmouth import praat
+
+    active = spoken(samples, rate)
+    if len(active) < int(0.3 * rate):
+        active = samples
+    snd = parselmouth.Sound(active.astype(np.float64), sampling_frequency=float(rate))
+    pitch = snd.to_pitch(time_step=0.015, pitch_floor=55.0, pitch_ceiling=350.0)
+    f0 = pitch.selected_array["frequency"]
+    f0 = f0[f0 > 0]
+    if len(f0) >= _MIN_VOICED_F0:
+        f0_med = float(np.median(f0))
+        q25, q75 = np.percentile(f0, [25, 75])
+        f0_iqr = float(12.0 * math.log2(max(float(q75), 1.0) / max(float(q25), 1.0)))
+    else:
+        f0_med, f0_iqr = 0.0, 0.0
+    harm = cast("Any", praat.call(snd, "To Harmonicity (cc)", 0.015, 60.0, 0.1, 1.0))
+    hvals = np.asarray(harm.values[0], dtype=np.float64)
+    hvals = hvals[hvals > _HNR_VALID_DB]
+    hnr = float(np.mean(hvals)) if len(hvals) else 0.0
+    return Acoustics(f0_med, f0_iqr, hnr, _ltas_24(active, rate))
+
+
+class ParallelJudges:
+    """Thread-parallel single-thread judge workers for faster candidate batch scoring."""
+
+    def __init__(self, folder: Path, workers: int = 8) -> None:
+        """Create `workers` 1-thread match/natural/noise judge stacks from `folder`."""
+        super().__init__()
+        self._workers = [Judges(folder, threads=1) for _ in range(max(1, workers))]
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(self._workers))
+
+    def map_candidates[T](
+        self,
+        fn: Callable[[Judges, Sequence[NDArray[np.float32]]], T],
+        batches: Sequence[Sequence[NDArray[np.float32]]],
+    ) -> list[T]:
+        """Run `fn(worker_judges, takes)` over `batches` in parallel."""
+        n = len(self._workers)
+        return list(
+            self._pool.map(
+                lambda pair: fn(self._workers[pair[0] % n], pair[1]),
+                enumerate(batches),
+            )
+        )
+
+    def close(self) -> None:
+        """Shut down the worker thread pool."""
+        self._pool.shutdown(wait=False)
 
 
 def voiced(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:

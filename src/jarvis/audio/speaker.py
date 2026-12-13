@@ -60,6 +60,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from jarvis.config import BlueTtsConfig
+
 
 KOKORO_PREFIX = "kokoro:"
 BLUETTS_PREFIX = "bluetts:"
@@ -78,7 +80,7 @@ BOOST_FRESH_S = 2.0  # how long one reading of whether other audio plays is used
 SPEECH_BOOST_DB = 3.0  # how much louder speech is while another program plays audio
 
 
-def voice_files(data_dir: Path, voice: str) -> list[Path]:
+def voice_files(data_dir: Path, voice: str, *, bluetts: BlueTtsConfig | None = None) -> list[Path]:
     """Return the files a voice setting needs (`kokoro:`, `bluetts:`, or a Piper voice name)."""
     if voice.startswith(KOKORO_PREFIX):
         base = data_dir / "voices" / "kokoro"
@@ -86,7 +88,9 @@ def voice_files(data_dir: Path, voice: str) -> list[Path]:
     if voice.startswith(BLUETTS_PREFIX):
         base = data_dir / "voices" / "bluetts"
         name = voice.removeprefix(BLUETTS_PREFIX)
-        return [*(base / file for file in BLUETTS_FILES), base / "voices" / f"{name}.json"]
+        custom = bluetts.voices.get(name) if bluetts is not None else None
+        voice_path = custom.file if custom is not None else base / "voices" / f"{name}.json"
+        return [*(base / file for file in BLUETTS_FILES), voice_path]
     return [data_dir / "voices" / f"{voice}.onnx", data_dir / "voices" / f"{voice}.onnx.json"]
 
 
@@ -146,15 +150,16 @@ class SpeechBoost:
             return self._factor if self._others else 1.0
 
 
-def _build_synthesizer(
+def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and custom BlueTTS config
     data_dir: Path,
     voice: str,
     speed: float,
     *,
     phoneme_map: bool = False,
     language: Callable[[], str] = str,
+    bluetts: BlueTtsConfig | None = None,
 ) -> Callable[[str], tuple[bytes, int]]:
-    files = voice_files(data_dir, voice)
+    files = voice_files(data_dir, voice, bluetts=bluetts)
     if voice.startswith(KOKORO_PREFIX):
         from jarvis.kokoro import SAMPLE_RATE, Kokoro
 
@@ -171,11 +176,15 @@ def _build_synthesizer(
         from jarvis.bluetts import SAMPLE_RATE as BLUETTS_RATE
         from jarvis.bluetts import BlueTTS
 
+        name = voice.removeprefix(BLUETTS_PREFIX)
+        custom = bluetts.voices.get(name) if bluetts is not None else None
         blue = BlueTTS(
             data_dir / "voices" / "bluetts",
-            voice.removeprefix(BLUETTS_PREFIX),
+            custom.file if custom is not None else name,
             speed=speed,
             language=language,
+            espeak_voice=custom.espeak_voice if custom is not None else "",
+            gain_db=custom.gain_db if custom is not None else None,
         )
         return lambda text: (blue.synthesize(text).tobytes(), BLUETTS_RATE)
     from piper_tts import PiperVoice, SynthesisConfig
@@ -201,6 +210,7 @@ def make_synthesizer(  # ruff: ignore[too-many-parameters] - the voice, its fall
     phoneme_map: bool = False,
     language: Callable[[], str] = str,
     fallback_voice: str = "",
+    bluetts: BlueTtsConfig | None = None,
 ) -> Callable[[str], tuple[bytes, int]]:
     """Return text -> (int16 PCM bytes, sample rate) for the configured voice.
 
@@ -209,17 +219,21 @@ def make_synthesizer(  # ruff: ignore[too-many-parameters] - the voice, its fall
     """
     from jarvis.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when building a speaker
 
-    primary = _build_synthesizer(data_dir, voice, speed, phoneme_map=phoneme_map, language=language)
+    primary = _build_synthesizer(
+        data_dir, voice, speed, phoneme_map=phoneme_map, language=language, bluetts=bluetts
+    )
     fallbacks: dict[str, Callable[[str], tuple[bytes, int]]] = {}
 
     def speak(text: str) -> tuple[bytes, int]:
-        target, spoken = resolve_voice(voice, text, language(), data_dir, fallback=fallback_voice)
+        target, spoken = resolve_voice(
+            voice, text, language(), data_dir, fallback=fallback_voice, bluetts=bluetts
+        )
         if target == voice:
             return primary(spoken)
         runner = fallbacks.get(target)
         if runner is None:
             runner = _build_synthesizer(
-                data_dir, target, speed, phoneme_map=phoneme_map, language=language
+                data_dir, target, speed, phoneme_map=phoneme_map, language=language, bluetts=bluetts
             )
             fallbacks[target] = runner
         return runner(spoken)

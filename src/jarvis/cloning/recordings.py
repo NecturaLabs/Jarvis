@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from jarvis.audio.clean import Cleaner
 
 LEVEL_DB = -23.0  # each recording's loudness (RMS) once readied
+REF_LEVEL_DB = -20.0  # optimal RMS loudness for BlueV3's reference encoder
 LEAST_S = 1.5  # less speech than this says too little about a voice
 STEP_S = 0.01
 PAD_S = 0.12  # kept around speech, so no word loses its start
@@ -124,16 +125,89 @@ def spoken(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
     return samples[: steps * step][np.repeat(kept, step)]
 
 
-def ready(path: Path, cleaner: Cleaner | None) -> Clip:
-    """Return the recording at `path` cleaned (unless `cleaner` is None), cut and levelled."""
+def _level(samples: NDArray[np.float32], level_db: float = LEVEL_DB) -> NDArray[np.float32]:
+    loud = float(np.sqrt((samples**2).mean())) if samples.size else 0.0
+    if loud > 0:
+        return samples * np.float32(10 ** (level_db / 20) / loud)
+    return samples
+
+
+def split_utterances(
+    samples: NDArray[np.float32],
+    rate: int,
+    *,
+    min_s: float = LEAST_S,
+    max_s: float = 12.0,
+    pause_s: float = 0.25,
+) -> list[NDArray[np.float32]]:
+    """Split `samples` on pauses into single-utterance segments between `min_s` and `max_s`."""
+    step = round(rate * STEP_S)
+    steps = len(samples) // step
+    if steps == 0:
+        return []
+    power = (samples[: steps * step].reshape(steps, step) ** 2).mean(axis=1)
+    level = 10 * np.log10(power + 1e-10)
+    loud, quiet = (float(np.percentile(level, share)) for share in (97, 8))
+    floor = min(max(loud - LOUD_DB, quiet + QUIET_DB), loud - STEADY_DB)
+    active = level > floor
+    gap_max = max(1, round(pause_s / STEP_S))
+    idx = 0
+    while idx < steps:
+        if not active[idx]:
+            end = idx
+            while end < steps and not active[end]:
+                end += 1
+            if idx > 0 and end < steps and (end - idx) < gap_max:
+                active[idx:end] = True
+            idx = end
+        else:
+            idx += 1
+    pad = round(PAD_S / STEP_S)
+    segments: list[NDArray[np.float32]] = []
+    idx = 0
+    while idx < steps:
+        if active[idx]:
+            end = idx
+            while end < steps and active[end]:
+                end += 1
+            if min_s <= (end - idx) * STEP_S <= max_s:
+                segments.append(
+                    samples[max(0, (idx - pad) * step) : min(len(samples), (end + pad) * step)]
+                )
+            idx = end
+        else:
+            idx += 1
+    return segments
+
+
+def ready(
+    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = True, level_db: float = LEVEL_DB
+) -> Clip:
+    """Return the recording at `path` cleaned (unless `cleaner` is None), cut if asked, levelled."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
         pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
-    samples = spoken(pcm.astype(np.float32) / np.float32(32768), rate)
-    loud = float(np.sqrt((samples**2).mean())) if samples.size else 0.0
-    if loud > 0:
-        samples *= np.float32(10 ** (LEVEL_DB / 20) / loud)
-    return Clip(path, samples, rate)
+    raw = pcm.astype(np.float32) / np.float32(32768)
+    samples = spoken(raw, rate) if strip_pauses else raw
+    return Clip(path, _level(samples, level_db), rate)
+
+
+def ready_split(
+    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = False, level_db: float = LEVEL_DB
+) -> list[Clip]:
+    """Return `path` split into cleaned, levelled utterance clips (or one clip if short)."""
+    pcm, rate = read_wav(path)
+    if cleaner is not None:
+        pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
+    samples = pcm.astype(np.float32) / np.float32(32768)
+    parts = split_utterances(samples, rate)
+    if not parts:
+        fallback = spoken(samples, rate) if strip_pauses else samples
+        return [Clip(path, _level(fallback, level_db), rate)]
+    return [
+        Clip(path, _level(spoken(part, rate) if strip_pauses else part, level_db), rate)
+        for part in parts
+    ]
 
 
 def at_16k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
@@ -142,9 +216,16 @@ def at_16k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
 
 
 def of_one_speaker(
-    clips: Sequence[Clip], who: Callable[[Clip], NDArray[np.float32]], alike: float
+    clips: Sequence[Clip],
+    who: Callable[[Clip], NDArray[np.float32]],
+    alike: float,
+    *,
+    extra: Sequence[tuple[Callable[[Clip], NDArray[np.float32]], float]] = (),
 ) -> tuple[list[Clip], NDArray[np.float32]]:
     """Return the clips of the one person most of them hold, and that person's vector.
+
+    When `extra` pairs of `(embedder, threshold)` are given, a clip must also agree with the
+    median speaker in every extra model (consensus filtering).
 
     Raises:
         ValueError: no clip is long enough, or they hold nobody in common.
@@ -156,7 +237,15 @@ def of_one_speaker(
     vectors = np.stack([who(clip) for clip in usable])
     centre = np.median(vectors, axis=0)
     centre /= np.linalg.norm(centre)
-    same = [clip for clip, close in zip(usable, vectors @ centre, strict=True) if close >= alike]
+    keep = (vectors @ centre) >= alike
+    for embed, threshold in extra:
+        vecs = np.stack([embed(clip) for clip in usable])
+        med = np.median(vecs, axis=0)
+        norm = float(np.linalg.norm(med))
+        if norm > 0:
+            med /= norm
+            keep &= (vecs @ med) >= threshold
+    same = [clip for clip, ok in zip(usable, keep, strict=True) if ok]
     if not same:
         msg = "the recordings do not agree on one speaker"
         raise ValueError(msg)

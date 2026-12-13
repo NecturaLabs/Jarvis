@@ -1,6 +1,6 @@
 # ADR: Turn noise down before transcribing, and make voices only with a maintainer's tool
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-11 (web chat); amended 2026-12-13 (owner-configured local BlueTTS voices)
 **Date:** 2026-12-10
 
 ## Context and problem statement
@@ -69,6 +69,15 @@ gave 11.1 % wrong words instead of 14.1 %, and the page's wake word was heard at
 - A dictation is cleaned when it ends, and each piece as it is settled, so a long one does not wait for all of it.
 - **Bad:** a dictation's final text comes about 0.9 s later and a request's 0.2 s later (medians).
 - **Bad:** where the model file is missing or `clean_speech` is off, the web chat's speech has no noise removal.
+
+## Amended 2026-12-13: owner-configured local BlueTTS voices
+
+`[audio.bluetts.voices.<name>]` lets the owner register local BlueTTS voice style JSON files in `config.toml`
+(mirroring `[audio.rvc.voices.<name>]`), with optional `espeak_voice` (such as `en-gb-x-rp`), `gain_db`, `accent`,
+`gender` and `about`. Those voices appear in `jarvis voice`, `set_voice` and the web chat's voice catalogue, and
+run on the same CPU ONNX BlueTTS engine with live `/api/voice-preview` support. `jarvis.cloning` and
+`tools/voice_clone.py` remain isolated from Jarvis's runtime: nothing in Jarvis creates or discovers voice files
+automatically, and no custom voice file is bundled.
 
 ## Related
 
