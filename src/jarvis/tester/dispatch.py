@@ -160,7 +160,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         "tester_build": build_info.TESTER_BUILD,
         "signed_in": saved is not None,
         "server": saved.server if saved else build_info.DEFAULT_SERVER_URL or None,
-        "trusted_folders": len(trust.list_trusted()),
+        "trusted_folders": len(trust.trusted_paths()),
         "model": None,
         "reachable": False,
     }

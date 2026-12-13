@@ -32,8 +32,11 @@ from jarvis.webchat.workspaces import (
     WorkspaceTooLargeError,
     create_file,
     delete_file,
+    download_file,
     download_zip,
+    list_dir,
     meter_written,
+    read_preview,
     update_file,
 )
 
@@ -424,3 +427,22 @@ def test_zip_omits_names_that_change_paths_on_windows(tmp_path: Path) -> None:
     _, data = download_zip(tmp_path)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         assert archive.namelist() == ["notes.txt"]
+
+
+@pytest.mark.parametrize("rel", ["../work-other/file", "sub/../../work-other/file", "sub/../file"])
+def test_workspace_rejects_traversal_before_normalizing(tmp_path: Path, rel: str) -> None:
+    root = tmp_path / "work"
+    (root / "sub").mkdir(parents=True)
+    (root / "sub" / "ok.txt").write_bytes(b"ok")
+    other = tmp_path / "work-other"
+    other.mkdir()
+    (other / "file").write_bytes(b"other")
+    (root / "file").write_bytes(b"own")
+    for path in (rel, str(other / "file")):
+        for operation in (list_dir, read_preview, download_file, download_zip):
+            with pytest.raises(ValueError, match=r"^$"):
+                operation(root, path)
+        with pytest.raises(ValueError, match=r"^$"):
+            create_file(root, path, b"bad", overwrite=True)
+    assert (other / "file").read_bytes() == b"other"
+    assert download_file(root, "sub//ok.txt") == ("ok.txt", b"ok")

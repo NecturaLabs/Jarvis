@@ -56,7 +56,7 @@ class WorkspaceTooLargeError(Exception):
     """A workspace download exceeded the size or file count limit."""
 
 
-def _clean_parts(rel: str) -> list[str]:
+def _clean_parts(root: Path, rel: str) -> list[str]:
     """Split and validate a workspace-relative path with no traversal or special segments.
 
     Raises:
@@ -66,10 +66,17 @@ def _clean_parts(rel: str) -> list[str]:
         return []
     if len(rel) > MAX_REL_PATH or rel.startswith("/") or "\\" in rel or "\x00" in rel:
         raise ValueError
-    parts = [part for part in rel.split("/") if part]
-    if len(parts) > MAX_PATH_DEPTH or any(part in {".", ".."} for part in parts):
+    # Reject even traversal that would normalize back into the workspace.
+    if any(part in {".", ".."} for part in rel.split("/")):
         raise ValueError
-    if parts and parts[0] in _SYSTEM_DIRS:
+    # Include the separator so a sibling with the same prefix cannot match. This
+    # is lexical only. The fd walk below still forbids following any symlink.
+    prefix = os.path.normpath(root.absolute()).rstrip("/") + "/"
+    candidate = os.path.normpath(prefix + rel)
+    if not candidate.startswith(prefix):
+        raise ValueError
+    parts = candidate[len(prefix) :].split("/")
+    if len(parts) > MAX_PATH_DEPTH or parts[0] in _SYSTEM_DIRS:
         raise ValueError
     return parts
 
@@ -103,7 +110,7 @@ def _open_dir(root: Path, parts: list[str]) -> int:
 
 def list_dir(root: Path, rel: str = "") -> dict[str, object]:
     """List regular files and subdirectories inside `root` without following symlinks."""
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     prefix = "/".join(parts)
     dir_fd = _open_dir(root, parts)
     entries: list[dict[str, object]] = []
@@ -149,7 +156,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         ValueError: `rel` is malformed or points to the root directory.
         OSError: the file is missing, not a regular file, or traverses a symlink.
     """
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     if not parts:
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
@@ -276,7 +283,7 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     Raises:
         ValueError: the path or name is invalid.
     """
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     name = _rename_name(raw_name)
     target = "/".join([*parts[:-1], name])
     if (
@@ -344,7 +351,7 @@ def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, o
         ValueError: the path, revision, or text content (e.g. NUL bytes) is invalid.
         WorkspaceTooLargeError: the UTF-8 content exceeds `MAX_EDIT_BYTES`.
     """
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     if (
         not parts
         or parts[0] in _SYSTEM_DIRS
@@ -378,13 +385,13 @@ def _clean_segment(raw: str) -> str:
     return name
 
 
-def _clean_write_parts(rel: str) -> list[str]:
+def _clean_write_parts(root: Path, rel: str) -> list[str]:
     """Validate a workspace-relative path for create/update/delete, rejecting system folders.
 
     Raises:
         ValueError: the path is empty, too long, or targets a system folder.
     """
-    parts = [_clean_segment(part) for part in _clean_parts(rel)]
+    parts = [_clean_segment(part) for part in _clean_parts(root, rel)]
     if not parts or parts[0] in _SYSTEM_DIRS or len("/".join(parts)) > MAX_REL_PATH:
         raise ValueError
     return parts
@@ -452,7 +459,7 @@ def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -
     Raises:
         WorkspaceTooLargeError: `data` exceeds `MAX_UPLOAD_BYTES`.
     """
-    parts = _clean_write_parts(rel)
+    parts = _clean_write_parts(root, rel)
     if len(data) > MAX_UPLOAD_BYTES:
         raise WorkspaceTooLargeError
     parent_fd = _ensure_dir(root, parts[:-1])
@@ -508,7 +515,7 @@ def update_file(
         ValueError: the revision format is invalid.
         WorkspaceTooLargeError: `data` exceeds `MAX_UPLOAD_BYTES`.
     """
-    parts = _clean_write_parts(rel)
+    parts = _clean_write_parts(root, rel)
     if revision is not None and not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise ValueError
     if len(data) > MAX_UPLOAD_BYTES:
@@ -542,7 +549,7 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
 
 def delete_file(root: Path, rel: str, *, recursive: bool = False) -> dict[str, object]:
     """Delete a regular file or folder inside `root` without following symlinks."""
-    parts = _clean_write_parts(rel)
+    parts = _clean_write_parts(root, rel)
     parent_fd = _open_dir(root, parts[:-1])
     try:
         _delete_entry(parent_fd, parts[-1], recursive=recursive)
@@ -593,7 +600,7 @@ def download_file(
     Raises:
         ValueError: `rel` is empty or invalid.
     """
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     if not parts:
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
@@ -664,7 +671,7 @@ def download_zip(
     max_files: int = MAX_ZIP_FILES,
 ) -> tuple[str, bytes]:
     """Zip a workspace directory (or the whole workspace) without following any symlinks."""
-    parts = _clean_parts(rel)
+    parts = _clean_parts(root, rel)
     dir_fd = _open_dir(root, parts)
     buf = io.BytesIO()
     try:

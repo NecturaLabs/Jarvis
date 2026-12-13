@@ -331,7 +331,7 @@ def test_trust_listing_rejects_non_paths_and_masks_secrets(
     path = trust.trust_path()
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"folders": ["relative", "", None, folder]}))
-    assert trust.list_trusted() == [folder]
+    assert trust.trusted_paths() == [folder]
     for flags in ([], ["--agent"]):
         assert dispatch.main(["trust", *flags]) == 0
         assert hidden not in capsys.readouterr().out

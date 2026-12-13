@@ -108,7 +108,7 @@ def cmd_trust(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     env = ctx or CliContext()
     remove = getattr(args, "remove", None)
     removed = bool(remove) and trust.untrust(remove, state_dir=env.state_dir)
-    folders = [trust.display_folder(path) for path in trust.list_trusted(state_dir=env.state_dir)]
+    folders = [trust.display_folder(path) for path in trust.trusted_paths(state_dir=env.state_dir)]
     normalized = trust.display_folder(trust.normalize_folder(remove)) if remove else None
     args.trust_answer = {"folders": folders, "removed": normalized if removed else None}
     if normalized is not None:

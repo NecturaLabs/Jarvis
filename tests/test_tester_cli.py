@@ -229,7 +229,7 @@ def test_trust_store_and_folder_prompt(tmp_path: Path) -> None:
     io_yes = TrustPrompt(prompt=lambda _q: "y", stream=buf, audit=audit, state_dir=state)
     assert ensure_folder_trusted(project, yolo=False, io=io_yes) is True
     assert trust.is_trusted(project, state_dir=state)
-    assert trust.list_trusted(state_dir=state) == [trust.normalize_folder(project)]
+    assert trust.trusted_paths(state_dir=state) == [trust.normalize_folder(project)]
 
     # Already trusted skips the prompt.
     io_fail = TrustPrompt(

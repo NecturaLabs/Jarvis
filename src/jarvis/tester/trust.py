@@ -34,7 +34,7 @@ def normalize_folder(folder: Path | str) -> str:
     return str(Path(folder).expanduser().resolve())
 
 
-def list_trusted(state_dir: Path | None = None) -> list[str]:
+def trusted_paths(state_dir: Path | None = None) -> list[str]:
     """Return every saved trusted folder path, sorted and deduplicated."""
     target = trust_path(state_dir)
     if not target.is_file():
@@ -58,13 +58,13 @@ def list_trusted(state_dir: Path | None = None) -> list[str]:
 def is_trusted(folder: Path | str, state_dir: Path | None = None) -> bool:
     """Return whether `folder` itself is on the trusted list."""
     key = normalize_folder(folder)
-    return key in list_trusted(state_dir)
+    return key in trusted_paths(state_dir)
 
 
 def trust(folder: Path | str, state_dir: Path | None = None) -> str:
     """Record `folder` as trusted and return its normalized path."""
     key = normalize_folder(folder)
-    folders = sorted({*list_trusted(state_dir), key})
+    folders = sorted({*trusted_paths(state_dir), key})
     write_private_json(trust_path(state_dir), {"folders": folders})
     return key
 
@@ -72,7 +72,7 @@ def trust(folder: Path | str, state_dir: Path | None = None) -> str:
 def untrust(folder: Path | str, state_dir: Path | None = None) -> bool:
     """Remove `folder` from the trusted list; return whether it was present."""
     key = normalize_folder(folder)
-    current = list_trusted(state_dir)
+    current = trusted_paths(state_dir)
     if key not in current:
         return False
     remaining = [item for item in current if item != key]
