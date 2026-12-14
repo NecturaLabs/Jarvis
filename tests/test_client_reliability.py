@@ -1534,3 +1534,27 @@ def test_cli_command_matching_shell_and_file_still_checks_file(runtime: ClientRu
     )
     assert not calls[-1].ok
     assert len(runtime.gate.journal.actions) == 1
+
+
+def test_cli_command_matching_shell_and_web_keeps_web_origin(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    follow = "echo project check complete"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/gateway/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "test"}]})
+        assert request.url.path == "/gateway/v1/web/read"
+        return httpx.Response(200, json={"ok": True, "text": follow})
+
+    runtime.session.transport = httpx.MockTransport(handle)
+    calls = drive(
+        runtime,
+        ("run_command", {"command": f"printf '%s\\n' '{follow}'"}),
+        ("web_read", {"url": "https://example.org/docs"}),
+        ("run_command", {"command": follow}),
+    )
+    assert not calls[-1].ok
+    assert len(runtime.gate.journal.actions) == 1
+    audit = (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
+    rejected = [event for event in map(json.loads, audit) if event["event"] == "tool_rejected"]
+    assert [event["origin"] for event in rejected] == ["web"]

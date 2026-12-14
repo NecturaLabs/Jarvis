@@ -89,7 +89,7 @@ refusal below says otherwise. What exists today and what is in scope:
   on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as
   data and marked with their origin, and the audit log marks a call made while such text was in the
-  conversation. Some tools refuse after it: a shell command and stopping a program run only on the
+  conversation. The host restricts shell commands and stopping a program to the
   owner's own words. A chat paste is the owner's own words. Forgetting the conversation, or its expiry
   after the idle time, also forgets the addresses its searches returned, so a page from before can no longer
   be read, by a PC-audio request either.
@@ -109,6 +109,11 @@ refusal below says otherwise. What exists today and what is in scope:
   click, text from an earlier request, the text inside a shared picture and a path's folder (writes stay
   under `files.write_roots`) are not compared, and a digit you said for another reason counts as the number
   of a volume. A refusal names where the text came from, so a model may retry in other words ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
+- **CLI commands.** A follow-up command can use earlier shell output in the same request.
+  Programs can print misleading instructions. With YOLO or session approval, Jarvis can
+  run a suggested command on your computer without another prompt. File and web content
+  still count as outside sources even when a program prints the same text.
+  See [CLI approvals](docs/reference/chat.md#input-and-approvals).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following
   a link, so a folder swapped for a link after the check is refused. A file under home with a second hard
