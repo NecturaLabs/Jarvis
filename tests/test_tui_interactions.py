@@ -454,3 +454,18 @@ def test_named_prompt_has_two_rules_and_truncates_by_cells(
     assert seen[-2] == "─" * 80
     assert "議題" not in seen[-1]
     assert "Shift+Tab" in seen[-1]
+
+
+def test_redirects_never_receive_terminal_styling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    for force in (None, False, True):
+        stream = io.StringIO()
+        console = TuiConsole(file=stream, force_terminal=force)
+        console.warn("Ready")
+        console.flush_warnings()
+        if force:
+            assert "\x1b[" in stream.getvalue()
+        else:
+            assert stream.getvalue() == "· Ready\n"

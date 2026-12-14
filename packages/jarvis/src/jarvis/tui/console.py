@@ -62,14 +62,17 @@ class TuiConsole:
         self._warnings: queue.SimpleQueue[str] = queue.SimpleQueue()
         self.frames: FrameOutput | None = None
         self._file = sys.stdout if file is None else file
-        plain = no_color_enabled()
+        # Rich treats FORCE_COLOR as a terminal even for pipes. Cursor movement and
+        # styled output both require a real terminal or an explicit test override.
+        interactive = self._file.isatty() if force_terminal is None else force_terminal
+        plain = no_color_enabled() or not interactive
         self.rich = Console(
             file=self._file,
             theme=TUI_THEME,
             highlight=False,
             no_color=plain,
             color_system=None if plain else "standard",
-            force_terminal=force_terminal,
+            force_terminal=interactive,
         )
 
     def start_screen(self, rows: int) -> None:

@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Redirected terminal output stays plain even when the environment forces colour.
+
 - The signed-in home page offers installation commands for the terminal and ACP.
   Editors can now cancel a running prompt and see which target a tool is using.
 - The terminal keeps listening while Usage loads. The command menu stays open
