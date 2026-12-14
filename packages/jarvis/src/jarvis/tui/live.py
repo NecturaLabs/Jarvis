@@ -2,29 +2,41 @@
 
 from __future__ import annotations
 
+import logging
 import queue
 import sys
 import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
-from rich.markdown import Markdown
-from rich.table import Table
+from prompt_toolkit.buffer import Buffer
 from rich.text import Text
 
 from jarvis.agent import CallShown, Hooks, Progress
-from jarvis.client.gate import MAX_READ_BYTES, project_path
+from jarvis.client.client import GatewayError
+from jarvis.client.gate import MAX_READ_BYTES, project_path, run_local_command
 from jarvis.tui.activity import Activity, Frame
 from jarvis.tui.console import TuiConsole, sanitize_terminal
-from jarvis.tui.tool_output import SUMMARY_WIDTH, activity_label, format_tool_block, tool_badge
+from jarvis.tui.followups import FollowUps
+from jarvis.tui.tool_output import (
+    SUMMARY_WIDTH,
+    activity_label,
+    format_tool_block,
+    step_detail,
+    tool_badge,
+)
+from jarvis.tui.transcript import rate_label, reply_turn
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from rich.table import Table
+
     from jarvis.agent import Agent
+    from jarvis.tui.footer import StatusInfo
 
 __all__ = ["SUMMARY_WIDTH", "TurnResult", "TurnRunner", "format_tool_block", "tool_badge"]
 
@@ -40,6 +52,7 @@ class TurnResult:
     error: str = ""
     context_pct: int | None = None
     queued_input: str = ""
+    failed: bool = False
 
 
 @dataclass(slots=True)
@@ -57,8 +70,22 @@ class _LiveState:
     completed: queue.Queue[tuple[CallShown, str | None, str | None]] = field(
         default_factory=queue.Queue
     )
+    draft: Buffer = field(default_factory=Buffer)
     snapshots: dict[str, str] = field(default_factory=dict)
     result: TurnResult = field(default_factory=TurnResult)
+
+
+class _Warnings(logging.Handler):
+    """Stop worker logs overwriting active controls. Gateway errors appear once at turn end."""
+
+    error = ""
+
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        if isinstance(record.args, tuple):
+            for arg in record.args:
+                if isinstance(arg, GatewayError):
+                    self.error = str(arg)
 
 
 class TurnRunner:
@@ -70,15 +97,22 @@ class TurnRunner:
         folder: Path,
         *,
         expanded_tools: bool = False,
+        status: StatusInfo | None = None,
         on_context_pct: Callable[[int], None] | None = None,
     ) -> None:
         """Create a turn runner bound to `console` and project `folder`."""
         self.console = console
         self.publish_reply: Callable[[Table], None] = console.print
         self.folder = folder
+        self.status = status
         self.expanded_tools = expanded_tools
+        self.followups = FollowUps()
         self._on_context_pct = on_context_pct
         self._questions: queue.Queue[tuple[Callable[[], str], Future[str]]] | None = None
+
+    def next_message(self) -> str | None:
+        """Return the next submitted follow-up, never a command or unfinished draft."""
+        return self.followups.queued.popleft() if self.followups.queued else None
 
     def ask(self, choose: Callable[[], str]) -> str:
         """Give a worker's inline approval prompt exclusive use of the terminal."""
@@ -95,17 +129,57 @@ class TurnRunner:
                     return answer.result()
         return "n"
 
-    def run(self, agent: Agent, text: str) -> TurnResult:
+    def shell(self, command: str, on_output: Callable[[str], None] | None, timeout: int) -> str:
+        """Keep input responsive for a foreground ! command after its approval."""
+        state = _LiveState(phase="Running command")
+
+        def run() -> None:
+            outcome = run_local_command(
+                command,
+                self.folder,
+                timeout_s=timeout,
+                on_output=on_output,
+                cancelled=state.stopped.is_set,
+            )
+            state.result.reply = outcome.text
+            state.result.failed = not outcome.ok
+
+        worker = threading.Thread(target=run, daemon=True, name="jarvis-command")
+        self._questions = queue.Queue()
+        worker.start()
+        try:
+            self._watch(state, worker)
+        finally:
+            self._questions = None
+        self.console.print(
+            Text(
+                sanitize_terminal(state.result.reply),
+                style="jarvis.err" if state.result.failed else "jarvis.muted",
+            )
+        )
+        return state.draft.text
+
+    def run(self, agent: Agent, text: str, *, draft: str = "") -> TurnResult:
         """Execute one turn, streaming progress & committing tools + final Markdown reply."""
         state = _LiveState(expanded=self.expanded_tools)
+        if self.status:
+            self.status.steps.clear()
+        if draft:
+            state.draft.insert_text(draft)
         hooks = self._hooks(state)
         result = state.result
 
+        warnings = _Warnings()
+
         def _worker() -> None:
+            logger = logging.getLogger("jarvis")
+            logger.addHandler(warnings)
             try:
                 result.reply = agent.handle(text, hooks)
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - report worker failures to the terminal thread
                 result.error = str(exc)
+            finally:
+                logger.removeHandler(warnings)
 
         thread = threading.Thread(target=_worker, name="jarvis-tui-turn", daemon=True)
         if self.console.is_tty and sys.stdin.isatty():
@@ -126,6 +200,21 @@ class TurnRunner:
         with state.lock:
             result.context_pct = state.context_pct
 
+        result.queued_input = state.draft.text
+        self._publish(agent, state, warnings)
+        return result
+
+    def _publish(self, agent: Agent, state: _LiveState, warnings: _Warnings) -> None:
+        result = state.result
+        for note in self.followups.finish():
+            self.console.print(Text("↳ You · " + sanitize_terminal(note), style="jarvis.user"))
+        if self.status and self.status.steps:
+            self.console.print()
+        self.console.flush_warnings()
+        if result.failed and warnings.error:
+            result.error = warnings.error
+        if result.cancelled and result.reply.strip():
+            self.console.print(Text("· Interrupted · partial reply", style="jarvis.warn"))
         if result.error:
             self.console.print(
                 Text(f"Error: {sanitize_terminal(result.error)}", style="jarvis.err")
@@ -133,12 +222,22 @@ class TurnRunner:
         elif result.cancelled and not result.reply.strip():
             self.console.print(Text("· Cancelled.", style="jarvis.muted"))
         elif result.reply.strip():
-            reply = Table.grid(expand=True)
-            reply.add_column(width=2)
-            reply.add_column(ratio=1)
-            reply.add_row(Text("● "), Markdown(sanitize_terminal(result.reply)))
-            self.publish_reply(reply)
-        return result
+            measured = agent.last_rate()
+            rate = measured if isinstance(measured, (float, int)) and measured > 0 else None
+            self.publish_reply(
+                reply_turn(
+                    result.reply,
+                    rate or state.rate,
+                    links=self.console.is_tty,
+                    measured=bool(rate),
+                    elapsed=time.monotonic() - state.started,
+                )
+            )
+
+        if self.console.is_tty and (
+            result.error or (result.cancelled and not result.reply.strip())
+        ):
+            self.console.print()
 
     def _watch(self, state: _LiveState, thread: threading.Thread) -> None:
         pending = self._questions
@@ -149,7 +248,13 @@ class TurnRunner:
             def ready() -> bool:
                 return not thread.is_alive() or not pending.empty() or not state.completed.empty()
 
-            display = Activity(lambda: self._frame(state), lambda ch: self._key(state, ch))
+            display = Activity(
+                lambda: self._frame(state),
+                lambda ch: self._key(state, ch),
+                status=self.status,
+                buffer=state.draft,
+                followups=self.followups if state.phase != "Running command" else None,
+            )
             while thread.is_alive():
                 if not ready():
                     display.display(self.console.stream, ready)
@@ -169,10 +274,6 @@ class TurnRunner:
         elif ch == "\x0f":
             self.expanded_tools = not self.expanded_tools
             state.expanded = self.expanded_tools
-        elif ch in {"\x7f", "\b"}:
-            state.result.queued_input = state.result.queued_input[:-1]
-        elif ch >= " " and ch != "\x7f":
-            state.result.queued_input += ch
 
     def _snapshot(self, call: CallShown) -> str | None:
         if call.op != "write_file":
@@ -199,6 +300,7 @@ class TurnRunner:
                 state.snapshots[call.digest] = snapshot
             with state.lock:
                 state.phase = activity_label(call)
+                state.preview = ""
         else:
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
@@ -234,7 +336,18 @@ class TurnRunner:
                 if self._on_context_pct is not None:
                     self._on_context_pct(pct)
 
+        def finish(outcome: str) -> None:
+            state.result.cancelled |= outcome == "stopped"
+            state.result.failed = outcome == "failed"
+
         return Hooks(
+            finished=finish,
+            steer=self.followups.take,
+            steering=self.followups.steering,
+            steer_cuts_answer=False,
+            compacted=lambda info: self.console.warn(
+                f"Compacted {info['before']:,} to {info['after']:,} tokens."
+            ),
             cancelled=state.stopped.is_set,
             progress=_on_progress,
             thought=_on_thought,
@@ -254,8 +367,16 @@ class TurnRunner:
                 call, before, after = completed.get_nowait()
             except queue.Empty:
                 return
+            if self.status:
+                self.status.steps.append(step_detail(call))
             self.console.print(
-                format_tool_block(call, expanded=expanded, diff_before=before, diff_after=after)
+                format_tool_block(
+                    call,
+                    expanded=expanded,
+                    diff_before=before,
+                    diff_after=after,
+                    width=self.console.rich.width,
+                )
             )
 
     @staticmethod
@@ -267,8 +388,11 @@ class TurnRunner:
         with state.lock:
             if state.tokens:
                 meta.append(f"{state.tokens} tokens")
+            if label := rate_label(state.rate):
+                meta.append(label)
             if state.expanded:
                 meta.append("expanded")
-            phase = f"{spinner} {sanitize_terminal(state.phase)}…"
-            preview = "\n".join(state.preview.splitlines()[-6:])
-            return preview, phase, " · ".join(meta), state.result.queued_input
+            action = "Cancelling" if state.stopped.is_set() else sanitize_terminal(state.phase)
+            phase = f"{spinner} {action}…"
+            preview = state.preview[-4096:]
+            return preview, phase, " · ".join(meta), state.draft.text

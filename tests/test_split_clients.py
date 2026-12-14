@@ -185,7 +185,8 @@ def test_host_migration_cli_reports_config_and_cache(capsys: pytest.CaptureFixtu
 
 
 @pytest.mark.parametrize(
-    ("keys", "value"), [("\x1b[B\r", "no"), ("\x1b[A\r", "no"), ("y", "yes"), ("\x03", None)]
+    ("keys", "value"),
+    [("\x1b[B\r", "no"), ("\x1b[A\r", "no"), ("y\r", "yes"), ("y\x03", None), ("\x03", None)],
 )
 def test_keyboard_picker_stays_inline(
     keys: str, value: str | None, monkeypatch: pytest.MonkeyPatch

@@ -3,6 +3,26 @@
 Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 ([ADR 0061](../adr/0061-testers-run-jarvis-on-their-own-computer.md), [testers.md](../testers.md)).
 
+## Verify terminal redraws
+
+Run `uv run pytest -q tests/test_tui_resize.py tests/test_tui_monitor.py tests/test_tui_interactions.py` with audio
+disabled. Check both the terminal writes and the live screen. A screen snapshot alone
+can miss a second banner pushed into scrollback. In a private tmux session with
+isolated state, resize a tall terminal down by five rows and back, then type `/` at
+80 columns by 12 rows. Check the suggestions, draft and permission row together.
+Repeat in Kitty with native scrollback. A multiplexer can hide resize behavior.
+Compare the full history before and after resizing with a draft, a completion and a panel
+open in turn. Each completed answer must appear once. Check that a draft stays editable
+at the bottom and blank rows do not accumulate between submitted turns. Kitty clears
+a marked prompt on resize but retains space down to its hardware cursor.
+Use a fake gateway and stub `gh` for offline checks. Check the network stub is loaded
+inside the client interpreter before issuing requests. Run the gateway fixture and
+terminal in a disposable profile with network access disabled. Delay Usage by two
+seconds and move between tabs before it returns. No arrow sequences should appear.
+Send a shell request followed by typeahead in one write. Approval must still be
+pending. Choose Allow once, confirm, cancel a long command and verify the next prompt.
+Check a search, a page read, an artifact preview and the result in `/steps`.
+
 ## Onboard a tester
 
 1. Start the HTTPS backend as in [web-chat.md](../web-chat.md). Use `--owner` only when approving
@@ -12,9 +32,8 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 3. Have them open the web chat once, sign in and accept the current terms of use.
 4. Set a tier if different from T1 (default):
    `uv run python -m jarvis.webchat --state-dir <dir> --tier T2 <account>` or use **Whitelist & users > Accounts**.
-5. Share the one-line installer (`install-tester.sh` on Linux/macOS, `install-tester.ps1` on Windows).
-   If `TESTER_SERVER_URL` was not set for the release, give them the backend HTTPS URL for
-   `jarvis login --server <url>`.
+5. Point them to **Install CLI & ACP** below the starter prompts for the development build.
+   The login command uses the backend HTTPS origin. For a tagged build, share its release installer.
 
 ## Monitor usage and cache hits
 

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
 
 from rich.text import Text
 
+from jarvis import calc
+from jarvis.redact import redact
 from jarvis.tui.console import sanitize_terminal
 from jarvis.tui.diff import render_unified_diff
+from jarvis.tui.viewport import fit
 
 if TYPE_CHECKING:
     from jarvis.agent import CallShown
@@ -27,21 +31,28 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
-        "web_read": ("Web", "url", ""),
-        "web_search": ("Search", "query", ""),
+        "web_read": ("Web read", "url", ""),
+        "web_search": ("Web search", "query", ""),
         "calculate": ("Calculate", "expression", ""),
     }
     if op in fields:
         title, field_name, default = fields[op]
         return title, str(args.get(field_name, default))
+    if op == "use_tools":
+        return "Load tools", ", ".join(map(str, args.get("groups", [])))
     if op.startswith("spotify_"):
-        return "Spotify", f"{op.removeprefix('spotify_')} {args.get('query', '')}".strip()
+        return (
+            "Spotify",
+            f"{op.removeprefix('spotify_').replace('_', ' ')} {args.get('query', '')}".strip(),
+        )
     if op.startswith("artifact_"):
-        return "Artifact", f"{op.removeprefix('artifact_')} {args.get('path', '')}".strip()
+        return (
+            "Artifact",
+            f"{op.removeprefix('artifact_')} {args.get('title') or args.get('path', '')}".strip(),
+        )
     if op.startswith("workspace_"):
         return "Workspace", f"{op.removeprefix('workspace_')} {args.get('path', '')}".strip()
-    summary = ", ".join(f"{k}={v}" for k, v in list(args.items())[:2])
-    return op, summary
+    return op, ""
 
 
 def activity_label(call: CallShown) -> str:
@@ -55,7 +66,7 @@ def activity_label(call: CallShown) -> str:
         "Write": "Writing file",
         "Search": "Searching files",
         "Bash": "Running command",
-        "Web": "Reading page",
+        "Web read": "Reading page",
     }.get(title, f"Using {title}")
 
 
@@ -68,20 +79,26 @@ def format_tool_block(
     expanded: bool = False,
     diff_before: str | None = None,
     diff_after: str | None = None,
+    width: int = 100,
 ) -> Text:
     """Format one completed tool call for permanent terminal scrollback."""
     title, summary = tool_badge(call)
-    dot_style = "jarvis.ok" if call.ok else "jarvis.err"
+    marker = "✓ " if call.ok else "\u00d7 Failed · "
     out = Text()
-    out.append("● ", style=dot_style)
+    out.append(marker, style="jarvis.ok" if call.ok else "jarvis.err")
+    summary = redact(summary)
     out.append(sanitize_terminal(title), style="jarvis.tool")
+    elapsed = _duration(call.seconds)
     if summary:
-        short = summary if len(summary) <= SUMMARY_WIDTH else summary[: SUMMARY_WIDTH - 3] + "…"
-        out.append(f"({sanitize_terminal(short)})", style="jarvis.muted")
-    if call.seconds is not None:
-        out.append(f"  {call.seconds:.1f}s", style="jarvis.muted")
+        room = max(0, width - out.cell_len - len(elapsed) - 3)
+        if room:
+            short = (
+                sanitize_terminal(summary) if expanded else fit(summary, min(room, SUMMARY_WIDTH))
+            )
+            out.append(f"({short})", style="jarvis.muted")
+    out.append(elapsed, style="jarvis.muted")
 
-    if call.op == "write_file" and diff_before is not None and diff_after is not None:
+    if call.ok and call.op == "write_file" and diff_before is not None and diff_after is not None:
         out.append("\n")
         out.append_text(
             render_unified_diff(
@@ -93,19 +110,69 @@ def format_tool_block(
         )
         return out
 
-    body = sanitize_terminal((call.text or "").strip())
+    body = _body(call)
+    if call.ok and call.op == "use_tools" and not expanded:
+        return out
     if not body:
         return out
     lines = body.splitlines()
-    if not expanded and call.ok and call.op == "read_file":
+    if not expanded and call.ok and (note := _summary(call, body)):
+        out.append("\n  └ " + fit(note, width - 5), style="jarvis.muted")
+    elif not expanded and call.ok and call.op == "read_file":
         count = len(lines)
         out.append(f"\n  └ Read {count} {'line' if count == 1 else 'lines'}", style="jarvis.muted")
     else:
         limit = 80 if expanded else _COMPACT_LINES
         for index, line in enumerate(lines[:limit]):
             prefix = "  └ " if index == 0 else "    "
-            clean = line if expanded or len(line) <= _COMPACT_CHARS else line[:120] + "…"
+            clean = line if expanded or not call.ok else fit(line, min(_COMPACT_CHARS, width - 5))
             out.append(f"\n{prefix}{clean}", style="jarvis.muted")
         if len(lines) > limit:
             out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
     return out
+
+
+def _body(call: CallShown) -> str:
+    raw = (call.text or "").strip()
+    if call.op == "calculate" and calc.UNSOURCED in raw:
+        return "The numbers could not be verified against the conversation or tool results."
+    return sanitize_terminal(redact(raw))
+
+
+def _duration(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    return "  <0.1s" if round(seconds, 1) == 0 else f"  {seconds:.1f}s"
+
+
+def _summary(call: CallShown, body: str) -> str:
+    if call.op == "web_search":
+        count = len(re.findall(r"(?m)^ *[0-9]+[.)] +", body))
+        if count:
+            return f"{count} result" + ("s" if count != 1 else "")
+        return body.splitlines()[0]
+    if call.op == "web_read":
+        return body.splitlines()[0].removeprefix("Page ").rstrip(":")
+    if call.op in {"list_files", "list_dir", "search_files"}:
+        count = len(body.splitlines())
+        noun = "match" if call.op == "search_files" else "entry"
+        return f"{count} {noun if count == 1 else 'matches' if noun == 'match' else 'entries'}"
+    if call.op in {"workspace_read", "artifact_read"}:
+        return f"Read {len(body.splitlines())} lines"
+    return ""
+
+
+def step_detail(call: CallShown) -> Text:
+    """Retain bounded, redacted details in memory for /steps, never raw objects."""
+    title, summary = tool_badge(call)
+    status = "Done" if call.ok else "Failed"
+    line = sanitize_terminal(redact(title + " " + summary))[:180]
+    detail = Text(f"{status} · {line}", style="jarvis.tool")
+    content = _body(call)
+    limit = 8192
+    for n, row in enumerate(content[:limit].splitlines(), 1):
+        detail.append(f"\n{n:>3}  ", style="jarvis.muted")
+        detail.append(row, style="not bold")
+    if len(content) > limit:
+        detail.append(f"\n… {len(content) - limit:,} more characters", style="jarvis.muted")
+    return detail

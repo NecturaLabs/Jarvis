@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { EffortPicker } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { InstallClient } from "@/components/InstallClient";
 import { NoticeLine } from "@/components/NoticeLine";
 import { composerSend } from "@/lib/noticeWords";
 import { TodoList } from "@/components/TodoList";
@@ -1373,7 +1374,10 @@ export function ChatView({
           </div>
         </div>
 
-        <footer className="border-t border-border/60 bg-surface pt-1">{composerSection}</footer>
+        <footer className="flex flex-col border-t border-border/60 bg-surface pt-1">
+          {composerSection}
+          <InstallClient />
+        </footer>
       </div>
     );
   }
@@ -1383,7 +1387,7 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {/* The heading is anchored from the top, not centred with what is under it: the notice and the
             queue that appear above the box grow downwards and never move it. */}
-        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,22dvh,16rem)] md:px-6 md:pb-[10dvh]">
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,22dvh,16rem)] md:px-6 md:pb-4">
           <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
             <img
               src="/mark.svg"
@@ -1422,6 +1426,7 @@ export function ChatView({
               </button>
             ))}
           </div>
+          <InstallClient />
         </div>
       </div>
     );

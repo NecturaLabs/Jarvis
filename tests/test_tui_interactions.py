@@ -1,0 +1,456 @@
+"""Exercise input, delayed panels and conversational output together."""
+
+from __future__ import annotations
+
+import io
+import re
+import threading
+from typing import TYPE_CHECKING
+from unittest.mock import Mock
+
+from prompt_toolkit.application import create_app_session, get_app
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.formatted_text import fragment_list_to_text
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.input.typeahead import store_typeahead
+from prompt_toolkit.key_binding.key_processor import KeyPress
+from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.utils import get_cwidth
+
+from jarvis import calc
+from jarvis.agent import CallShown, Progress
+from jarvis.client.gate import CommandGate, file_operations, run_local_command
+from jarvis.tui import activity, picker
+from jarvis.tui.composer import Composer
+from jarvis.tui.console import TuiConsole
+from jarvis.tui.footer import StatusInfo
+from jarvis.tui.frames import FrameOutput
+from jarvis.tui.live import TurnRunner, format_tool_block
+from jarvis.tui.modes import PermissionMode
+from jarvis.tui.settings import Settings
+from jarvis.tui.slash import handle_slash
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.formatted_text import FormattedText
+
+    from jarvis.agent import Hooks
+
+
+def test_slash_stays_open_through_exact_match_and_backspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK)
+        app = editor.viewport.session.app
+        seen: dict[str, str] = {}
+        sequence = iter(["/usage", "\x7f", "\x7f", "\r"])
+
+        def check(current: Application[str]) -> None:
+            if current.is_done or current.current_buffer.text in seen:
+                return
+            screen = current.renderer.last_rendered_screen
+            assert screen
+            seen[current.current_buffer.text] = "\n".join(
+                "".join(screen.data_buffer[y][x].char for x in range(80)).strip()
+                for y in range(screen.height - 4)
+            )
+            pipe.send_text(next(sequence))
+
+        app.after_render += check
+        answer = editor.prompt()
+    assert answer == "/usage"
+    for prefix in ("/usage", "/usag", "/usa"):
+        assert "/usage" in seen[prefix]
+        assert not seen[prefix].split("\n")[-1]
+
+
+def test_mode_hint_and_widths() -> None:
+    status = StatusInfo("work", title="資料" * 80, ci="failing", context_pct=28)
+    for mode in PermissionMode:
+        status.mode = mode
+        for width in range(14, 162):
+            text = fragment_list_to_text(status.session_line(width))
+            assert get_cwidth(text) < width
+            if width >= 60:
+                assert "Shift+Tab" in text
+                assert mode.label in text
+                assert "CI failing" in text
+
+
+def test_usage_starts_after_keys_are_active_and_never_blocks_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = Mock()
+    ctx.status = StatusInfo("project")
+    ctx.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    ctx.prompt_fn = None
+    started = threading.Event()
+    release = threading.Event()
+    opened = []
+
+    def slow(_session: object) -> dict[str, object]:
+        started.set()
+        release.wait(1.5)
+        return {"tier": "T1"}
+
+    monkeypatch.setattr("jarvis.tui.slash.get_usage", slow)
+    original = Settings.render
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+
+        def render(panel: Settings, width: int, height: int) -> FormattedText:
+            view = original(panel, width, height)
+            if panel.tab not in opened:
+                opened.append(panel.tab)
+                if panel.tab == "Usage":
+                    assert started.wait(0.5)
+                    pipe.send_text("\x1b[D")
+                else:
+                    pipe.send_text("\x03")
+            return view
+
+        monkeypatch.setattr(Settings, "render", render)
+        try:
+            assert handle_slash("/usage", ctx)
+            assert started.is_set()
+            assert not release.is_set()
+        finally:
+            release.set()
+    assert opened == ["Usage", "Config"]
+    assert "Loading" in fragment_list_to_text(
+        Settings(StatusInfo("x"), tab="Usage", loading=True).render(72, 16)
+    )
+
+
+def test_distinct_roles_time_rate_and_compact_reply(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    con = TuiConsole(file=stream, force_terminal=False)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(
+            tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK, console=con
+        )
+        editor.viewport.commit_input("Review the parser")
+        runner = TurnRunner(con, tmp_path)
+        runner.publish_reply = editor.viewport.show_reply
+        agent = Mock()
+
+        def answer(_prompt: str, hooks: Hooks) -> str:
+            assert hooks.progress
+            hooks.progress(Progress("reply", 35, 2.0))
+            return "# Summary\n\n**Fixed** the parser.\n\n```python\nx = 42\n```\n\n[Details](https://example.org/guide)"
+
+        agent.handle.side_effect = answer
+        runner.run(agent, "Review the parser")
+    report = stream.getvalue()
+    assert re.search(r"You +\d\d:\d\d", report)
+    assert re.search(r"Jarvis +\d\d:\d\d", report)
+    assert "17.5 TPS" in report
+    assert "https://example.org/guide" in report
+    assert "x = 42" in report
+    assert "\n\n\n" not in report
+    assert "━" not in report
+
+
+def test_compact_research_does_not_dump_results_or_hide_errors() -> None:
+    body = (
+        "Results for 'parsing':\n1. Guide\n   https://example.org/a\n   "
+        + ("many words " * 100)
+        + "\n2. Docs\n   https://example.org/b"
+    )
+    call = CallShown("web_search", {"query": "parsing"}, "id", body)
+    compact = format_tool_block(call).plain
+    assert "2 results" in compact
+    assert "many words" not in compact
+    assert "https://example.org/b" in format_tool_block(call, expanded=True).plain
+    failed = CallShown(
+        "web_read", {"url": "https://example.org/a"}, "fail", "Access denied", ok=False
+    )
+    assert "Failed" in format_tool_block(failed).plain
+    assert "Access denied" in format_tool_block(failed).plain
+
+
+def test_first_paint_scrolls_the_shell_away_without_destroying_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    output = io.StringIO()
+    console = TuiConsole(file=output, force_terminal=True)
+    console.start_screen(24)
+    rendered = output.getvalue()
+    assert "\x1b[H" in rendered
+    assert "\x1b[3J" not in rendered
+    assert "\x1b[2J" not in rendered
+    assert rendered.count("\n") == 23
+
+
+def test_settings_arrows_belong_to_the_same_application() -> None:
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        panel = Settings(StatusInfo("work"), tab="Usage")
+        pipe.send_text("\x1b[D\x1b[D\x03")
+        assert panel.choose() is None
+        assert panel.tab == "Status"
+
+
+def test_approval_needs_fresh_input_after_display(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        monkeypatch.setattr(picker, "create_input", lambda: pipe, raising=False)
+        store_typeahead(pipe, [KeyPress("a"), KeyPress("b"), KeyPress("c")])
+        pipe.send_text("\x03")
+        result = picker.pick_one(
+            "Run command?",
+            [picker.Choice("a", "Allow all", hotkey="a"), picker.Choice("n", "Deny", hotkey="n")],
+            default=1,
+            console=TuiConsole(file=io.StringIO(), force_terminal=True),
+        )
+    assert result is None
+
+
+def test_history_uses_full_paste(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    pasted = "one\ntwo\nthree\nfour\nfive\nsix"
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK)
+        pipe.send_text("\x1b[200~" + pasted + "\x1b[201~\r")
+        assert editor.prompt() == pasted
+        pipe.send_text("\x1b[A\r")
+        assert editor.prompt() == pasted
+
+
+def test_partial_turn_is_marked_interrupted(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    runner = TurnRunner(TuiConsole(file=stream), tmp_path)
+    agent = Mock()
+
+    def answer(_prompt: str, hooks: Hooks) -> str:
+        hooks.finished("stopped")
+        return "I started"
+
+    agent.handle.side_effect = answer
+    result = runner.run(agent, "go")
+    assert result.cancelled
+    assert "Interrupted" in stream.getvalue()
+    assert "I started" in stream.getvalue()
+
+
+def test_edits_show_bound_preview_before_approval(tmp_path: Path) -> None:
+
+    target = tmp_path / "sample.txt"
+    target.write_text("original\n")
+    seen = []
+
+    def deny(question: str) -> bool:
+        seen.append(question)
+        return False
+
+    write = next(
+        o
+        for o in file_operations(tmp_path, gate=CommandGate(confirm_edit=deny))
+        if o.name == "write_file"
+    )
+    result = write.run(
+        {"path": "sample.txt", "mode": "edit", "find": "original", "content": "corrected"}
+    )
+    assert not result.ok
+    assert target.read_text() == "original\n"
+    assert all(part in seen[0] for part in ("sample.txt", "original", "corrected", "bytes"))
+
+
+def test_live_draft_preserves_paste_and_editing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+    runner = TurnRunner(TuiConsole(file=io.StringIO(), force_terminal=True), tmp_path)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        agent = Mock()
+
+        def work(_prompt: str, _hooks: Hooks) -> str:
+            pipe.send_text("\x1b[200~first\nsecond\n\tlat\x1b[201~\x1b[Ds\x0f")
+            end = threading.Event()
+            for _ in range(100):
+                if runner.expanded_tools:
+                    break
+                end.wait(0.01)
+            return "ok"
+
+        agent.handle.side_effect = work
+        assert runner.run(agent, "work").queued_input == "first\nsecond\n\tlast"
+
+
+def test_cancelled_shell_never_starts(tmp_path: Path) -> None:
+
+    result = run_local_command("echo ran > ran", tmp_path, cancelled=lambda: True)
+    assert not (tmp_path / "ran").exists()
+    assert not result.ok
+
+
+def test_kitty_can_recover_only_its_own_history_rows() -> None:
+    stream = io.StringIO()
+    output = FrameOutput(stream, lambda: Size(rows=30, columns=80), term="xterm-kitty")
+    output.history_rows = 12
+    assert output.recover(27, 3) == 18
+    output.flush()
+    assert stream.getvalue() == "\x1b[9+T\x1b[9B"
+    assert output.recover(27, 3) == 18
+    output.flush()
+    assert stream.getvalue().count("+T") == 1
+    other = FrameOutput(stream, lambda: Size(rows=30, columns=80), term="xterm")
+    other.history_rows = 12
+    assert other.recover(27, 3) == 27
+
+
+def test_followups_steer_and_queue_without_running_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+    runner = TurnRunner(TuiConsole(file=io.StringIO(), force_terminal=True), tmp_path)
+    received = []
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        agent = Mock()
+
+        def work(_prompt: str, hooks: Hooks) -> str:
+            pipe.send_text("finish later\rcheck now\x13!echo never\r\x0f")
+            end = threading.Event()
+            for _ in range(100):
+                if runner.expanded_tools:
+                    break
+                end.wait(0.01)
+            if hooks.steering():
+                received.extend(hooks.steer())
+            return "ok"
+
+        agent.handle.side_effect = work
+        result = runner.run(agent, "go")
+    assert received == ["check now"]
+    assert runner.next_message() == "finish later"
+    assert runner.next_message() is None
+    assert result.queued_input == "!echo never"
+
+
+def test_tool_log_and_context_are_available_after_turn(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    ctx = Mock()
+    ctx.console = TuiConsole(file=stream)
+    ctx.prompt_fn = lambda _prompt: "1"
+    ctx.status = StatusInfo("work")
+    ctx.runtime.agent.context_use.return_value = Mock(
+        used=675, window=12000, turns=2, summarized=False, fixed=310, memory=365, memory_budget=8000
+    )
+    runner = TurnRunner(ctx.console, tmp_path, status=ctx.status)
+    agent = Mock()
+
+    def act(_prompt: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        hooks.call_shown(
+            CallShown(
+                "web_search", {"query": "sample"}, "found", "1. Result\n   https://example.org/data"
+            )
+        )
+        return "Done"
+
+    agent.handle.side_effect = act
+    runner.run(agent, "research")
+    assert "https://example.org/data" not in stream.getvalue()
+    assert handle_slash("/steps", ctx)
+    assert "https://example.org/data" in stream.getvalue()
+    assert handle_slash("/context", ctx)
+    assert "675" in stream.getvalue()
+    assert "12,000" in stream.getvalue()
+
+
+def test_preview_formats_markdown_before_completion(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+
+    def frame() -> activity.Frame:
+        return "## Review\n\n**Found** the issue.\n\n```python\nprint(42)\n```", "Writing", "1s", ""
+
+    rows = []
+
+    def ready() -> bool:
+        screen = get_app().renderer.last_rendered_screen
+        assert screen
+        rows.extend(
+            "".join(screen.data_buffer[y][x].char for x in range(80)).strip()
+            for y in range(screen.height)
+        )
+        return True
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        activity.Activity(frame, lambda _: None).display(io.StringIO(), ready)
+    shown = "\n".join(rows)
+    assert "print(42)" in shown
+    assert "Found" in shown
+    assert "**" not in shown
+    assert "```" not in shown
+    assert "##" not in shown
+
+
+def test_compact_failure_keeps_reason_instead_of_diff_or_agent_instructions() -> None:
+    failed = CallShown(
+        "write_file", {"path": "example.txt"}, "fail", "File edit refused.", ok=False
+    )
+    shown = format_tool_block(failed, diff_before="same", diff_after="same").plain
+    assert "refused" in shown
+    assert "no line changes" not in shown
+    rejected = CallShown("calculate", {"expression": "2+3"}, "fail", calc.UNSOURCED, ok=False)
+    assert "numbers" in format_tool_block(rejected).plain
+    assert "the owner" not in format_tool_block(rejected).plain
+
+
+def test_paste_history_not_saved_across_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    text = "one\ntwo\nthree\nfour\nfive\nsix"
+    history = tmp_path / "history"
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        composer = Composer(
+            tmp_path,
+            StatusInfo("work"),
+            history_file=history,
+            on_cycle_mode=lambda: PermissionMode.ASK,
+        )
+        pipe.send_text("\x1b[200~" + text + "\x1b[201~\r")
+        assert composer.prompt() == text
+        pipe.send_text("request\r")
+        assert composer.prompt() == "request"
+        pipe.send_text("\x1b[A\x1b[A\r")
+        assert composer.prompt() == text
+        assert "one" not in history.read_text()
+
+
+def test_named_prompt_has_two_rules_and_truncates_by_cells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    status = StatusInfo("work", title="議題" * 50)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, status, on_cycle_mode=lambda: PermissionMode.ASK)
+        seen = []
+
+        def capture(app: Application[str]) -> None:
+            screen = app.renderer.last_rendered_screen
+            if screen and not app.is_done and not seen:
+                seen.extend(
+                    "".join(screen.data_buffer[y][x].char for x in range(80))
+                    for y in range(screen.height)
+                )
+                pipe.send_text("hello\r")
+
+        editor.viewport.session.app.after_render += capture
+        assert editor.prompt() == "hello"
+    assert seen[-4].startswith("─" * 30)
+    assert "議題" in seen[-4]
+    assert "…" in seen[-4]
+    assert seen[-3].startswith("\u276f ")
+    assert seen[-2] == "─" * 80
+    assert "議題" not in seen[-1]
+    assert "Shift+Tab" in seen[-1]

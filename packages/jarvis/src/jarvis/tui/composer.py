@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, override
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.filters import has_completions
+from prompt_toolkit.buffer import CompletionState
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.filters import Condition, has_completions
 from prompt_toolkit.formatted_text import FormattedText
-from prompt_toolkit.history import FileHistory, InMemoryHistory
+from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
@@ -29,7 +30,7 @@ from jarvis.tui.viewport import PromptViewport
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.buffer import Buffer
     from prompt_toolkit.document import Document
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
@@ -46,17 +47,20 @@ __all__ = [
 ]
 
 SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
-    ("/help", "Show keybindings and slash commands"),
+    ("/help", "Commands and keyboard shortcuts"),
     ("/config", "Open settings"),
     ("/clear", "Start a fresh conversation"),
     ("/resume", "Resume a saved session"),
+    ("/rename", "Name this session"),
     ("/effort", "Set thinking effort (none, low, medium, high)"),
-    ("/model", "Show served remote model (read-only)"),
-    ("/usage", "Show account tier, token & transfer usage"),
+    ("/model", "Model and gateway status"),
+    ("/usage", "Account limits and reset times"),
     ("/spotify", "Inspect, connect, or disconnect Spotify"),
     ("/wake", "Toggle VAD-gated wake-word listening (on/off)"),
     ("/trust", "List trusted project folders"),
-    ("/status", "Show session, gateway, and voice status"),
+    ("/status", "Session and connection details"),
+    ("/steps", "Inspect results from the last turn"),
+    ("/context", "Show context usage and conversation size"),
     ("/exit", "Exit Jarvis"),
 )
 
@@ -203,6 +207,37 @@ class PasteStore:
         self._items.clear()
 
 
+class _DraftHistory(FileHistory):
+    """Recall expanded pastes in this editor without saving their bodies to disk."""
+
+    def __init__(self, path: Path, pastes: PasteStore) -> None:
+        super().__init__(str(path))
+        self.pastes = pastes
+        self.temporary = False
+
+    @override
+    def append_string(self, string: str) -> None:
+        expanded = self.pastes.expand(string)
+        self.temporary = expanded != string
+        super().append_string(expanded)
+
+    @override
+    def store_string(self, string: str) -> None:
+        large = (
+            len(string) > _PASTE_CHAR_THRESHOLD or len(string.splitlines()) > _PASTE_LINE_THRESHOLD
+        )
+        if not (self.temporary or large or _PASTE_TOKEN.search(string)):
+            with contextlib.suppress(OSError):
+                super().store_string(string)
+
+    @override
+    def load_history_strings(self) -> Iterable[str]:
+        with contextlib.suppress(OSError, UnicodeError):
+            for line in super().load_history_strings():
+                if not _PASTE_TOKEN.search(line):
+                    yield line
+
+
 class SlashAndFileCompleter(Completer):
     """Fuzzy `/` slash command and `@` project file completer."""
 
@@ -228,7 +263,9 @@ class SlashAndFileCompleter(Completer):
         before = document.text_before_cursor
         if before.startswith("/") and " " not in before:
             needle = before.lower()
-            for cmd, desc in SLASH_COMMANDS:
+            for cmd, desc in sorted(
+                SLASH_COMMANDS, key=lambda pair: not pair[0].startswith(needle)
+            ):
                 if cmd.startswith(needle) or needle[1:] in cmd:
                     yield Completion(cmd, start_position=-len(before), display_meta=desc)
             return
@@ -251,21 +288,21 @@ class SlashAndFileCompleter(Completer):
 _INPUT_STYLE = Style.from_dict(
     {
         "bottom-toolbar": "noreverse",
-        "toolbar.dim": "dim",
+        "toolbar.dim": "",
         "toolbar.rec": "ansired bold",
         "toolbar.warn": "ansiyellow",
         "toolbar.ok": "ansigreen",
         "toolbar.mode": "bold",
-        "prompt": "bold",
-        "rule": "ansimagenta",
-        "selected": "ansicyan",
+        "prompt": "ansimagenta bold",
+        "suggestion": "ansicyan bold noreverse",
         "brand": "bold",
+        "mark": "ansicyan",
     }
 )
 
 
 class Composer:
-    """`prompt_toolkit` bordered multiline composer for the inline TUI."""
+    """`prompt_toolkit` multiline composer for the inline TUI."""
 
     def __init__(  # ruff: ignore[too-many-parameters] - keyboard, history and output dependencies
         self,
@@ -287,16 +324,16 @@ class Composer:
         self._last_ctrl_c = 0.0
 
         hist_path = history_file if history_file is not None else paths.tui_history_file()
-        try:
+        with contextlib.suppress(OSError):
             hist_path.parent.mkdir(parents=True, exist_ok=True)
-            history = FileHistory(str(hist_path))
-        except OSError:
-            history = InMemoryHistory()
+        history = _DraftHistory(hist_path, self.pastes)
 
         self._session: PromptSession[str] = PromptSession(
             history=history,
             completer=SlashAndFileCompleter(folder),
-            complete_while_typing=True,
+            complete_while_typing=Condition(
+                lambda: not self._session.default_buffer.text.startswith("/")
+            ),
             multiline=True,
             key_bindings=self._build_bindings(),
             style=Style.from_dict({"bottom-toolbar": "noreverse"})
@@ -307,7 +344,30 @@ class Composer:
         )
 
         self.viewport = PromptViewport(self._session, self.status, console or TuiConsole())
+        self._session.placeholder = self.viewport.placeholder
         self.viewport.attach()
+        buf = self._session.default_buffer
+        buf.on_text_changed += self._editing
+        buf.on_cursor_position_changed += self._slash_choices
+
+    @staticmethod
+    def _slash_choices(buf: Buffer) -> None:
+        # prompt-toolkit drops a sole exact match, and only recomputes on insertion.
+        # The fixed slash list must also be there on deletion and before a fast Enter.
+        text = buf.text
+        if not text.startswith("/") or len(text.split()) != 1 or any(c.isspace() for c in text):
+            return
+        if buf.cursor_position != len(text):
+            return
+        items = list(buf.completer.get_completions(buf.document, CompleteEvent()))
+        buf.complete_state = CompletionState(buf.document, items) if items else None
+        buf.on_completions_changed.fire()
+
+    def _editing(self, buf: Buffer) -> None:
+        self._slash_choices(buf)
+        self._last_ctrl_c = 0.0
+        self.status.ctrl_c_hint = False
+        self.status.notice = ""
 
     def _interrupt(self, event: KeyPressEvent) -> None:
         buf = event.current_buffer
@@ -323,12 +383,19 @@ class Composer:
             return
         self._last_ctrl_c = now
         self.status.ctrl_c_hint = True
+        asyncio.get_running_loop().call_later(EXIT_WINDOW_S, self._expire_hint, now)
         event.app.invalidate()
+
+    def _expire_hint(self, started: float) -> None:
+        if self._last_ctrl_c == started:
+            self.status.ctrl_c_hint = False
+            self._session.app.invalidate()
 
     def _build_bindings(self) -> KeyBindings:
         kb = KeyBindings()
 
         _bind_suggestions(kb)
+        _bind_submission(kb)
 
         @kb.add("escape", "enter")
         def _newline(event: KeyPressEvent) -> None:
@@ -365,6 +432,7 @@ class Composer:
         return kb
 
     def _listen(self) -> None:
+        self._slash_choices(self._session.default_buffer)
         if self.voice_pending is not None:
             self._session.app.create_background_task(self._yield_on_voice())
 
@@ -378,19 +446,19 @@ class Composer:
 
     def prompt(self, *, prefill: str = "") -> str | None:
         """Read one user message (or None on EOF/exit), expanding any collapsed pastes."""
+        self.viewport.print_welcome()
         self.status.ctrl_c_hint = False
+        self._last_ctrl_c = 0.0
         raw = ""
         try:
             raw = self._session.prompt(
                 FormattedText([("class:prompt", "\u276f ")]), default=prefill, pre_run=self._listen
             )
-            self.viewport.welcome = False
         except EOFError:
             return None
         except KeyboardInterrupt:
             return ""
-        finally:
-            self.viewport.commit_reply(raw)
+        self.viewport.commit_input(raw)
         expanded = self.pastes.expand(raw)
         self.pastes.clear()
         return expanded
@@ -401,26 +469,46 @@ def _bind_suggestions(kb: KeyBindings) -> None:
     def _next(event: KeyPressEvent) -> None:
         buf = event.current_buffer
         state = buf.complete_state
+        if state and buf.text.startswith("/"):
+            state.complete_index = ((state.complete_index or 0) + 1) % len(state.completions)
+            return
         if state and state.complete_index is None:
             buf.complete_next()
         buf.complete_next()
 
     @kb.add("up", filter=has_completions)
     def _previous(event: KeyPressEvent) -> None:
-        event.current_buffer.complete_previous()
+        buf = event.current_buffer
+        state = buf.complete_state
+        if state and buf.text.startswith("/"):
+            state.complete_index = ((state.complete_index or 0) - 1) % len(state.completions)
+            return
+        buf.complete_previous()
+
+    @kb.add("tab", filter=has_completions)
+    def _accept(event: KeyPressEvent) -> None:
+        buf = event.current_buffer
+        if (state := buf.complete_state) and state.completions:
+            buf.apply_completion(state.current_completion or state.completions[0])
+            buf.insert_text(" ")
 
     @kb.add("escape", filter=has_completions)
     def _dismiss(event: KeyPressEvent) -> None:
         event.current_buffer.cancel_completion()
 
+
+def _bind_submission(kb: KeyBindings) -> None:
     @kb.add("enter")
     def _submit(event: KeyPressEvent) -> None:
         buf = event.current_buffer
-        if buf.text.endswith("\\"):
+        if buf.document.text_before_cursor.endswith("\\"):
             buf.delete_before_cursor(1)
             buf.insert_text("\n")
             return
         matches = buf.complete_state
         if matches and matches.completions and buf.text.startswith("/") and " " not in buf.text:
+            # Selecting a row does not replace the query until it is accepted.
+            buf.text = (matches.current_completion or matches.completions[0]).text
+        elif matches and matches.completions:
             buf.apply_completion(matches.current_completion or matches.completions[0])
         buf.validate_and_handle()

@@ -109,7 +109,8 @@ def format_local_reset(resets_at: float | None, *, now: float | None = None) -> 
     return target.strftime("%Y-%m-%d %H:%M")
 
 
-def _format_amount(value: int, *, unit: str) -> str:
+def format_amount(value: int, *, unit: str) -> str:
+    """Format a gateway token or transfer amount for text and interactive reports."""
     for scale, suffix, fmt in _UNIT_SCALES.get(unit, ()):
         if value >= scale:
             return f"{format(value / scale, fmt)}{suffix}"
@@ -134,8 +135,8 @@ def _window_line(label: str, raw: object, *, unit: str, now: float | None = None
     resets_raw = raw.get("resets", raw.get("resets_at"))
     resets_at = float(resets_raw) if isinstance(resets_raw, (int, float)) else None
     bar = _bar(used, limit_int)
-    used_s = _format_amount(used, unit=unit)
-    amount = f"{used_s} / {_format_amount(limit_int, unit=unit)}" if limit_int else used_s
+    used_s = format_amount(used, unit=unit)
+    amount = f"{used_s} / {format_amount(limit_int, unit=unit)}" if limit_int else used_s
     reset = format_local_reset(resets_at, now=now) if limit_int and resets_at else ""
     suffix = f" (resets {reset})" if reset else ""
     return f"{label:<11} {bar}  {amount}{suffix}"

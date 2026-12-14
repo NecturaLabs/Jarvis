@@ -5,6 +5,9 @@ its own conversations, persona, voice preference, memories and workspace.
 When several requests open a new profile’s chat database together, one sets it up before
 the others read or save messages. Other profiles can open their databases independently.
 
+On the signed-in home page, **Install CLI & ACP** opens the [client setup steps](testers.md).
+The login command uses the backend origin even when the page is hosted separately.
+
 ## Run it
 
 For a single-user preview at http://127.0.0.1:8765:

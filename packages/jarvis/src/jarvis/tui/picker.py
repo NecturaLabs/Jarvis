@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.input import create_input
+from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout, Window
@@ -16,13 +17,16 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import create_output
 from rich.text import Text
 
-from jarvis.tui.console import TuiConsole, sanitize_terminal
-from jarvis.tui.viewport import fit
+from jarvis.tui.console import TuiConsole, no_color_enabled, sanitize_terminal
+from jarvis.tui.viewport import InlineRows, fit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
+
+
+_RESERVED_ROWS = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +50,13 @@ class Menu:
     console: TuiConsole
     offset: int = 0
 
+    @property
+    def approval(self) -> bool:
+        """Authorization menus default to the negative choice."""
+        return any(c.value in {"n", "no"} for c in self.choices) and any(
+            c.hotkey for c in self.choices
+        )
+
     def _heading(self, width: int) -> list[str]:
         lines = [sanitize_terminal(self.title)]
         if self.subtitle:
@@ -62,7 +73,7 @@ class Menu:
         """Keep the choice and footer on screen, with paging for long commands."""
         lines = self._heading(width)
         hint = "↑/↓ move · Enter select · Esc cancel"
-        room = max(1, height - 2)
+        room = max(0, height - _RESERVED_ROWS)
         parts = FormattedText()
         self.offset = min(self.offset, max(0, len(lines) - room))
         if len(lines) > room:
@@ -78,7 +89,14 @@ class Menu:
             label = prefix + key + choice.label
             if choice.hint:
                 label += "  " + choice.hint
-            parts.append(("ansicyan bold" if active else "", fit(label, width) + "\n"))
+            style = "bold" if no_color_enabled() else "ansicyan bold"
+            parts.append((style if active else "", fit(label, width)))
+            if height <= 1:
+                return parts
+            parts.append(("", "\n"))
+        if count < len(self.choices) and self.approval and width >= len("PgUp/PgDn y/a/n ↑↓ Enter"):
+            keys = "/".join(choice.hotkey for choice in self.choices)
+            hint = f"PgUp/PgDn {keys} ↑↓ Enter" if len(lines) > room else f"{keys} ↑↓ Enter Esc"
         if width < len(hint):
             hint = "PgUp/PgDn Esc" if len(lines) > room else "↑↓ Enter Esc"
         parts.append(("dim", fit(hint, width)))
@@ -88,6 +106,12 @@ class Menu:
         """Read the terminal size for this redraw only."""
         size = get_app().output.get_size()
         return self.render(size.columns, size.rows)
+
+    def _reviewed(self, event: KeyPressEvent) -> bool:
+        size = event.app.output.get_size()
+        return size.rows > _RESERVED_ROWS and self.offset + size.rows - _RESERVED_ROWS >= len(
+            self._heading(size.columns)
+        )
 
     def bindings(self) -> KeyBindings:
         """Handle movement, paging and explicit approval shortcuts."""
@@ -126,10 +150,17 @@ class Menu:
                 if key in {Keys.Enter, Keys.ControlJ}
                 else hotkeys.get(key.lower())
             )
-            if value and value not in {"n", "no"}:
-                size = event.app.output.get_size()
-                if self.offset + size.rows - 2 < len(self._heading(size.columns)):
-                    return
+            if (
+                self.approval
+                and value in {"y", "a", "yes"}
+                and key not in {Keys.Enter, Keys.ControlJ}
+            ):
+                self.index = next(i for i, c in enumerate(self.choices) if c.value == value)
+                return
+            if value is None and self.approval:
+                self.index = next(i for i, c in enumerate(self.choices) if c.value in {"no", "n"})
+            if value and value not in {"n", "no"} and not self._reviewed(event):
+                return
             if value:
                 event.app.exit(result=value)
 
@@ -142,6 +173,7 @@ def pick_one(  # ruff: ignore[too-many-parameters] - shared dialog settings and 
     *,
     subtitle: str = "",
     default: int = 0,
+    summarize: bool = True,
     console: TuiConsole | None = None,
     prompt_fn: Callable[[str], str] | None = None,
 ) -> str | None:
@@ -158,27 +190,29 @@ def pick_one(  # ruff: ignore[too-many-parameters] - shared dialog settings and 
     if prompt_fn is not None or not (con.is_tty and sys.stdin.isatty()):
         return _pick_non_tty(title, subtitle, choices, index, con=con, prompt_fn=prompt_fn or input)
 
-    return _pick_terminal(title, subtitle, choices, index, con)
-
-
-def _pick_terminal(
-    title: str, subtitle: str, choices: Sequence[Choice], index: int, con: TuiConsole
-) -> str | None:
     menu = Menu(title, subtitle, choices, index, con)
+    chosen = _pick_terminal(menu)
+    if summarize or chosen is None:
+        _commit_summary(con, title, choices, chosen)
+    return chosen
+
+
+def _pick_terminal(menu: Menu) -> str | None:
     window = Window(FormattedTextControl(menu.view), always_hide_cursor=True, wrap_lines=False)
     app = Application[str | None](
-        layout=Layout(window),
+        layout=Layout(InlineRows([window])),
         input=create_input(),
-        output=create_output(stdout=con.stream),
+        output=menu.console.frames or create_output(stdout=menu.console.stream),
         key_bindings=menu.bindings(),
         erase_when_done=True,
     )
+    if menu.approval:
+        # Surplus keys from Enter on the editor cannot authorize the next action.
+        clear_typeahead(app.input)
     try:
-        chosen = app.run()
+        return app.run()
     except EOFError, KeyboardInterrupt:
-        chosen = None
-    _commit_summary(con, title, choices, chosen)
-    return chosen
+        return None
 
 
 def _pick_non_tty(  # ruff: ignore[too-many-parameters] - same dialog settings as the TTY renderer
@@ -221,6 +255,6 @@ def _commit_summary(
     label = next((c.label for c in choices if c.value == chosen), "cancelled")
     summary = Text()
     summary.append("· ", style="jarvis.muted")
-    summary.append(f"{sanitize_terminal(title)}: ", style="jarvis.muted")
+    summary.append(sanitize_terminal(title).removesuffix("?") + " · ", style="jarvis.muted")
     summary.append(sanitize_terminal(label), style="jarvis.accent" if chosen else "jarvis.muted")
     con.print(summary)

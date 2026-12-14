@@ -23,12 +23,20 @@ clock, which may pause during sleep.
 
 ## What the tester does
 
-Install with one line:
+On the signed-in home page, select **Install CLI & ACP** below the starter prompts.
+The terminal and an editor use the same installation. For the development build, install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+
+~~~sh
+uv tool install --python 3.14 "jarvis @ https://github.com/NecturaLabs/Jarvis/archive/refs/heads/dev.zip#subdirectory=packages/jarvis"
+~~~
+
+After a tester release is published, its installers include uv and the release build.
 
 - Linux and macOS: `curl -LsSf https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.sh | sh`
 - Windows (PowerShell): `irm https://github.com/NecturaLabs/Jarvis/releases/latest/download/install-tester.ps1 | iex`
 
-Each installs [uv](https://docs.astral.sh/uv/) if it is missing, then the tester build from the release. Then:
+Sign in to the gateway with the command from the home page, then start the terminal.
 
 ```
 jarvis login              # or: jarvis login --server https://your-backend.example
@@ -50,7 +58,8 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 
 | Command | What it does |
 |---|---|
-| `jarvis` | inline terminal chat |
+| `jarvis` | [Inline terminal chat](reference/chat.md). Use `/rename` to change the automatic session name. |
+| `jarvis -r [ID]` / `jarvis -c` | Choose a conversation from this folder or continue its most recent one. |
 | `jarvis -p "…"` | one request, answer printed |
 | `jarvis login` / `jarvis logout` | sign this computer in, or out (logout revokes it on the server) |
 | `jarvis trust` | list trusted folders; `--remove <folder>` forgets one |
@@ -60,8 +69,11 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis archive PATH.zip` | export local session files, history and the audit log |
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
 | `jarvis update` / `jarvis uninstall` | print installation or removal instructions |
+| `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 
-Use `jarvis acp` for editors. Open `jarvis` in the project first to trust it. By default
+In an ACP editor add a local stdio agent with command `jarvis` and argument `acp`.
+The editor starts `jarvis acp` and can cancel a running prompt. It receives the action
+and target for each tool call. Open `jarvis` in the project first to trust it. By default
 an editor session in an untrusted folder can chat but has no local file or shell tools.
 Use `jarvis spotify login` to connect Spotify through the
 same account as Jarvis Web. `jarvis spotify status` checks the grant and `jarvis spotify logout`

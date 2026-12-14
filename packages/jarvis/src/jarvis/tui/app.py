@@ -16,13 +16,17 @@ from jarvis.client import coding, trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.gate import run_local_command
 from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
+from jarvis.memory import DAMAGED, Conversation
 from jarvis.tui.composer import Composer, StatusInfo, parse_shell_escape, read_git_branch
 from jarvis.tui.console import TuiConsole, sanitize_terminal
+from jarvis.tui.frames import terminal
 from jarvis.tui.live import TurnRunner
 from jarvis.tui.modes import PermissionMode, next_mode
+from jarvis.tui.monitor import Monitor, test_summary
 from jarvis.tui.picker import Choice, pick_one
-from jarvis.tui.sessions import SessionStore, new_session_id
+from jarvis.tui.sessions import SessionStore, new_session_id, session_title
 from jarvis.tui.slash import SlashContext, handle_slash
+from jarvis.tui.transcript import user_turn
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.ptt import PushToTalkSession
 from jarvis.voice_client.tts import speak_text
@@ -96,6 +100,16 @@ def run_tui(options: TuiOptions | None = None) -> int:
     """Run the interactive inline Jarvis TUI; return process exit code."""
     opts = options or TuiOptions()
     console = opts.console or TuiConsole()
+    if opts.prompt_fn is None and console.is_tty:
+        with terminal(console.stream) as frames:
+            console.frames = frames
+            if frames:
+                console.start_screen(frames.get_size().rows)
+            return _run_session(opts, console)
+    return _run_session(opts, console)
+
+
+def _run_session(opts: TuiOptions, console: TuiConsole) -> int:
     folder = (opts.folder or Path.cwd()).resolve()
 
     if not _ensure_trusted_inline(
@@ -133,9 +147,7 @@ def run_tui(options: TuiOptions | None = None) -> int:
             options=RuntimeOptions(
                 effort=opts.effort,
                 state_dir=opts.state_dir,
-                on_warning=lambda w: console.print(
-                    Text(f"· {sanitize_terminal(w)}", style="jarvis.warn")
-                ),
+                on_warning=console.warn,
                 on_written=lambda _p, _s: None,
                 transport=opts.transport,
             ),
@@ -192,6 +204,7 @@ class _Interactive:
         self.ptt_session: PushToTalkSession | None = None
 
         self.runtime.gate.confirm_edit = self._confirm_edit
+        self.runtime.gate.on_output = self._test_output if cfg.chat.project_line else None
         self.slash_ctx = SlashContext(
             runtime=self.runtime,
             console=self.console,
@@ -200,6 +213,7 @@ class _Interactive:
             session_id=self.session_id,
             on_new_session=self._new_session,
             on_load_session=self._resume,
+            on_rename=self._rename,
             on_toggle_wake=lambda enabled: self._toggle_wake(enable=enabled),
             prompt_fn=self.opts.prompt_fn,
         )
@@ -207,6 +221,7 @@ class _Interactive:
         self.runner = TurnRunner(
             self.console,
             self.folder,
+            status=self.status,
             on_context_pct=lambda pct: setattr(self.status, "context_pct", pct),
         )
 
@@ -224,17 +239,51 @@ class _Interactive:
 
     def _load_session(self, sid: str) -> bool:
         summary = self.sessions.resolve(sid)
-        if summary is None:
+        if summary is None or summary.cwd != str(self.folder):
             return False
         saved_conv = self.sessions.conversation_path(summary.session_id)
-        if not saved_conv.is_file():
-            return False
-        if not self.runtime.agent.resume(saved_conv):
-            return False
+        if summary.turns == 0:
+            self.runtime.agent.forget()
+        elif not saved_conv.is_file() or not self.runtime.agent.resume(saved_conv):
+            # Older clients counted failed requests even when the saved memory was empty.
+            try:
+                if Conversation(0).read(saved_conv):
+                    return False
+            except DAMAGED:
+                return False
+            self.runtime.agent.forget()
+        self._reset_shell()
+        turns = self.runtime.agent.memory.turns
+        if turns:
+            last = turns[-1]
+            for name, words in (("You", last.request), ("Jarvis", last.reply)):
+                if words:
+                    self.console.print(
+                        Text(f"  {name}  " + session_title(words), style="jarvis.muted")
+                    )
+        self.status.steps.clear()
+        self.status.title = summary.title
+        self.status.context_pct = None
         self.session_id = summary.session_id
-        self.turns_count = summary.turns
-        self.first_prompt = summary.preview
+        self.turns_count = len(turns)
+        self.first_prompt = summary.preview if turns else ""
         return True
+
+    def _test_output(self, output: str) -> None:
+        if summary := test_summary(output):
+            self.status.tests = summary
+
+    def _voice_state(self, state: str) -> None:
+        self.status.voice_state = state
+        self._refresh()
+
+    def _notice(self, text: str) -> None:
+        self.status.notice = sanitize_terminal(text)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        if composer := self.__dict__.get("composer"):
+            composer.viewport.session.app.invalidate()
 
     def _toggle_wake(self, *, enable: bool) -> str:
         if not enable:
@@ -250,14 +299,10 @@ class _Interactive:
         client = WakeClient(
             self.runtime.session,
             WakeCallbacks(
-                on_state=lambda s: setattr(self.status, "voice_state", s),
-                on_wake=lambda phrase: self.console.print(
-                    Text(f"● Heard wake word ({sanitize_terminal(phrase)})", style="jarvis.accent")
-                ),
+                on_state=self._voice_state,
+                on_wake=lambda phrase: self._notice(f"Heard wake word ({phrase})"),
                 on_final=self.wake_queue.put,
-                on_error=lambda err: self.console.print(
-                    Text(f"· Voice: {sanitize_terminal(err)}", style="jarvis.warn")
-                ),
+                on_error=lambda err: self._notice(f"Voice: {err}"),
             ),
         )
         try:
@@ -270,9 +315,9 @@ class _Interactive:
 
     def _toggle_ptt(self) -> str | None:
         if self.opts.no_voice:
-            self.console.print(Text("· Voice is disabled (--no-voice).", style="jarvis.muted"))
+            self._notice("Voice is disabled (--no-voice).")
             return None
-        if self.ptt_session is None or not self.ptt_session.active:
+        if self.ptt_session is None:
             self.ptt_session = PushToTalkSession(self.runtime.session)
             self.ptt_session.start()
             self.status.ptt_recording = True
@@ -282,9 +327,7 @@ class _Interactive:
         try:
             return active.finish()
         except VoiceClientError as exc:
-            self.console.print(
-                Text(f"· Dictation error: {sanitize_terminal(str(exc))}", style="jarvis.warn")
-            )
+            self._notice(f"Dictation error: {exc}")
             return None
 
     def _confirm_edit(self, action: str) -> bool:
@@ -292,8 +335,9 @@ class _Interactive:
             self.runner.ask(
                 lambda: (
                     pick_one(
-                        f"{action}?",
+                        action.splitlines()[0],
                         [Choice("y", "Allow once", hotkey="y"), Choice("n", "Deny", hotkey="n")],
+                        subtitle="\n".join(action.splitlines()[1:]),
                         default=1,
                         console=self.console,
                         prompt_fn=self.opts.prompt_fn,
@@ -304,14 +348,24 @@ class _Interactive:
             == "y"
         )
 
+    def _reset_shell(self) -> None:
+        self.runtime.gate.allow_all = False
+        self.status.shell_allowed = False
+
     def _cycle_mode(self) -> PermissionMode:
+        self._reset_shell()
         new = next_mode(self.status.mode)
         self.runtime.gate.yolo = new is PermissionMode.YOLO
         self.runtime.gate.confirm_edit = self._confirm_edit if new is PermissionMode.ASK else None
         return new
 
     def _new_session(self) -> str:
+        self._reset_shell()
         self.runtime.agent.forget()
+        self.status.steps.clear()
+        self.status.title = ""
+        if self.console.is_tty and self.opts.prompt_fn is None:
+            self.composer.viewport.welcome = True
         self.turns_count = 0
         self.first_prompt = ""
         return new_session_id()
@@ -322,16 +376,36 @@ class _Interactive:
         self.slash_ctx.session_id = self.session_id
         return True
 
-    def _welcome(self) -> None:
-        if self.opts.resume_id:
-            self._resume(self.opts.resume_id)
-        elif self.opts.continue_last and (
-            latest := self.sessions.list_sessions(cwd=self.folder, limit=1)
-        ):
-            self._resume(latest[0].session_id)
+    def _restore(self) -> bool:
+        sid = self.opts.resume_id
+        if sid is not None and not sid:
+            handle_slash("/resume", self.slash_ctx)
+        elif self.opts.continue_last:
+            recent = self.sessions.list_sessions(cwd=self.folder, limit=1)
+            if recent:
+                sid = recent[0].session_id
+            else:
+                self.console.print(
+                    Text("No saved sessions here. Starting a new one.", style="jarvis.muted")
+                )
+        if sid:
+            if not self._resume(sid):
+                self.console.print(
+                    Text(
+                        f"Could not resume {sanitize_terminal(sid)} in this folder. "
+                        "Use /resume to choose a session.",
+                        style="jarvis.warn",
+                    )
+                )
+                return False
+            self.console.print(
+                Text(f"Resumed session {self.status.title or self.session_id}.", style="jarvis.ok")
+            )
+        return True
 
+    def _welcome(self) -> None:
         if self.opts.prompt_fn is None:
-            return  # The interactive header belongs to the resizable viewport.
+            return  # The composer prints the banner before opening the editor.
         header = Text("◉ Jarvis", style="bold")
         model = sanitize_terminal(self.status.model)
         detail = f"  ·  {model}" if model and model.casefold() != "jarvis" else ""
@@ -339,10 +413,26 @@ class _Interactive:
         self.console.print(header)
 
     def run(self) -> int:
+        if not self._restore():
+            return 2
         self._welcome()
+        monitor = None
+        if self.opts.prompt_fn is None and self.console.is_tty:
+            monitor = Monitor(
+                self.folder,
+                self.opts.state_dir,
+                self.status,
+                self._refresh,
+            )
+            monitor.start(
+                toolbar=self.cfg.chat.toolbar,
+                project_line=self.cfg.chat.project_line,
+            )
         try:
             self._loop()
         finally:
+            if monitor:
+                monitor.close()
             if self.wake_client is not None:
                 self.wake_client.stop()
             if self.ptt_session is not None:
@@ -350,17 +440,28 @@ class _Interactive:
         return 0
 
     def _loop(self) -> None:
+        self._start_listening()
+        self._chat()
+
+    def _start_listening(self) -> None:
         if (self.opts.listen or self.cfg.client.wake_enabled) and not self.opts.no_voice:
             self.console.print(
                 Text(sanitize_terminal(self._toggle_wake(enable=True)), style="jarvis.accent")
             )
 
+    def _chat(self) -> None:
         prefill = ""
         while True:
+            if followup := self.runner.next_message():
+                self.console.print(user_turn(followup))
+                self.console.print()
+                prefill = self._turn(followup, spoken=False, draft=prefill)
+                continue
             spoken = ""
             with contextlib.suppress(queue.Empty):
                 spoken = self.wake_queue.get_nowait()
 
+            self.status.shell_allowed = self.runtime.gate.allow_all
             user_text = self._read(spoken, prefill)
             prefill = ""
             if user_text is None:
@@ -370,21 +471,34 @@ class _Interactive:
                 continue
 
             if not spoken and stripped.startswith("/"):
-                if not handle_slash(stripped, self.slash_ctx):
+                if not self._command(stripped):
                     break
-                self.session_id = self.slash_ctx.session_id
                 continue
 
             if not spoken and (shell_cmd := parse_shell_escape(stripped)) is not None:
-                self._shell(shell_cmd)
+                prefill = self._shell(shell_cmd)
+                if self.console.is_tty:
+                    self.console.print()
                 continue
+            if self.console.is_tty:
+                self.console.print()
             prefill = self._turn(stripped, spoken=bool(spoken))
+
+    def _command(self, line: str) -> bool:
+        if not handle_slash(line, self.slash_ctx):
+            return False
+        self.session_id = self.slash_ctx.session_id
+        if (
+            self.console.is_tty
+            and self.opts.prompt_fn is None
+            and not self.composer.viewport.welcome
+        ):
+            self.console.print()
+        return True
 
     def _read(self, spoken: str, prefill: str) -> str | None:
         if spoken:
-            if self.console.is_tty and self.opts.prompt_fn is None:
-                self.composer.viewport.commit_reply()
-            self.console.print(Text(f"\u276f {sanitize_terminal(spoken)}", style="jarvis.user"))
+            self.console.print(user_turn(spoken))
             return spoken
         if self.opts.prompt_fn is None:
             self.composer.voice_pending = (
@@ -396,35 +510,63 @@ class _Interactive:
         except EOFError:
             return None
 
-    def _shell(self, shell_cmd: str) -> None:
+    def _shell(self, shell_cmd: str) -> str:
         if self.runtime.gate.approve(shell_cmd):
-            outcome = run_local_command(shell_cmd, self.folder)
+            if self.console.is_tty and self.opts.prompt_fn is None:
+                return self.runner.shell(
+                    shell_cmd,
+                    self.runtime.gate.on_output,
+                    int(self.cfg.coding.shell.timeout_s or 180),
+                )
+            outcome = run_local_command(
+                shell_cmd, self.folder, on_output=self.runtime.gate.on_output
+            )
             style = "jarvis.muted" if outcome.ok else "jarvis.err"
             self.console.print(Text(sanitize_terminal(outcome.text), style=style))
-        else:
+        elif self.opts.prompt_fn is not None or not self.console.is_tty:
             self.console.print(Text("· Command refused.", style="jarvis.muted"))
 
-    def _turn(self, stripped: str, *, spoken: bool) -> str:
-        self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
-        if self.console.is_tty and self.opts.prompt_fn is None and not spoken:
-            self.runner.publish_reply = self.composer.viewport.show_reply
-        else:
-            self.runner.publish_reply = self.console.print
-        turn = self.runner.run(self.runtime.agent, stripped)
-        prefill = turn.queued_input
-        self.turns_count += 1
-        if not self.first_prompt:
-            self.first_prompt = stripped
+        return ""
+
+    def _rename(self, title: str) -> None:
+        self._save_meta(title)
+        self.status.title = title
+
+    def _save_meta(self, title: str) -> None:
         self.sessions.save_meta(
             self.session_id,
             cwd=self.folder,
             preview=self.first_prompt,
             turns=self.turns_count,
             effort=self.status.effort,
+            title=title,
         )
-        self.runtime.agent.memory.save(self.sessions.conversation_path(self.session_id))
+
+    def _turn(self, stripped: str, *, spoken: bool, draft: str = "") -> str:
+        generated = not self.status.title
+        if generated:
+            self.status.title = session_title(stripped)
+        previous = self.runtime.agent.memory.turns[-1:]
+        self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
+        if self.console.is_tty and self.opts.prompt_fn is None and not spoken:
+            self.runner.publish_reply = self.composer.viewport.show_reply
+        else:
+            self.runner.publish_reply = self.console.print
+        turn = self.runner.run(self.runtime.agent, stripped, draft=draft)
+        prefill = turn.queued_input
+        memory = self.runtime.agent.memory
+        if not memory.turns or memory.turns[-1:] == previous:
+            if generated:
+                self.status.title = ""
+            return prefill
+        self.turns_count = len(memory.turns)
+        if not self.first_prompt:
+            self.first_prompt = stripped
+        memory.save(self.sessions.conversation_path(self.session_id))
+        self._save_meta(self.status.title)
         if (
             turn.reply.strip()
+            and not turn.cancelled
             and not self.opts.no_voice
             and (self.cfg.client.speak_replies or bool(spoken))
         ):

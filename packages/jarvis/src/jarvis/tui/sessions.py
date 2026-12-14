@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import files, paths
+from jarvis.redact import redact
+from jarvis.tui.console import sanitize_terminal
+from jarvis.tui.viewport import TITLE_CELLS, fit
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -27,6 +30,16 @@ class SessionSummary:
     updated_at: float
     preview: str
     turns: int
+    title: str
+
+
+def session_title(text: str) -> str:
+    """Derive a short local title without copying a pasted body or terminal controls."""
+    for line in sanitize_terminal(redact(text)).splitlines():
+        label = " ".join(line.split()).lstrip("# ").strip()
+        if label:
+            return fit(label, TITLE_CELLS)
+    return ""
 
 
 def new_session_id() -> str:
@@ -58,7 +71,7 @@ class SessionStore:
             raise ValueError(msg)
         return self.root / f"{session_id}.conv.json"
 
-    def save_meta(
+    def save_meta(  # ruff: ignore[too-many-parameters] - independently persisted session fields
         self,
         session_id: str,
         *,
@@ -66,6 +79,7 @@ class SessionStore:
         preview: str,
         turns: int,
         effort: str = "low",
+        title: str = "",
     ) -> Path:
         """Atomically persist session metadata for `session_id`."""
         self.root.mkdir(parents=True, exist_ok=True)
@@ -81,6 +95,7 @@ class SessionStore:
             "updated_at": time.time(),
             "effort": effort,
             "preview": trimmed,
+            "title": session_title(title) or session_title(preview),
             "turns": turns,
         }
         target = self._meta_path(session_id)
@@ -150,6 +165,7 @@ def _summary_from(path: Path) -> SessionSummary | None:
             updated_at=float(loaded.get("updated_at") or path.stat().st_mtime),
             preview=str(loaded.get("preview") or "(empty)"),
             turns=int(loaded.get("turns") or 0),
+            title=session_title(str(loaded.get("title") or loaded.get("preview") or "")),
         )
     except OSError, ValueError, TypeError, OverflowError:
         return None

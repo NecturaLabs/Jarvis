@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
         const="",
         default=None,
         metavar="ID",
-        help="Resume a saved session by id or prefix.",
+        help="Choose a saved session or resume one by ID or prefix.",
     )
     parser.add_argument(
         "--effort",
@@ -141,26 +141,28 @@ def build_parser() -> argparse.ArgumentParser:
     acp = sub.add_parser("acp", help="Run gateway-backed ACP JSON-RPC stdio server for editors.")
     acp.add_argument("--yolo", action="store_true", help="Auto-approve shell commands in ACP.")
 
-    memory_p = sub.add_parser("memory", help="List, add, or remove local long-term memories.")
+    memory_p = sub.add_parser("memory", help="List, search, correct or remove local memories.")
     memory_cli.add_arguments(memory_p)
 
     archive = sub.add_parser("archive", help="Export local Jarvis sessions and audit log to a ZIP.")
     archive.add_argument("output", help="Destination ZIP file path.")
 
-    forget = sub.add_parser("forget", help="Erase local sessions, history, and memories.")
+    forget = sub.add_parser("forget", help="Erase local sessions, history and the audit log.")
     forget.add_argument(
-        "--everything", action="store_true", help="Confirm erasing all local user state."
+        "--everything",
+        action="store_true",
+        help="Clear sessions, history and the audit log. Keep sign-in and memories.",
     )
 
-    sub.add_parser("doctor", help="Check local configuration, gateway auth, VAD cache, and audio.")
+    sub.add_parser("doctor", help="Check local configuration, gateway sign-in and VAD cache.")
     sub.add_parser("update", help="Show how to update the `jarvis` CLI package.")
 
     uninstall = sub.add_parser("uninstall", help="Show uninstall steps or clear local state.")
+    uninstall.add_argument("--yes", action="store_true", help="Clear the saved local sign-in.")
     uninstall.add_argument(
-        "--yes", action="store_true", help="Clear saved local sign-in and cached state."
-    )
-    uninstall.add_argument(
-        "--purge-state", action="store_true", help="Also delete local sessions and cached VAD."
+        "--purge-state",
+        action="store_true",
+        help="With --yes, also delete local sessions and cached VAD.",
     )
 
     sub.add_parser("help", help="Show command help.")

@@ -30,6 +30,7 @@ from jarvis.client.gate import (
     DEFAULT_TIMEOUT_S,
     CommandGate,
     TrustPrompt,
+    edit_preview,
     ensure_folder_trusted,
     file_operations,
     report_written_file,
@@ -88,11 +89,12 @@ def _remote_edit(op: Operation, gate: CommandGate) -> Operation:
 
     def run(args: dict[str, Any]) -> Result:
         target = str(args.get("path") or args.get("title") or "")
-        action = op.name.replace("_", " ").capitalize()
+        item, _, verb = op.name.partition("_")
+        action = f"{verb.capitalize()} {item}"
         if (
             not gate.yolo
             and gate.confirm_edit
-            and not gate.confirm_edit(f"{action} {terminal_text(target)}")
+            and not gate.confirm_edit(edit_preview(f"{action} {terminal_text(target)}", args))
         ):
             return Result("Remote edit refused.", ok=False)
         return op.run(args)

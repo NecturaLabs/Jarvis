@@ -8,6 +8,35 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The signed-in home page offers installation commands for the terminal and ACP.
+  Editors can now cancel a running prompt and see which target a tool is using.
+- The terminal keeps listening while Usage loads. The command menu stays open
+  when you type a full command or delete a letter. Shift+Tab sits beside the mode.
+- User messages and replies have local times. Replies show duration and generation
+  speed when available. Use `/steps` for tool results and `/context` for token counts.
+  While Jarvis works, Enter queues a follow-up and Ctrl+S steers the current request.
+- An approval shortcut selects an action. Press Enter to confirm. Starting or
+  resuming a session and changing modes drop any standing shell approval.
+- The gateway distinguishes unreadable pages, missing Reddit threads and busy
+  archives. For an unavailable Reddit page the CLI can offer indexed snippets.
+- The terminal pins the input between two lines at the bottom. The top line shows
+  a name from the first request, up to 40 terminal cells. Use `/rename` to change it
+  and `jarvis -r` to pick a session. Settings support Page Up, Page Down, Home and End.
+- `jarvis uninstall --yes` keeps sessions unless you add `--purge-state`.
+  One-shot requests now report model failures with a nonzero exit code. The CLI
+  accepts piped requests and reports invalid options, paths and config without a traceback.
+
+- Terminal chat prints the welcome banner once, keeps the draft visible in short
+  windows and displays voice notices clear of the input. Arrow keys during a reply
+  no longer cancel it or insert escape codes into the draft.
+- The terminal shows system load, local test summaries and GitHub Actions status for
+  the current commit in trusted GitHub projects. Open `/status` for details.
+- CLI guidance explains when to use project documentation and installed commands
+  to complete a task under the selected permissions.
+
+- Terminal chat groups Status, Config and Usage in one keyboard-controlled panel.
+  Usage shows token and transfer meters with local reset times.
+
 - The gateway now maps CLI effort to the active model’s supported levels, so high selects
   its strongest setting. The CLI respects the configured coding temperature.
 
@@ -480,6 +509,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- In terminal chat, `/clear` now restores the welcome screen and resets context usage.
+  Prompts and replies have space between them, and `/effort` confirms the selection once.
 
 - Web chat initializes a new conversation database once when the first reply and readers
   arrive together. This prevents a database lock from losing that reply.

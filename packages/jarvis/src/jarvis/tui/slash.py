@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from prompt_toolkit import PromptSession
+from prompt_toolkit.key_binding import KeyBindings
 from rich.table import Table
 from rich.text import Text
 
@@ -14,10 +16,13 @@ from jarvis.client.client import GatewayError, format_usage_lines, get_usage
 from jarvis.tui.composer import SLASH_COMMANDS
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.picker import Choice, pick_one
-from jarvis.tui.settings import Settings
+from jarvis.tui.sessions import session_title
+from jarvis.tui.settings import PanelData, Settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
     from jarvis.client.runtime import TesterRuntime
     from jarvis.tui.composer import StatusInfo
@@ -35,6 +40,7 @@ class SlashContext:
     session_id: str
     on_new_session: Callable[[], str]
     on_load_session: Callable[[str], bool]
+    on_rename: Callable[[str], None]
     on_toggle_wake: Callable[[bool], str]
     prompt_fn: Callable[[str], str] | None = None
 
@@ -47,27 +53,38 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
 
     if cmd in {"/exit", "/quit"}:
         return False
+    actions = {
+        "/rename": _handle_rename,
+        "/resume": _handle_resume,
+        "/effort": _handle_effort,
+        "/spotify": _handle_spotify,
+        "/wake": _handle_wake,
+    }
     handlers = {
         "/help": _show_help,
+        "/context": _context,
+        "/steps": _steps,
         "/config": _handle_settings,
         "/model": _handle_model,
         "/usage": _handle_usage,
         "/trust": _handle_trust,
         "/status": _handle_status,
     }
-    if cmd in handlers:
+    if cmd in {"/config", "/usage", "/status"} and ctx.console.is_tty and ctx.prompt_fn is None:
+        _open_panel(ctx, cmd)
+    elif cmd in handlers:
         handlers[cmd](ctx)
     elif cmd == "/clear":
         ctx.session_id = ctx.on_new_session()
-        ctx.console.print(Text("· Started a new conversation.", style="jarvis.muted"))
-    elif cmd == "/resume":
-        _handle_resume(arg, ctx)
-    elif cmd == "/effort":
-        _handle_effort(arg, ctx)
-    elif cmd == "/spotify":
-        _handle_spotify(arg, ctx)
-    elif cmd == "/wake":
-        _handle_wake(arg, ctx)
+        ctx.status.context_pct = None
+        if ctx.console.is_tty:
+            if ctx.console.frames:
+                ctx.console.frames.history_rows = 0
+            ctx.console.rich.clear(home=True)
+        else:
+            ctx.console.print(Text("· Started a new conversation.", style="jarvis.muted"))
+    elif cmd in actions:
+        actions[cmd](arg, ctx)
     else:
         ctx.console.print(
             Text(f"Unknown command: {sanitize_terminal(cmd)} (try /help)", style="jarvis.warn")
@@ -75,41 +92,114 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
     return True
 
 
+def _context(ctx: SlashContext) -> None:
+    usage = ctx.runtime.agent.context_use()
+    percent = min(100, round(100 * usage.used / max(1, usage.window)))
+    ctx.console.print(
+        Text(
+            f"Context  {usage.used:,} / {usage.window:,} tokens  ·  {percent}%  ·  "
+            f"{usage.turns} turn" + ("" if usage.turns == 1 else "s"),
+            style="bold",
+        )
+    )
+    ctx.console.print(
+        Text(
+            f"Prompt and tools {usage.fixed:,}  ·  "
+            f"Memory {usage.memory:,} / {usage.memory_budget:,}  ·  "
+            + ("Summarized" if usage.summarized else "No summary"),
+            style="jarvis.muted",
+        )
+    )
+
+
+def _steps(ctx: SlashContext) -> None:
+    steps = ctx.status.steps
+    if not steps:
+        ctx.console.print(Text("No tool results in the last turn.", style="jarvis.muted"))
+        return
+    choices = [Choice(str(i), step.plain.splitlines()[0]) for i, step in enumerate(steps)]
+    selected = pick_one(
+        "Tool results", choices, console=ctx.console, prompt_fn=ctx.prompt_fn, summarize=False
+    )
+    if selected is not None:
+        ctx.console.print(steps[int(selected)])
+
+
+_HELP_COLUMNS = 40
+
+
 def _show_help(ctx: SlashContext) -> None:
-    table = Table(show_header=False, box=None, padding=(0, 2))
+    table = Table.grid(padding=(0, 2))
     for name, desc in SLASH_COMMANDS:
-        table.add_row(Text(name, style="jarvis.accent"), Text(desc, style="jarvis.muted"))
+        command = Text(name, style="jarvis.accent")
+        detail = Text(desc, style="jarvis.muted", overflow="fold")
+        if ctx.console.rich.width < _HELP_COLUMNS:
+            table.add_row(command)
+            table.add_row(detail)
+        else:
+            table.add_row(command, detail)
     ctx.console.print(table)
     ctx.console.print(
         Text(
             f"Keys: Enter send · Alt+Enter or \\+Enter newline · Shift+Tab permission mode · "
-            f"{ctx.status.ptt_key} push-to-talk · !cmd shell · Esc cancel · Ctrl+O tool details",
+            f"{ctx.status.ptt_key} push-to-talk · !cmd shell · Esc cancel · Ctrl+O tool details\n"
+            "While working  Enter queue · Ctrl+S steer · ↑ edit queued",
             style="jarvis.muted",
         )
     )
+
+
+def _handle_rename(arg: str, ctx: SlashContext) -> None:
+    if not arg:
+        keys = KeyBindings()
+
+        @keys.add("escape", eager=True)
+        def cancel(event: KeyPressEvent) -> None:
+            event.app.exit(result="")
+
+        try:
+            ask = (
+                ctx.prompt_fn or PromptSession[str](key_bindings=keys, erase_when_done=True).prompt
+            )
+            arg = ask("Session name: ")
+        except EOFError, KeyboardInterrupt:
+            return
+    if name := session_title(arg):
+        ctx.on_rename(name)
+        ctx.console.print(Text("· Session name: " + name, style="jarvis.ok"))
 
 
 def _handle_resume(arg: str, ctx: SlashContext) -> None:
     if arg:
         if ctx.on_load_session(arg):
             ctx.console.print(
-                Text(f"· Resumed session {sanitize_terminal(arg)}.", style="jarvis.ok")
+                Text(
+                    f"· Resumed session {ctx.status.title or sanitize_terminal(arg)}.",
+                    style="jarvis.ok",
+                )
             )
         else:
             ctx.console.print(
                 Text(f"Session {sanitize_terminal(arg)} not found.", style="jarvis.warn")
             )
         return
-    listed = ctx.sessions.list_sessions(limit=12)
+    listed = ctx.sessions.list_sessions(limit=12, cwd=ctx.runtime.folder)
     if not listed:
         ctx.console.print(Text("No saved sessions yet.", style="jarvis.muted"))
         return
     choices = [
-        Choice(s.session_id, s.preview, hint=f"{s.session_id} · {s.turns} turns") for s in listed
+        Choice(
+            s.session_id,
+            s.title or s.preview,
+            hint=f"{s.session_id} · {s.turns} {'turn' if s.turns == 1 else 'turns'}",
+        )
+        for s in listed
     ]
-    picked = pick_one("Resume session", choices, console=ctx.console, prompt_fn=ctx.prompt_fn)
-    if picked and ctx.on_load_session(picked):
-        ctx.console.print(Text(f"· Resumed session {picked}.", style="jarvis.ok"))
+    picked = pick_one(
+        "Resume session", choices, console=ctx.console, prompt_fn=ctx.prompt_fn, summarize=False
+    )
+    if picked:
+        _handle_resume(picked, ctx)
 
 
 def _handle_effort(arg: str, ctx: SlashContext) -> None:
@@ -119,6 +209,7 @@ def _handle_effort(arg: str, ctx: SlashContext) -> None:
         picked = pick_one(
             "Thinking effort",
             [Choice(e, e) for e in valid],
+            summarize=False,
             default=valid.index(ctx.status.effort) if ctx.status.effort in valid else 1,
             console=ctx.console,
             prompt_fn=ctx.prompt_fn,
@@ -228,30 +319,54 @@ def _handle_trust(ctx: SlashContext) -> None:
         ctx.console.print(Text(f"  {sanitize_terminal(folder)}"))
 
 
-def _handle_status(ctx: SlashContext) -> None:
+def _status_rows(ctx: SlashContext) -> list[tuple[str, str]]:
     probed = ctx.runtime.model.probe()
-    rows = [
+    return [
         ("jarvis", __version__),
         ("gateway", ctx.runtime.session.server),
-        ("model", probed.name or "remote"),
+        (
+            "model",
+            (probed.name or "remote")
+            if probed.reachable
+            else probed.report("remote", label="gateway"),
+        ),
         ("session", ctx.session_id),
+        ("name", ctx.status.title or "New session"),
         ("folder", str(ctx.runtime.folder)),
         ("mode", ctx.status.mode.label),
         ("effort", ctx.status.effort),
         ("voice", ctx.status.voice_state),
+        *ctx.status.project_details(),
         ("config", str(paths.config_file())),
         ("audit", str(paths.audit_file())),
     ]
+
+
+def _handle_status(ctx: SlashContext) -> None:
     table = Table(show_header=False, box=None, padding=(0, 2))
-    for key, val in rows:
+    for key, val in _status_rows(ctx):
         table.add_row(Text(key, style="jarvis.muted"), Text(sanitize_terminal(val)))
     ctx.console.print(table)
 
 
 def _handle_settings(ctx: SlashContext) -> None:
     panel = Settings(ctx.status)
-    if ctx.prompt_fn is not None or not ctx.console.is_tty:
-        for label, value, command in panel.matches():
-            ctx.console.print(Text(f"{label}  {sanitize_terminal(value)}  {command}"))
-    elif picked := panel.choose():
-        handle_slash(picked, ctx)
+    for label, value, command in panel.matches():
+        ctx.console.print(Text(f"{label}  {sanitize_terminal(value)}  {command}"))
+
+
+def _open_panel(ctx: SlashContext, command: str) -> None:
+    """Fetch data only on opening a tab, never on a redraw or resize."""
+
+    def load(tab: str) -> PanelData:
+        if tab == "Usage":
+            return PanelData(usage=get_usage(ctx.runtime.session))
+        return PanelData(
+            details=tuple(
+                (label[:1].upper() + label[1:], value) for label, value in _status_rows(ctx)
+            )
+        )
+
+    panel = Settings(ctx.status, tab=command[1:].title(), load=load)
+    if selected := panel.choose():
+        handle_slash(selected, ctx)

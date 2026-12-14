@@ -373,3 +373,53 @@ def test_trust_hides_named_secrets_in_folder_components(
         assert "example-value" not in output
         assert "project" in output
     assert not trust.is_trusted(folder)
+
+
+@pytest.mark.parametrize("slug", ["new/", "comments/abc123/post/"])
+def test_reddit_read_falls_back_to_scoped_evidence_only(tmp_path: Path, slug: str) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content)))
+        if request.url.path.endswith("read"):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": False,
+                    "text": "Could not complete the web lookup. Check the query or public URL.",
+                },
+            )
+        return httpx.Response(200, json={"ok": True, "text": "1. Indexed post"})
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": f"https://old.reddit.com/r/Coffee/{slug}"})
+    assert result.origin == Origin.WEB
+    assert "Indexed post" in result.text
+    assert "snippet" in result.text.lower()
+    assert calls[-1][1]["query"].startswith("site:reddit.com/r/Coffee")
+    assert len(calls) == 2
+    for address in (
+        "https://reddit.com.example.org/r/Coffee/new/",
+        "https://example.org/",
+        "http://127.0.0.1/",
+    ):
+        assert not op.run({"url": address}).ok
+    assert len(calls) == 5
+
+
+def test_reddit_limits_are_not_retried(tmp_path: Path) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(429, json={"error": {"message": "Usage limit reached"}})
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    assert not op.run({"url": "https://www.reddit.com/r/Coffee/new/"}).ok
+    assert len(calls) == 1

@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import contextlib
 import os
+import queue
 import re
 import sys
 from typing import TYPE_CHECKING, Final, TextIO
 
 from rich.console import Console, RenderableType
+from rich.text import Text
 from rich.theme import Theme
+
+from jarvis.tui.frames import SYNC_BEGIN, SYNC_END, FrameOutput
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-
-SYNC_BEGIN: Final = "\x1b[?2026h"
-SYNC_END: Final = "\x1b[?2026l"
 
 _ANSI_ESCAPE: Final = re.compile(
     r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
@@ -58,6 +59,8 @@ class TuiConsole:
 
     def __init__(self, *, file: TextIO | None = None, force_terminal: bool | None = None) -> None:
         """Create an inline console writing to `file` (default `sys.stdout`)."""
+        self._warnings: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self.frames: FrameOutput | None = None
         self._file = sys.stdout if file is None else file
         plain = no_color_enabled()
         self.rich = Console(
@@ -68,6 +71,13 @@ class TuiConsole:
             color_system=None if plain else "standard",
             force_terminal=force_terminal,
         )
+
+    def start_screen(self, rows: int) -> None:
+        """Scroll the shell into history while retaining its native scrollback."""
+        if self.is_tty:
+            with self.sync_frame():
+                self._file.write("\n" * max(0, rows - 1) + "\x1b[H")
+                self._file.flush()
 
     @property
     def stream(self) -> TextIO:
@@ -82,7 +92,9 @@ class TuiConsole:
     @contextlib.contextmanager
     def sync_frame(self) -> Generator[None]:
         """Bracket terminal output with DEC 2026 synchronized update sequences when on a TTY."""
-        use_sync = self.is_tty and not no_color_enabled()
+        use_sync = (
+            self.is_tty and not no_color_enabled() and not (self.frames and self.frames.pending)
+        )
         if use_sync:
             with contextlib.suppress(OSError):
                 self._file.write(SYNC_BEGIN)
@@ -97,7 +109,30 @@ class TuiConsole:
     def print(self, *renderables: RenderableType) -> None:
         """Write permanently to native terminal scrollback inside a synchronized frame."""
         with self.sync_frame():
-            self.rich.print(*renderables)
+            if not self.frames:
+                self.rich.print(*renderables)
+                return
+            with self.rich.capture() as capture:
+                self.rich.print(*renderables)
+            self.commit(capture.get())
+
+    def commit(self, text: str) -> None:
+        """Account for hard line endings independently of terminal reflow."""
+        self._file.write(text)
+        self._file.flush()
+        if self.frames:
+            self.frames.history_rows += text.count("\n")
+
+    def warn(self, message: str) -> None:
+        """Queue a gateway notice without writing over a live editor or approval."""
+        self._warnings.put(message)
+
+    def flush_warnings(self) -> None:
+        """Publish notices on the terminal thread when a live turn has yielded."""
+        while not self._warnings.empty():
+            self.print(
+                Text("· " + sanitize_terminal(self._warnings.get_nowait()), style="jarvis.warn")
+            )
 
     def rule(self, title: str = "") -> None:
         """Draw a subtle horizontal divider rule."""

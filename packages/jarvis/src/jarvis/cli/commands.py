@@ -78,12 +78,17 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     except (TesterNotSignedInError, GatewayError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    outcomes: list[str] = []
     try:
-        reply = runtime.agent.handle(prompt_text, Hooks())
+        reply = runtime.agent.handle(prompt_text, Hooks(finished=outcomes.append))
     except GatewayError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
     args.print_answer = {"reply": reply, "server": runtime.session.server}
+    if outcomes and outcomes[-1] != "completed":
+        args.print_answer["error"] = reply
+        print(reply, file=sys.stderr)
+        return 1
     print(reply)
     return 0
 
@@ -325,7 +330,7 @@ def cmd_archive(args: argparse.Namespace, *, ctx: CliContext | None = None) -> i
         sources.extend(sorted(sessions_dir.glob("*.json")))
     included: list[str] = []
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(dest, "x", compression=zipfile.ZIP_DEFLATED) as zf:
         for src in sources:
             if src.is_file():
                 arcname = src.relative_to(paths.state_dir()).as_posix()
@@ -410,16 +415,36 @@ def cmd_uninstall(args: argparse.Namespace, *, ctx: CliContext | None = None) ->
     """Show uninstall instructions and optionally remove local sign-in and cached state."""
     env = ctx or CliContext()
     purged: list[str] = []
-    if getattr(args, "yes", False) and creds_mod.clear(state_dir=env.state_dir):
+    if args.purge_state and not args.yes:
+        print(
+            cliout.check("pass --yes with --purge-state to remove saved sessions", ok=False),
+            file=sys.stderr,
+        )
+        return 2
+    if args.yes and creds_mod.clear(state_dir=env.state_dir):
         purged.append("credentials")
-    if getattr(args, "purge_state", False) or getattr(args, "yes", False):
+    if args.purge_state:
         for folder in (paths.tui_sessions_dir(), paths.vad_cache_file().parent):
             if folder.is_dir():
                 shutil.rmtree(folder)
                 purged.append(str(folder))
     args.uninstall_answer = {"instruction": "uv tool uninstall jarvis", "purged": purged}
+    for item in purged:
+        print(cliout.check(f"removed {item}", ok=True))
     print(cliout.note("Remove the CLI with: uv tool uninstall jarvis"))
     return 0
+
+
+def _invalid_options(args: argparse.Namespace) -> str:
+    if args.print_prompt is not None and args.command:
+        return "use -p on its own, without a subcommand"
+    if args.no_voice and (args.listen or args.command == "listen"):
+        return "listening requires voice input. Remove --no-voice to listen."
+    if args.folder and not Path(args.folder).expanduser().is_dir():
+        return f"not a project folder: {args.folder}"
+    if args.resume_id is not None and args.continue_last:
+        return "choose either --resume or --continue"
+    return ""
 
 
 def dispatch(
@@ -429,11 +454,17 @@ def dispatch(
     ctx: CliContext | None = None,
 ) -> int:
     """Dispatch parsed `jarvis` CLI arguments to the matching handler."""
+    if error := _invalid_options(args):
+        print(f"jarvis: {error}", file=sys.stderr)
+        return 2
     if args.command == "help":
         parser.print_help()
         return 0
     if args.command is None:
-        if args.print_prompt is not None:
+        piped = sys.stdin is not None and not sys.stdin.isatty()
+        if args.print_prompt is not None or (
+            piped and args.resume_id is None and not args.continue_last and not args.listen
+        ):
             return cmd_print(args, ctx=ctx)
         folder = Path(args.folder).expanduser().resolve() if args.folder else None
         env = ctx or CliContext()
@@ -443,7 +474,7 @@ def dispatch(
                 yolo=bool(args.yolo),
                 effort=args.effort,
                 continue_last=bool(args.continue_last),
-                resume_id=args.resume_id or None,
+                resume_id=args.resume_id,
                 listen=bool(args.listen),
                 no_voice=bool(args.no_voice),
                 state_dir=env.state_dir,

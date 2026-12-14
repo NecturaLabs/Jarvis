@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis.client.research import ROUTES
 from jarvis.config import Config, ResearchConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
+from jarvis.web.page import NoTextError, PageError
 from jarvis_host.app import web_ops
+from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
+from jarvis_host.web.searxng import SearchUnavailableError
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.gateway import Exchange
@@ -61,12 +64,12 @@ class ResearchGateway:
             return
         try:
             result = op.run(args)
-        except OperationError:
+        except (OperationError, ValueError) as exc:
             exchange.answer(
                 HTTPStatus.OK,
                 {
                     "ok": False,
-                    "text": "Could not complete the web lookup. Check the query or public URL.",
+                    "text": _reason(exc),
                 },
             )
             return
@@ -81,3 +84,29 @@ def _check_fields(name: str, raw: dict[str, Any]) -> None:
     """
     if raw.keys() - _ALLOWED[name] or (name == "web_read" and "url" not in raw):
         raise ValueError
+
+
+def _reason(exc: Exception) -> str:
+    """Only fixed explanations cross accounts. Never send upstream or network diagnostics."""
+    cause = exc.__cause__
+    if isinstance(cause, RedditBusyError):
+        return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
+    if isinstance(cause, RedditUnavailableError):
+        return "Reddit archive is unavailable. Use indexed results and note any missing comments."
+    if str(exc) == "the Reddit archive does not have that thread yet":
+        return "Reddit thread is not archived yet. Check indexed results for this post."
+    if isinstance(cause, SearchUnavailableError):
+        return "Search is unavailable right now. Use any results already retrieved."
+    return _page_reason(cause)
+
+
+def _page_reason(cause: BaseException | None) -> str:
+    if isinstance(cause, NoTextError):
+        return "This page has no readable text. Try another source."
+    if isinstance(cause, PageError):
+        if cause.status == HTTPStatus.FORBIDDEN:
+            return "The site refused this page (HTTP 403). Use another source."
+        if cause.status:
+            return f"The page returned HTTP {cause.status}."
+        return "The page could not be opened. Check that it is a public web address."
+    return "Could not complete the web lookup. Check the query or public URL."

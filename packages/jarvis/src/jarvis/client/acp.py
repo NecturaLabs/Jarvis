@@ -19,6 +19,9 @@ from jarvis.agent import CallShown, Hooks
 from jarvis.client import trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
+from jarvis.redact import redact
+from jarvis.tui.tool_output import tool_badge
+from jarvis.tui.viewport import fit
 
 if TYPE_CHECKING:
     from jarvis.client.runtime import TesterRuntime
@@ -36,6 +39,7 @@ class GatewayAcpServer:
     transport: Transport | None = None
     yolo: bool = False
     _write_lock: threading.Lock = field(default_factory=threading.Lock)
+    _workers: list[threading.Thread] = field(default_factory=list)
     _sessions: dict[str, TesterRuntime] = field(default_factory=dict)
     _active_cancel: dict[str, threading.Event] = field(default_factory=dict)
 
@@ -54,7 +58,7 @@ class GatewayAcpServer:
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def handle_message(self, msg: dict[str, Any]) -> None:
+    def handle_message(self, msg: dict[str, Any], *, background: bool = False) -> None:
         """Dispatch one incoming JSON-RPC 2.0 ACP request or notification."""
         method = str(msg.get("method") or "")
         req_id = msg.get("id")
@@ -77,7 +81,7 @@ class GatewayAcpServer:
             return
 
         if method == "session/prompt":
-            self._session_prompt(req_id, data)
+            self._session_prompt(req_id, data, background=background)
             return
 
         if method == "session/cancel":
@@ -92,8 +96,14 @@ class GatewayAcpServer:
             self._error(req_id, -32601, f"Method not found: {method}")
 
     def _session_new(self, req_id: object, params: dict[str, Any]) -> None:
-        raw_cwd = str(params.get("cwd") or "").strip()
-        folder = Path(raw_cwd).expanduser().resolve() if raw_cwd else Path.cwd().resolve()
+        raw_cwd = params.get("cwd", ".")
+        try:
+            folder = Path(raw_cwd).expanduser().resolve(strict=True) if raw_cwd else None
+        except OSError, RuntimeError, TypeError, ValueError:
+            folder = None
+        if folder is None or not folder.is_dir():
+            self._error(req_id, -32602, "Choose an existing project folder.")
+            return
         try:
             runtime = build_tester_runtime(
                 folder,
@@ -113,7 +123,7 @@ class GatewayAcpServer:
         self._sessions[sid] = runtime
         self._reply(req_id, {"sessionId": sid})
 
-    def _session_prompt(self, req_id: object, params: dict[str, Any]) -> None:
+    def _session_prompt(self, req_id: object, params: dict[str, Any], *, background: bool) -> None:
         sid = str(params.get("sessionId") or "")
         runtime = self._sessions.get(sid)
         if runtime is None:
@@ -124,11 +134,52 @@ class GatewayAcpServer:
             self._error(req_id, -32602, "Empty prompt.")
             return
 
+        if sid in self._active_cancel:
+            self._error(req_id, -32002, "A prompt is already running in this session.")
+            return
         cancel = threading.Event()
         self._active_cancel[sid] = cancel
+        if not background:
+            self._respond(req_id, sid, prompt_text, cancel)
+            return
+        self._workers = [worker for worker in self._workers if worker.is_alive()]
+        worker = threading.Thread(
+            target=self._respond,
+            args=(req_id, sid, prompt_text, cancel),
+            name="jarvis-acp-prompt",
+            daemon=True,
+        )
+        self._workers.append(worker)
+        worker.start()
+
+    def _tool_update(self, sid: str, call: CallShown, active: dict[str, str]) -> None:
+        title, detail = tool_badge(call)
+        step_id = active.setdefault(call.digest, uuid.uuid4().hex)
+        if call.text is not None:
+            active.pop(call.digest, None)
+        self._notify(
+            "session/update",
+            {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "tool_call" if call.text is None else "tool_call_update",
+                    "toolCallId": step_id,
+                    "title": fit(redact(f"{title} {detail}".strip()), 110),
+                    "status": "in_progress"
+                    if call.text is None
+                    else ("completed" if call.ok else "failed"),
+                },
+            },
+        )
+
+    def _respond(self, req_id: object, sid: str, prompt_text: str, cancel: threading.Event) -> None:
+        runtime = self._sessions[sid]
         sent_len = [0]
+        active: dict[str, str] = {}
 
         def _on_preview(full: str) -> None:
+            if cancel.is_set():
+                return
             delta = full[sent_len[0] :]
             if delta:
                 sent_len[0] = len(full)
@@ -144,47 +195,29 @@ class GatewayAcpServer:
                 )
 
         def _on_call(call: CallShown) -> None:
-            if call.op == "no_action":
+            if call.op == "no_action" or cancel.is_set():
                 return
-            self._notify(
-                "session/update",
-                {
-                    "sessionId": sid,
-                    "update": {
-                        "sessionUpdate": "tool_call" if call.text is None else "tool_call_update",
-                        "toolCallId": call.digest,
-                        "title": call.op,
-                        "status": "in_progress"
-                        if call.text is None
-                        else ("completed" if call.ok else "failed"),
-                    },
-                },
-            )
+            self._tool_update(sid, call, active)
 
+        failure: tuple[int, str] | None = None
         try:
             reply = runtime.agent.handle(
                 prompt_text,
                 Hooks(cancelled=cancel.is_set, preview=_on_preview, call_shown=_on_call),
             )
+            if reply and not sent_len[0]:
+                _on_preview(reply)
         except GatewayError as exc:
-            self._error(req_id, -32002, str(exc))
-            return
+            failure = (-32002, str(exc))
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - every RPC needs a response, even if the worker failed
+            failure = (-32603, "Could not finish this request.")
         finally:
+            # An editor can immediately send its next prompt as soon as we flush the reply.
             self._active_cancel.pop(sid, None)
-
-        if reply and sent_len[0] == 0:
-            self._notify(
-                "session/update",
-                {
-                    "sessionId": sid,
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": reply},
-                    },
-                },
-            )
-        stop_reason = "cancelled" if cancel.is_set() else "end_turn"
-        self._reply(req_id, {"stopReason": stop_reason})
+        if failure:
+            self._error(req_id, *failure)
+        else:
+            self._reply(req_id, {"stopReason": "cancelled" if cancel.is_set() else "end_turn"})
 
     def serve_forever(self) -> int:
         """Read newline-delimited JSON-RPC messages from stdin until EOF."""
@@ -200,7 +233,9 @@ class GatewayAcpServer:
             if not isinstance(parsed, dict):
                 self._error(None, -32600, "Invalid request")
                 continue
-            self.handle_message(parsed)
+            self.handle_message(parsed, background=True)
+        for worker in self._workers:
+            worker.join()
         return 0
 
 

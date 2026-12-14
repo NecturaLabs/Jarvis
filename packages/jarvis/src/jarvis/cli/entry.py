@@ -6,11 +6,12 @@ import io
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, paths
+from jarvis import cliout, config, paths
 from jarvis.cli.commands import dispatch
 from jarvis.cli.parser import REMOVED_CHAT_TIP, build_parser
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import Sequence
 
 _AGENT_REFUSED: frozenset[str | None] = frozenset({None, "login", "listen", "acp"})
@@ -42,6 +43,14 @@ def _agent_payload(command: str, args: object) -> dict[str, object]:
     return {}
 
 
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    try:
+        return dispatch(args, parser)
+    except (config.ConfigError, OSError) as exc:
+        print(cliout.check(str(exc), ok=False, stream=sys.stderr), file=sys.stderr)
+        return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the cross-platform `jarvis` user CLI; returns process exit code."""
     paths.select_app(paths.USER_APP)
@@ -49,15 +58,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Helpful migration tip for users typing the removed `jarvis chat` or `jarvis ask`.
     first = next((arg for arg in raw if arg != "--agent"), None)
-    if first in {"chat", "ask"}:
+    agent_mode = cliout.agent_mode(asked="--agent" in raw)
+    if not agent_mode and first in {"chat", "ask"}:
         print(REMOVED_CHAT_TIP, file=sys.stderr)
         return 2
 
     parser = build_parser()
     # Allow `--agent` either before or after the subcommand for ergonomic scripting.
-    agent_flag = "--agent" in raw
     cleaned = [arg for arg in raw if arg != "--agent"]
-    agent_mode = cliout.agent_mode(asked=agent_flag)
 
     if agent_mode:
         out_p, err_p = io.StringIO(), io.StringIO()
@@ -80,7 +88,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         args = parser.parse_args(cleaned)
 
-    if agent_mode and args.command in _AGENT_REFUSED and args.print_prompt is None:
+    if (
+        agent_mode
+        and args.command in _AGENT_REFUSED
+        and (args.command or args.print_prompt is None)
+    ):
         name = args.command or "jarvis"
         cliout.emit(
             {
@@ -93,17 +105,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     if not agent_mode:
-        return dispatch(args, parser)
+        return _run(args, parser)
 
     out, err = io.StringIO(), io.StringIO()
     with cliout.captured(out, err):
-        code = dispatch(args, parser)
+        code = _run(args, parser)
     cmd_name = args.command or ("print" if args.print_prompt is not None else "jarvis")
     payload = _agent_payload(cmd_name, args)
     if not payload and out.getvalue().strip():
         payload = {"output": out.getvalue().strip()}
-    if err.getvalue().strip() and "error" not in payload:
-        payload["error"] = err.getvalue().strip()
+    if diagnostic := err.getvalue().strip():
+        payload.setdefault("error" if code else "warning", diagnostic)
     cliout.emit({"command": cmd_name, "ok": code == 0, "exit": code, **payload})
     return code
 

@@ -24,6 +24,7 @@ from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
+from jarvis_host.web.arctic import ArcticShift, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
@@ -441,3 +442,30 @@ def test_gateway_routes_cli_effort_like_host_chat(served: Served) -> None:
         assert sent
         assert sent["reasoning_effort"] == expected
         assert body["reasoning_effort"] == effort
+
+
+def test_research_gateway_distinguishes_missing_threads_and_read_failures(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(_self: ArcticShift, _ids: list[str]) -> dict[str, object]:
+        return {}
+
+    def comments(_self: ArcticShift, _id: str, _limit: int) -> list[object]:
+        return []
+
+    def busy(_self: ArcticShift, _ids: list[str]) -> dict[str, object]:
+        raise RedditBusyError(40)
+
+    monkeypatch.setattr(ArcticShift, "posts", missing)
+    monkeypatch.setattr(ArcticShift, "top_comments", comments)
+    with served.cli() as client:
+        route = "/gateway/v1/web/read"
+        data = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/test/"}
+        reply = client.post(route, json=data).json()
+        assert not reply["ok"]
+        assert "archived" in reply["text"]
+        monkeypatch.setattr(ArcticShift, "posts", busy)
+        reply = client.post(route, json=data).json()
+        assert not reply["ok"]
+        assert "busy" in reply["text"]
+        assert "40" in reply["text"]

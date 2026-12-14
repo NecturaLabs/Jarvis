@@ -282,7 +282,8 @@ address first using `jarvis server https://chat.example.com`. See [client setup]
 | Client command | What it does |
 |---|---|
 | `jarvis` | Start an inline conversation. Type `/help` for commands and Shift+Tab to change permissions. |
-| `jarvis --effort high -p "question"` | Send one request through the gateway. Use `producer \| jarvis -p` to read stdin. |
+| `jarvis -r [ID]` / `jarvis -c` | Pick a [saved chat](docs/reference/chat.md#conversations) in this folder or continue the latest. Change its automatic name with `/rename`. |
+| `jarvis --effort high -p "question"` | Send one request through the gateway. Use `producer \| jarvis` to read stdin. |
 | `jarvis login` / `logout` | Sign this computer in to a Jarvis web chat gateway using the device grant (`--server URL`), or sign out and revoke the computer's token ([testers](docs/testers.md)). |
 | `jarvis trust` | List folders trusted for tester mode, or forget one with `--remove FOLDER`. |
 | `jarvis usage` | Show the signed-in account's tier, five-hour and weekly token usage, and hourly transfer limits with local reset times. |

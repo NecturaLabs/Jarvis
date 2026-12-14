@@ -8,7 +8,7 @@ description: How an agent runs the `jarvis` command and reads its answer - `--ag
 Use `jarvisctl` for the Omarchy host and `jarvis` for the gateway client. Both expose
 `--agent`. Client examples include `jarvis --agent server` (server, source, configured,
 default), `jarvis --agent spotify status` and `jarvis --agent usage`. Client failures can
-carry a single `error` string. The bare terminal, login, listen and ACP need interactive
+carry a single `error` string. Successful commands can include a `warning`. The bare terminal, login, listen and ACP need interactive
 or protocol input. They return exit 2 with `--agent`. Use `-p` for one request in a trusted folder.
 
 The CLI uses high effort by default. Web tools call the signed-in gateway. The client reads
@@ -24,7 +24,7 @@ personal guidance from its config directory’s `AGENTS.md` and project guidance
 | `-p` | `command` is `print`, with `reply` and `server` |
 | `spotify status` | `configured`, `linked`. Keep the one-use URL from `spotify login` private. |
 | `wake status` | `available`, plus `phrases` and `vad` when the server responds |
-| `update`, `uninstall` | `instruction` holds the shell command. Uninstall also returns `purged`. |
+| `update`, `uninstall` | `instruction` holds the shell command. Uninstall also returns `purged`. Only `--yes --purge-state` removes sessions and cached VAD. |
 | `logout` | `signed_out`, `server`, `revoked` |
 | `trust` | `folders`, `removed` |
 | `usage` | `server`, `tier`, `paused`, `five_hours`, `week`, `upload`, `download` |

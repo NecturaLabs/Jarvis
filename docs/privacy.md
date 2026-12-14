@@ -2,7 +2,12 @@
 
 The CLI sends [Jarvis instructions](reference/chat.md#jarvis-instructions) with model requests.
 Keep secrets out of them. The gateway receives search terms and page URLs. Its search provider
-receives the query and websites see the host’s request. Web results are untrusted input.
+receives the query and websites see the host’s request. If a Reddit listing or post cannot
+be read, the CLI can send a site search with the public community name and post ID.
+It leaves the original query string out of that search. Web results are untrusted input.
+The terminal’s `/steps` view keeps bounded tool results in memory for the last turn.
+Large pastes stay out of the input history file. Submitted text can still appear in the
+saved conversation.
 
 Jarvis runs on your PC and can use Strata on another machine you own. This page lists what Jarvis
 writes to disk, what leaves the PC and how to remove it.
@@ -188,10 +193,10 @@ With a Strata on this PC, `jarvis doctor` and `jarvis update` read Strata's sign
 GitHub releases (`strata update --check`), and `jarvis update --apply` downloads the newer engine or
 Control Strata offers. These requests carry nothing of Jarvis's.
 
-In coding mode the chat window asks GitHub, through your own `gh` login, for the CI runs of the branch checked out in
-the repository it was opened in (its `origin` on GitHub): `gh run list` with the repository's and the branch's names,
-every 60 s while the window is open. Nothing of Jarvis's goes with it, and it asks nothing outside coding mode. Set
-`chat.project_line = false` to turn it off.
+In a trusted GitHub checkout, the interactive terminal uses your installed `gh` to ask
+GitHub Actions about the current commit once a minute. The query includes the repository
+from `origin` and the commit ID. It sends no file contents or local test output. Set
+`chat.project_line = false` to turn off these checks. Resource readings stay on this computer.
 
 Plugins: while `plugins.enabled` is empty (the default) Jarvis contacts nothing for them. Once you enable
 one, `jarvis plugins install`, `jarvis plugins update` and `jarvis update --apply` (so the daily timer, when

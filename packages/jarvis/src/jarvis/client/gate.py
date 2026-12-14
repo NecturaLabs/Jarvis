@@ -9,9 +9,14 @@ path and byte size. Commands stop after 180 seconds by default unless `[coding.s
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
+import shutil
+import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO
@@ -20,11 +25,12 @@ from jarvis import paths
 from jarvis.client import trust
 from jarvis.client.instructions import reserved
 from jarvis.files import write_atomic_bytes
-from jarvis.operations import Operation, Result
+from jarvis.operations import Operation, Result, current_request
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from threading import Event
 
     from jarvis.audit import AuditLog
 
@@ -117,6 +123,7 @@ class CommandGate:
     prompt: Callable[[str], str] = input
     stream: TextIO | None = None
     audit: AuditLog | None = None
+    on_output: Callable[[str], None] | None = None
 
     def _record(self, event: str, command: str, **extra: object) -> None:
         if self.audit is not None:
@@ -188,34 +195,191 @@ def project_path(root: Path, rel: str) -> Path:
     return resolved
 
 
+_GITHUB_HOST = "github.com"
+_GITHUB_ORIGINS = (
+    f"https://{_GITHUB_HOST}/",
+    f"git@{_GITHUB_HOST}:",
+    f"ssh://git@{_GITHUB_HOST}/",
+)
+_REPOSITORY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}")
+_TEST_DECLARATIONS = (
+    r"^[[:space:]]*((async )?def test_|(it|test)(\.[a-z]+)?[[:space:]]*\(|"
+    r"func Test[A-Z_]|#\[(tokio::)?test\])"
+)
+
+
+def _status_output(folder: Path, stop: Event | None, program: str, *args: str) -> str | None:
+    """Only fixed, noninteractive status probes. Never run a project-local executable."""
+    if stop is not None and stop.is_set():
+        return None
+    binary = shutil.which(program)
+    if (
+        not binary
+        or not Path(binary).is_absolute()
+        or Path(binary).resolve().is_relative_to(folder)
+    ):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_TERMINAL_PROMPT="0",
+        GIT_OPTIONAL_LOCKS="0",
+        GIT_NO_LAZY_FETCH="1",
+        GH_PROMPT_DISABLED="1",
+        GH_NO_UPDATE_NOTIFIER="1",
+        GH_HOST=_GITHUB_HOST,
+    )
+    try:
+        with subprocess.Popen(
+            [binary, *args],
+            cwd=folder,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            return _read_probe(child, stop)
+    except OSError:
+        return None
+
+
+def _read_probe(child: subprocess.Popen[bytes], stop: Event | None) -> str | None:
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and not (stop and stop.is_set()):
+        try:
+            data, _ = child.communicate(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            continue
+        return data.decode("utf-8", errors="replace").strip() if child.returncode == 0 else None
+    child.kill()
+    return None
+
+
+def project_checks(
+    folder: Path, state_dir: Path | None, stop: Event | None = None
+) -> tuple[str, str | None] | None:
+    """Get Actions run states for this trusted checkout's HEAD, never another branch's result."""
+    if not (folder / ".git").exists() or not trust.is_trusted(folder, state_dir):
+        return None
+    origin = _status_output(
+        folder, stop, "git", "config", "--local", "--no-includes", "--get", "remote.origin.url"
+    )
+    if not origin:
+        return None
+    prefix = next((p for p in _GITHUB_ORIGINS if origin.startswith(p)), None)
+    if not prefix:
+        return None
+    repo = origin.removeprefix(prefix).removesuffix("/").removesuffix(".git")
+    if not _REPOSITORY.fullmatch(repo) or repo.split("/")[1] in {".", ".."}:
+        return None
+    sha = _status_output(folder, stop, "git", "rev-parse", "--verify", "HEAD")
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None
+    runs = _status_output(
+        folder,
+        stop,
+        "gh",
+        "run",
+        "list",
+        "--repo",
+        f"{_GITHUB_HOST}/{repo}",
+        "--commit",
+        sha,
+        "--limit",
+        "100",
+        "--json",
+        "status,conclusion",
+    )
+    return sha, runs
+
+
+def count_test_declarations(
+    folder: Path, state_dir: Path | None, stop: Event | None = None
+) -> int | None:
+    """Estimate indexed test definitions without importing a project or running a test."""
+    if not (folder / ".git").exists() or not trust.is_trusted(folder, state_dir):
+        return None
+    counts = _status_output(
+        folder,
+        stop,
+        "git",
+        "-c",
+        "core.fsmonitor=false",
+        "grep",
+        "--cached",
+        "--threads=1",
+        "-h",
+        "-c",
+        "-I",
+        "-E",
+        _TEST_DECLARATIONS,
+        "--",
+        "*test*.py",
+        "*.test.*",
+        "*.spec.*",
+        "*_test.go",
+        "*.rs",
+    )
+    return sum(int(n) for n in counts.splitlines() if n.isdecimal()) if counts else None
+
+
 def _shell_argv(command: str) -> list[str]:
     if os.name == "nt":
         return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command]
     return ["/bin/sh", "-c", command]
 
 
-def run_local_command(command: str, cwd: Path, *, timeout_s: int = DEFAULT_TIMEOUT_S) -> Result:
+def _collect_command(
+    proc: subprocess.Popen[bytes], timeout_s: int, cancelled: Callable[[], bool]
+) -> tuple[bytes, bytes] | Result:
+    deadline = time.monotonic() + max(1, timeout_s)
+    while True:
+        try:
+            return proc.communicate(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            stop = cancelled()
+            if stop or time.monotonic() >= deadline:
+                break
+    with contextlib.suppress(ProcessLookupError):
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    reason = "Command cancelled." if stop else f"Command timed out after {timeout_s} seconds."
+    return Result(reason, ok=False)
+
+
+def run_local_command(
+    command: str,
+    cwd: Path,
+    *,
+    timeout_s: int = DEFAULT_TIMEOUT_S,
+    on_output: Callable[[str], None] | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> Result:
     """Run one shell command in `cwd` across Linux, macOS, and Windows with a hard timeout."""
     if not command.strip():
         return Result("Provide a command to run.", ok=False)
+    if cancelled():
+        return Result("Command cancelled.", ok=False)
     try:
-        proc = subprocess.run(
+        with subprocess.Popen(
             _shell_argv(command),
             cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1, timeout_s),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return Result(f"Command timed out after {timeout_s} seconds.", ok=False)
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as proc:
+            response = _collect_command(proc, timeout_s, cancelled)
+            if isinstance(response, Result):
+                return response
+            stdout, stderr = response
     except OSError as exc:
         return Result(f"Could not run command: {exc}", ok=False)
-    combined = (proc.stdout or "") + (
-        ("\n" if proc.stdout and proc.stderr else "") + proc.stderr if proc.stderr else ""
-    )
+    combined = (stdout + (b"\n" if stdout and stderr else b"") + stderr).decode("utf-8", "replace")
+    if on_output is not None:
+        on_output(combined[-4096:])
     if len(combined) > MAX_OUTPUT_CHARS:
         combined = combined[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
     header = f"exit {proc.returncode}"
@@ -235,7 +399,14 @@ def shell_operation(
         command = str(args["command"])
         if not gate.approve(command):
             return Result("Command refused by user.", ok=False)
-        return run_local_command(command, root, timeout_s=timeout_s)
+        request = current_request()
+        return run_local_command(
+            command,
+            root,
+            timeout_s=timeout_s,
+            on_output=gate.on_output,
+            cancelled=request.cancelled if request else lambda: False,
+        )
 
     return Operation(
         name="run_command",
@@ -405,6 +576,23 @@ def _write_folder_file(
     return Result(f"Wrote {rel.as_posix()} ({format_size(len(encoded))}).", acted=True)
 
 
+_EXCERPT = 320
+
+
+def edit_preview(label: str, args: dict[str, Any]) -> str:
+    """Show literal excerpts, including the replacement target, before a write."""
+    if "content" not in args:
+        return label
+    content = str(args["content"])
+    rows = [f"{label} ({format_size(len(content.encode('utf-8')))})"]
+    for key, prefix in (("find", "-"), ("content", "+")):
+        if key in args:
+            value = str(args[key])
+            excerpt = terminal_text(value[:_EXCERPT])
+            rows.append(f"{prefix} {excerpt}" + ("…" if len(value) > _EXCERPT else ""))
+    return "\n".join(rows)
+
+
 def file_operations(
     root: Path,
     *,
@@ -419,7 +607,14 @@ def file_operations(
             gate is not None
             and not gate.yolo
             and gate.confirm_edit is not None
-            and not gate.confirm_edit("Write " + terminal_text(str(args["path"])))
+            and not gate.confirm_edit(
+                edit_preview(
+                    str(args.get("mode", "write")).capitalize()
+                    + " "
+                    + terminal_text(str(args["path"])),
+                    args,
+                )
+            )
         ):
             return Result("File edit refused.", ok=False)
         return _write_folder_file(root, args, notify)

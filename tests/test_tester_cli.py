@@ -5,7 +5,9 @@ import io
 import json
 import os
 import stat
-from typing import TYPE_CHECKING
+import sys
+import threading
+from typing import TYPE_CHECKING, override
 from unittest.mock import Mock
 
 import httpx
@@ -63,6 +65,8 @@ from jarvis.voice_client import VoiceClientError
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from rich.console import RenderableType
 
 
 class FakeGateway:
@@ -1388,3 +1392,342 @@ def test_gateway_honors_explicit_coding_temperature(tmp_path: Path, temperature:
     runtime = build_tester_runtime(tmp_path, options=opts, cfg=cfg)
     runtime.agent.handle("hello", Hooks())
     assert json.loads(gateway.requests[0].content)["temperature"] == temperature
+
+
+@pytest.mark.parametrize("args", [["chat"], ["ask"], ["-p", "hi", "acp"], ["-p", "hi", "status"]])
+def test_agent_usage_errors_have_one_envelope(
+    args: list[str], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    assert user_cli.main(["--agent", *args]) == 2
+    captured = capsys.readouterr()
+    assert not captured.err
+    (line,) = captured.out.splitlines()
+    data = json.loads(line)
+    assert data["error"]
+    assert not data["ok"]
+    assert data["exit"] == 2
+
+
+def test_bad_paths_and_config_have_clean_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "file"
+    bad.touch()
+    assert user_cli.main(["archive", str(bad / "archive.zip")]) == 1
+    assert capsys.readouterr().err
+    assert user_cli.main(["--agent", "--folder", str(bad), "--yolo", "-p", "hello"]) == 2
+    assert str(bad) in json.loads(capsys.readouterr().out)["error"]
+    config_path = paths.config_file()
+    config_path.parent.mkdir(exist_ok=True, parents=True)
+    config_path.write_text("[client\n")
+    assert user_cli.main(["--agent", "status"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert not data["ok"]
+    assert str(config_path) in data["error"]
+
+
+def test_uninstall_keeps_sessions_without_explicit_purge() -> None:
+    sessions = paths.tui_sessions_dir()
+    sessions.mkdir(parents=True)
+    saved = sessions / "keep.json"
+    saved.write_text("{}")
+    assert user_cli.main(["uninstall", "--yes"]) == 0
+    assert saved.is_file()
+    assert user_cli.main(["uninstall", "--purge-state"]) == 2
+    assert saved.is_file()
+    assert user_cli.main(["uninstall", "--yes", "--purge-state"]) == 0
+    assert not saved.exists()
+
+
+def test_one_shot_reports_model_failure(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def offline(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline")
+
+    trust.trust(tmp_path, state_dir=tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["--folder", str(tmp_path), "-p", "hi"])
+    ctx = CliContext(state_dir=signed_client.state_dir, transport=httpx.MockTransport(offline))
+    assert dispatch(args, parser, ctx=ctx) == 1
+    assert args.print_answer["error"]
+
+
+def test_bare_pipe_runs_one_shot(
+    signed_client: CliContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("pipe message"))
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["--folder", str(tmp_path)])
+    assert dispatch(args, parser, ctx=signed_client) == 0
+    assert args.print_answer["reply"] == "ok"
+
+
+def test_resume_flag_shows_picker_or_reports_bad_id(
+    signed_client: CliContext,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    picker = Mock(return_value=None)
+    monkeypatch.setattr("jarvis.tui.slash.pick_one", picker)
+    monkeypatch.setattr(
+        "jarvis.tui.app.Composer", Mock(return_value=Mock(prompt=Mock(return_value=None)))
+    )
+    store = SessionStore(tmp_path / "sessions")
+    store.save_meta("123456789abc", cwd=tmp_path, preview="project session", turns=1)
+    store.save_meta("123456789def", cwd=tmp_path / "other", preview="another session", turns=2)
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["--folder", str(tmp_path), "-r"])
+    assert dispatch(args, parser, ctx=signed_client) == 0
+    picker.assert_called_once()
+    choices = picker.call_args.args[1]
+    assert [c.value for c in choices] == ["123456789abc"]
+    assert "1 turn" in choices[0].hint
+    assert "1 turns" not in choices[0].hint
+    args = parser.parse_args(["--folder", str(tmp_path), "-r", "bad-id"])
+    assert dispatch(args, parser, ctx=signed_client) == 2
+    assert "bad-id" in capsys.readouterr().out
+
+
+def test_no_voice_cannot_start_a_listener(monkeypatch: pytest.MonkeyPatch) -> None:
+    listener = Mock(return_value=0)
+    monkeypatch.setattr("jarvis.cli.commands.cmd_listen", listener)
+    assert user_cli.main(["--no-voice", "listen"]) == 2
+    listener.assert_not_called()
+
+
+def test_successful_agent_diagnostics_are_warnings(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def respond(*_args: object) -> int:
+        print("warning", file=sys.stderr)
+        return 0
+
+    monkeypatch.setattr("jarvis.cli.entry.dispatch", respond)
+    assert user_cli.main(["--agent", "status"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["warning"] == "warning"
+    assert "error" not in answer
+
+
+def test_usage_notice_writes_only_on_terminal_thread(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    calls = []
+    console = TuiConsole(file=io.StringIO())
+    write = console.print
+
+    def record(*args: RenderableType) -> None:
+        calls.append(threading.current_thread())
+        write(*args)
+
+    monkeypatch.setattr(console, "print", record)
+    lines = iter(["hello", "/exit"])
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        prompt_fn=lambda _: next(lines),
+        transport=signed_client.transport,
+        console=console,
+        no_voice=True,
+    )
+    assert run_tui(opts) == 0
+    assert calls
+    assert all(thread is threading.main_thread() for thread in calls)
+
+
+def test_auto_title_rename_and_resume_preserve_first_request(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    store = SessionStore(tmp_path / "sessions")
+
+    def run(*commands: str, resume: bool = False) -> str:
+        out = io.StringIO()
+        lines = iter((*commands, "/exit"))
+        opts = TuiOptions(
+            folder=tmp_path,
+            state_dir=tmp_path,
+            transport=signed_client.transport,
+            no_voice=True,
+            continue_last=resume,
+            console=TuiConsole(file=out),
+            prompt_fn=lambda _: next(lines),
+        )
+        assert run_tui(opts) == 0
+        return out.getvalue()
+
+    run("Repair checkout totals\n\nDetailed reproduction", "a follow-up")
+    [first] = store.list_sessions()
+    assert first.title == "Repair checkout totals"
+    assert first.turns == 2
+    assert "Repair checkout totals" in run("/status", resume=True)
+    run("/rename  Billing  字", resume=True)
+    [named] = store.list_sessions()
+    assert named.title == "Billing 字"
+    assert named.preview == first.preview
+    assert named.session_id == first.session_id
+    assert named.turns == 2
+    assert "Billing 字" in run("/resume", "1", "next request")
+    [updated] = store.list_sessions()
+    assert updated.title == named.title
+    assert updated.turns == 3
+    run("/rename", "New job", "/clear", "Other work")
+    names = {s.title for s in store.list_sessions()}
+    assert names == {"Billing 字", "New job", "Other work"}
+
+
+def test_session_names_sanitize_and_upgrade_old_metadata(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    meta = store.save_meta("123456789abc", cwd=tmp_path, preview="first title", turns=1)
+    old = json.loads(meta.read_text())
+    old.pop("title", None)
+    meta.write_text(json.dumps(old))
+    [restored] = store.list_sessions()
+    assert restored.title == "first title"
+    store.save_meta("112233445566", cwd=tmp_path, turns=1, preview="\x1b[2J\n" + "猫" * 100)
+    title = store.resolve("112233")
+    assert title
+    assert "猫" in title.title
+    assert "\x1b" not in title.title
+    assert "\n" not in title.title
+    assert len(title.title) < 100
+
+
+def test_failed_first_turn_is_not_a_phantom_session(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    lines = iter(["trigger-429", "/exit"])
+    output = io.StringIO()
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                transport=signed_client.transport,
+                console=TuiConsole(file=output),
+                prompt_fn=lambda _: next(lines),
+                no_voice=True,
+            )
+        )
+        == 0
+    )
+    assert not SessionStore(tmp_path / "sessions").list_sessions(cwd=tmp_path)
+    assert "limit" in output.getvalue().lower()
+
+
+def test_shell_permission_does_not_outlive_mode_or_session(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    )
+    monkeypatch.setattr("jarvis.tui.app.build_tester_runtime", Mock(return_value=runtime))
+    composer = Mock()
+    monkeypatch.setattr("jarvis.tui.app.Composer", composer)
+    commands = iter(["/rename first", "/clear", "/resume", "cycle", None])
+    monkeypatch.setattr(
+        "jarvis.tui.slash.pick_one", lambda _title, choices, **_opts: choices[0].value
+    )
+
+    def prompt(*, prefill: str) -> str | None:
+        assert not prefill
+        cmd = next(commands)
+        if cmd != "/rename first":
+            assert not runtime.gate.allow_all
+        runtime.gate.allow_all = True
+        if cmd == "cycle":
+            for _ in range(3):
+                composer.call_args.args[1].mode = composer.call_args.kwargs["on_cycle_mode"]()
+            assert not runtime.gate.allow_all
+            return "/exit"
+        if cmd == "/rename first":
+            runtime.gate.allow_all = False
+        return cmd
+
+    composer.return_value.prompt.side_effect = prompt
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                no_voice=True,
+                console=TuiConsole(file=io.StringIO()),
+            )
+        )
+        == 0
+    )
+
+
+def test_acp_cancel_reaches_a_prompt_in_progress(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = io.StringIO()
+    server = GatewayAcpServer(stdout=output, state_dir=tmp_path, transport=signed_client.transport)
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    )
+    started = threading.Event()
+
+    def handle(_prompt: str, hooks: Hooks) -> str:
+        started.set()
+        for _ in range(50):
+            if hooks.cancelled():
+                return ""
+            threading.Event().wait(0.01)
+        return "finished"
+
+    monkeypatch.setattr(runtime.agent, "handle", handle)
+    monkeypatch.setattr("jarvis.client.acp.build_tester_runtime", lambda *_a, **_kw: runtime)
+    server.handle_message({"id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
+    sid = json.loads(output.getvalue())["result"]["sessionId"]
+
+    def incoming() -> Iterator[str]:
+        yield json.dumps(
+            {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "work"}}
+        )
+        assert started.wait(1)
+        yield json.dumps({"method": "session/cancel", "params": {"sessionId": sid}})
+
+    server.stdin = Mock()
+    server.stdin.__iter__ = lambda _self: incoming()
+    assert server.serve_forever() == 0
+    assert json.loads(output.getvalue().splitlines()[-1])["result"]["stopReason"] == "cancelled"
+
+
+def test_acp_rejects_malformed_project_paths_without_ending_the_connection(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    out = io.StringIO()
+    server = GatewayAcpServer(stdout=out, state_dir=tmp_path, transport=signed_client.transport)
+    for index, cwd in enumerate(("bad\x00path", str(tmp_path / "missing"), str(tmp_path))):
+        server.handle_message({"id": index, "method": "session/new", "params": {"cwd": cwd}})
+    invalid, missing, opened = (json.loads(line) for line in out.getvalue().splitlines())
+    assert invalid["error"]["code"] == missing["error"]["code"] == -32602
+    assert opened["result"]["sessionId"]
+
+
+def test_acp_next_prompt_can_start_as_soon_as_the_reply_arrives(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    class Editor(GatewayAcpServer):
+        @override
+        def _reply(self, req_id: object, result: dict[str, object]) -> None:
+            super()._reply(req_id, result)
+            if req_id == 2:
+                self.handle_message({"id": 3, "method": "session/prompt", "params": params})
+
+    out = io.StringIO()
+    server = Editor(stdout=out, state_dir=tmp_path, transport=signed_client.transport)
+    server.handle_message({"id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
+    params = {"sessionId": json.loads(out.getvalue())["result"]["sessionId"], "prompt": "work"}
+    server.handle_message({"id": 2, "method": "session/prompt", "params": params})
+    assert json.loads(out.getvalue().splitlines()[-1])["result"]["stopReason"] == "end_turn"

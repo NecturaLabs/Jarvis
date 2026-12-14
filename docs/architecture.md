@@ -38,9 +38,12 @@ The uv workspace has two source roots. Paths below are relative to
 
 - `cli/commands.py` and `client/acp.py` share `coding.py` budgets and `instructions.py` guidance.
   `research.py` and `spotify.py` call the gateway.
-- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `viewport.py` and
-  `slash.py`. `live.py` uses `activity.py` during turns. `console.py`, `tool_output.py` and `diff.py`
-  render output. `sessions.py` saves chats and `modes.py` tracks approvals.
+- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`, `viewport.py` and
+  `slash.py`. `live.py` uses `activity.py` and `followups.py` during turns. `frames.py` coordinates terminal updates.
+  `console.py`, `transcript.py`, `tool_output.py` and `diff.py`
+  render output. `monitor.py` samples system counters and requests project checks through
+  `client/gate.py` on separate threads. Only the terminal renders the results.
+  `sessions.py` saves chats and `modes.py` tracks approvals.
 - `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
   `ws.py` streams it and `tts.py` plays replies.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and

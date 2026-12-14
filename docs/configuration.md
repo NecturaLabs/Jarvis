@@ -364,6 +364,9 @@ so a shorter question in it recalls nothing. No setting changes this: Jarvis has
 
 The host retains `[channels]` and `[chat]` settings for shared state and typed host requests.
 The standalone terminal uses its own sessions and the client settings above.
+Two settings under `[chat]` control its [status display](reference/chat.md#prompt-status).
+Both default to `true`. Set `toolbar = false` to stop sampling system resources or
+`project_line = false` to disable GitHub Actions lookups and test indicators.
 The old chat window, its settings screen and voice hand-off have been retired.
 
 ## `[strata]`: where and how Strata runs
