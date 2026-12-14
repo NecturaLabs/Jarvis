@@ -10,6 +10,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Run `jarvis` for inline terminal chat or `jarvis -p` for one request. The client uses the
   gateway for model calls, editor sessions, speech and your Jarvis Web Spotify grant.
+  Sessions with a custom input function also run without a Windows console.
 - Set the login address with `jarvis server URL` or restore the release default with
   `jarvis server --reset`. Login still requires device approval in the browser.
 - Use `jarvisctl` for Omarchy services, direct Strata requests and web administration.

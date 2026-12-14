@@ -35,3 +35,5 @@ listening. Speech bursts can reach the server before a wake match. `/wake off` s
 `/spotify` checks the account's connection. `/spotify login` prints a single-use link.
 `/spotify logout` disconnects Spotify for the terminal and Jarvis Web.
 See [the gateway](../web-chat.md#the-gateway-for-testers-computers) for the data exchanged.
+
+When a caller supplies `TuiOptions.prompt_fn`, the session reads from it without opening a terminal.

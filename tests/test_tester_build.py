@@ -91,7 +91,13 @@ def test_user_cli_commands_and_agent_format(
     assert "spotify-login" not in help_out
 
 
-def test_inline_tui_handles_slash_commands_and_turn(tmp_path: Path) -> None:
+def test_inline_tui_handles_slash_commands_and_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_console(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Injected input must not open a terminal")
+
+    monkeypatch.setattr("jarvis.tui.app.Composer", no_console)
     state = tmp_path / "state"
     project = tmp_path / "proj"
     project.mkdir()

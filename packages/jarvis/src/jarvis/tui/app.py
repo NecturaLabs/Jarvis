@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import queue
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -203,17 +204,21 @@ class _Interactive:
             prompt_fn=self.opts.prompt_fn,
         )
 
-        self.composer = Composer(
+        self.runner = TurnRunner(
+            self.console,
+            self.folder,
+            on_context_pct=lambda pct: setattr(self.status, "context_pct", pct),
+        )
+
+    @cached_property
+    def composer(self) -> Composer:
+        """Open terminal input only when the session needs an interactive prompt."""
+        return Composer(
             self.folder,
             self.status,
             on_cycle_mode=self._cycle_mode,
             on_ptt_toggle=self._toggle_ptt,
             history_file=(self.opts.state_dir / "tui-history") if self.opts.state_dir else None,
-        )
-        self.runner = TurnRunner(
-            self.console,
-            self.folder,
-            on_context_pct=lambda pct: setattr(self.status, "context_pct", pct),
         )
 
     def _load_session(self, sid: str) -> bool:
@@ -236,7 +241,6 @@ class _Interactive:
                 self.wake_client.stop()
                 self.wake_client = None
             self.status.voice_state = "off"
-            self.composer.voice_pending = None
             return "Wake-word listening stopped."
         if self.opts.no_voice:
             return "Voice is disabled (--no-voice)."
@@ -260,7 +264,6 @@ class _Interactive:
         except VoiceClientError as exc:
             self.status.voice_state = "off"
             return f"Could not start wake listening: {exc}"
-        self.composer.voice_pending = lambda: not self.wake_queue.empty()
         self.wake_client = client
         return WAKE_DISCLOSURE
 
@@ -396,6 +399,9 @@ class _Interactive:
             self.console.print(Text(f"\u276f {sanitize_terminal(spoken)}", style="jarvis.user"))
             return spoken
         if self.opts.prompt_fn is None:
+            self.composer.voice_pending = (
+                (lambda: not self.wake_queue.empty()) if self.wake_client is not None else None
+            )
             return self.composer.prompt(prefill=prefill)
         try:
             return self.opts.prompt_fn("\u276f ")
