@@ -548,6 +548,7 @@ class GatewayModel:
         self._on_warning = on_warning
         self._clock = clock
         self._warned: set[str] = set()
+        self.on_context_window: Callable[[int], None] | None = None
 
     def _note_warning(self, response: httpx.Response) -> None:
         raw = (response.headers.get(WARNING_HEADER) or "").strip()
@@ -584,6 +585,8 @@ class GatewayModel:
         state_obj = first.get("status")
         state = state_obj.get("value") if isinstance(state_obj, dict) else None
         ctx = first.get("context_length")
+        if type(ctx) is int and ctx > 0 and self.on_context_window is not None:
+            self.on_context_window(ctx)
         vision = first.get("vision")
         return ModelStatus(
             reachable=True,
@@ -622,6 +625,7 @@ class GatewayModel:
         """
         body: dict[str, Any] = {
             "messages": messages,
+            "temperature": 0.0,
             "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
         }
         if thinking is None:

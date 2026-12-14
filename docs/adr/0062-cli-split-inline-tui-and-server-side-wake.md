@@ -1,6 +1,6 @@
 # ADR: Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-14 (below)
 **Date:** 2026-12-13
 **Supersedes:** [ADR 0028](0028-voice-and-chat-as-two-channels.md) (the Textual chat window and `chat_hand_off`), [ADR 0030](0030-one-conversation-across-voice-and-chat.md), [ADR 0035](0035-one-session-for-voice-and-chat.md)
 **Amends:** [ADR 0058](0058-webchat-live-speech.md) (private wake models never leave the server; clients gate audio with public Silero VAD), [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) (workspace packaging, default server, gateway Spotify and voice, inline TUI and ACP)
@@ -45,3 +45,15 @@ Chosen option: 1. It enforces package isolation structurally, gives the owner an
 - [ADR 0058](0058-webchat-live-speech.md): amended so wake models stay server-side behind browser/CLI Silero VAD gating.
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): amended by the workspace split, gateway Spotify/voice routes, and inline TUI.
 - [Architecture](../architecture.md), [Models and voices](../models.md), [Testers](../testers.md), [Web chat](../web-chat.md).
+
+## Amendment (2026-12-14): CLI coding and web access
+
+The client uses the host’s authenticated public search and page reader so a device needs
+no local search service. Project tools and arithmetic remain local. Coding has the larger
+reply and reasoning allowances by default. Optional services load on demand to keep their
+schemas out of ordinary coding turns.
+
+The owner wants Jarvis to work alongside other assistants without inheriting their rules.
+The CLI reads only its config directory’s `AGENTS.md` and the exact trusted project’s
+`.jarvis/AGENTS.md`. It never searches parent folders for instructions. Both files enter
+the model context. Permission checks stay in code.

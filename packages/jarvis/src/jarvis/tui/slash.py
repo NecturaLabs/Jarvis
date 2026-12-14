@@ -14,6 +14,7 @@ from jarvis.client.client import GatewayError, format_usage_lines, get_usage
 from jarvis.tui.composer import SLASH_COMMANDS
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.picker import Choice, pick_one
+from jarvis.tui.settings import Settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -48,6 +49,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
         return False
     handlers = {
         "/help": _show_help,
+        "/config": _handle_settings,
         "/model": _handle_model,
         "/usage": _handle_usage,
         "/trust": _handle_trust,
@@ -127,7 +129,7 @@ def _handle_effort(arg: str, ctx: SlashContext) -> None:
     if choice not in valid:
         ctx.console.print(Text(f"Effort must be one of: {', '.join(valid)}", style="jarvis.warn"))
         return
-    ctx.status.effort = choice
+    ctx.status.effort = valid[valid.index(choice)]
     saved = config.load()
     updated = saved.model_copy(
         update={"client": saved.client.model_copy(update={"effort": choice})}  # type: ignore[arg-type]
@@ -244,3 +246,12 @@ def _handle_status(ctx: SlashContext) -> None:
     for key, val in rows:
         table.add_row(Text(key, style="jarvis.muted"), Text(sanitize_terminal(val)))
     ctx.console.print(table)
+
+
+def _handle_settings(ctx: SlashContext) -> None:
+    panel = Settings(ctx.status)
+    if ctx.prompt_fn is not None or not ctx.console.is_tty:
+        for label, value, command in panel.matches():
+            ctx.console.print(Text(f"{label}  {sanitize_terminal(value)}  {command}"))
+    elif picked := panel.choose():
+        handle_slash(picked, ctx)

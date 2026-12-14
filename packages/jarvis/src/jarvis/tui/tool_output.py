@@ -28,6 +28,8 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
         "web_read": ("Web", "url", ""),
+        "web_search": ("Search", "query", ""),
+        "calculate": ("Calculate", "expression", ""),
     }
     if op in fields:
         title, field_name, default = fields[op]
@@ -44,6 +46,8 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
 
 def activity_label(call: CallShown) -> str:
     """Name the current action without echoing arguments into the status line."""
+    if call.op == "web_search":
+        return "Searching the web"
     title, _ = tool_badge(call)
     return {
         "Read": "Reading file",

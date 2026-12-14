@@ -12,11 +12,12 @@ import httpx
 import pytest
 
 from jarvis import cli as user_cli
-from jarvis import paths
+from jarvis import config, paths
+from jarvis.agent import Hooks
 from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.cli.commands import dispatch
-from jarvis.client import build_info, trust
+from jarvis.client import build_info, instructions, trust
 from jarvis.client import creds as creds_mod
 from jarvis.client.acp import GatewayAcpServer
 from jarvis.client.cli import CliContext, cmd_login, cmd_logout, cmd_server, cmd_trust, cmd_usage
@@ -43,12 +44,18 @@ from jarvis.client.gate import (
     run_local_command,
     shell_operation,
 )
-from jarvis.client.runtime import RuntimeOptions, build_tester_runtime, run_tester_ask
+from jarvis.client.runtime import (
+    RuntimeOptions,
+    build_tester_runtime,
+    run_tester_ask,
+)
+from jarvis.client.runtime import tester_status_lines as status_lines
+from jarvis.client.runtime import tester_usage_lines as usage_lines
 from jarvis.client.spotify import spotify_operations
 from jarvis.model import Delta, Thinking
 from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
-from jarvis.tui.composer import SLASH_COMMANDS
+from jarvis.tui.composer import SLASH_COMMANDS, list_project_files
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.sessions import SessionStore
 from jarvis.voice_client import VoiceClientError
@@ -64,6 +71,7 @@ class FakeGateway:
     def __init__(self) -> None:
         self.polls = 0
         self.chat_calls = 0
+        self.requests: list[httpx.Request] = []
         self.refresh_calls = 0
         self.files: dict[str, str] = {}
 
@@ -88,6 +96,7 @@ class FakeGateway:
 
     def _chat(self, req: httpx.Request) -> httpx.Response:
         self.chat_calls += 1
+        self.requests.append(req)
         if req.headers.get("Authorization") == "Bearer acc-1":
             return httpx.Response(401, json={"error": {"code": "invalid_token"}})
         body = json.loads(req.content)
@@ -1052,3 +1061,297 @@ def test_plain_answer_needs_no_external_action(tmp_path: Path, signed_client: Cl
     args = parser.parse_args(["tools"])
     assert dispatch(args, parser, ctx=signed_client) == 0
     assert set(args.tools_answer["tools"]) == set(runtime.registry.names()) - {"no_action"}
+
+
+@pytest.mark.usefixtures("signed_client")
+@pytest.mark.parametrize("effort", ["none", "high"])
+def test_print_forwards_effort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, effort: str
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    requests: list[dict[str, object]] = []
+    gateway = FakeGateway()
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/completions"):
+            requests.append(json.loads(req.content))
+        return gateway.transport().handle_request(req)
+
+    ctx = CliContext(state_dir=tmp_path, transport=httpx.MockTransport(handle))
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["--folder", str(tmp_path), "--effort", effort, "-p", "hello"])
+    assert dispatch(args, parser, ctx=ctx) == 0
+    assert requests[0]["reasoning_effort"] == effort
+
+
+def test_cli_uses_chat_memory_settings_and_gateway_context(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    cfg = config.Config(chat=config.ChatConfig(memory_tokens=7890, memory_idle_s=0))
+    runtime = build_tester_runtime(
+        tmp_path,
+        cfg=cfg,
+        options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport),
+    )
+    assert runtime.model.is_loaded()
+    usage = runtime.agent.context_use()
+    assert usage.window == 65536
+    assert usage.memory_budget == 7890
+    memory = runtime.agent.memory
+    memory.summary = "previous conversation"
+    memory.last = 100
+    assert not memory.expire(401)
+    assert memory.summary == "previous conversation"
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_research_uses_signed_gateway_and_marks_results(tmp_path: Path) -> None:
+    calls = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path, json.loads(req.content)))
+        assert req.headers["Authorization"] == "Bearer acc-2"
+        return httpx.Response(200, json={"text": "outside", "ok": True, "origin": "tool_status"})
+
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=httpx.MockTransport(handle))
+    )
+    for name, args in (
+        ("web_search", {"query": "news"}),
+        ("web_read", {"url": "https://example.org"}),
+    ):
+        op = runtime.registry.get(name)
+        assert op
+        assert op.sends_out
+        assert not op.side_effect
+        result = op.run(args)
+        assert result.origin == Origin.WEB
+        assert result.text == "outside"
+        assert calls[-1] == ("POST", "/gateway/v1/" + name.replace("_", "/"), args)
+    calc = runtime.registry.get("calculate")
+    assert calc
+    assert "409.5" in calc.run({"expression": "2340 * 0.175"}).text
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_only_jarvis_instructions_reach_the_model(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    (root / ".jarvis").mkdir(parents=True)
+    (root / ".claude").mkdir()
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "AGENTS.md").write_text("User rule from Jarvis")
+    (root / ".jarvis" / "AGENTS.md").write_text("Jarvis project rule")
+    for path in (
+        tmp_path / "AGENTS.md",
+        root / "AGENTS.md",
+        root / "CLAUDE.md",
+        root / ".claude" / "rules.md",
+    ):
+        path.write_text("foreign guidance")
+    gateway = FakeGateway()
+    opts = RuntimeOptions(state_dir=tmp_path, transport=gateway.transport())
+
+    def received() -> str:
+        runtime = build_tester_runtime(root, options=opts)
+        runtime.agent.handle("hello", Hooks())
+        return json.loads(gateway.requests[-1].content)["messages"][0]["content"]
+
+    before = received()
+    assert "User rule from Jarvis" in before
+    assert "Jarvis project rule" not in before
+    trust.trust(root, state_dir=tmp_path)
+    runtime = build_tester_runtime(root, options=opts)
+    prompt = received()
+    assert "Jarvis project rule" in prompt
+    assert "foreign guidance" not in prompt
+    assert not list_project_files(root)
+    for name, args in (
+        ("list_files", {}),
+        ("read_file", {"path": "AGENTS.md"}),
+        ("search_files", {"query": "foreign"}),
+    ):
+        op = runtime.registry.get(name)
+        assert op
+        result = op.run(args)
+        assert "foreign guidance" not in result.text
+        assert "CLAUDE.md" not in result.text
+    (root / ".jarvis" / "AGENTS.md").unlink()
+    (root / ".jarvis" / "AGENTS.md").symlink_to(root / "CLAUDE.md")
+    assert "foreign guidance" not in received()
+
+
+def test_cli_exact_edits_preserve_unrelated_content(tmp_path: Path) -> None:
+    target = tmp_path / "task.py"
+    target.write_bytes(b"first\r\nold\r\nlast\r\n")
+    ops = {op.name: op for op in file_operations(tmp_path, on_written=lambda *_: None)}
+    edit = ops["write_file"]
+    req = {"path": "task.py", "mode": "edit", "find": "old", "content": "new"}
+    assert edit.run(req).ok
+    assert target.read_bytes() == b"first\r\nnew\r\nlast\r\n"
+    assert not edit.run(req).ok
+    assert not edit.run({**req, "find": "s"}).ok
+    assert target.read_bytes() == b"first\r\nnew\r\nlast\r\n"
+    assert (
+        ops["read_file"].run({"path": "task.py", "from_line": 2, "lines": 1}).text.strip() == "new"
+    )
+
+
+def test_cli_project_tools_are_ready_and_other_groups_load_on_demand(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    )
+
+    def names(*groups: str) -> set[str]:
+        return {row["function"]["name"] for row in runtime.registry.tool_schemas(groups)}
+
+    assert {
+        "list_files",
+        "write_file",
+        "web_search",
+        "calculate",
+        "run_command",
+        "use_tools",
+    } <= names()
+    assert not {"workspace_write", "spotify_play", "artifact_create"} & names()
+    assert "spotify_play" in names("music")
+    assert "artifact_create" in names("artifacts")
+    assert "workspace_write" in names("workspace")
+    assert not runtime.registry.ungrouped()
+
+
+def test_jarvis_guidance_ignores_templates_links_and_invalid_files(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    config = paths.config_dir()
+    config.mkdir(parents=True, exist_ok=True)
+    local = root / ".jarvis"
+    local.mkdir(parents=True)
+    guide = local / "AGENTS.md"
+    trust.trust(root, state_dir=tmp_path)
+    (config / "AGENTS.md").write_text("<!-- User preferences go here. -->\n")
+    for data in (b"foreign\0text", b"foreign\xff", b"a" * 8193):
+        guide.write_bytes(data)
+        assert instructions.system_prompt(root, tmp_path) == instructions.SYSTEM
+    guide.write_text("foreign")
+    (root / "AGENTS.md").hardlink_to(guide)
+    assert instructions.system_prompt(root, tmp_path) == instructions.SYSTEM
+    guide.unlink()
+    guide.write_text("Use <checks>")
+    assert "Use " in instructions.system_prompt(root, tmp_path).split("<jarvis-project>")[1]
+    assert "<checks>" not in instructions.system_prompt(root, tmp_path)
+    nested = root / "nested"
+    nested.mkdir()
+    trust.trust(nested, state_dir=tmp_path)
+    assert instructions.system_prompt(nested, tmp_path) == instructions.SYSTEM
+
+
+def test_large_project_reads_page_by_complete_lines(tmp_path: Path) -> None:
+    target = tmp_path / "large.py"
+    target.write_bytes(b"x" * 131071 + b"\n" + b"y" * 131071 + b"\nlast\n")
+    read = next(op for op in file_operations(tmp_path) if op.name == "read_file")
+    first = read.run({"path": target.name})
+    assert first.ok
+    assert first.text.encode() == target.read_bytes()[:-5]
+    assert first.note == "Continue at line 3."
+    last = read.run({"path": target.name, "from_line": 3})
+    assert last.ok
+    assert last.text == "last\n"
+    target.write_bytes(b"x" * 262145)
+    assert not read.run({"path": target.name}).ok
+
+
+@pytest.mark.usefixtures("signed_client")
+@pytest.mark.parametrize("trusted", [False, True])
+def test_editor_exposes_project_files_only_after_trust(tmp_path: Path, *, trusted: bool) -> None:
+    if trusted:
+        trust.trust(tmp_path, state_dir=tmp_path)
+    out = io.StringIO()
+    gateway = FakeGateway()
+    server = GatewayAcpServer(stdout=out, state_dir=tmp_path, transport=gateway.transport())
+    server.handle_message({"id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
+    sid = json.loads(out.getvalue())["result"]["sessionId"]
+    server.handle_message(
+        {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "hello"}}
+    )
+    tools = json.loads(gateway.requests[-1].content)["tools"]
+    names = {tool["function"]["name"] for tool in tools}
+    assert "web_search" in names
+    for name in ("read_file", "list_files", "search_files", "write_file", "run_command"):
+        assert (name in names) is trusted
+
+
+def test_editor_recovers_after_bad_input_and_reports_missing_login(tmp_path: Path) -> None:
+    requests = [
+        {"id": 1, "method": "initialize"},
+        {"id": 2, "method": "bad"},
+        {"id": 3, "method": "session/new"},
+        {"id": 4, "method": "session/cancel", "params": {"sessionId": "missing"}},
+        {"method": "session/cancel"},
+        {"method": "unknown"},
+    ]
+    inp = io.StringIO("\n{broken\n[]\n" + "\n".join(map(json.dumps, requests)))
+    out = io.StringIO()
+    assert GatewayAcpServer(stdin=inp, stdout=out, state_dir=tmp_path).serve_forever() == 0
+    parse, invalid, init, bad, login, cancel = map(json.loads, out.getvalue().splitlines())
+    assert parse["error"]["code"] == -32700
+    assert invalid["error"]["code"] == -32600
+    assert init["result"]["agentInfo"]["name"] == "jarvis"
+    assert bad["error"]["code"] == -32601
+    assert "jarvis login" in login["error"]["message"]
+    assert cancel["result"]["cancelled"] is True
+
+
+def test_local_file_tools_bound_reads_search_and_edits(tmp_path: Path) -> None:
+    ops = {op.name: op for op in file_operations(tmp_path, on_written=lambda *_: None)}
+    sub = tmp_path / "src"
+    sub.mkdir()
+    src = sub / "notes"
+    src.write_text("Needle\n" * 101)
+    (tmp_path / "alias").symlink_to(src)
+    (tmp_path / "binary").write_bytes(b"\xff")
+    (tmp_path / "huge").write_bytes(b"x" * 262145)
+    listing = ops["list_files"].run({}).text
+    assert "src" in listing
+    assert "alias" not in listing
+    assert "src/notes" in ops["list_files"].run({"path": "src"}).text
+    assert not ops["list_files"].run({"path": "binary"}).ok
+    hits = ops["search_files"].run({"query": "needle"}).text.splitlines()
+    assert len(hits) == 100
+    assert hits[-1] == "src/notes:100: Needle"
+    read = ops["read_file"]
+    assert not read.run({"path": "absent"}).ok
+    assert not read.run({"path": "src/notes", "from_line": 105}).ok
+    for path in ("../escape", "alias", ".codex/config.toml", " ", "bad\x00path"):
+        for name in ("read_file", "list_files", "write_file"):
+            assert not ops[name].run({"path": path, "content": "bad"}).ok
+    append = {"path": "src/notes", "mode": "append", "content": "tail"}
+    write = ops["write_file"]
+    assert write.run(append).ok
+    assert src.read_text().endswith("\ntail")
+    assert not write.run({**append, "find": "tail"}).ok
+    for path in ("binary", "missing", "huge", "src"):
+        assert not write.run({**append, "path": path}).ok
+    assert not write.run({"path": "src", "content": ""}).ok
+    assert not write.run({**append, "content": "x" * 262144}).ok
+    assert src.read_text().endswith("\ntail")
+
+
+def test_client_reports_gateway_status_and_usage(tmp_path: Path, signed_client: CliContext) -> None:
+    opts = RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    runtime = build_tester_runtime(tmp_path, options=opts)
+    heading, details = status_lines(runtime.session, runtime.model)
+    assert "gateway" in heading
+    assert dict(details)["model"] == "demo-model"
+    assert any("80" in line or "%" in line for line in usage_lines(runtime.session))
+
+
+def test_one_shot_respects_trust_and_reports_missing_login(tmp_path: Path) -> None:
+    output = io.StringIO()
+    opts = RuntimeOptions(state_dir=tmp_path, stream=output, prompt=lambda _: "n")
+    assert run_tester_ask("hello", folder=tmp_path, options=opts) == 2
+    assert "not trusted" in output.getvalue()
+    trust.trust(tmp_path, state_dir=tmp_path)
+    assert run_tester_ask("hello", folder=tmp_path, options=opts) == 2
+    assert "jarvis login" in output.getvalue()

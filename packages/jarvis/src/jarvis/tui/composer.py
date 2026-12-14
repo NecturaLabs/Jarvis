@@ -12,18 +12,19 @@ from typing import TYPE_CHECKING, Final, override
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.filters import Always
+from prompt_toolkit.filters import has_completions
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.styles import Style
 
 from jarvis import paths
-from jarvis.tui.console import no_color_enabled
+from jarvis.client.instructions import reserved
+from jarvis.tui.console import TuiConsole, no_color_enabled
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
+from jarvis.tui.viewport import PromptViewport
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -46,6 +47,7 @@ __all__ = [
 
 SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("/help", "Show keybindings and slash commands"),
+    ("/config", "Open settings"),
     ("/clear", "Start a fresh conversation"),
     ("/resume", "Resume a saved session"),
     ("/effort", "Set thinking effort (none, low, medium, high)"),
@@ -145,7 +147,7 @@ def list_project_files(folder: Path, *, limit: int = 500) -> list[str]:
             if len(results) >= limit:
                 return
             name = entry.name
-            if name in _SKIP_DIRS or entry.is_symlink():
+            if name in _SKIP_DIRS or entry.is_symlink() or reserved(entry.relative_to(root)):
                 continue
             rel = entry.relative_to(root).as_posix()
             if any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(name, p) for p in patterns):
@@ -255,7 +257,9 @@ _INPUT_STYLE = Style.from_dict(
         "toolbar.ok": "ansigreen",
         "toolbar.mode": "bold",
         "prompt": "bold",
-        "rule": "ansibrightblack",
+        "rule": "ansimagenta",
+        "selected": "ansicyan",
+        "brand": "bold",
     }
 )
 
@@ -263,7 +267,7 @@ _INPUT_STYLE = Style.from_dict(
 class Composer:
     """`prompt_toolkit` bordered multiline composer for the inline TUI."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - keyboard, history and output dependencies
         self,
         folder: Path,
         status: StatusInfo,
@@ -271,6 +275,7 @@ class Composer:
         on_cycle_mode: Callable[[], PermissionMode],
         on_ptt_toggle: Callable[[], str | None] | None = None,
         history_file: Path | None = None,
+        console: TuiConsole | None = None,
     ) -> None:
         """Initialize the composer with keybindings, completer, and persistent history."""
         self.folder = folder
@@ -294,7 +299,6 @@ class Composer:
             complete_while_typing=True,
             multiline=True,
             key_bindings=self._build_bindings(),
-            bottom_toolbar=self._toolbar,
             style=Style.from_dict({"bottom-toolbar": "noreverse"})
             if no_color_enabled()
             else _INPUT_STYLE,
@@ -302,27 +306,8 @@ class Composer:
             prompt_continuation="  ",
         )
 
-        # The terminal reports all remaining rows on its first cursor-position reply.
-        # Grow with the draft itself, leaving extra room only for open completions.
-        window = self._session.app.layout.current_window
-        window.dont_extend_height = Always()
-        window.height = self._input_height
-
-    def _input_height(self) -> Dimension:
-        buffer = self._session.default_buffer
-        matches = buffer.complete_state
-        extra = min(5, len(matches.completions)) if matches else 0
-        return Dimension(min=buffer.document.line_count + extra)
-
-    def _toolbar(self) -> FormattedText:
-        width = self._session.app.output.get_size().columns
-        return FormattedText([("class:rule", "─" * width + "\n"), *self.status.toolbar_text(width)])
-
-    def _prompt(self) -> FormattedText:
-        app = self._session.app
-        width = app.output.get_size().columns
-        top = "" if app.is_done else "─" * width + "\n"
-        return FormattedText([("class:rule", top), ("class:prompt", "\u276f ")])
+        self.viewport = PromptViewport(self._session, self.status, console or TuiConsole())
+        self.viewport.attach()
 
     def _interrupt(self, event: KeyPressEvent) -> None:
         buf = event.current_buffer
@@ -343,14 +328,7 @@ class Composer:
     def _build_bindings(self) -> KeyBindings:
         kb = KeyBindings()
 
-        @kb.add("enter")
-        def _submit(event: KeyPressEvent) -> None:
-            buf = event.current_buffer
-            if buf.text.endswith("\\"):
-                buf.delete_before_cursor(1)
-                buf.insert_text("\n")
-                return
-            buf.validate_and_handle()
+        _bind_suggestions(kb)
 
         @kb.add("escape", "enter")
         def _newline(event: KeyPressEvent) -> None:
@@ -401,12 +379,48 @@ class Composer:
     def prompt(self, *, prefill: str = "") -> str | None:
         """Read one user message (or None on EOF/exit), expanding any collapsed pastes."""
         self.status.ctrl_c_hint = False
+        raw = ""
         try:
-            raw = self._session.prompt(self._prompt, default=prefill, pre_run=self._listen)
+            raw = self._session.prompt(
+                FormattedText([("class:prompt", "\u276f ")]), default=prefill, pre_run=self._listen
+            )
+            self.viewport.welcome = False
         except EOFError:
             return None
         except KeyboardInterrupt:
             return ""
+        finally:
+            self.viewport.commit_reply(raw)
         expanded = self.pastes.expand(raw)
         self.pastes.clear()
         return expanded
+
+
+def _bind_suggestions(kb: KeyBindings) -> None:
+    @kb.add("down", filter=has_completions)
+    def _next(event: KeyPressEvent) -> None:
+        buf = event.current_buffer
+        state = buf.complete_state
+        if state and state.complete_index is None:
+            buf.complete_next()
+        buf.complete_next()
+
+    @kb.add("up", filter=has_completions)
+    def _previous(event: KeyPressEvent) -> None:
+        event.current_buffer.complete_previous()
+
+    @kb.add("escape", filter=has_completions)
+    def _dismiss(event: KeyPressEvent) -> None:
+        event.current_buffer.cancel_completion()
+
+    @kb.add("enter")
+    def _submit(event: KeyPressEvent) -> None:
+        buf = event.current_buffer
+        if buf.text.endswith("\\"):
+            buf.delete_before_cursor(1)
+            buf.insert_text("\n")
+            return
+        matches = buf.complete_state
+        if matches and matches.completions and buf.text.startswith("/") and " " not in buf.text:
+            buf.apply_completion(matches.current_completion or matches.completions[0])
+        buf.validate_and_handle()

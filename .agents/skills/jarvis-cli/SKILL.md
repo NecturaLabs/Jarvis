@@ -11,6 +11,10 @@ default), `jarvis --agent spotify status` and `jarvis --agent usage`. Client fai
 carry a single `error` string. The bare terminal, login, listen and ACP need interactive
 or protocol input. They return exit 2 with `--agent`. Use `-p` for one request in a trusted folder.
 
+The CLI uses high effort by default. Web tools call the signed-in gateway. The client reads
+personal guidance from its config directory’s `AGENTS.md` and project guidance only from
+`.jarvis/AGENTS.md` in the exact trusted folder. Keep other assistants’ instructions separate.
+
 ## Client fields
 
 | Command | Fields |

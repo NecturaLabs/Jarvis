@@ -2,7 +2,8 @@
 
 A tester runs the cross-platform `jarvis` client on their own computer (Linux, Windows or macOS). The agent, its tools
 and its questions run there. The gateway on your PC receives model requests, including file contents and
-command output the agent puts in the conversation. It also handles sign-in, usage and remote workspace
+command output the agent puts in the conversation, plus [Jarvis guidance](reference/chat.md#jarvis-instructions).
+The host handles web searches and page reads. It also handles sign-in, usage and remote workspace
 requests. Voice features send microphone audio and reply text for processing. Spotify actions use the signed-in account’s grant. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
 Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic
@@ -60,7 +61,9 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
 | `jarvis update` / `jarvis uninstall` | print installation or removal instructions |
 
-Use `jarvis acp` for editors. Use `jarvis spotify login` to connect Spotify through the
+Use `jarvis acp` for editors. Open `jarvis` in the project first to trust it. By default
+an editor session in an untrusted folder can chat but has no local file or shell tools.
+Use `jarvis spotify login` to connect Spotify through the
 same account as Jarvis Web. `jarvis spotify status` checks the grant and `jarvis spotify logout`
 disconnects it for both clients. Spotify credentials stay on the server.
 

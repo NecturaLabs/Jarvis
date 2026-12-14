@@ -14,13 +14,16 @@ The Omarchy host uses `jarvis-host/` for config, state and cache. Preview the mo
 Existing destinations and original files stay in place. Client credentials, trust, terminal
 history and sessions stay in the client state directory.
 
+Put optional personal guidance in `AGENTS.md` beside the client config. A trusted
+project can add [Jarvis instructions](reference/chat.md#jarvis-instructions) in `.jarvis/AGENTS.md`.
+
 ```toml
 [client]
 server_url = ""
 ptt_key = "c-g"
 wake_enabled = false
 speak_replies = false
-effort = "low"
+effort = "high"
 ```
 
 An empty URL selects the release default. Use `jarvis server URL` to override it and

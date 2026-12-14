@@ -47,7 +47,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
-from jarvis.toolgroups import CORE_NAME, group_name
+from jarvis.toolgroups import CORE_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -233,7 +233,7 @@ class AgentGate(AgentWords):
         """Whether routing kept `op`'s group from the model's last call (see `_unoffered`)."""
         if not self._routed or turn.plain:
             return False
-        group = group_name(op.name)
+        group = self._registry.group_for(op.name)
         return group != CORE_NAME and group not in turn.offered
 
     def _made_before(
@@ -293,7 +293,7 @@ class AgentGate(AgentWords):
         """
         if not self._unoffered(op, turn):
             return None
-        group = group_name(op.name)
+        group = self._registry.group_for(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
         if group is None or (op.offered is not None and not op.offered()):
             return Result(_NO_SUCH_TOOL, ok=False)

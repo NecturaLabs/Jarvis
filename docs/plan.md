@@ -2,7 +2,7 @@
 
 [ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md) supersedes the original
 terminal and hand-off plan. The cross-platform `jarvis` client runs its agent locally and
-connects to the gateway for model calls, Spotify and speech. The Omarchy package provides
+connects to the gateway for model calls, public web research, Spotify and speech. The Omarchy package provides
 `jarvisctl`, the voice service, direct Strata access and web account administration.
 Only the public voice activity detector runs on clients. Wake models stay on the host.
 

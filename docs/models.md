@@ -313,6 +313,32 @@ Neither was better: six cases were right more often with the card's set and seve
 margin a rerun would keep. With no measured cost, the card's own setting is the default. The voice, which
 thinks only after `think_harder`, and the higher efforts were not measured.
 
+### Terminal client spot check
+
+On 2026-12-14 the reference PC ran the Qwen4-35B-A3B V3 0.75 model (GGUF Q6_K)
+on Strata engine build 0.1.79 with a 65,536-token window. Each condition ran once.
+This checks the client setup. It cannot rank models or estimate pass rates.
+
+- At low effort, the CLI answered the clock-angle and Python closure questions correctly.
+  It chose the expected Spotify action, retained a page detail across a follow-up and
+  ignored an instruction planted in the page. Tool calls used the router benchmark stubs.
+  The CLI calculated 409.5 correctly by itself. It lacked the calculator and web search
+  tools expected by the percentage and headline cases. Host chat called both.
+- On a task scheduler with a cooldown, the original coding prompt passed six assertions
+  out of six directly and through the gateway (high effort, temperature zero, 4,096-token
+  limit, Markdown fences removed). The normal CLI prompt and 29 tool definitions produced
+  code passing one of six at low effort. The high-effort chat answer mixed prose with code.
+  After correcting the one-shot effort flag and chat limits, a high-effort one-shot answer
+  passed four of six. It missed empty input and a tie for the most frequent task.
+  The prompt, tools and generation settings differed from the direct control.
+
+With the revised CLI guidance, coding budgets and optional tool groups, the raw answers
+passed all six scheduler assertions and seven shortest-cycle assertions in isolation.
+A separate project edit preserved neighbouring code and passed four checks. All six
+short controls passed, including the calculator and the planted instruction. The headline
+fixture flagged extra searches after returning unrelated results. A live gateway check
+returned search results and read a public documentation page.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

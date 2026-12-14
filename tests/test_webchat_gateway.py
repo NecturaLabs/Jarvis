@@ -23,6 +23,7 @@ from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -378,3 +379,47 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert post(music.DISCONNECT_ROUTE).status == 200
     assert not saved[0].exists()
     assert status() == {"configured": True, "linked": False}
+
+
+def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+    searches: list[str] = []
+
+    def find(_self: Searxng, query: str, *, limit: int) -> Searched:
+        searches.append(query)
+        assert limit == 3
+        return Searched([Hit("Guide", "https://example.org/page", "sample")], [])
+
+    monkeypatch.setattr(Searxng, "find", find)
+    route = "/gateway/v1/web/search"
+    with served.cli("") as visitor:
+        assert visitor.post(route, json={"query": "news"}).status_code == 401
+    with served.cli() as client:
+        for invalid in (
+            {},
+            {"query": "x", "url": "https://example.org"},
+            {"query": "x", "count": 99},
+            {"query": "x" * 201},
+        ):
+            assert client.post(route, json=invalid).status_code == 400
+        assert not searches
+        result = client.post(route, json={"query": "news", "count": 3})
+        assert result.status_code == 200
+        assert "https://example.org/page" in result.json()["text"]
+        assert searches == ["news"]
+        denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
+        assert not denied.json()["ok"]
+        served.usage().pause(served.profile, paused=True, actor="test")
+        assert client.post(route, json={"query": "news"}).status_code == 403
+        assert searches == ["news"]
+
+
+def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
+    served: Served,
+) -> None:
+    with served.cli() as client:
+        search = "/gateway/v1/web/search"
+        assert client.post(search, json={"query": "x" * 17000}).status_code == 400
+        assert client.post(search, json={"query": "x", "read": 1}).status_code == 400
+        assert client.post("/gateway/v1/web/read", json={"result": 1}).status_code == 400
+        served.usage().record(served.profile, Spent(prompt=1000))
+        assert client.post(search, json={"query": "x"}).status_code == 429

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final, TextIO
 
 from jarvis import __version__, config
 from jarvis.agent import CallShown, Hooks
+from jarvis.client import trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
 
@@ -100,6 +101,7 @@ class GatewayAcpServer:
                 cfg=config.load(),
                 options=RuntimeOptions(
                     state_dir=self.state_dir,
+                    project_access=self.yolo or trust.is_trusted(folder, state_dir=self.state_dir),
                     prompt=lambda _msg: "n",  # non-interactive ACP denies unapproved shell
                     transport=self.transport,
                 ),

@@ -107,7 +107,8 @@ def spotify_operations(client: GatewaySpotifyClient) -> list[Operation]:
     return [
         Operation(
             "spotify_play",
-            "Play a track, album, artist, playlist, genre, or liked songs on Spotify.",
+            "Play music on Spotify. For music by an artist use kind artist with the artist name "
+            "in query. Use liked only for the user's liked songs.",
             {
                 "type": "object",
                 "properties": {

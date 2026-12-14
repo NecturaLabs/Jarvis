@@ -2,29 +2,23 @@
 
 from __future__ import annotations
 
-import codecs
-import contextlib
-import os
 import queue
-import select
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final
 
-from rich.live import Live
 from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
 
 from jarvis.agent import CallShown, Hooks, Progress
+from jarvis.client.gate import MAX_READ_BYTES, project_path
+from jarvis.tui.activity import Activity, Frame
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.tool_output import SUMMARY_WIDTH, activity_label, format_tool_block, tool_badge
-
-if sys.platform != "win32":
-    import termios
-    import tty
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -80,23 +74,26 @@ class TurnRunner:
     ) -> None:
         """Create a turn runner bound to `console` and project `folder`."""
         self.console = console
+        self.publish_reply: Callable[[Table], None] = console.print
         self.folder = folder
         self.expanded_tools = expanded_tools
         self._on_context_pct = on_context_pct
-        self._terminal = threading.Lock()
-        self._live: Live | None = None
+        self._questions: queue.Queue[tuple[Callable[[], str], Future[str]]] | None = None
 
     def ask(self, choose: Callable[[], str]) -> str:
         """Give a worker's inline approval prompt exclusive use of the terminal."""
-        with self._terminal:
-            live = self._live
-            if live is None:
-                return choose()
-            live.stop()
+        pending = self._questions
+        if pending is None:
+            return choose()
+        answer = Future[str]()
+        pending.put((choose, answer))
+        while self._questions is pending:
             try:
-                return choose()
-            finally:
-                live.start()
+                return answer.result(timeout=0.2)
+            except TimeoutError:
+                if answer.done():
+                    return answer.result()
+        return "n"
 
     def run(self, agent: Agent, text: str) -> TurnResult:
         """Execute one turn, streaming progress & committing tools + final Markdown reply."""
@@ -111,17 +108,20 @@ class TurnRunner:
                 result.error = str(exc)
 
         thread = threading.Thread(target=_worker, name="jarvis-tui-turn", daemon=True)
+        if self.console.is_tty and sys.stdin.isatty():
+            self._questions = queue.Queue()
         thread.start()
 
         try:
             self._watch(state, thread)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt, EOFError:
             state.stopped.set()
             result.cancelled = True
+            self._questions = None
             thread.join(timeout=3.0)
 
         finally:
-            self._live = None
+            self._questions = None
 
         with state.lock:
             result.context_pct = state.context_pct
@@ -137,54 +137,55 @@ class TurnRunner:
             reply.add_column(width=2)
             reply.add_column(ratio=1)
             reply.add_row(Text("● "), Markdown(sanitize_terminal(result.reply)))
-            self.console.print(reply)
+            self.publish_reply(reply)
         return result
 
     def _watch(self, state: _LiveState, thread: threading.Thread) -> None:
-        watcher = _RawKeyWatcher() if self.console.is_tty and sys.stdin.isatty() else None
-        with (
-            watcher or contextlib.nullcontext(),
-            Live(
-                self._render_live(state),
-                console=self.console.rich,
-                transient=True,
-                auto_refresh=False,
-            ) as live,
-        ):
-            while thread.is_alive():
-                with self._terminal:
-                    self._live = live
-                    self._flush_tools(state.completed, expanded=state.expanded)
-                    if watcher is not None:
-                        self._keys(state, watcher.poll())
-                    with state.lock:
-                        frame = self._render_live(state)
-                    with self.console.sync_frame():
-                        live.update(frame, refresh=True)
-                thread.join(timeout=0.08)
-            self._flush_tools(state.completed, expanded=state.expanded)
+        pending = self._questions
+        if pending is None:
+            thread.join()
+        else:
 
-    def _keys(self, state: _LiveState, keys: list[str]) -> None:
-        for ch in keys:
-            if ch in {"\x1b", "\x03"}:
-                state.stopped.set()
-                state.result.cancelled = True
-            elif ch == "\x0f":
-                self.expanded_tools = not self.expanded_tools
-                state.expanded = self.expanded_tools
-            elif ch in {"\x7f", "\b"}:
-                state.result.queued_input = state.result.queued_input[:-1]
-            elif ch >= " " and ch != "\x7f":
-                state.result.queued_input += ch
+            def ready() -> bool:
+                return not thread.is_alive() or not pending.empty() or not state.completed.empty()
+
+            display = Activity(lambda: self._frame(state), lambda ch: self._key(state, ch))
+            while thread.is_alive():
+                if not ready():
+                    display.display(self.console.stream, ready)
+                self._flush_tools(state.completed, expanded=state.expanded)
+                while not pending.empty():
+                    choose, answer = pending.get_nowait()
+                    try:
+                        answer.set_result("n" if state.stopped.is_set() else choose())
+                    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - return UI errors to the requesting worker
+                        answer.set_exception(exc)
+        self._flush_tools(state.completed, expanded=state.expanded)
+
+    def _key(self, state: _LiveState, ch: str) -> None:
+        if ch in {"\x1b", "\x03"}:
+            state.stopped.set()
+            state.result.cancelled = True
+        elif ch == "\x0f":
+            self.expanded_tools = not self.expanded_tools
+            state.expanded = self.expanded_tools
+        elif ch in {"\x7f", "\b"}:
+            state.result.queued_input = state.result.queued_input[:-1]
+        elif ch >= " " and ch != "\x7f":
+            state.result.queued_input += ch
 
     def _snapshot(self, call: CallShown) -> str | None:
         if call.op != "write_file":
             return None
-        target = (self.folder / str(call.args.get("path", ""))).resolve()
-        if not target.is_relative_to(self.folder.resolve()):
-            return None
         try:
-            return target.read_text(encoding="utf-8", errors="replace")
+            target = project_path(self.folder, str(call.args.get("path", "")))
+            if not target.is_file():
+                return "" if not target.exists() else None
+            with target.open("rb") as handle:
+                raw = handle.read(MAX_READ_BYTES + 1)
+            return raw.decode("utf-8", errors="replace") if len(raw) <= MAX_READ_BYTES else None
+        except ValueError:
+            return None
         except FileNotFoundError:
             return ""
         except OSError:
@@ -257,62 +258,17 @@ class TurnRunner:
                 format_tool_block(call, expanded=expanded, diff_before=before, diff_after=after)
             )
 
-    def _render_live(self, state: _LiveState) -> Text:
+    @staticmethod
+    def _frame(state: _LiveState) -> Frame:
         elapsed = time.monotonic() - state.started
         spinner = _FRAMES[int(elapsed * 10) % len(_FRAMES)]
-        out = Text()
-        if state.preview:
-            tail = sanitize_terminal(state.preview).splitlines()[-6:]
-            out.append("● " + "\n  ".join(tail) + "\n\n")
-        out.append(f"{spinner} {sanitize_terminal(state.phase)}… ", style="bold")
         minutes, seconds = divmod(round(elapsed), 60)
         meta = [f"{minutes}m {seconds}s" if minutes else f"{seconds}s"]
-        if state.tokens:
-            meta.append(f"{state.tokens} tokens")
-        meta.append("Esc to interrupt")
-        if state.expanded:
-            meta.append("expanded")
-        out.append(f"({' · '.join(meta)})", style="jarvis.muted")
-        if self.console.is_tty:
-            rule = "─" * self.console.rich.width
-            out.append(f"\n\n{rule}\n", style="jarvis.rule")
-            out.append("\u276f " + sanitize_terminal(state.result.queued_input))
-            out.append(f"\n{rule}", style="jarvis.rule")
-        return out
-
-
-class _RawKeyWatcher:
-    """Non-blocking POSIX cbreak key watcher for `Esc` cancel & `Ctrl+O` during a running turn."""
-
-    def __init__(self) -> None:
-        self._fd = sys.stdin.fileno()
-        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        self._saved: Any = None
-
-    def __enter__(self) -> Self:
-        if sys.platform == "win32":
-            return self
-        try:
-            self._saved = termios.tcgetattr(self._fd)
-            tty.setcbreak(self._fd)
-        except ImportError, OSError, ValueError:
-            self._saved = None
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        if sys.platform != "win32" and self._saved is not None:
-            with contextlib.suppress(Exception):
-                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved)
-            self._saved = None
-
-    def poll(self) -> list[str]:
-        if self._saved is None:
-            return []
-        keys: list[str] = []
-        with contextlib.suppress(OSError, ValueError):
-            while select.select([self._fd], [], [], 0.0)[0]:
-                data = os.read(self._fd, 4096)
-                if not data:
-                    break
-                keys.extend(self._decoder.decode(data))
-        return keys
+        with state.lock:
+            if state.tokens:
+                meta.append(f"{state.tokens} tokens")
+            if state.expanded:
+                meta.append("expanded")
+            phase = f"{spinner} {sanitize_terminal(state.phase)}…"
+            preview = "\n".join(state.preview.splitlines()[-6:])
+            return preview, phase, " · ".join(meta), state.result.queued_input

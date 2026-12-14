@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 import sys
-import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.input import create_input
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from rich.live import Live
+from prompt_toolkit.layout import Layout, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.output import create_output
 from rich.text import Text
 
 from jarvis.tui.console import TuiConsole, sanitize_terminal
+from jarvis.tui.viewport import fit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from prompt_toolkit.input import Input
-    from prompt_toolkit.key_binding import KeyPress
+    from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,34 +35,105 @@ class Choice:
     hotkey: str = ""
 
 
-def _render_menu(title: str, subtitle: str, choices: Sequence[Choice], selected: int) -> Text:
-    text = Text()
-    text.append(f"  {sanitize_terminal(title)}\n\n", style="bold")
-    if subtitle:
-        for line in sanitize_terminal(subtitle).splitlines():
-            text.append("  │ ", style="jarvis.rule")
-            text.append(f"{line}\n")
-    for idx, choice in enumerate(choices):
-        active = idx == selected
-        pointer = "\u276f " if active else "  "
-        key_tag = f"[{choice.hotkey}] " if choice.hotkey else ""
-        style = "jarvis.accent bold" if active else ""
-        text.append("  " + pointer, style="jarvis.accent" if active else "jarvis.muted")
-        text.append(f"{key_tag}{sanitize_terminal(choice.label)}", style=style)
-        if choice.hint:
-            text.append(f"  {sanitize_terminal(choice.hint)}", style="jarvis.muted")
-        text.append("\n")
-    text.append("\n  ↑/↓ move · Enter select · Esc cancel", style="jarvis.muted")
-    return text
+@dataclass
+class Menu:
+    """Window a picker around its selection without cutting off an approval request."""
 
+    title: str
+    subtitle: str
+    choices: Sequence[Choice]
+    index: int
+    console: TuiConsole
+    offset: int = 0
 
-def _read_keys(inp: Input) -> list[KeyPress] | None:
-    if keys := inp.read_keys():
+    def _heading(self, width: int) -> list[str]:
+        lines = [sanitize_terminal(self.title)]
+        if self.subtitle:
+            lines.extend(sanitize_terminal(self.subtitle).splitlines())
+        return [
+            part.plain
+            for line in lines
+            for part in Text(line).wrap(
+                self.console.rich, max(1, width - 2), no_wrap=False, overflow="fold"
+            )
+        ]
+
+    def render(self, width: int, height: int) -> FormattedText:
+        """Keep the choice and footer on screen, with paging for long commands."""
+        lines = self._heading(width)
+        hint = "↑/↓ move · Enter select · Esc cancel"
+        room = max(1, height - 2)
+        parts = FormattedText()
+        self.offset = min(self.offset, max(0, len(lines) - room))
+        if len(lines) > room:
+            hint = "PgUp/PgDn · Esc cancel"
+        for line in lines[self.offset : self.offset + room]:
+            parts.append(("bold" if not parts else "", fit("  " + line, width) + "\n"))
+        count = max(1, height - len(parts) - 1)
+        first = max(0, self.index - count + 1)
+        for idx, choice in enumerate(self.choices[first : first + count], first):
+            active = idx == self.index
+            prefix = " \u276f " if active else "   "
+            key = f"[{choice.hotkey}] " if choice.hotkey else ""
+            label = prefix + key + choice.label
+            if choice.hint:
+                label += "  " + choice.hint
+            parts.append(("ansicyan bold" if active else "", fit(label, width) + "\n"))
+        if width < len(hint):
+            hint = "PgUp/PgDn Esc" if len(lines) > room else "↑↓ Enter Esc"
+        parts.append(("dim", fit(hint, width)))
+        return parts
+
+    def view(self) -> FormattedText:
+        """Read the terminal size for this redraw only."""
+        size = get_app().output.get_size()
+        return self.render(size.columns, size.rows)
+
+    def bindings(self) -> KeyBindings:
+        """Handle movement, paging and explicit approval shortcuts."""
+        keys = KeyBindings()
+        hotkeys = {c.hotkey.lower(): c.value for c in self.choices if c.hotkey}
+
+        @keys.add("up")
+        @keys.add("k")
+        @keys.add("down")
+        @keys.add("j")
+        def move(event: KeyPressEvent) -> None:
+            step = -1 if event.key_sequence[-1].key in {Keys.Up, "k"} else 1
+            self.index = (self.index + step) % len(self.choices)
+
+        @keys.add("pageup")
+        @keys.add("pagedown")
+        def page(event: KeyPressEvent) -> None:
+            step = max(1, event.app.output.get_size().rows - 2)
+            if event.key_sequence[-1].key == Keys.PageUp:
+                step *= -1
+            self.offset = max(0, self.offset + step)
+
+        @keys.add("escape")
+        @keys.add("c-c")
+        @keys.add("c-d")
+        def cancel(event: KeyPressEvent) -> None:
+            event.app.exit()
+
+        @keys.add("enter")
+        @keys.add("c-j")
+        @keys.add(Keys.Any)
+        def choose(event: KeyPressEvent) -> None:
+            key = event.key_sequence[-1].key
+            value = (
+                self.choices[self.index].value
+                if key in {Keys.Enter, Keys.ControlJ}
+                else hotkeys.get(key.lower())
+            )
+            if value and value not in {"n", "no"}:
+                size = event.app.output.get_size()
+                if self.offset + size.rows - 2 < len(self._heading(size.columns)):
+                    return
+            if value:
+                event.app.exit(result=value)
+
         return keys
-    if inp.closed:
-        return None
-    time.sleep(0.025)
-    return inp.flush_keys()
 
 
 def pick_one(  # ruff: ignore[too-many-parameters] - shared dialog settings and injectable terminal
@@ -89,41 +164,19 @@ def pick_one(  # ruff: ignore[too-many-parameters] - shared dialog settings and 
 def _pick_terminal(
     title: str, subtitle: str, choices: Sequence[Choice], index: int, con: TuiConsole
 ) -> str | None:
-    hotkeys = {c.hotkey.lower(): c.value for c in choices if c.hotkey}
-    chosen: str | None = None
-    inp = create_input()
-    with (
-        inp.raw_mode(),
-        Live(
-            _render_menu(title, subtitle, choices, index),
-            console=con.rich,
-            transient=True,
-            auto_refresh=False,
-        ) as live,
-    ):
-        while True:
-            live.update(_render_menu(title, subtitle, choices, index), refresh=True)
-            if (keys := _read_keys(inp)) is None:
-                break
-            for key_press in keys:
-                key = key_press.key
-                if key in {Keys.Up, "k"}:
-                    index = (index - 1) % len(choices)
-                elif key in {Keys.Down, "j"}:
-                    index = (index + 1) % len(choices)
-                elif key in {Keys.Enter, Keys.ControlM, Keys.ControlJ}:
-                    chosen = choices[index].value
-                    break
-                elif key in {Keys.Escape, Keys.ControlC, Keys.ControlD}:
-                    chosen = None
-                    break
-                elif key.lower() in hotkeys:
-                    chosen = hotkeys[key.lower()]
-                    break
-            else:
-                continue
-            break
-
+    menu = Menu(title, subtitle, choices, index, con)
+    window = Window(FormattedTextControl(menu.view), always_hide_cursor=True, wrap_lines=False)
+    app = Application[str | None](
+        layout=Layout(window),
+        input=create_input(),
+        output=create_output(stdout=con.stream),
+        key_bindings=menu.bindings(),
+        erase_when_done=True,
+    )
+    try:
+        chosen = app.run()
+    except EOFError, KeyboardInterrupt:
+        chosen = None
     _commit_summary(con, title, choices, chosen)
     return chosen
 

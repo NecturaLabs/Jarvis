@@ -272,6 +272,9 @@ starts the voice service. The client still needs its audio files and Spotify set
 
 ## Everyday commands
 
+For coding, open `jarvis` in the project folder. Give it project checks and conventions in
+[`.jarvis/AGENTS.md`](docs/reference/chat.md#jarvis-instructions). Web lookups use the gateway.
+
 Use `jarvis` on Linux, macOS or Windows to open a terminal conversation. Sign in with
 `jarvis login` and approve the device code in your browser. With a source build, set the
 address first using `jarvis server https://chat.example.com`. See [client setup](docs/testers.md).
@@ -279,7 +282,7 @@ address first using `jarvis server https://chat.example.com`. See [client setup]
 | Client command | What it does |
 |---|---|
 | `jarvis` | Start an inline conversation. Type `/help` for commands and Shift+Tab to change permissions. |
-| `jarvis -p "question"` | Send one request through the gateway. Use `producer \| jarvis -p` to read stdin. |
+| `jarvis --effort high -p "question"` | Send one request through the gateway. Use `producer \| jarvis -p` to read stdin. |
 | `jarvis login` / `logout` | Sign this computer in to a Jarvis web chat gateway using the device grant (`--server URL`), or sign out and revoke the computer's token ([testers](docs/testers.md)). |
 | `jarvis trust` | List folders trusted for tester mode, or forget one with `--remove FOLDER`. |
 | `jarvis usage` | Show the signed-in account's tier, five-hour and weekly token usage, and hourly transfer limits with local reset times. |

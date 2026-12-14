@@ -67,7 +67,9 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         runtime = build_tester_runtime(
             folder,
             yolo=yolo,
+            cfg=config.load(env.config_file),
             options=RuntimeOptions(
+                effort=args.effort,
                 state_dir=env.state_dir,
                 prompt=env.prompt,
                 transport=env.transport,
@@ -158,11 +160,14 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     """List the local and gateway tools available to `jarvis`."""
     del ctx
     tool_names = [
+        "use_tools",
         "list_files",
         "read_file",
         "search_files",
         "write_file",
         "run_command",
+        "calculate",
+        "web_search",
         "web_read",
         "spotify_play",
         "spotify_pause",

@@ -70,6 +70,11 @@ class TuiConsole:
         )
 
     @property
+    def stream(self) -> TextIO:
+        """The output stream shared with interactive terminal layouts."""
+        return self._file
+
+    @property
     def is_tty(self) -> bool:
         """Whether the output stream is an interactive terminal."""
         return bool(self.rich.is_terminal)

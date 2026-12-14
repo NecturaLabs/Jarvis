@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from jarvis import __version__, config
-from jarvis.client import trust
+from jarvis.client import coding, trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.gate import run_local_command
 from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
@@ -40,7 +40,7 @@ class TuiOptions:
 
     folder: Path | None = None
     yolo: bool = False
-    effort: str | None = None
+    effort: config.Effort | None = None
     continue_last: bool = False
     resume_id: str | None = None
     listen: bool = False
@@ -131,6 +131,7 @@ def run_tui(options: TuiOptions | None = None) -> int:
             yolo=opts.yolo,
             cfg=cfg,
             options=RuntimeOptions(
+                effort=opts.effort,
                 state_dir=opts.state_dir,
                 on_warning=lambda w: console.print(
                     Text(f"· {sanitize_terminal(w)}", style="jarvis.warn")
@@ -216,6 +217,7 @@ class _Interactive:
             self.folder,
             self.status,
             on_cycle_mode=self._cycle_mode,
+            console=self.console,
             on_ptt_toggle=self._toggle_ptt,
             history_file=(self.opts.state_dir / "tui-history") if self.opts.state_dir else None,
         )
@@ -328,6 +330,8 @@ class _Interactive:
         ):
             self._resume(latest[0].session_id)
 
+        if self.opts.prompt_fn is None:
+            return  # The interactive header belongs to the resizable viewport.
         header = Text("◉ Jarvis", style="bold")
         model = sanitize_terminal(self.status.model)
         detail = f"  ·  {model}" if model and model.casefold() != "jarvis" else ""
@@ -378,6 +382,8 @@ class _Interactive:
 
     def _read(self, spoken: str, prefill: str) -> str | None:
         if spoken:
+            if self.console.is_tty and self.opts.prompt_fn is None:
+                self.composer.viewport.commit_reply()
             self.console.print(Text(f"\u276f {sanitize_terminal(spoken)}", style="jarvis.user"))
             return spoken
         if self.opts.prompt_fn is None:
@@ -399,11 +405,11 @@ class _Interactive:
             self.console.print(Text("· Command refused.", style="jarvis.muted"))
 
     def _turn(self, stripped: str, *, spoken: bool) -> str:
-        self.runtime.agent.set_thinking(
-            self.cfg.chat.model_copy(
-                update={"thinking": self.status.effort, "thinking_max": self.status.effort}
-            )
-        )
+        self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
+        if self.console.is_tty and self.opts.prompt_fn is None and not spoken:
+            self.runner.publish_reply = self.composer.viewport.show_reply
+        else:
+            self.runner.publish_reply = self.console.print
         turn = self.runner.run(self.runtime.agent, stripped)
         prefill = turn.queued_input
         self.turns_count += 1

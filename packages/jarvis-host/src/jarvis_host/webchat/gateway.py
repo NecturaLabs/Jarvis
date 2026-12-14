@@ -1,6 +1,7 @@
 """The gateway a tester's signed-in computer reaches the model through (ADR 0061).
 
-Only model calls come here: `/gateway/v1/models` and `/gateway/v1/chat/completions` answer the
+Signed-in devices can also request web searches and page reads.
+Model routes `/gateway/v1/models` and `/gateway/v1/chat/completions` answer the
 same OpenAI-compatible contract Strata does (ADR 0020), for a valid access token alone, never a
 web chat cookie. The account must still be approved, have accepted the terms and not be paused,
 and be under its usage limits. A call waits in the web chat's own line for a model turn, one call
@@ -18,13 +19,15 @@ import select
 import socket
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from jarvis.client.research import ROUTES as WEB_ROUTES
 from jarvis.model import ModelError, RelayError
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
 
 if TYPE_CHECKING:
@@ -42,7 +45,7 @@ LOG = logging.getLogger(__name__)
 MODELS = "/gateway/v1/models"
 COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
-GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE})
+GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
 MAX_CALL_BODY = 24 * 1024 * 1024  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
@@ -136,7 +139,7 @@ class Exchange:
         """End a streamed answer."""
         self._write(b"0\r\n\r\n")
 
-    def read_json(self) -> dict[str, Any]:
+    def read_json(self, *, max_bytes: int = MAX_CALL_BODY) -> dict[str, Any]:
         """Read a JSON object body of at most `MAX_CALL_BODY` bytes.
 
         Raises:
@@ -148,7 +151,7 @@ class Exchange:
             or self.headers.get("Transfer-Encoding")
             or self.headers.get_content_type() != "application/json"
             or not lengths[0].isdigit()
-            or not 0 < int(lengths[0]) <= MAX_CALL_BODY
+            or not 0 < int(lengths[0]) <= max_bytes
         ):
             raise ValueError
         self.sock.settimeout(BODY_S)
@@ -179,6 +182,7 @@ class Gateway:
     chat: ChatService
     limits: TestersConfig
     clock: Callable[[], float] = time.time
+    research: ResearchGateway = field(default_factory=ResearchGateway)
 
     def serve(self, exchange: Exchange, standing: Callable[[str], Standing]) -> None:
         """Answer one gateway request on its socket; a computer that left is let go quietly."""
@@ -186,8 +190,8 @@ class Gateway:
             self._serve(exchange, standing)
 
     def _serve(self, exchange: Exchange, standing: Callable[[str], Standing]) -> None:
-        wanted = {MODELS: "GET", USAGE: "GET", COMPLETIONS: "POST"}.get(exchange.path)
-        if wanted != exchange.method:
+        wanted = "GET" if exchange.path in {MODELS, USAGE} else "POST"
+        if exchange.path not in GATEWAY_ROUTES or wanted != exchange.method:
             exchange.answer(HTTPStatus.NOT_FOUND, error("No such route.", "not_found"))
             return
         computer = self.devices.check(bearer(exchange.headers))
@@ -212,6 +216,12 @@ class Gateway:
             self._models(exchange)
         elif refused := self._refusal(used):
             exchange.answer(*refused)
+        else:
+            self._dispatch(exchange, computer, used)
+
+    def _dispatch(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
+        if exchange.path in WEB_ROUTES:
+            self.research.serve(exchange)
         else:
             self._complete(exchange, computer, used)
 

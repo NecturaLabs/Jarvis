@@ -134,6 +134,10 @@ The Google sign-in button is from [Google's branding guidelines](https://develop
 
 ### The gateway for testers' computers
 
+Signed-in devices send search terms to `POST /gateway/v1/web/search` and public URLs to
+`POST /gateway/v1/web/read`. The host checks account access and limits, then uses its search
+provider or public page reader. Each call has its own results. Follow a link by its full URL.
+
 A computer signed in with `jarvis login` sends its model calls to `/gateway/v1/chat/completions`,
 reads the served model from `/gateway/v1/models` and its account's use from `/gateway/v1/usage`
 (see [testers.md](testers.md)). Each takes the computer's access token, never a cookie, and checks

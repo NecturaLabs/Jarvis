@@ -1281,7 +1281,7 @@ class ClientConfig(_Section):
     ptt_key: Annotated[str, AfterValidator(_check_ptt_key)] = "c-g"
     wake_enabled: bool = False
     speak_replies: bool = False
-    effort: Effort = "low"
+    effort: Effort = "high"
 
 
 class Config(_Section):

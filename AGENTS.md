@@ -26,7 +26,9 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 
 - Jarvis never uses the owner's coding-agent setup: it loads no global agent instructions, skills, plugins
   or MCP servers, and calls none of their tools. Whatever Jarvis needs is written for Jarvis, in this
-  repository. It reads four kinds of instructions: its own shipped skills, the owner's own skills in Jarvis's config
+  repository. The CLI loads Jarvis preferences only from its own config folder’s `AGENTS.md` and the exact
+  trusted project’s `.jarvis/AGENTS.md` (ADR 0062). It ignores other agents’ files and parent folders.
+  The host reads four kinds of instructions: its own shipped skills, the owner's own skills in Jarvis's config
   folder (`~/.config/jarvis/skills/`, ADR 0024), the Omarchy OS skills in
   `/usr/share/omarchy/default/agents/skills/`, and the skills (never the code) of plugins the owner enabled
   under `[plugins]`, kept in Jarvis's own folder (ADR 0027).
@@ -53,11 +55,11 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Jarvis runs locally and is free to use and maintain. Strata may run on the owner's own machine on
   their network. No hosted model backend or paid API. Voice activation stays on this PC, and speech-to-text on the
   owner's own machines: Voxtype here, or a speech server of theirs (ADR 0057).
-- Testers the owner approved may run the tester build of Jarvis on their own computers (ADR 0061). Only their
-  model calls leave their computer, to the web chat's gateway on the owner's PC, which signs each computer in,
-  holds them to their tier's usage limits and forwards to Strata with the owner's key; the key never leaves
-  the owner's PC. The tester build asks before each command it runs. It carries no owner command or module
-  (web chat server, setup, model switching, voice, wake word, Spotify, desktop), and CI checks that.
+- Testers the owner approved may run the tester build of Jarvis on their own computers (ADR 0061). The gateway
+  signs each computer in, enforces account limits and forwards model calls to Strata with the owner's key.
+  The key stays on the host. The client also uses the gateway for web research, remote files, Spotify and
+  speech (ADR 0062). By default it asks before running a shell command. CI checks that the client carries
+  no host commands, host modules or private wake models.
 - Jarvis speaks its replies and announcements. Announcements (reminders, watch alerts) also go to open
   text front ends: the chat window, and T3 Code through `jarvis acp`. No desktop notifications.
 - Never hardcode spoken commands: the owner says whatever is on their mind, so the model decides what a

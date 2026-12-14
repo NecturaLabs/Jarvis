@@ -36,16 +36,15 @@ The remote voice unit does not depend on Strata. See
 The uv workspace has two source roots. Paths below are relative to
 `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/`.
 
-- In the client, `cli/commands.py` dispatches requests. `client/acp.py` accepts editor messages.
-  `tui/app.py` connects `composer.py`, `footer.py`, `picker.py` and `slash.py` to the same runtime.
-  `console.py`, `live.py`, `tool_output.py` and `diff.py` render output in terminal scrollback.
-  `sessions.py` saves local conversations and `modes.py` tracks approvals.
-- `voice_client/errors.py` defines stream failures. `mic.py`, `vad.py` and `wake.py` gate microphone audio. `ptt.py` captures
-  explicit clips, `ws.py` carries audio to the host and `tts.py` plays synthesized replies.
-  `client/spotify.py` sends typed actions using the device sign-in.
-- On the host, `cli/webchat_cmd.py` manages the server and accounts. `webchat/gateway_spotify.py`
-  and `gateway_voice.py` resolve the signed-in profile. `wake_listen.py` handles browser and
-  client speech bursts with the host's private detector. See [ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md).
+- `cli/commands.py` and `client/acp.py` share `coding.py` budgets and `instructions.py` guidance.
+  `research.py` and `spotify.py` call the gateway.
+- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `viewport.py` and
+  `slash.py`. `live.py` uses `activity.py` during turns. `console.py`, `tool_output.py` and `diff.py`
+  render output. `sessions.py` saves chats and `modes.py` tracks approvals.
+- `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
+  `ws.py` streams it and `tts.py` plays replies.
+- `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
+  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
 
 ### Voice pipeline
 

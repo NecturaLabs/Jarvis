@@ -13,7 +13,7 @@ from jarvis.grounding import MAX_KEPT
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
-from jarvis.toolgroups import CORE_NAME, GROUPS, ToolGroup, group_name
+from jarvis.toolgroups import CORE, CORE_NAME, GROUPS, ToolGroup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable
@@ -855,6 +855,7 @@ class Registry:
         *,
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
+        groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
@@ -864,9 +865,11 @@ class Registry:
         self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
+        self._groups = groups
+        self._group_for = {tool: group.name for group in groups for tool in group.tools}
         self._by_group: dict[str, list[Operation]] = {}
         for op in self._ops.values():
-            if (group := group_name(op.name)) is not None:
+            if (group := self.group_for(op.name)) is not None:
                 self._by_group.setdefault(group, []).append(op)
 
     def reset(self) -> None:
@@ -883,11 +886,15 @@ class Registry:
         """Return the operation or None."""
         return self._ops.get(name)
 
+    def group_for(self, name: str) -> str | None:
+        """The group used both when offering and when authorizing a tool in this registry."""
+        return self._group_for.get(name)
+
     def without(self, names: Iterable[str]) -> Registry:
         """Return the same registry without the named operations, which are then not offered."""
         dropped = set(names)
         kept = [op for name, op in self._ops.items() if name not in dropped]
-        return Registry(kept, resets=self._resets, leaves=self._leaves)
+        return Registry(kept, resets=self._resets, leaves=self._leaves, groups=self._groups)
 
     def with_replaced(self, operations: Iterable[Operation]) -> Registry:
         """Replace named operations in place in the offered order, keeping the same resets."""
@@ -896,6 +903,7 @@ class Registry:
             starmap(changed.get, self._ops.items()),
             resets=self._resets,
             leaves=self._leaves,
+            groups=self._groups,
         )
 
     def tool_schemas(
@@ -922,7 +930,7 @@ class Registry:
         Each lists only the operations present here, in order, and the groups come in the order
         their first operation appears: the canonical order the tools are offered in.
         """
-        declared = {group.name: group for group in GROUPS}
+        declared = {group.name: group for group in self._groups if group.name != CORE_NAME}
         return [
             declared[name].offering([op.name for op in ops])
             for name, ops in self._by_group.items()
@@ -935,7 +943,7 @@ class Registry:
 
     def ungrouped(self) -> list[str]:
         """Return the operations no tool group names."""
-        return [name for name in self._ops if group_name(name) is None]
+        return [name for name in self._ops if self.group_for(name) is None]
 
     def names(self) -> list[str]:
         """Return the operation names."""

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Final, TextIO
 
 from jarvis import paths
 from jarvis.client import trust
+from jarvis.client.instructions import reserved
 from jarvis.files import write_atomic_bytes
 from jarvis.operations import Operation, Result
 from jarvis.policy import Origin
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 DEFAULT_TIMEOUT_S: Final = 180
 MAX_OUTPUT_CHARS: Final = 32_000
 MAX_READ_BYTES: Final = 256 * 1024
+MAX_SCAN_BYTES: Final = 16 * 1024 * 1024
 MAX_WRITE_BYTES: Final = 256 * 1024
 MAX_SEARCH_HITS: Final = 100
 _ONE_KB: Final = 1_000
@@ -155,7 +157,7 @@ def _protected(path: Path) -> bool:
     return any(path.is_relative_to(folder.resolve()) for folder in paths.protected_dirs())
 
 
-def _resolve_in_folder(root: Path, rel: str) -> Path:
+def project_path(root: Path, rel: str) -> Path:
     """Resolve `rel` strictly inside `root`, refusing symlinks and parent traversal.
 
     Raises:
@@ -166,6 +168,9 @@ def _resolve_in_folder(root: Path, rel: str) -> Path:
         msg = "Provide a relative file path inside the trusted folder."
         raise ValueError(msg)
     candidate = Path(cleaned)
+    if reserved(candidate):
+        msg = "Agent configuration is outside the project tools."
+        raise ValueError(msg)
     if candidate.is_absolute() or ".." in candidate.parts:
         msg = "Paths must stay inside the trusted folder."
         raise ValueError(msg)
@@ -252,15 +257,20 @@ def shell_operation(
 
 
 def _list_folder(root: Path, args: dict[str, Any]) -> Result:
-    sub = str(args.get("path") or ".").strip() or "."
+    sub = str(args.get("path", "."))
     try:
-        target = _resolve_in_folder(root, sub)
+        target = project_path(root, sub)
     except ValueError as exc:
         return Result(str(exc), ok=False)
     if not target.is_dir():
         return Result(f"{sub} is not a folder.", ok=False)
     lines: list[str] = []
-    for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:200]:
+    entries = (
+        p
+        for p in target.iterdir()
+        if not reserved(p.relative_to(root.resolve())) and not p.is_symlink() and not _protected(p)
+    )
+    for entry in sorted(entries, key=lambda p: (not p.is_dir(), p.name.lower()))[:200]:
         kind = "dir" if entry.is_dir() else "file"
         rel = entry.relative_to(root.resolve()).as_posix()
         size = entry.stat().st_size if entry.is_file() and not entry.is_symlink() else 0
@@ -270,14 +280,39 @@ def _list_folder(root: Path, args: dict[str, Any]) -> Result:
 
 def _read_folder_file(root: Path, args: dict[str, Any]) -> Result:
     try:
-        target = _resolve_in_folder(root, str(args["path"]))
+        target = project_path(root, str(args["path"]))
     except ValueError as exc:
         return Result(str(exc), ok=False)
     if not target.is_file():
         return Result(f"{args['path']} does not exist.", ok=False)
+    start = int(args.get("from_line", 1))
+    count = int(args.get("lines", MAX_READ_BYTES))
     with target.open("rb") as handle:
-        raw = handle.read(MAX_READ_BYTES)
-    return Result(raw.decode("utf-8", errors="replace"), origin=Origin.FILE)
+        for _ in range(start - 1):
+            if not handle.readline(MAX_SCAN_BYTES + 1 - handle.tell()):
+                return Result("No lines at this position.", ok=False)
+            if handle.tell() > MAX_SCAN_BYTES:
+                return Result("Line exceeds the project scan limit.", ok=False)
+        raw = handle.read(MAX_READ_BYTES + 1)
+    return _line_page(raw, start, count)
+
+
+def _line_page(raw: bytes, start: int, count: int) -> Result:
+    more = len(raw) > MAX_READ_BYTES
+    if more:
+        end = raw.rfind(b"\n", 0, MAX_READ_BYTES)
+        if end < 0:
+            return Result("A line exceeds the project read limit.", ok=False)
+        raw = raw[: end + 1]
+    lines = raw.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    selected = b"\n".join(lines[:count])
+    if len(lines) > count or raw.endswith(b"\n"):
+        selected += b"\n"
+    next_line = start + min(count, len(lines))
+    note = f"Continue at line {next_line}." if more or len(lines) > count else ""
+    return Result(selected.decode("utf-8", errors="replace"), origin=Origin.FILE, note=note)
 
 
 def _file_hits(file: Path, base: Path, query: str, limit: int) -> list[str]:
@@ -307,23 +342,58 @@ def _search_folder(root: Path, args: dict[str, Any]) -> Result:
         dirnames[:] = [
             d
             for d in sorted(dirnames)
-            if d not in _SKIP_DIRS and not (Path(dirpath) / d).is_symlink()
+            if d not in _SKIP_DIRS
+            and not reserved(Path(d))
+            and not (Path(dirpath) / d).is_symlink()
+            and not _protected(Path(dirpath) / d)
         ]
         for name in sorted(filenames):
+            if reserved(Path(name)):
+                continue
             hits.extend(_file_hits(Path(dirpath) / name, base, query, MAX_SEARCH_HITS - len(hits)))
             if len(hits) >= MAX_SEARCH_HITS:
                 return Result("\n".join(hits), origin=Origin.FILE)
     return Result("\n".join(hits) if hits else "No matches found.", origin=Origin.FILE)
 
 
+def _updated_bytes(target: Path, args: dict[str, Any]) -> bytes:
+    """Apply one unambiguous change without normalizing newlines outside it.
+
+    Raises:
+        ValueError: the target or requested replacement is ambiguous or invalid.
+    """
+    mode = args.get("mode", "write")
+    data = str(args["content"]).encode("utf-8")
+    if mode != "edit" and "find" in args:
+        msg = "Use mode edit with find."
+        raise ValueError(msg)
+    if mode == "write":
+        return data
+    if not target.is_file() or target.stat().st_size > MAX_WRITE_BYTES:
+        msg = "Choose an existing text file within the project size limit."
+        raise ValueError(msg)
+    old = target.read_bytes()
+    old.decode("utf-8")
+    if mode == "append":
+        return old + data
+    find = str(args.get("find", "")).encode("utf-8")
+    if mode != "edit" or not find or old.find(find) < 0 or old.find(find) != old.rfind(find):
+        msg = "Edit refused. Read the file and supply one unique exact passage in find."
+        raise ValueError(msg)
+    return old.replace(find, data, 1)
+
+
 def _write_folder_file(
     root: Path, args: dict[str, Any], notify: Callable[[Path, int], None]
 ) -> Result:
     try:
-        target = _resolve_in_folder(root, str(args["path"]))
+        target = project_path(root, str(args["path"]))
     except ValueError as exc:
         return Result(str(exc), ok=False)
-    encoded = str(args["content"]).encode("utf-8")
+    try:
+        encoded = _updated_bytes(target, args)
+    except (OSError, ValueError) as exc:
+        return Result(str(exc), ok=False)
     if len(encoded) > MAX_WRITE_BYTES:
         return Result(f"File exceeds the {format_size(MAX_WRITE_BYTES)} write limit.", ok=False)
     if target.exists() and not target.is_file():
@@ -369,10 +439,14 @@ def file_operations(
         ),
         Operation(
             name="read_file",
-            description="Read a text file inside the trusted project folder.",
+            description="Read project text from a one-based line, optionally limiting line count.",
             parameters={
                 "type": "object",
-                "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "properties": {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "from_line": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
+                    "lines": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
+                },
                 "required": ["path"],
                 "additionalProperties": False,
             },
@@ -395,17 +469,24 @@ def file_operations(
         ),
         Operation(
             name="write_file",
-            description="Write a text file inside the trusted project folder.",
+            description="Write a project file. Default write replaces it. For edits set "
+            "mode=edit, find=one unique exact passage and content=its replacement. "
+            "Use append to add content at the end.",
             parameters={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
                     "content": {"type": "string", "maxLength": MAX_WRITE_BYTES},
+                    "mode": {"type": "string", "enum": ["write", "edit", "append"]},
+                    "find": {"type": "string", "minLength": 1, "maxLength": MAX_WRITE_BYTES},
                 },
                 "required": ["path", "content"],
                 "additionalProperties": False,
             },
             run=write,
+            verbatim=frozenset({"content", "find"}),
+            hashed=frozenset({"content", "find"}),
+            targets=("path",),
             side_effect=True,
             contained=False,
         ),

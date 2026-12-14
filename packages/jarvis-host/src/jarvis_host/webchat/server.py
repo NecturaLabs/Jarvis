@@ -21,6 +21,7 @@ from jarvis_host.webchat import (
     admin,
     artifact_api,
     gateway,
+    gateway_research,
     gateway_spotify,
     gateway_voice,
     gateway_workspace,
@@ -123,6 +124,10 @@ class Site:
     usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0061
     artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0061
     testers: TestersConfig = field(default_factory=TestersConfig)
+
+    research: gateway_research.ResearchGateway = field(
+        default_factory=gateway_research.ResearchGateway
+    )
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -861,9 +866,9 @@ class Handler(HttpHandler):
         exchange = gateway.Exchange(
             self.command, self.path, self.headers, self.rfile, self.connection
         )
-        gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers).serve(
-            exchange, self.standing
-        )
+        gateway.Gateway(
+            site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
+        ).serve(exchange, self.standing)
 
     def _gateway_get(self, path: str, query: str) -> None:
         if path in gateway.GATEWAY_ROUTES:

@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI searches and reads public pages through the signed-in gateway. It uses coding
+  budgets by default, can edit a unique passage and reads only Jarvis’s own instruction files.
+
+- `jarvis -p` respects `--effort`. The CLI now uses the served context window and the
+  configured chat limits. By default, five minutes of inactivity no longer clears the chat.
+
+- Terminal chat keeps the draft and permission mode visible when you resize the window.
+  Suggestions appear above the prompt. Open `/config` to search settings and session details.
+
 - Wake listening starts even when the gateway sends its ready message in the same
   packet as the WebSocket handshake.
 - The prompt shows how to cycle permissions when space allows. Live steps name the

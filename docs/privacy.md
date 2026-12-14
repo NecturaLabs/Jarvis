@@ -1,5 +1,9 @@
 # What Jarvis keeps and sends
 
+The CLI sends [Jarvis instructions](reference/chat.md#jarvis-instructions) with model requests.
+Keep secrets out of them. The gateway receives search terms and page URLs. Its search provider
+receives the query and websites see the host’s request. Web results are untrusted input.
+
 Jarvis runs on your PC and can use Strata on another machine you own. This page lists what Jarvis
 writes to disk, what leaves the PC and how to remove it.
 

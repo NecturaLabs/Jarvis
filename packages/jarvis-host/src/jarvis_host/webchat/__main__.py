@@ -10,10 +10,11 @@ from urllib.parse import urlsplit
 
 from jarvis import config
 from jarvis_host import services
-from jarvis_host.app import strata_model
+from jarvis_host.app import strata_model, switched_off
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import start_sweeper
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.images import sweep
 from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.sandbox import Limits, Sandbox
@@ -321,6 +322,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         page=args.page or "",
         google=google,
         testers=cfg.testers,
+        research=ResearchGateway(cfg.research, frozenset(switched_off(cfg))),
         usage=usage,
     )
     if site.chat.speech is not None:

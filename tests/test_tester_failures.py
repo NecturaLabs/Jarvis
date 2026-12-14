@@ -43,7 +43,6 @@ from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
-from jarvis.web.page import PageReader
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -285,19 +284,18 @@ def test_cancelled_prompts_fail_closed(tmp_path: Path) -> None:
 def test_web_read_marks_outside_text_and_reports_refusals(tmp_path: Path) -> None:
     creds.save(SAVED)
 
-    def page(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200 if request.url.path == "/" else 403,
-            headers={"Content-Type": "text/plain"},
-            stream=httpx.ByteStream(b"outside"),
-        )
+    def gateway(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/gateway/v1/web/read"
+        if json.loads(request.content)["url"] == SERVER:
+            return httpx.Response(200, json={"text": "outside", "ok": True})
+        return httpx.Response(403, json={"error": {"message": "refused"}})
 
-    with httpx.Client(transport=httpx.MockTransport(page)) as http:
-        opts = RuntimeOptions(reader=PageReader(http))
-        op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
-        assert op is not None
-        assert op.run({"url": SERVER}).origin == Origin.WEB
-        assert not op.run({"url": SERVER + "/denied"}).ok
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op is not None
+    assert op.run({"url": SERVER}).origin == Origin.WEB
+    assert not op.run({"url": SERVER + "/denied"}).ok
 
 
 @pytest.mark.parametrize(
