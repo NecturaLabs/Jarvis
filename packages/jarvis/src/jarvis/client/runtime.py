@@ -7,6 +7,7 @@ Conversations and audit logs stay local on the computer and never mix with web c
 from __future__ import annotations
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -44,9 +45,25 @@ from jarvis.operations import Operation, Registry, Result
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from jarvis.model import ModelStatus
+
 
 class TesterNotSignedInError(RuntimeError):
     """Raised when tester mode starts without saved gateway credentials."""
+
+
+def probe_connections(
+    model: GatewayModel, spotify: GatewaySpotifyClient
+) -> tuple[ModelStatus, bool | None]:
+    """Fetch independent status values together. TokenSession serializes credential rotation."""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-spotify") as pool:
+        pending = pool.submit(spotify.status)
+        probed = model.probe()
+        try:
+            status = pending.result()
+        except GatewayError:
+            return probed, None
+        return probed, status.linked if status.configured else None
 
 
 def is_tester_mode(*, state_dir: Path | None = None) -> bool:

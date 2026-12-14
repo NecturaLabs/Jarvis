@@ -10,14 +10,16 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import Layout, Window
+from prompt_toolkit.layout import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.utils import get_cwidth
 
+from jarvis import config
 from jarvis.client.client import GatewayError
 from jarvis.tui.console import no_color_enabled
-from jarvis.tui.panels import FULL_TABS, TABS, Row, columns, lines, status_rows, tabs, usage_rows
-from jarvis.tui.viewport import InlineRows, fit
+from jarvis.tui.frames import FrameOutput, configure_escape
+from jarvis.tui.panels import TABS, Row, columns, lines, shortcuts, status_rows, tabs, usage_rows
+from jarvis.tui.viewport import choice_height, choice_layout, fit, input_style
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,9 +45,13 @@ class Settings:
 
     status: StatusInfo
     query: str = ""
+    editing: str = ""
+    parent_index: int = 0
+    choices: list[tuple[str, str, str]] = field(default_factory=list)
     selected: int = 0
     searching: bool = False
     tab: str = "Config"
+    heading: bool = False
     usage: dict[str, object] | None = None
     details: tuple[tuple[str, str], ...] = ()
     error: str = ""
@@ -58,6 +64,8 @@ class Settings:
 
     def matches(self) -> list[tuple[str, str, str]]:
         """List only actions already available in the running session."""
+        if self.editing:
+            return self.choices
         rows = [
             ("Thinking effort", self.status.effort, "/effort"),
             ("Wake listening", self.status.voice_state, "/wake"),
@@ -69,35 +77,91 @@ class Settings:
         ]
         return [row for row in rows if self.query.casefold() in row[0].casefold()]
 
-    def render(self, width: int, height: int) -> FormattedText:
-        """Pin tabs and hints around the rows that fit at the current size."""
+    def _edit(self, name: str, command: str) -> bool:
+        if command == "/effort":
+            values = [(value, value) for value in config.EFFORTS]
+            current = self.status.effort
+        elif command == "/wake":
+            values = [("off", "Off"), ("on", "On")]
+            current = "off" if self.status.voice_state == "off" else "on"
+        elif command == "/spotify":
+            values = [("status", "Check connection")]
+            values.append(
+                ("logout", "Disconnect Spotify")
+                if self.status.spotify_linked
+                else ("login", "Connect Spotify")
+            )
+            current = ""
+        else:
+            return False
+        self.editing, self.parent_index = name, self.selected
+        self.choices = [
+            (label, "Current" if value == current else "", f"{command} {value}")
+            for value, label in values
+        ]
+        self.selected = next((i for i, (value, _) in enumerate(values) if value == current), 0)
+        return True
+
+    def _back(self) -> None:
+        if self.editing:
+            self.selected, self.editing = self.parent_index, ""
+            self.choices.clear()
+
+    def _search_box(self, width: int, height: int) -> list[Row]:
+        size = min(40, max(0, width - 4))
+        room = max(0, size - 6)
+        query = (
+            fit(self.query[::-1], room - 1)[::-1] + "▏"
+            if self.searching
+            else fit("Search settings", room)
+        )
+        edge = "ansicyan" if self.searching else "dim"
+        field = [
+            (edge, "  │ "),
+            ("nodim", "/ "),
+            ("nodim" if self.searching else "dim", query),
+            (edge, " " * (room - get_cwidth(query)) + " │"),
+        ]
+        if height < _BOX_HEIGHT:
+            return [field]
+        bar = "─" * (size - 2)
+        return [[(edge, "  ╭" + bar + "╮")], field, [(edge, "  ╰" + bar + "╯")]]
+
+    def _header(self, width: int, height: int) -> list[Row]:
         roomy = height >= _FULL_HEIGHT
         rows: list[Row] = []
         if roomy:
-            rows.extend([[("dim", "─" * width)], []])
-        if height >= _TITLE_HEIGHT:
-            rows.append(tabs(self.tab, width))
-        if roomy:
-            rows.append([])
-        if self.tab == "Config" and height >= _SEARCH_HEIGHT:
-            query = (
-                fit(self.query[::-1], width - 5)[::-1] + "▏"
-                if self.searching
-                else "Search settings"
-            )
-            rows.append([("ansicyan" if self.searching else "dim", "  / " + query)])
+            rows.extend([[("ansimagenta dim", "─" * width)], []])
+        if height == _TITLE_HEIGHT and self.searching and not self.editing and not self.heading:
+            rows.extend(self._search_box(width, height))
+        elif height >= _TITLE_HEIGHT:
+            rows.append(tabs(self.tab, width, focused=self.heading))
+        if self.tab == "Config" and not self.editing and height >= _SEARCH_HEIGHT:
+            rows.extend(self._search_box(width, height))
+        else:
             if roomy:
                 rows.append([])
-        footer = self._footer(width, height)
+            if self.editing and height >= _SEARCH_HEIGHT:
+                rows.append([("bold", "  " + self.editing)])
+                if roomy:
+                    rows.append([])
+        return rows
+
+    def render(self, width: int, height: int) -> FormattedText:
+        """Pin tabs and hints around the rows that fit at the current size."""
+        roomy = height >= _FULL_HEIGHT
+        rows = self._header(width, height)
+        footer: list[Row] = [[]] if roomy else []
+        if height >= _HINT_HEIGHT:
+            footer.append([])
         room = max(1, height - len(rows) - len(footer))
         self.page_rows = room
         rows.extend(self._body(width, room))
-        if self.tab != "Config" and self.last_offset > 0 and footer:
-            label = f"{self.offset + 1}-{self.offset + room}/{self.last_offset + room}"
-            hint = footer[-1][0][1]
-            if get_cwidth(hint) + len(label) + 2 > width:
-                hint = " ↑↓ r Esc"
-            footer[-1] = [("", hint + "  " + label)]
+        if footer:
+            label = ""
+            if self.tab != "Config" and self.last_offset > 0:
+                label = f"{self.offset + 1}-{self.offset + room}/{self.last_offset + room}"
+            footer[-1] = shortcuts(self._keys(), width, label)
         return lines(rows + footer, width, color=not no_color_enabled())
 
     def _body(self, width: int, room: int) -> list[Row]:
@@ -105,7 +169,12 @@ class Settings:
             matches = self.matches()
             start = max(0, self.selected - room + 1)
             return [
-                columns(name, value + " \u203a", width, selected=i == self.selected)
+                columns(
+                    name,
+                    value if self.editing else value + " \u203a",
+                    width,
+                    selected=not self.heading and i == self.selected,
+                )
                 for i, (name, value, _) in enumerate(matches[start : start + room], start)
             ] or [[("dim", "  No matches")]]
         if self.loading:
@@ -120,33 +189,24 @@ class Settings:
         self.offset = min(self.offset, self.last_offset)
         return body[self.offset : self.offset + room]
 
-    def _footer(self, width: int, height: int) -> list[Row]:
-        if height < _HINT_HEIGHT:
-            return []
-        if self.tab == "Config":
-            hint = "↑↓ move · Enter open" if self.searching else "↑↓ move · / search · Enter open"
-        else:
-            hint = "↑↓ scroll · PgUp/PgDn · r refresh"
-        if self.searching:
-            hint = (
-                "  ↑↓ move · Enter open · Esc clear"
-                if width >= FULL_TABS
-                else " ↑↓ Enter Esc clear"
-            )
-        elif width >= len(hint) + len("  ←→ tabs ·  · Esc close"):
-            hint = "  ←→ tabs · " + hint + " · Esc close"
-        elif width >= FULL_TABS:
-            action = "/ search" if self.tab == "Config" else "r refresh"
-            hint = f"  ←→ tabs · ↑↓ move · {action} · Esc"
-        else:
-            hint = (
-                " ←→ ↑↓ r refresh Esc"
-                if self.tab != "Config" and width >= len(" ←→ ↑↓ r refresh Esc")
-                else " ←→  ↑↓  Esc"
-            )
-        return ([[]] if height >= _FULL_HEIGHT else []) + [[("", hint)]]
+    def _keys(self) -> list[tuple[str, str]]:
+        if self.heading:
+            actions = [("←→", "section"), ("↓", "items"), ("ENTER", "open")]
+            if self.tab != "Config":
+                actions.append(("R", "refresh"))
+            return [*actions, ("ESC", "close")]
+        if self.editing:
+            return [("↑↓", "move"), ("ENTER", "select"), ("←", "back")]
+        if self.tab != "Config":
+            return [("←→", "sections"), ("↑↓", "scroll"), ("R", "refresh"), ("ESC", "close")]
+        actions = [("↑↓", "move"), ("→", "open"), ("ENTER", "select")]
+        if not self.searching:
+            actions.append(("/", "search"))
+        actions.append(("ESC", "clear" if self.searching else "close"))
+        return actions
 
     def _open(self, tab: str, app: Application[str | None], *, refresh: bool = False) -> None:
+        self._back()
         self.tab = tab
         self.offset = self.last_offset = 0
         self.searching = bool(self.query) and tab == "Config"
@@ -177,28 +237,22 @@ class Settings:
             self.usage, self.details, self.error = snapshot.usage, snapshot.details, snapshot.error
             self.loading = False
         size = get_app().output.get_size()
-        return self.render(size.columns, size.rows)
+        return self.render(size.columns, choice_height(size.rows))
 
     def choose(self) -> str | None:
         """Open in the normal terminal buffer and remove the panel on exit."""
         keys = KeyBindings()
 
+        keys.add("enter")(self._submit)
         self._navigation(keys)
-
-        @keys.add("enter")
-        def submit(event: KeyPressEvent) -> None:
-            if self.tab == "Config" and (matches := self.matches()):
-                action = matches[self.selected][2]
-                if self.load and action in {"/usage", "/status"}:
-                    self._open(action[1:].title(), event.app)
-                else:
-                    event.app.exit(result=action)
 
         @keys.add("escape")
         @keys.add("c-c")
         @keys.add("c-d")
         def close(event: KeyPressEvent) -> None:
-            if self.searching and event.key_sequence[-1].key == Keys.Escape:
+            if self.editing and event.key_sequence[-1].key == Keys.Escape:
+                self._back()
+            elif self.searching and event.key_sequence[-1].key == Keys.Escape:
                 self.query, self.selected, self.searching = "", 0, False
             else:
                 event.app.exit()
@@ -206,23 +260,40 @@ class Settings:
         @keys.add("backspace")
         @keys.add(Keys.Any)
         def search(event: KeyPressEvent) -> None:
-            self._search(event)
+            if not self.editing:
+                self._search(event)
 
         panel = Window(FormattedTextControl(self._view), wrap_lines=False, always_hide_cursor=True)
         app = Application[str | None](
-            layout=Layout(InlineRows([panel])), key_bindings=keys, erase_when_done=True
+            layout=choice_layout(panel, self.status),
+            mouse_support=isinstance(get_app().output, FrameOutput),
+            style=input_style(),
+            key_bindings=keys,
+            erase_when_done=True,
         )
+        configure_escape(app)
         return app.run(pre_run=lambda: self._open(self.tab, app))
+
+    def _submit(self, event: KeyPressEvent) -> None:
+        if self.heading:
+            self.heading = False
+            return
+        if self.tab == "Config" and (matches := self.matches()):
+            name, _, action = matches[self.selected]
+            if self._edit(name, action):
+                return
+            if self.load and action in {"/usage", "/status"}:
+                self.heading = True
+                self._open(action[1:].title(), event.app)
+            else:
+                event.app.exit(result=action)
 
     def _navigation(self, keys: KeyBindings) -> None:
         @keys.add("up")
         @keys.add("down")
         def move(event: KeyPressEvent) -> None:
             step = 1 if event.key_sequence[-1].key == Keys.Down else -1
-            if self.tab == "Config":
-                self.selected = (self.selected + step) % max(1, len(self.matches()))
-            else:
-                self.offset = min(self.last_offset, max(0, self.offset + step))
+            self._move(step)
 
         @keys.add("pageup")
         @keys.add("pagedown")
@@ -233,14 +304,38 @@ class Settings:
 
         @keys.add("left")
         @keys.add("right")
-        @keys.add("tab")
-        @keys.add("s-tab")
         def switch(event: KeyPressEvent) -> None:
-            step = -1 if event.key_sequence[-1].key in {Keys.Left, Keys.BackTab} else 1
+            key = event.key_sequence[-1].key
+            if self.tab == "Config" and not self.heading:
+                if self.editing:
+                    if key == Keys.Left:
+                        self._back()
+                elif key == Keys.Right:
+                    self._submit(event)
+                else:
+                    self.heading = True
+                return
+            step = -1 if key == Keys.Left else 1
             target = TABS[(TABS.index(self.tab) + step) % len(TABS)]
+            self.heading = True
             self._open(target, event.app)
 
+    def _move(self, step: int) -> None:
+        if self.heading:
+            if step > 0:
+                self.heading = False
+            return
+        position = self.selected if self.tab == "Config" else self.offset
+        if step < 0 and not position and not self.editing:
+            self.heading = True
+        elif self.tab == "Config":
+            count = max(1, len(self.matches()))
+            self.selected = (self.selected + step) % count
+        else:
+            self.offset = min(self.last_offset, max(0, self.offset + step))
+
     def _jump(self, key: Keys) -> None:
+        self.heading = False
         config = self.tab == "Config"
         last = max(0, len(self.matches()) - 1) if config else self.last_offset
         current = self.selected if config else self.offset
@@ -258,12 +353,14 @@ class Settings:
 
     def _search(self, event: KeyPressEvent) -> None:
         if self.tab != "Config":
-            if event.data == "r":
+            if event.data in {"r", "R"}:
                 self._open(self.tab, event.app, refresh=True)
             return
         if event.data == "/" and not self.searching:
+            self.heading = False
             self.searching = True
         elif self.searching:
+            self.heading = False
             if event.key_sequence[-1].key == Keys.Backspace:
                 self.query = self.query[:-1]
             elif event.data.isprintable():
@@ -271,6 +368,7 @@ class Settings:
             self.selected = 0
 
 
+_BOX_HEIGHT = 7
 _FULL_HEIGHT = 12
 _TITLE_HEIGHT = 3
 _SEARCH_HEIGHT = 4

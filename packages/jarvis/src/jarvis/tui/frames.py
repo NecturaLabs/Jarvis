@@ -3,20 +3,82 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, override
 
 from prompt_toolkit.application import create_app_session, get_app_or_none, get_app_session
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.output.vt100 import Vt100_Output
+from prompt_toolkit.utils import get_cwidth
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from typing import TextIO
 
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.key_binding.key_processor import KeyPressEvent
+    from prompt_toolkit.mouse_events import MouseEvent
 
+    from jarvis.tui.footer import StatusInfo
+
+
+PROMPT_ROWS = 4
 SYNC_BEGIN = "\x1b[?2026h"
 SYNC_END = "\x1b[?2026l"
+
+
+def configure_escape[T](app: Application[T]) -> None:
+    """Allow split VT sequences, keeping the longer input timeout over SSH."""
+    if not os.environ.get("SSH_TTY"):
+        app.ttimeoutlen = 0.075
+
+
+def bind_history(keys: KeyBindings) -> None:
+    """Page the conversation without changing the draft."""
+
+    @keys.add("pageup")
+    @keys.add("pagedown")
+    def page(event: KeyPressEvent) -> None:
+        output = event.app.output
+        if isinstance(output, FrameOutput):
+            step = max(1, output.view_rows - 1)
+            output.scroll(step if event.key_sequence[-1].key == Keys.PageUp else -step)
+
+
+_STYLE = re.compile(r"(\x1b\[[0-9;:]*m|\x1b\]8;[^\x1b]*\x1b\\)")
+
+
+def _wrap_line(line: str, width: int) -> Generator[str]:
+    """Split rendered text by terminal cells, keeping SGR styles across page boundaries."""
+    if len(line) <= width and line.isascii():
+        yield line
+        return
+    row: list[str] = []
+    styles: list[str] = []
+    used = 0
+    for part in _STYLE.split(line.removesuffix("\n")):
+        if part.startswith("\x1b"):
+            if part.endswith("m"):
+                if part in {"\x1b[0m", "\x1b[m"}:
+                    styles.clear()
+                else:
+                    styles.append(part)
+                row.append(part)
+            continue
+        start = 0
+        for index, char in enumerate(part):
+            cells = get_cwidth(char)
+            if used and used + cells > width:
+                yield "".join(row) + part[start:index] + ("\x1b[0m" if styles else "") + "\n"
+                row = styles.copy()
+                used, start = 0, index
+            used += cells
+        row.append(part[start:])
+    yield "".join(row) + "\n"
 
 
 class FrameOutput(Vt100_Output):
@@ -25,7 +87,62 @@ class FrameOutput(Vt100_Output):
     pending = False
     drawing = False
     history_rows = 0
+    opening: str | None = None
     restored = 0
+    status: StatusInfo | None = None
+    transcript: list[str] | None = None
+    offset = 0
+    view_rows = 1
+    wrapped: list[str] | None = None
+    wrap_width = 0
+    wrapped_count = 0
+
+    def start_chat(self, status: StatusInfo) -> None:
+        """Keep the current conversation in the live viewport until exit."""
+        self.status = status
+        self.transcript = []
+        self.wrapped = []
+        self.wrapped_count = 0
+        self.offset = 0
+        self.opening = ""
+
+    def scroll(self, delta: int) -> None:
+        """Move through committed lines and stop at either end."""
+        if self.transcript is not None:
+            end = max(0, len(self.wrapped or self.transcript) - self.view_rows)
+            self.offset = min(end, max(0, self.offset + delta))
+
+    def mouse(self, event: MouseEvent) -> None:
+        """Handle wheel input in the chat area."""
+        if event.event_type in {MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN}:
+            self.scroll(3 if event.event_type == MouseEventType.SCROLL_UP else -3)
+
+    def show_history(self, rows: int) -> None:
+        """Cache physical rows until a resize and parse ANSI only for the visible page."""
+        if self.transcript is None:
+            return
+        width = max(1, self.get_size().columns)
+        if self.wrap_width != width or self.wrapped is None:
+            self.wrap_width = width
+            self.wrapped = []
+            self.wrapped_count = 0
+        for line in self.transcript[self.wrapped_count :]:
+            self.wrapped.extend(_wrap_line(line, width))
+        self.wrapped_count = len(self.transcript)
+        self.view_rows = max(1, rows)
+        self.scroll(0)
+        end = len(self.wrapped) - self.offset
+        self.opening = "".join(self.wrapped[max(0, end - self.view_rows) : end])
+
+    def release_opening(self) -> str:
+        """Transfer the first screen into scrollback without a width-dependent rule."""
+        if self.transcript is not None:
+            self.opening = "".join(self.transcript)
+            self.transcript = None
+            self.status = None
+        text = self.opening
+        self.opening = None
+        return "\n" + text if text else ""
 
     @override
     def ask_for_cpr(self) -> None:
@@ -101,3 +218,5 @@ def terminal(stream: TextIO) -> Generator[FrameOutput | None]:
             yield output
         finally:
             output.finish()
+            stream.write(output.release_opening())
+            stream.flush()

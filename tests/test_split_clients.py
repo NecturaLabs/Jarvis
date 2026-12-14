@@ -232,7 +232,7 @@ def test_keyboard_composer_multiline_dictation_and_exit(
         text = "".join(part[1] for part in status.toolbar_text())
         for visible in (
             "project (dev)",
-            "ctx:25%",
+            "CTX:25%",
             "Spotify",
             "MIC:listening",
             "Auto-accept edits",
@@ -464,10 +464,10 @@ def test_permission_hint_yields_to_live_indicators() -> None:
     status = StatusInfo("project", mode=PermissionMode.YOLO, context_pct=50)
     wide = status.toolbar_text(80)
     assert ("class:toolbar.rec", "YOLO") in wide
-    assert "Shift+Tab" in "".join(part[1] for part in wide)
+    assert ("nodim", "SHIFT+TAB") in wide
     status.ptt_recording = True
     narrow = "".join(part[1] for part in status.toolbar_text(32))
-    assert "Shift+Tab" not in narrow
+    assert "SHIFT+TAB" not in narrow
     assert "REC" in narrow
     assert "YOLO" in narrow
     for columns in range(2, 121):

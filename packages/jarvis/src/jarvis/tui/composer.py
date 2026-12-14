@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fnmatch
+import os
 import re
 import time
 from pathlib import Path
@@ -18,21 +19,21 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.styles import Style
 
 from jarvis import paths
 from jarvis.client.instructions import reserved
-from jarvis.tui.console import TuiConsole, no_color_enabled
+from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
+from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
 from jarvis.tui.modes import PermissionMode
-from jarvis.tui.viewport import PromptViewport
+from jarvis.tui.viewport import PromptViewport, input_style
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from prompt_toolkit.buffer import Buffer
     from prompt_toolkit.document import Document
-    from prompt_toolkit.key_binding.key_processor import KeyPressEvent
+    from prompt_toolkit.key_binding.key_processor import KeyPressEvent, KeyProcessor
 
 __all__ = [
     "SLASH_COMMANDS",
@@ -49,11 +50,12 @@ __all__ = [
 SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("/help", "Commands and keyboard shortcuts"),
     ("/config", "Open settings"),
+    ("/options", "Open settings"),
     ("/clear", "Start a fresh conversation"),
     ("/resume", "Resume a saved session"),
     ("/rename", "Name this session"),
     ("/effort", "Set thinking effort (none, low, medium, high)"),
-    ("/model", "Model and gateway status"),
+    ("/model", "Choose a model"),
     ("/usage", "Account limits and reset times"),
     ("/spotify", "Inspect, connect, or disconnect Spotify"),
     ("/wake", "Toggle VAD-gated wake-word listening (on/off)"),
@@ -137,31 +139,35 @@ def _load_gitignore(folder: Path) -> list[str]:
 def list_project_files(folder: Path, *, limit: int = 500) -> list[str]:
     """List project files outside ignored and build directories."""
     root = folder.resolve()
-    patterns = _load_gitignore(root)
+    patterns = [fnmatch.translate(os.path.normcase(p)) for p in _load_gitignore(root)]
+    ignored = re.compile("|".join(patterns)).match if patterns else None
     results: list[str] = []
 
-    def _walk(directory: Path, depth: int) -> None:
+    def _walk(directory: Path, relative: Path, depth: int) -> None:
         if depth > MAX_DEPTH:
             return
         try:
-            entries = sorted(directory.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            entries = sorted(
+                directory.iterdir(), key=lambda p: (not p.info.is_dir(), p.name.lower())
+            )
         except OSError:
             return
         for entry in entries:
             if len(results) >= limit:
                 return
             name = entry.name
-            if name in _SKIP_DIRS or entry.is_symlink() or reserved(entry.relative_to(root)):
+            path = relative / name
+            if name in _SKIP_DIRS or entry.is_symlink() or reserved(path):
                 continue
-            rel = entry.relative_to(root).as_posix()
-            if any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(name, p) for p in patterns):
+            rel = path.as_posix()
+            if ignored and (ignored(os.path.normcase(rel)) or ignored(os.path.normcase(name))):
                 continue
             if entry.is_dir():
-                _walk(entry, depth + 1)
+                _walk(entry, path, depth + 1)
             elif entry.is_file():
                 results.append(rel)
 
-    _walk(root, 0)
+    _walk(root, Path(), 0)
     return results
 
 
@@ -244,12 +250,12 @@ class SlashAndFileCompleter(Completer):
     def __init__(self, folder: Path) -> None:
         """Create a completer rooted at `folder`."""
         self._folder = folder
-        self._cache: list[str] = []
+        self._cache: list[str] | None = None
         self._cached_at = 0.0
 
     def _files(self) -> list[str]:
         now = time.monotonic()
-        if not self._cache or now - self._cached_at > FILE_CACHE_S:
+        if self._cache is None or now - self._cached_at > FILE_CACHE_S:
             self._cache = list_project_files(self._folder)
             self._cached_at = now
         return self._cache
@@ -283,22 +289,6 @@ class SlashAndFileCompleter(Completer):
                     count += 1
                     if count >= 25:  # ruff: ignore[magic-value-comparison] - completion menu cap
                         break
-
-
-_INPUT_STYLE = Style.from_dict(
-    {
-        "bottom-toolbar": "noreverse",
-        "toolbar.dim": "",
-        "toolbar.rec": "ansired bold",
-        "toolbar.warn": "ansiyellow",
-        "toolbar.ok": "ansigreen",
-        "toolbar.mode": "bold",
-        "prompt": "ansimagenta bold",
-        "suggestion": "ansicyan bold noreverse",
-        "brand": "bold",
-        "mark": "ansicyan",
-    }
-)
 
 
 class Composer:
@@ -335,14 +325,27 @@ class Composer:
                 lambda: not self._session.default_buffer.text.startswith("/")
             ),
             multiline=True,
+            mouse_support=bool(console and console.frames),
             key_bindings=self._build_bindings(),
-            style=Style.from_dict({"bottom-toolbar": "noreverse"})
-            if no_color_enabled()
-            else _INPUT_STYLE,
+            style=input_style(),
             reserve_space_for_menu=0,
             prompt_continuation="  ",
         )
 
+        app = self._session.app
+        configure_escape(app)
+        chord_timeout = app.timeoutlen
+
+        def escape_delay(keys: KeyProcessor) -> None:
+            # Esc dismisses suggestions but can also start Alt+Enter. Leave
+            # other editor chords on their normal timeout.
+            dismiss = (
+                keys.key_buffer and keys.key_buffer[0].key == Keys.Escape and has_completions()
+            )
+            app.timeoutlen = app.ttimeoutlen if dismiss else chord_timeout
+
+        if not os.environ.get("SSH_TTY"):
+            app.key_processor.after_key_press += escape_delay
         self.viewport = PromptViewport(self._session, self.status, console or TuiConsole())
         self._session.placeholder = self.viewport.placeholder
         self.viewport.attach()
@@ -396,6 +399,7 @@ class Composer:
 
         _bind_suggestions(kb)
         _bind_submission(kb)
+        bind_history(kb)
 
         @kb.add("escape", "enter")
         def _newline(event: KeyPressEvent) -> None:
@@ -458,6 +462,8 @@ class Composer:
             return None
         except KeyboardInterrupt:
             return ""
+        if isinstance(output := self._session.app.output, FrameOutput):
+            output.offset = 0
         self.viewport.commit_input(raw)
         expanded = self.pastes.expand(raw)
         self.pastes.clear()

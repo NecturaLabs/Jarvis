@@ -56,7 +56,7 @@ class FollowUps:
             elif draft.lstrip().startswith(("!", "/")):
                 text = "Command draft · send when idle"
             elif draft:
-                text = "Enter queue · Ctrl+S steer"
+                text = "ENTER queue · CTRL+S steer"
             else:
                 text = ""
         return fit(text, width)

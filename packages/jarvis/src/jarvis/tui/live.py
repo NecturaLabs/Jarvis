@@ -24,16 +24,15 @@ from jarvis.tui.tool_output import (
     SUMMARY_WIDTH,
     activity_label,
     format_tool_block,
-    step_detail,
     tool_badge,
 )
-from jarvis.tui.transcript import rate_label, reply_turn
+from jarvis.tui.transcript import local_clock, rate_label, reply_turn
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from rich.table import Table
+    from rich.console import RenderableType
 
     from jarvis.agent import Agent
     from jarvis.tui.footer import StatusInfo
@@ -58,6 +57,7 @@ class TurnResult:
 @dataclass(slots=True)
 class _LiveState:
     started: float = field(default_factory=time.monotonic)
+    clock: str = ""
     phase: str = "Thinking"
     tokens: int = 0
     rate: float = 0.0
@@ -67,12 +67,35 @@ class _LiveState:
     context_pct: int | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
+    done: threading.Event = field(default_factory=threading.Event)
+    questions: queue.Queue[tuple[Callable[[], str], Future[str]]] = field(
+        default_factory=queue.Queue
+    )
+    display: Activity | None = None
     completed: queue.Queue[tuple[CallShown, str | None, str | None]] = field(
         default_factory=queue.Queue
     )
     draft: Buffer = field(default_factory=Buffer)
     snapshots: dict[str, str] = field(default_factory=dict)
     result: TurnResult = field(default_factory=TurnResult)
+
+    def update_preview(self, chunk: str) -> None:
+        with self.lock:
+            first = not self.preview and bool(chunk)
+            self.preview = chunk
+        if first:
+            self.notify()
+
+    def notify(self) -> None:
+        if display := self.display:
+            display.invalidate()
+
+    def work(self, run: Callable[[], None]) -> None:
+        try:
+            run()
+        finally:
+            self.done.set()
+            self.notify()
 
 
 class _Warnings(logging.Handler):
@@ -102,13 +125,13 @@ class TurnRunner:
     ) -> None:
         """Create a turn runner bound to `console` and project `folder`."""
         self.console = console
-        self.publish_reply: Callable[[Table], None] = console.print
+        self.publish_reply: Callable[[RenderableType], None] = console.print
         self.folder = folder
         self.status = status
         self.expanded_tools = expanded_tools
         self.followups = FollowUps()
         self._on_context_pct = on_context_pct
-        self._questions: queue.Queue[tuple[Callable[[], str], Future[str]]] | None = None
+        self._active: _LiveState | None = None
 
     def next_message(self) -> str | None:
         """Return the next submitted follow-up, never a command or unfinished draft."""
@@ -116,12 +139,13 @@ class TurnRunner:
 
     def ask(self, choose: Callable[[], str]) -> str:
         """Give a worker's inline approval prompt exclusive use of the terminal."""
-        pending = self._questions
-        if pending is None:
+        state = self._active
+        if state is None:
             return choose()
         answer = Future[str]()
-        pending.put((choose, answer))
-        while self._questions is pending:
+        state.questions.put((choose, answer))
+        state.notify()
+        while self._active is state:
             try:
                 return answer.result(timeout=0.2)
             except TimeoutError:
@@ -144,13 +168,15 @@ class TurnRunner:
             state.result.reply = outcome.text
             state.result.failed = not outcome.ok
 
-        worker = threading.Thread(target=run, daemon=True, name="jarvis-command")
-        self._questions = queue.Queue()
+        worker = threading.Thread(
+            target=state.work, args=(run,), daemon=True, name="jarvis-command"
+        )
+        self._active = state
         worker.start()
         try:
             self._watch(state, worker)
         finally:
-            self._questions = None
+            self._active = None
         self.console.print(
             Text(
                 sanitize_terminal(state.result.reply),
@@ -181,9 +207,11 @@ class TurnRunner:
             finally:
                 logger.removeHandler(warnings)
 
-        thread = threading.Thread(target=_worker, name="jarvis-tui-turn", daemon=True)
+        thread = threading.Thread(
+            target=state.work, args=(_worker,), name="jarvis-tui-turn", daemon=True
+        )
         if self.console.is_tty and sys.stdin.isatty():
-            self._questions = queue.Queue()
+            self._active = state
         thread.start()
 
         try:
@@ -191,11 +219,11 @@ class TurnRunner:
         except KeyboardInterrupt, EOFError:
             state.stopped.set()
             result.cancelled = True
-            self._questions = None
+            self._active = None
             thread.join(timeout=3.0)
 
         finally:
-            self._questions = None
+            self._active = None
 
         with state.lock:
             result.context_pct = state.context_pct
@@ -227,10 +255,12 @@ class TurnRunner:
             self.publish_reply(
                 reply_turn(
                     result.reply,
-                    rate or state.rate,
+                    rate_label(rate or state.rate, measured=bool(rate)),
                     links=self.console.is_tty,
-                    measured=bool(rate),
-                    elapsed=time.monotonic() - state.started,
+                    clock=state.clock or local_clock(),
+                    elapsed=None
+                    if result.cancelled or result.failed
+                    else time.monotonic() - state.started,
                 )
             )
 
@@ -240,22 +270,21 @@ class TurnRunner:
             self.console.print()
 
     def _watch(self, state: _LiveState, thread: threading.Thread) -> None:
-        pending = self._questions
-        if pending is None:
-            thread.join()
-        else:
+        if self._active is state:
+            pending = state.questions
 
             def ready() -> bool:
-                return not thread.is_alive() or not pending.empty() or not state.completed.empty()
+                return state.done.is_set() or not pending.empty() or not state.completed.empty()
 
-            display = Activity(
+            display = state.display = Activity(
                 lambda: self._frame(state),
                 lambda ch: self._key(state, ch),
                 status=self.status,
                 buffer=state.draft,
                 followups=self.followups if state.phase != "Running command" else None,
             )
-            while thread.is_alive():
+            state.clock = display.clock
+            while not state.done.is_set():
                 if not ready():
                     display.display(self.console.stream, ready)
                 self._flush_tools(state.completed, expanded=state.expanded)
@@ -265,6 +294,8 @@ class TurnRunner:
                         answer.set_result("n" if state.stopped.is_set() else choose())
                     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - return UI errors to the requesting worker
                         answer.set_exception(exc)
+            state.display = None
+        thread.join()
         self._flush_tools(state.completed, expanded=state.expanded)
 
     def _key(self, state: _LiveState, ch: str) -> None:
@@ -305,6 +336,7 @@ class TurnRunner:
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
             state.completed.put((call, before, after))
+            state.notify()
 
     def _hooks(self, state: _LiveState) -> Hooks:
         def _on_progress(prog: Progress) -> None:
@@ -321,10 +353,6 @@ class TurnRunner:
         def _on_thought(chunk: str) -> None:
             with state.lock:
                 state.thought = chunk[-240:]
-
-        def _on_preview(chunk: str) -> None:
-            with state.lock:
-                state.preview = chunk
 
         def _on_context(info: dict[str, int | bool]) -> None:
             used = int(info.get("used", 0))
@@ -351,7 +379,7 @@ class TurnRunner:
             cancelled=state.stopped.is_set,
             progress=_on_progress,
             thought=_on_thought,
-            preview=_on_preview,
+            preview=state.update_preview,
             call_shown=lambda call: self._record_call(state, call),
             context=_on_context,
         )
@@ -367,8 +395,6 @@ class TurnRunner:
                 call, before, after = completed.get_nowait()
             except queue.Empty:
                 return
-            if self.status:
-                self.status.steps.append(step_detail(call))
             self.console.print(
                 format_tool_block(
                     call,
@@ -376,6 +402,7 @@ class TurnRunner:
                     diff_before=before,
                     diff_after=after,
                     width=self.console.rich.width,
+                    on_detail=self.status.steps.append if self.status else None,
                 )
             )
 

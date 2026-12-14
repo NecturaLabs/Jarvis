@@ -18,8 +18,8 @@ clock, which may pause during sleep.
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
    use the Accounts page.
-4. Set the repository variable `TESTER_SERVER_URL` to the web chat's address before a tester release, so
-   `jarvis login` needs no `--server`. Without it, save the address with `jarvis server URL` before login.
+4. Build the site with the public page and gateway origins. This publishes the installer,
+   wheel and update metadata together.
 
 ## What the tester does
 
@@ -29,7 +29,13 @@ needed, verifies the client download and connects to the same gateway as the pag
 Open the link in your terminal, check that the browser shows the same code and select
 **Allow**. Run `jarvis` in your project folder.
 
-Rerun the same command to update. It keeps the current sign-in. To change gateways,
+The CLI installed from Jarvis Web checks for a newer build when you open a chat and
+every hour afterward. Run `jarvis update` to install it immediately. Jarvis downloads the
+wheel from Jarvis Web and checks its SHA-256 checksum. When you see “Restart to update”
+or “Restart CLI”, close and reopen Jarvis. Your sign-in and conversations stay in place.
+
+If your client lacks automatic updates, run the current installation command from
+**CLI & ACP** on Jarvis Web once. To change gateways,
 run `jarvis logout` first. If the site does not host an installer, ask the operator for
 a tester build and run `jarvis login` after installing it.
 
@@ -55,7 +61,8 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis model` / `jarvis tools` | inspect the served model or list tools |
 | `jarvis archive PATH.zip` | export local session files, history and the audit log |
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
-| `jarvis update` / `jarvis uninstall` | print installation or removal instructions |
+| `jarvis update` | Check Jarvis Web and install a newer CLI build now. |
+| `jarvis uninstall` | Print removal instructions. |
 | `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 
 Use `jarvis acp` in your editor’s local stdio agent settings.

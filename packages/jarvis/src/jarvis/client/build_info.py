@@ -10,3 +10,6 @@ from typing import Final
 
 TESTER_BUILD: Final[bool] = False
 DEFAULT_SERVER_URL: Final[str] = ""
+UPDATE_SOURCE: Final[str] = ""
+BUILD_NUMBER: Final[int] = 0
+BUILD_DATE: Final[str] = ""

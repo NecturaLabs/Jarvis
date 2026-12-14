@@ -10,16 +10,24 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, Dimension, Layout, Window
-from prompt_toolkit.layout.containers import VerticalAlign
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.processors import BeforeInput
 from prompt_toolkit.output import create_output
 from prompt_toolkit.utils import get_cwidth
 
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
-from jarvis.tui.frames import FrameOutput
-from jarvis.tui.transcript import preview_lines
-from jarvis.tui.viewport import PROMPT_ROWS, InlineRows, fit, prompt_rule, prompt_top
+from jarvis.tui.footer import key_parts, metric_parts
+from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
+from jarvis.tui.transcript import local_clock, preview_lines
+from jarvis.tui.viewport import (
+    RULE_HEIGHT,
+    InlineRows,
+    choice_height,
+    fit,
+    input_style,
+    prompt_rule,
+    prompt_top,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,42 +59,51 @@ class Activity:
         self.frame = frame
         self.key = key
         self.status = status
+        self.clock = local_clock()
         self.buffer = buffer
         self.followups = followups
         self.rendered: tuple[str, int] = ("", 0)
         self.lines: list[str] = []
+        self._app: Application[None] | None = None
+
+    def invalidate(self) -> None:
+        """Wake the terminal thread for a discrete change between animation frames."""
+        if app := self._app:
+            app.invalidate()
 
     def _preview(self) -> FormattedText:
-        preview, _, _, _ = self.frame()
+        preview, phase, details, _ = self.frame()
         size = get_app().output.get_size()
-        available = min(9, size.rows - PROMPT_ROWS)
-        if not preview or available <= 0:
+        available = choice_height(size.rows)
+        output = get_app().output
+        if isinstance(output, FrameOutput) and output.offset:
             return FormattedText()
+        if available <= 0:
+            return FormattedText()
+        if not preview:
+            elapsed = details.partition(" · ")[0]
+            return FormattedText([("dim", fit(phase + "  " + elapsed, size.columns))])
         if self.rendered != (preview, size.columns):
-            self.lines = preview_lines(preview, size.columns)
+            self.lines = preview_lines(preview, size.columns, self.clock)
             self.rendered = preview, size.columns
-        style = "bold" if no_color_enabled() else "bold ansicyan"
-        lines = self.lines[-available:]
-        if available > 1:
-            lines = lines[-(available - 1) :]
-            return FormattedText(
-                [(style, "● Jarvis"), ("", "".join("\n  " + line for line in lines))]
-            )
-        return FormattedText([("", "  " + lines[-1])]) if lines else FormattedText()
+        text = "\n".join(self.lines[-available:])
+        if len(self.lines) <= available and text.startswith("● "):
+            return FormattedText([("" if no_color_enabled() else "ansicyan", "● "), ("", text[2:])])
+        return FormattedText([("", text)])
 
     def _status(self) -> FormattedText:
         width = get_app().output.get_size().columns
-        _, phase, details, _ = self.frame()
-        short = " · Esc"
-        full = f" ({details} · Esc to interrupt)"
-        suffix = full if get_cwidth(phase + full) <= width else short
-        title = fit(phase, width - len(suffix))
-        parts = FormattedText([("bold", title), ("dim", fit(suffix, width))])
-        spare = width - get_cwidth(title + suffix) - 1
+        preview, _, details, _ = self.frame()
+        short = "ESC"
+        full = "ESC to interrupt"
+        hint_text = full if width >= len(full) else short
+        meta = " · " + details if preview and len(details) + len(full) + 3 < width else ""
+        parts = FormattedText([*key_parts(fit(hint_text, width)), ("dim", meta)])
+        spare = width - get_cwidth(hint_text + meta) - 1
         if self.followups and self.buffer is not None:
             hint = self.followups.label(self.buffer.text, spare - 2)
             if hint:
-                parts.append(("bold", " " * (spare - get_cwidth(hint)) + hint))
+                parts.extend(key_parts(" " * (spare - get_cwidth(hint)) + hint))
                 return parts
         if self.status:
             ci = f"CI {self.status.ci}" if self.status.ci else ""
@@ -95,7 +112,7 @@ class Activity:
             metrics = self.status.resource_line(spare - len(ci) - 6)
             tail = "   ".join(value for value in (ci, metrics) if value)
             if tail:
-                parts.append(("", " " * (spare - get_cwidth(tail)) + tail))
+                parts.extend(metric_parts(" " * (spare - get_cwidth(tail)) + tail))
         return parts
 
     def _draft(self) -> FormattedText:
@@ -113,7 +130,7 @@ class Activity:
         preview = Window(
             FormattedTextControl(self._preview),
             wrap_lines=False,
-            height=Dimension(min=0, max=9),
+            height=Dimension(min=0),
             dont_extend_height=True,
             always_hide_cursor=True,
         )
@@ -131,14 +148,15 @@ class Activity:
             InlineRows(
                 [
                     preview,
+                    Window(height=Dimension(preferred=0)),
                     ConditionalContainer(
-                        prompt_top(self.status), Condition(lambda: rows() >= PROMPT_ROWS)
+                        prompt_top(self.status), Condition(lambda: rows() >= RULE_HEIGHT)
                     ),
                     ConditionalContainer(draft, Condition(lambda: rows() > 1)),
-                    ConditionalContainer(prompt_rule(), Condition(lambda: rows() >= PROMPT_ROWS)),
+                    ConditionalContainer(prompt_rule(), Condition(lambda: rows() >= RULE_HEIGHT)),
                     Window(FormattedTextControl(self._status), height=1, wrap_lines=False),
                 ],
-                align=VerticalAlign.BOTTOM,
+                pinned=True,
             ),
             focused_element=draft if self.buffer is not None else preview,
         )
@@ -146,6 +164,7 @@ class Activity:
     def display(self, output: TextIO, ready: Callable[[], bool]) -> None:
         """Yield the terminal when an approval, completed call or final answer is ready."""
         keys = KeyBindings()
+        bind_history(keys)
         if self.followups and self.buffer is not None:
             self.followups.bind(keys, self.buffer)
 
@@ -179,8 +198,15 @@ class Activity:
             layout=self._layout(),
             output=shared if isinstance(shared, FrameOutput) else create_output(stdout=output),
             key_bindings=keys,
+            mouse_support=isinstance(shared, FrameOutput),
+            style=input_style(),
             erase_when_done=True,
             refresh_interval=0.08,
             after_render=check,
         )
-        app.run()
+        configure_escape(app)
+        self._app = app
+        try:
+            app.run()
+        finally:
+            self._app = None

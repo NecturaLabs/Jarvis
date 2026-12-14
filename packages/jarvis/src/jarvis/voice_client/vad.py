@@ -13,9 +13,6 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-import numpy as np
-import onnxruntime as ort
-
 from jarvis import files, paths
 from jarvis.client.client import GatewayError, TokenSession, _extract_error
 from jarvis.voice_client import VoiceClientError
@@ -23,6 +20,7 @@ from jarvis.voice_client import VoiceClientError
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import numpy as np
     from numpy.typing import NDArray
 
 RATE: Final = 16_000
@@ -81,6 +79,9 @@ class SileroVad:
 
     def __init__(self, model_path: Path) -> None:
         """Load the Silero VAD ONNX model on one CPU thread."""
+        import numpy as np  # ruff: ignore[import-outside-top-level] - load the voice stack only for wake listening
+        import onnxruntime as ort  # ruff: ignore[import-outside-top-level] - keep ONNX off the text startup path
+
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1
@@ -88,17 +89,20 @@ class SileroVad:
         self._session = ort.InferenceSession(
             str(model_path), sess_options=opts, providers=["CPUExecutionProvider"]
         )
-        self._state = np.zeros((2, 1, 128), dtype=np.float32)
-        self._context = np.zeros((1, VAD_CONTEXT), dtype=np.float32)
+        self.reset()
         self._sr = np.array(RATE, dtype=np.int64)
 
     def reset(self) -> None:
         """Reset recurrent state and context window."""
+        import numpy as np  # ruff: ignore[import-outside-top-level] - only wake listening needs arrays
+
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._context = np.zeros((1, VAD_CONTEXT), dtype=np.float32)
 
     def probability(self, chunk: NDArray[np.int16]) -> float:
         """Return speech probability (0.0..1.0) for one 512-sample int16 chunk."""
+        import numpy as np  # ruff: ignore[import-outside-top-level] - only wake listening needs arrays
+
         floats = chunk.astype(np.float32) / 32768.0
         x = np.concatenate([self._context, floats.reshape(1, -1)], axis=1)
         out, self._state = self._session.run(

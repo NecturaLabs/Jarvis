@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 
 from jarvis import __version__, cliout, config, paths
 from jarvis.agent import Hooks
+from jarvis.client import build_info, gate
+from jarvis.client import client as remote_client
 from jarvis.client import creds as creds_mod
-from jarvis.client.acp import GatewayAcpServer
 from jarvis.client.cli import (
     CliContext,
     cmd_login,
@@ -26,10 +27,14 @@ from jarvis.client.cli import (
 )
 from jarvis.client.client import GatewayError, GatewayModel, TokenSession
 from jarvis.client.gate import TrustPrompt, ensure_folder_trusted
-from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
+from jarvis.client.runtime import (
+    RuntimeOptions,
+    TesterNotSignedInError,
+    build_tester_runtime,
+    probe_connections,
+)
 from jarvis.client.spotify import GatewaySpotifyClient
 from jarvis.longterm import cli as memory_cli
-from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.tts import speak_text
 from jarvis.voice_client.vad import ensure_vad_model
@@ -111,14 +116,10 @@ def cmd_status(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     }
     if saved is not None:
         session = TokenSession(saved, state_dir=env.state_dir, transport=env.transport)
-        probed = GatewayModel(session).probe()
+        probed, linked = probe_connections(GatewayModel(session), GatewaySpotifyClient(session))
         payload["model"] = probed.name
         payload["model_reachable"] = probed.reachable
-        try:
-            sp = GatewaySpotifyClient(session).status()
-            payload["spotify_linked"] = sp.linked if sp.configured else None
-        except GatewayError:
-            pass
+        payload["spotify_linked"] = linked
     args.status_answer = payload
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2))
@@ -297,6 +298,8 @@ def cmd_listen(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
 def cmd_acp(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
     """Run the gateway-backed ACP JSON-RPC stdio server."""
     env = ctx or CliContext()
+    from jarvis.client.acp import GatewayAcpServer  # ruff: ignore[import-outside-top-level] - ACP loads terminal rendering
+
     server = GatewayAcpServer(
         state_dir=env.state_dir,
         transport=env.transport,
@@ -403,11 +406,28 @@ def cmd_doctor(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
 
 
 def cmd_update(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
-    """Explain how to update the `jarvis` CLI package."""
-    del ctx
-    cmd = "uv tool install --python 3.14 --force <latest jarvis wheel>"
-    args.update_answer = {"instruction": cmd}
-    print(cliout.note(f"To update Jarvis CLI, rerun the installer or: {cmd}"))
+    """Install the same site release that interactive chat checks in the background."""
+    if not gate.managed_cli():
+        message = "For automatic updates, install Jarvis from CLI & ACP on Jarvis Web."
+        args.update_answer = {"updated": False, "instruction": message}
+        print(cliout.note(message))
+        return 0
+    try:
+        update = remote_client.check_cli_update(
+            lambda _: None, transport=ctx.transport if ctx else None
+        )
+    except GatewayError as exc:
+        args.update_answer = {"error": str(exc), "updated": False}
+        print(cliout.check(str(exc), ok=False), file=sys.stderr)
+        return 1
+    if update and not gate.install_cli_update(update, Path.cwd()):
+        message = "Update failed. Close other Jarvis sessions and try again."
+        args.update_answer = {"error": message, "updated": False}
+        print(cliout.check(message, ok=False), file=sys.stderr)
+        return 1
+    build = update.build if update else build_info.BUILD_NUMBER
+    args.update_answer = {"updated": bool(update), "build": build}
+    print(f"Updated Jarvis to b{build}." if update else f"Jarvis b{build} is up to date.")
     return 0
 
 
@@ -468,6 +488,8 @@ def dispatch(
             return cmd_print(args, ctx=ctx)
         folder = Path(args.folder).expanduser().resolve() if args.folder else None
         env = ctx or CliContext()
+        from jarvis.tui.app import TuiOptions, run_tui  # ruff: ignore[import-outside-top-level] - only interactive commands need the editor
+
         return run_tui(
             TuiOptions(
                 folder=folder,

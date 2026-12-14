@@ -11,11 +11,16 @@ from typing import TYPE_CHECKING
 
 from rich.text import Text
 
-from jarvis import __version__, config
+from jarvis import config
 from jarvis.client import coding, trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.gate import run_local_command
-from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
+from jarvis.client.runtime import (
+    RuntimeOptions,
+    TesterNotSignedInError,
+    build_tester_runtime,
+    probe_connections,
+)
 from jarvis.memory import DAMAGED, Conversation
 from jarvis.tui.composer import Composer, StatusInfo, parse_shell_escape, read_git_branch
 from jarvis.tui.console import TuiConsole, sanitize_terminal
@@ -26,7 +31,8 @@ from jarvis.tui.monitor import Monitor, test_summary
 from jarvis.tui.picker import Choice, pick_one
 from jarvis.tui.sessions import SessionStore, new_session_id, session_title
 from jarvis.tui.slash import SlashContext, handle_slash
-from jarvis.tui.transcript import user_turn
+from jarvis.tui.transcript import reply_turn, user_turn
+from jarvis.tui.viewport import banner_lines
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.ptt import PushToTalkSession
 from jarvis.voice_client.tts import speak_text
@@ -130,11 +136,12 @@ def _run_session(opts: TuiOptions, console: TuiConsole) -> int:
             "Run shell command?",
             [
                 Choice("y", "Allow once", hotkey="y"),
-                Choice("a", "Always allow in this session", hotkey="a"),
+                Choice("a", "Allow for this session", hotkey="a"),
                 Choice("n", "Deny", hotkey="n"),
             ],
             default=2,
             subtitle=message,
+            status=app.status,
             console=console,
         )
         return picked or "n"
@@ -173,13 +180,7 @@ class _Interactive:
         self.runtime = runtime
         self.folder = runtime.folder
         mode = PermissionMode.YOLO if opts.yolo else PermissionMode.ASK
-        probed = self.runtime.model.probe()
-        spotify_linked: bool | None = None
-        try:
-            st = self.runtime.spotify.status()
-            spotify_linked = st.linked if st.configured else None
-        except GatewayError:
-            spotify_linked = None
+        probed, spotify_linked = probe_connections(runtime.model, runtime.spotify)
 
         effort = self.opts.effort or self.cfg.client.effort
         self.status = StatusInfo(
@@ -254,20 +255,39 @@ class _Interactive:
             self.runtime.agent.forget()
         self._reset_shell()
         turns = self.runtime.agent.memory.turns
-        if turns:
-            last = turns[-1]
-            for name, words in (("You", last.request), ("Jarvis", last.reply)):
-                if words:
-                    self.console.print(
-                        Text(f"  {name}  " + session_title(words), style="jarvis.muted")
-                    )
         self.status.steps.clear()
         self.status.title = summary.title
         self.status.context_pct = None
         self.session_id = summary.session_id
         self.turns_count = len(turns)
         self.first_prompt = summary.preview if turns else ""
+        self._show_session(self.runtime.agent.memory)
         return True
+
+    def _show_session(self, memory: Conversation) -> None:
+        """Replace the previous display only after the saved conversation loaded."""
+        if frames := self.console.frames:
+            frames.start_chat(self.status)
+            if self.opts.prompt_fn is None:
+                # Startup resume runs before the first prompt would initialize the display.
+                self.composer.viewport.welcome = False
+        elif self.console.is_tty:
+            self.console.rich.clear(home=True)
+        if memory.summary:
+            self.console.print(Text("Earlier conversation summary", style="jarvis.muted"))
+            self.console.print(Text(sanitize_terminal(memory.summary)))
+            self.console.print()
+        for turn in memory.turns:
+            if turn.request:
+                self.console.print(user_turn(turn.request))
+                self.console.print()
+            if turn.reply:
+                reply = reply_turn(turn.reply, "", links=self.console.is_tty, clock="")
+                if frames and self.opts.prompt_fn is None:
+                    self.composer.viewport.show_reply(reply)
+                else:
+                    self.console.print(reply)
+                    self.console.print()
 
     def _test_output(self, output: str) -> None:
         if summary := test_summary(output):
@@ -339,6 +359,7 @@ class _Interactive:
                         [Choice("y", "Allow once", hotkey="y"), Choice("n", "Deny", hotkey="n")],
                         subtitle="\n".join(action.splitlines()[1:]),
                         default=1,
+                        status=self.status,
                         console=self.console,
                         prompt_fn=self.opts.prompt_fn,
                     )
@@ -398,18 +419,21 @@ class _Interactive:
                     )
                 )
                 return False
-            self.console.print(
-                Text(f"Resumed session {self.status.title or self.session_id}.", style="jarvis.ok")
-            )
+            if not self.console.frames:
+                self.console.print(
+                    Text(
+                        f"Resumed session {self.status.title or self.session_id}.",
+                        style="jarvis.ok",
+                    )
+                )
         return True
 
     def _welcome(self) -> None:
         if self.opts.prompt_fn is None:
             return  # The composer prints the banner before opening the editor.
         header = Text("◉ Jarvis", style="bold")
-        model = sanitize_terminal(self.status.model)
-        detail = f"  ·  {model}" if model and model.casefold() != "jarvis" else ""
-        header.append(f" {__version__}{detail}  ·  /help", style="dim not bold")
+        for line in banner_lines(self.status):
+            header.append("\n" + sanitize_terminal(line), style="dim not bold")
         self.console.print(header)
 
     def run(self) -> int:
@@ -437,6 +461,10 @@ class _Interactive:
                 self.wake_client.stop()
             if self.ptt_session is not None:
                 self.ptt_session.cancel()
+        if monitor and not monitor.apply_update():
+            self.console.print(
+                Text("Update failed. Jarvis will retry next time.", style="jarvis.warn")
+            )
         return 0
 
     def _loop(self) -> None:
@@ -485,6 +513,7 @@ class _Interactive:
             prefill = self._turn(stripped, spoken=bool(spoken))
 
     def _command(self, line: str) -> bool:
+        previous = self.console.frames.transcript if self.console.frames else None
         if not handle_slash(line, self.slash_ctx):
             return False
         self.session_id = self.slash_ctx.session_id
@@ -492,6 +521,7 @@ class _Interactive:
             self.console.is_tty
             and self.opts.prompt_fn is None
             and not self.composer.viewport.welcome
+            and (not self.console.frames or self.console.frames.transcript is previous)
         ):
             self.console.print()
         return True
@@ -538,6 +568,7 @@ class _Interactive:
             cwd=self.folder,
             preview=self.first_prompt,
             turns=self.turns_count,
+            context_tokens=self.runtime.agent.memory.cost(),
             effort=self.status.effort,
             title=title,
         )

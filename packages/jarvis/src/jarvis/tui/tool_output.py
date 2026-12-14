@@ -14,6 +14,8 @@ from jarvis.tui.diff import render_unified_diff
 from jarvis.tui.viewport import fit
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.agent import CallShown
 
 _COMPACT_LINES: Final = 4
@@ -73,15 +75,19 @@ def activity_label(call: CallShown) -> str:
 SUMMARY_WIDTH = 80
 
 
-def format_tool_block(
+def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves the display and step history
     call: CallShown,
     *,
     expanded: bool = False,
     diff_before: str | None = None,
     diff_after: str | None = None,
     width: int = 100,
+    on_detail: Callable[[Text], None] | None = None,
 ) -> Text:
     """Format one completed tool call for permanent terminal scrollback."""
+    body = _body(call)
+    if on_detail:
+        on_detail(_step_detail(call, body))
     title, summary = tool_badge(call)
     marker = "✓ " if call.ok else "\u00d7 Failed · "
     out = Text()
@@ -110,10 +116,7 @@ def format_tool_block(
         )
         return out
 
-    body = _body(call)
-    if call.ok and call.op == "use_tools" and not expanded:
-        return out
-    if not body:
+    if not body or (call.ok and call.op == "use_tools" and not expanded):
         return out
     lines = body.splitlines()
     if not expanded and call.ok and (note := _summary(call, body)):
@@ -162,13 +165,12 @@ def _summary(call: CallShown, body: str) -> str:
     return ""
 
 
-def step_detail(call: CallShown) -> Text:
+def _step_detail(call: CallShown, content: str) -> Text:
     """Retain bounded, redacted details in memory for /steps, never raw objects."""
     title, summary = tool_badge(call)
     status = "Done" if call.ok else "Failed"
     line = sanitize_terminal(redact(title + " " + summary))[:180]
     detail = Text(f"{status} · {line}", style="jarvis.tool")
-    content = _body(call)
     limit = 8192
     for n, row in enumerate(content[:limit].splitlines(), 1):
         detail.append(f"\n{n:>3}  ", style="jarvis.muted")

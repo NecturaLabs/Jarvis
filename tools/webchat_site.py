@@ -102,7 +102,7 @@ def _copy_voice_demos(out: Path) -> str:
     return digest.hexdigest()[:8]
 
 
-def _installers(api: str, page: str, out: Path) -> str:
+def _installers(api: str, page: str, out: Path, build_number: int | None) -> str:
     """Publish the same client and gateway as the page. Only interpolate HTTPS origins.
 
     Raises:
@@ -113,7 +113,9 @@ def _installers(api: str, page: str, out: Path) -> str:
             raise ValueError("Expected a plain HTTPS origin for the client installer.")
     tools = Path(__file__).resolve().parent
     builder = runpy.run_path(str(tools / "build_user_wheel.py"))
-    wheel: Path = builder["build_wheel"](out / "cli", server_url=api)
+    wheel: Path = builder["build_wheel"](
+        out / "cli", server_url=api, update_source=page, build_number=build_number
+    )
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
     release = wheel.parent / digest[:16]
     release.mkdir(exist_ok=True)
@@ -127,14 +129,14 @@ def _installers(api: str, page: str, out: Path) -> str:
     return f'<meta name="jarvis-install" content="{page}">'
 
 
-def build(api: str, out: Path, *, page: str = "") -> None:
+def build(api: str, out: Path, *, page: str = "", build_number: int | None = None) -> None:
     """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
-    client = _installers(api, page, out) if page else ""
+    client = _installers(api, page, out, build_number) if page else ""
     hashed: dict[str, str] = {}
     for name in LEAF_ASSETS:
         data = (UI / name).read_bytes()

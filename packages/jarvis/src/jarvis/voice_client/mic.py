@@ -7,8 +7,6 @@ import os
 import wave
 from typing import TYPE_CHECKING, Any, Self
 
-import numpy as np
-
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.vad import RATE, VAD_CHUNK
 
@@ -118,6 +116,8 @@ def play_wav(data: bytes) -> None:
     if width != 2:  # ruff: ignore[magic-value-comparison] - 16-bit PCM
         msg = f"Unsupported WAV sample width: {width}"
         raise VoiceClientError(msg)
+    import numpy as np  # ruff: ignore[import-outside-top-level] - only playback needs arrays
+
     samples = np.frombuffer(frames, dtype="<i2")
     if channels > 1:
         samples = samples.reshape(-1, channels)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -11,14 +13,13 @@ import pytest
 from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.utils import get_cwidth
 
-from jarvis.client import gate, trust
+from jarvis.client import build_info, client, gate, trust
 from jarvis.tui import monitor
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 def test_processor_memory_and_largest_gpu(tmp_path: Path) -> None:
@@ -197,3 +198,83 @@ def test_local_result_callback_sees_tail_after_long_output(tmp_path: Path) -> No
     assert result.ok
     assert "4 passed" not in result.text
     assert monitor.test_summary(observed[0]) == "4 passed"
+
+
+def test_update_is_ready_before_exit_and_only_installed_on_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = threading.Event()
+    status = StatusInfo("work")
+    messages = []
+
+    def refresh() -> None:
+        messages.append(status.update)
+        if status.update == "Restart to update":
+            ready.set()
+
+    def check(notify: Callable[[str], None]) -> client.CliUpdate:
+        notify("0.2.0")
+        return client.CliUpdate("0.2.0", b"wheel")
+
+    install = Mock(return_value=True)
+    monkeypatch.setattr(gate, "managed_cli", lambda: True)
+    monkeypatch.setattr(client, "check_cli_update", check)
+    monkeypatch.setattr(gate, "install_cli_update", install)
+    watcher = monitor.Monitor(tmp_path, None, status, refresh)
+    watcher.start(toolbar=False, project_line=False)
+    assert ready.wait(2)
+    assert messages == [
+        "Downloading update…",
+        "Restart to update",
+    ]
+    install.assert_not_called()
+    watcher.close()
+    assert watcher.apply_update()
+    install.assert_called_once_with(client.CliUpdate("0.2.0", b"wheel"), tmp_path)
+
+
+def test_install_uses_only_verified_tool_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]
+) -> None:
+    root = tmp_path / "tools" / "jarvis"
+    root.mkdir(parents=True)
+    receipt = root / "uv-receipt.toml"
+    binary = stub_program("uv")
+    info = root / "build_info.py"
+    build = f"BUILD_NUMBER: Final[int] = {build_info.BUILD_NUMBER}"
+    info.write_text(build)
+    monkeypatch.setattr(build_info, "__file__", str(info))
+    monkeypatch.setattr(build_info, "UPDATE_SOURCE", "https://example.com")
+    monkeypatch.setattr(build_info, "TESTER_BUILD", True)
+    monkeypatch.setattr(sys, "prefix", str(root))
+    monkeypatch.setenv("UV_INDEX_URL", "https://example.com")
+    install = Mock(return_value=Mock(returncode=0))
+    monkeypatch.setattr("subprocess.run", install)
+    release = client.CliUpdate("0.2.0", b"verified", 42)
+    folder = tmp_path / "project"
+    receipt.write_text('[tool]\nentrypoints = [{name = "jarvis", install-path = "relative"}]')
+    assert not gate.install_cli_update(release, folder)
+    receipt.write_text(
+        f'[tool]\nentrypoints = [{{name = "jarvis", install-path = "{tmp_path}/bin/jarvis"}}]'
+    )
+    info.write_text("BUILD_NUMBER: Final[int] = 99999")
+    assert not gate.install_cli_update(release, folder)
+    info.write_text(build)
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "flock_exclusive", Mock(side_effect=BlockingIOError))
+        assert not gate.install_cli_update(release, folder)
+    install.assert_not_called()
+    assert gate.install_cli_update(release, folder)
+    command = install.call_args.args[0]
+    options = install.call_args.kwargs
+    assert command[:4] == [str(binary), "--no-config", "tool", "install"]
+    assert "--offline" in command
+    assert "--no-build" in command
+    assert Path(command[-2]).parent == options["cwd"]
+    assert options["env"]["UV_TOOL_DIR"] == str(root.parent)
+    assert options["env"]["UV_TOOL_BIN_DIR"] == str(tmp_path / "bin")
+    assert "UV_INDEX_URL" not in options["env"]
+    assert (options["cwd"].parent / "update.lock").stat().st_mode & 0o077 == 0
+    assert not options["cwd"].exists()
+    assert gate.install_cli_update(release, binary.parent)
+    assert install.call_args.args[0][:4] == [sys.executable, "-I", "-m", "pip"]

@@ -13,7 +13,7 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 from rich.theme import Theme
 
-from jarvis.tui.frames import SYNC_BEGIN, SYNC_END, FrameOutput
+from jarvis.tui.frames import PROMPT_ROWS, SYNC_BEGIN, SYNC_END, FrameOutput
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -43,15 +43,35 @@ TUI_THEME: Final = Theme(
 )
 
 
+_ASCII_CONTROLS = str.maketrans(
+    "", "", "".join(chr(i) for i in (*range(32), 127) if chr(i) not in "\n\t")
+)
+
+
 def sanitize_terminal(text: str) -> str:
     """Strip escape sequences and non-printable control characters from untrusted text."""
-    stripped = _ANSI_ESCAPE.sub("", text)
+    if text.isprintable():
+        return text
+    stripped = _ANSI_ESCAPE.sub("", text) if "\x1b" in text else text
+    if stripped.isascii():
+        return stripped.translate(_ASCII_CONTROLS)
     return "".join(ch for ch in stripped if ch in "\n\t" or ch.isprintable())
 
 
 def no_color_enabled() -> bool:
     """Whether `NO_COLOR` or `TERM=dumb` disables ANSI styling."""
     return bool(os.environ.get("NO_COLOR")) or os.environ.get("TERM", "").lower() == "dumb"
+
+
+_WARN_PERCENT = 80
+_FULL_PERCENT = 100
+
+
+def usage_color(percent: float) -> str:
+    """Match the thresholds of the Web usage meters."""
+    if no_color_enabled() or percent < _WARN_PERCENT:
+        return ""
+    return "ansired" if percent >= _FULL_PERCENT else "ansiyellow"
 
 
 class TuiConsole:
@@ -121,6 +141,20 @@ class TuiConsole:
 
     def commit(self, text: str) -> None:
         """Account for hard line endings independently of terminal reflow."""
+        frames = self.frames
+        if frames and frames.transcript is not None:
+            lines = text.splitlines(keepends=True)
+            frames.transcript.extend(lines)
+            if frames.offset:
+                frames.offset += len(lines)
+            return
+        if frames and frames.opening is not None:
+            # Keep the rule responsive until it scrolls past the top of the screen.
+            opening = frames.opening + text
+            if opening.count("\n") + 2 + PROMPT_ROWS <= frames.get_size().rows:
+                frames.opening = opening
+                return
+            text = frames.release_opening() + text
         self._file.write(text)
         self._file.flush()
         if self.frames:

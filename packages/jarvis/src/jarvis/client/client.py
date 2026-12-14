@@ -7,8 +7,10 @@ tester's local clock time, and atomically saves rotated refresh tokens on every 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
+import re
 import socket
 import threading
 import time
@@ -27,6 +29,7 @@ from jarvis.artifacts import (
     artifact_kind,
     validate_artifact_path,
 )
+from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
@@ -532,6 +535,21 @@ class _StreamState:
         return out
 
 
+def _listed_model(name: str, item: dict[str, Any], latency: int) -> ModelStatus:
+    status = item.get("status")
+    state = status.get("value") if isinstance(status, dict) else None
+    ctx = item.get("context_length")
+    vision = item.get("vision")
+    return ModelStatus(
+        reachable=True,
+        latency_ms=latency,
+        state=state if isinstance(state, str) else None,
+        name=name,
+        context=ctx if type(ctx) is int else None,
+        pictures=vision if isinstance(vision, bool) else None,
+    )
+
+
 class GatewayModel:
     """`ChatModel` backed by the owner's Jarvis web gateway (`/gateway/v1/`)."""
 
@@ -551,6 +569,7 @@ class GatewayModel:
         self._on_warning = on_warning
         self._clock = clock
         self._warned: set[str] = set()
+        self._selected: str | None = None
         self.on_context_window: Callable[[int], None] | None = None
 
     def _note_warning(self, response: httpx.Response) -> None:
@@ -561,44 +580,66 @@ class GatewayModel:
         if self._on_warning is not None:
             self._on_warning(f"Usage warning: {raw}")
 
+    def available_models(self) -> dict[str, ModelStatus]:
+        """Read only public model IDs and their advertised capabilities.
+
+        Raises:
+            GatewayError: the list could not be retrieved or decoded.
+        """
+        started = time.monotonic()
+        resp = self.session.request("GET", "/gateway/v1/models", timeout=10.0)
+        latency = round((time.monotonic() - started) * 1000)
+        if resp.is_error:
+            code, message = _extract_error(resp, now=self._clock())
+            raise GatewayError(message, code=code, status=resp.status_code)
+        listed = _json_object(resp).get("data")
+        if not isinstance(listed, list):
+            msg = "Invalid model list"
+            raise GatewayError(msg)
+        models: dict[str, ModelStatus] = {}
+        for item in listed:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("id")
+            if not isinstance(name, str) or not name.strip() or not name.isprintable():
+                continue
+            models.setdefault(name, _listed_model(name, item, latency))
+        if listed and not models:
+            msg = "No valid model names"
+            raise GatewayError(msg)
+        return models
+
+    def select_model(self, model: ModelStatus) -> None:
+        """Use the chosen entry for subsequent turns of this client."""
+        self._selected = model.name
+        self._update_window(model)
+
+    def _update_window(self, model: ModelStatus) -> None:
+        if model.context and model.context > 0 and self.on_context_window:
+            self.on_context_window(model.context)
+
     def probe(self) -> ModelStatus:
-        """Query `/gateway/v1/models` without generating any tokens."""
+        """Query the selected model without generating any tokens."""
         started = time.monotonic()
         try:
-            resp = self.session.request("GET", "/gateway/v1/models", timeout=10.0)
+            models = self.available_models()
         except GatewayError as exc:
             return ModelStatus(
                 reachable=False,
                 latency_ms=round((time.monotonic() - started) * 1000),
                 issue=str(exc),
             )
-        latency = round((time.monotonic() - started) * 1000)
-        if resp.is_error:
-            _, message = _extract_error(resp, now=self._clock())
-            return ModelStatus(reachable=False, latency_ms=latency, issue=message)
-        try:
-            listed = _json_object(resp).get("data")
-        except GatewayError:
-            listed = None
-        if not isinstance(listed, list) or (listed and not isinstance(listed[0], dict)):
-            return ModelStatus(reachable=False, latency_ms=latency, issue="Invalid model list")
-        if not listed:
-            return ModelStatus(reachable=True, latency_ms=latency, state="unloaded")
-        first = listed[0]
-        state_obj = first.get("status")
-        state = state_obj.get("value") if isinstance(state_obj, dict) else None
-        ctx = first.get("context_length")
-        if type(ctx) is int and ctx > 0 and self.on_context_window is not None:
-            self.on_context_window(ctx)
-        vision = first.get("vision")
-        return ModelStatus(
-            reachable=True,
-            latency_ms=latency,
-            state=state if isinstance(state, str) else None,
-            name=str(first.get("id") or "") or None,
-            context=ctx if type(ctx) is int else None,
-            pictures=vision if isinstance(vision, bool) else None,
-        )
+        if not models:
+            return ModelStatus(
+                reachable=True,
+                latency_ms=round((time.monotonic() - started) * 1000),
+                state="unloaded",
+            )
+        if self._selected and self._selected not in models:
+            self._selected = None
+        current = models[self._selected] if self._selected else next(iter(models.values()))
+        self._update_window(current)
+        return current
 
     def is_loaded(self) -> bool | None:
         """Return whether the remote served model is loaded (None if unknown)."""
@@ -630,6 +671,8 @@ class GatewayModel:
             "messages": messages,
             "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
         }
+        if self._selected:
+            body["model"] = self._selected
         if self.temperature is not None:
             body["temperature"] = self.temperature
         if thinking is None:
@@ -985,3 +1028,85 @@ class RemoteWorkspaceClient:
                 contained=True,
             ),
         ]
+
+
+@dataclass(frozen=True)
+class CliUpdate:
+    """A checked, in-memory wheel for the next launch."""
+
+    version: str
+    wheel: bytes
+    build: int = 0
+
+
+_STABLE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+
+
+def _release_asset(http: httpx.Client, url: str, limit: int) -> bytes:
+    with http.stream("GET", url) as response:
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            if len(body) + len(chunk) > limit:
+                raise GatewayError("The update download is too large.")
+            body.extend(chunk)
+        return bytes(body)
+
+
+def check_cli_update(
+    available: Callable[[str], None], *, transport: Transport | None = None
+) -> CliUpdate | None:
+    """Check the installer site without sending gateway credentials.
+
+    Raises:
+        GatewayError: the release could not be fetched or verified.
+    """
+    source = build_info.UPDATE_SOURCE
+    if not source or not _STABLE.fullmatch(__version__):
+        return None
+    base = f"{source}/cli"
+    try:
+        with httpx.Client(
+            timeout=10,
+            transport=transport,
+            trust_env=False,
+            headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache"},
+        ) as http:
+            return _download_update(http, base, available)
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        OSError,
+    ) as exc:
+        raise GatewayError("Could not check for a Jarvis update. Try again later.") from exc
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _download_update(
+    http: httpx.Client, base: str, available: Callable[[str], None]
+) -> CliUpdate | None:
+    manifest = json.loads(_release_asset(http, f"{base}/latest.json", 4096))
+    if not isinstance(manifest, dict):
+        raise GatewayError("Invalid Jarvis release information.")
+    version, digest = manifest["version"], manifest["sha256"]
+    if not _STABLE.fullmatch(version) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise GatewayError("Invalid Jarvis release information.")
+    build = manifest.get("build", 0)
+    if type(build) is not int or not 0 <= build < 10**10:
+        raise GatewayError("Invalid Jarvis release information.")
+    if (_version_key(version), build) <= (_version_key(__version__), build_info.BUILD_NUMBER):
+        return None
+    available(f"b{build}" if build else version)
+    folder = f"{base}/{digest[:16]}"
+    url = f"{folder}/jarvis-{version}-py3-none-any.whl"
+    wheel = _release_asset(http, url, 16 * 1024 * 1024)
+    if wheel and hashlib.sha256(wheel).hexdigest() == digest:
+        return CliUpdate(version, wheel, build)
+    raise GatewayError("Jarvis update failed verification. Nothing was installed.")

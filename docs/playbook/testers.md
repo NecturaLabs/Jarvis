@@ -5,6 +5,14 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 
 ## Verify terminal redraws
 
+For every terminal layout change, test a running client at several sizes. Start
+wide and tall, shrink to a short window, try a narrow one, then grow it again.
+Include 28×5, 40×18, 80×12 and a wide desktop above 160 columns. Resize while
+typing, inside Config, while Usage loads, during a streamed answer and after it
+finishes. Check the draft, active selection, shortcuts, session title and footer.
+Close each panel and check the banner divider still spans the window once, with
+no extra lines. Below six rows the prompt borders give way to the controls.
+
 Run `uv run pytest -q tests/test_tui_resize.py tests/test_tui_monitor.py tests/test_tui_interactions.py` with audio
 disabled. Check both the terminal writes and the live screen. A screen snapshot alone
 can miss a second banner pushed into scrollback. In a private tmux session with
@@ -77,12 +85,10 @@ environment and checks it with `tools/check_user_package.py`. Running the checks
 alone can hide missing distribution metadata or dependencies. The wheel tests need both `pytest` and
 `pytest-timeout` at the versions pinned in `pyproject.toml`.
 
-## Cut a tester release
+## Publish a CLI build
 
-1. Set the repository variable `TESTER_SERVER_URL` to your web chat's canonical `https://` origin
-   (Settings > Secrets and variables > Actions > Variables) if you want `jarvis login` to work
-   without `--server`.
-2. Push a version tag `v*` (or trigger `.github/workflows/release.yml` via `workflow_dispatch`).
-3. The workflow builds `jarvis_tester-<version>-py3-none-any.whl`, runs
-   `tools/check_user_package.py` to confirm zero owner modules or heavy dependencies leaked, and
-   attaches the wheel, `.sha256`, `install-tester.sh` and `install-tester.ps1` to the release.
+Build Jarvis Web from the full Git history with the production page and gateway origins.
+The installer and both update modes use the same wheel. The site build records the commit
+count and UTC date in the wheel and writes the count, version and checksum to
+`cli/latest.json`. Verify the package before deploying the site. The tag workflow only
+checks package isolation. It publishes no CLI files.

@@ -29,6 +29,7 @@ from jarvis.tui.live import TurnRunner, format_tool_block
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
+from jarvis.tui.transcript import duration, rate_label, reply_turn, user_turn
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -77,7 +78,7 @@ def test_mode_hint_and_widths() -> None:
             text = fragment_list_to_text(status.session_line(width))
             assert get_cwidth(text) < width
             if width >= 60:
-                assert "Shift+Tab" in text
+                assert "SHIFT+TAB" in text
                 assert mode.label in text
                 assert "CI failing" in text
 
@@ -146,9 +147,9 @@ def test_distinct_roles_time_rate_and_compact_reply(tmp_path: Path) -> None:
         agent.handle.side_effect = answer
         runner.run(agent, "Review the parser")
     report = stream.getvalue()
-    assert re.search(r"You +\d\d:\d\d", report)
-    assert re.search(r"Jarvis +\d\d:\d\d", report)
-    assert "17.5 TPS" in report
+    assert re.search(r"\u276f Review the parser", report)
+    assert r"● Summary" in report
+    assert report.index("Details") < report.index("Done in ") < report.index("~17.5 TPS")
     assert "https://example.org/guide" in report
     assert "x = 42" in report
     assert "\n\n\n" not in report
@@ -236,6 +237,7 @@ def test_partial_turn_is_marked_interrupted(tmp_path: Path) -> None:
     assert result.cancelled
     assert "Interrupted" in stream.getvalue()
     assert "I started" in stream.getvalue()
+    assert "Done in" not in stream.getvalue()
 
 
 def test_edits_show_bound_preview_before_approval(tmp_path: Path) -> None:
@@ -453,7 +455,7 @@ def test_named_prompt_has_two_rules_and_truncates_by_cells(
     assert seen[-3].startswith("\u276f ")
     assert seen[-2] == "─" * 80
     assert "議題" not in seen[-1]
-    assert "Shift+Tab" in seen[-1]
+    assert "SHIFT+TAB" in seen[-1]
 
 
 def test_redirects_never_receive_terminal_styling(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -469,3 +471,72 @@ def test_redirects_never_receive_terminal_styling(monkeypatch: pytest.MonkeyPatc
             assert "\x1b[" in stream.getvalue()
         else:
             assert stream.getvalue() == "· Ready\n"
+
+
+def test_web_timing_precision_and_rate() -> None:
+    assert duration(3.146) == "3.15s"
+    assert duration(59.999) == "1m 0s"
+    assert duration(122.3) == "2m 2.3s"
+    assert rate_label(125.6) == "~126 TPS"
+    assert not rate_label(0)
+
+
+def test_compact_turns_reserve_space_for_text_and_share_one_clock() -> None:
+    stream = io.StringIO()
+    con = TuiConsole(file=stream, force_terminal=False)
+    con.rich.width = 68
+    con.print(user_turn("Hello there"))
+    con.print(
+        reply_turn(
+            "Welcome " + "to the project " * 7,
+            "89.0 TPS",
+            links=False,
+            clock="12:05 PM",
+            elapsed=1.62,
+        )
+    )
+    rows = stream.getvalue().splitlines()
+    assert rows[0] == "\u276f Hello there"
+    assert rows[1].startswith("● Welcome")
+    assert (
+        rows[0].index("Hello there") == rows[1].index("Welcome") == rows[-1].index("Done in") == 2
+    )
+    assert len(rows) == 4
+    assert all(row.startswith("  ") for row in rows[2:])
+    assert rows[-1].strip() == "Done in 1.62s · 89.0 TPS · 12:05 PM"
+    assert stream.getvalue().count("PM") == 1
+
+
+def test_marker_colours_and_no_reflow_padding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    stream = io.StringIO()
+    console = TuiConsole(file=stream, force_terminal=True)
+    console.rich.width = 180
+    console.print(user_turn("hello"))
+    console.print(
+        reply_turn("Hello **there**.", "26 TPS", clock="6:32 PM", links=True, elapsed=1.5)
+    )
+    raw = stream.getvalue()
+    assert " " * 10 not in raw
+    assert "\x1b[36m● " in raw
+    assert "\x1b[1;35m\u276f " in raw
+    assert "\x1b[0mhello" in raw
+    assert "\x1b[0mHello " in raw
+    assert "\x1b[2mDone in " in raw
+
+
+def test_first_screen_releases_once_without_reflowing_a_rule() -> None:
+    stream = io.StringIO()
+    console = TuiConsole(file=stream)
+    frames = FrameOutput(stream, lambda: Size(rows=12, columns=94), term="xterm-kitty")
+    console.frames = frames
+    frames.opening = ""
+    console.commit("first\n\n")
+    assert frames.opening == "first\n\n"
+    assert not stream.getvalue()
+    console.commit("next\n" * 6)
+    assert frames.opening is None
+    assert not frames.release_opening()
+    assert stream.getvalue() == "\nfirst\n\n" + "next\n" * 6
+    assert frames.history_rows == 9

@@ -12,28 +12,33 @@ from unittest.mock import Mock
 
 import pytest
 from prompt_toolkit.application import Application, create_app_session, get_app
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import CompletionState
 from prompt_toolkit.completion import Completion
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import Window
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 from rich.table import Table
 
-from jarvis.client import trust
+from jarvis.client import build_info, trust
 from jarvis.tui import activity
 from jarvis.tui import app as terminal_app
 from jarvis.tui.composer import SLASH_COMMANDS, Composer
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
+from jarvis.tui.frames import FrameOutput
 from jarvis.tui.live import TurnRunner
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.picker import Choice, Menu
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
-from jarvis.tui.viewport import fit, suggestions, title_rule
+from jarvis.tui.viewport import choice_layout, fit, suggestions, title_rule
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -97,8 +102,13 @@ def test_resize_keeps_draft_and_footer(tmp_path: Path, monkeypatch: pytest.Monke
         assert any(row.startswith("\u276f ") for row in rows)
         assert rows[-2] == "─" * width
         assert sum("\u276f" in line for line in rows) == 1
-    assert output.written.getvalue().count("/help") == 1
-    assert "Jarvis" in output.written.getvalue().splitlines()[0]
+    assert output.written.getvalue().count("Version:") == 1
+    assert "/help" not in output.written.getvalue()
+    assert "Version:" in output.written.getvalue().splitlines()[0]
+    assert "▄███▄" in output.written.getvalue().splitlines()[0]
+    assert screens[0][0] == "─" * 96
+    assert screens[2][0] == "─" * 96
+    assert screens[1][0] != "─" * 22
     assert draft in screens[2][-3]
 
 
@@ -111,6 +121,7 @@ def test_completion_window_tracks_selection_and_cell_width() -> None:
     assert "/item7" in lines[-1]
     assert "description" not in lines[-1]
     assert "a description" in fragment_list_to_text(suggestions(state, 80, 5))
+    assert "8/8" not in fragment_list_to_text(suggestions(state, 208, 5))
     assert get_cwidth(fit("字字字", 4)) <= 4
     assert fit("unsafe\nname", 20) == "unsafe name"
     assert not fit("no room", 0)
@@ -121,7 +132,7 @@ def test_approval_paging_resets_on_expansion() -> None:
     menu = Menu("Command?", subtitle, [Choice("n", "Deny")], 0, TuiConsole(file=io.StringIO()))
     small = fragment_list_to_text(menu.render(25, 5))
     assert "Deny" in small
-    assert "PgDn" in small
+    assert "PGDN" in small
     menu.offset = 10
     assert "last" in fragment_list_to_text(menu.render(25, 5))
     full = fragment_list_to_text(menu.render(140, 15))
@@ -131,7 +142,12 @@ def test_approval_paging_resets_on_expansion() -> None:
 
 
 @pytest.mark.parametrize(
-    ("keys", "expected"), [("/eff\r", "/effort"), ("\x1b[A\r", "/usage"), ("/zz\x7f\x03", None)]
+    ("keys", "expected"),
+    [
+        ("/eff\r\r", "/effort low"),
+        ("\x1b[A\x1b[C\x1b[D\x1b[B\x1b[F\r", "/usage"),
+        ("/zz\x7f\x03", None),
+    ],
 )
 def test_settings_keys_and_narrow_selection(keys: str, expected: str | None) -> None:
     panel = Settings(StatusInfo("work"))
@@ -163,7 +179,7 @@ def test_reflowed_answer_commits_once(tmp_path: Path) -> None:
         assert composer.prompt() == "some words"
     assert out.getvalue().count("recent answer") == 1
     assert out.getvalue().count("some words") == 1
-    assert re.search(r"\n\n\u276f You  \d\d:\d\d\n  some words\n", out.getvalue())
+    assert re.search(r"\n\n\u276f some words\n", out.getvalue())
 
 
 def test_worker_yields_terminal_for_approval(
@@ -212,11 +228,13 @@ def test_streaming_resize_protects_input_and_cancel(monkeypatch: pytest.MonkeyPa
         display.display(io.StringIO(), ready)
     assert len(screens) == 3
     for rows, width in zip(screens, (96, 25, 96), strict=True):
-        assert "Esc" in rows[-1]
+        assert "ESC" in rows[-1]
         assert rows[-2] == "─" * width
         assert rows[-3] == "\u276f next draft"
         assert rows[-4] == "─" * width
-        assert "last" in rows[-5]
+        if width == 96:
+            assert "● Streaming words" in rows[0]
+        assert "last" in rows[1 if width == 25 else 2]
         assert sum(line.startswith("─") for line in rows) == 2
 
 
@@ -281,21 +299,22 @@ def test_usage_panel_shows_limits_without_ascii_report() -> None:
     panel = Settings(StatusInfo("work"), tab="Usage", usage=data)
     text = fragment_list_to_text(panel.render(88, 28))
     for word in (
-        "Settings",
         "Status",
         "Config",
         "Usage",
-        "Tier T1",
+        "Token usage (T1)",
         "28%",
         "1.00M",
         "Resets",
         "Weekly",
+        "Hourly transfers (cloud workspace)",
         "Uploads",
         "Downloads",
         "█",
-        "Esc",
+        "ESC",
     ):
         assert word in text
+    assert "Settings" not in text
     assert "[###" not in text
     for width, height in ((20, 5), (38, 13), (80, 24), (260, 65)):
         for tab in ("Config", "Usage", "Status"):
@@ -323,6 +342,9 @@ def test_settings_tabs_and_account_states() -> None:
         assert panel.tab == "Config"
         panel.tab = "Config"
         pipe.send_text("\t\x03")
+        assert panel.choose() is None
+        assert panel.tab == "Config"
+        pipe.send_text("\x1b[C\x03")
         assert panel.choose() is None
         assert panel.tab == "Usage"
 
@@ -378,7 +400,11 @@ def test_interactive_usage_tabs_fetch_on_open_not_resize(monkeypatch: pytest.Mon
                 for columns in (26, 100):
                     text = fragment_list_to_text(render(panel, columns, 25))
                     assert panel.tab in text
-                    assert "Tier T1" in text if panel.tab == "Usage" else "Tier T1" not in text
+                    assert (
+                        "Token usage (T1)" in text
+                        if panel.tab == "Usage"
+                        else "Token usage (T1)" not in text
+                    )
                 pipe.send_text("\x03" if panel.tab == "Config" else "\x1b[C")
             return view
 
@@ -438,7 +464,7 @@ def test_compact_voice_and_mode_stay_visible() -> None:
     line = fragment_list_to_text(status.toolbar_text(24))
     assert "REC" in line
     assert "YOLO" in line
-    assert "Ctrl+C" in line
+    assert "CTRL+C" in line
     status = StatusInfo("work", model="one\ntwo\tthree")
     assert len(fragment_list_to_text(status.session_line(72)).splitlines()) == 1
 
@@ -514,7 +540,7 @@ def test_voice_notice_does_not_write_into_prompt(
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
         pipe.send_text("draft\x07\r")
         assert terminal_app.run_tui(opts) == 0
-    assert re.fullmatch(r"\u276f You  \d\d:\d\d\n  draft\n", out.getvalue())
+    assert re.fullmatch(r"\u276f draft\n", out.getvalue())
 
 
 def test_ctrl_c_hint_clears_when_editing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -539,6 +565,9 @@ def test_busy_status_keeps_cancel_and_latest_draft(monkeypatch: pytest.MonkeyPat
     def ready() -> bool:
         screen = get_app().renderer.last_rendered_screen
         assert screen is not None
+        last = screen.data_buffer[output.size.rows - 1]
+        assert all("nodim" in last[x].style for x in range(3))
+        assert "nodim" not in last[4].style
         visible.extend(
             "".join(screen.data_buffer[y][x].char for x in range(output.size.columns)).rstrip()
             for y in range(output.size.rows)
@@ -547,7 +576,7 @@ def test_busy_status_keeps_cancel_and_latest_draft(monkeypatch: pytest.MonkeyPat
 
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         display.display(io.StringIO(), ready)
-    assert "Esc" in visible[-1]
+    assert "ESC to interrupt" in visible[-1]
     assert "CPU 28%" in visible[-1]
     assert "CI running" in visible[-1]
     assert visible[-2] == "─" * output.size.columns
@@ -630,20 +659,27 @@ def test_prompt_pinned_to_the_bottom_of_the_available_area(
 
 def test_kitty_marks_only_the_live_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "xterm-kitty")
+    monkeypatch.setattr(build_info, "BUILD_NUMBER", 1446)
+    monkeypatch.setattr(build_info, "BUILD_DATE", "14/12/2026")
     output = Terminal()
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         composer = Composer(
-            tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK
+            tmp_path,
+            StatusInfo("~", model="jarvis", effort="high"),
+            on_cycle_mode=lambda: PermissionMode.ASK,
         )
         pipe.send_text("message\r")
         assert composer.prompt() == "message"
     text = output.written.getvalue()
-    assert text.index("/help") < text.index("\x1b]133;A") < text.index("\u276f")
+    assert "Version: b1446 (14/12/2026)" in text
+    assert "Model: jarvis (High Effort)" in text
+    assert "Working Directory: ~" in text
+    assert text.index("Version:") < text.index("\x1b]133;A") < text.index("\u276f")
     assert "\x1b[?1049h" not in text
 
 
 @pytest.mark.parametrize(
-    ("keys", "command"), [("\x1b[F\r", "/usage"), ("\x1b[F\x1b[H\r", "/effort")]
+    ("keys", "command"), [("\x1b[F\r", "/usage"), ("\x1b[F\x1b[H\r\r", "/effort low")]
 )
 def test_settings_jump_keys(keys: str, command: str) -> None:
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
@@ -721,3 +757,583 @@ def test_kitty_resize_anchor_is_above_live_padding(
         assert composer.prompt(prefill="draft") == "draft"
     assert positions[0] == 0
     assert "reverse" in str(positions[1])
+
+
+@pytest.mark.parametrize(
+    ("preview", "heading"), [("", "Thinking…"), ("First words", "● First words")]
+)
+def test_turn_starts_below_input_with_pinned_draft(
+    preview: str, heading: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = Terminal()
+    monkeypatch.setattr(activity, "create_output", lambda **_kwargs: output)
+    display = activity.Activity(lambda: (preview, "⠋ Thinking…", "2s", "draft"), lambda _: None)
+    rows: list[str] = []
+
+    def capture() -> bool:
+        screen = get_app().renderer.last_rendered_screen
+        assert screen is not None
+        rows.extend(
+            "".join(screen.data_buffer[y][x].char for x in range(96)).rstrip() for y in range(24)
+        )
+        return True
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        display.display(io.StringIO(), capture)
+    assert heading in rows[0]
+    assert rows[-3] == "\u276f draft"
+    assert "Thinking" not in rows[-1]
+    if preview:
+        assert not rows[1]
+    else:
+        assert "2s" in rows[0]
+
+
+@pytest.mark.parametrize(
+    ("keys", "command"),
+    [
+        ("/wake\r\x1b[B\r", "/wake on"),
+        ("/spot\r\x1b[B\r", "/spotify login"),
+        ("/eff\r\x1b[B\r", "/effort medium"),
+    ],
+)
+def test_config_opens_real_choices(keys: str, command: str) -> None:
+    panel = Settings(StatusInfo("work"))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        pipe.send_text(keys)
+        assert panel.choose() == command
+
+
+def test_panel_accents_and_clear_tab_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    panel = Settings(StatusInfo("work"))
+    view = panel.render(90, 24)
+    assert fragment_list_to_text(view).splitlines()[2].split() == ["Status", "Config", "Usage"]
+    assert all("ansi" not in style for style, text, *_ in view if "off" in text)
+    assert all("ansi" not in style for style, text, *_ in view if "Usage" in text)
+    assert title_rule("project", 60)[1] == ("ansimagenta", " project ")
+    assert view[0] == ("ansimagenta dim", "─" * 90)
+    assert "CTX 7%" in fragment_list_to_text(
+        StatusInfo("work", context_pct=7).toolbar_text(100, separate=True)
+    )
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert all("ansi" not in part[0] for part in panel.render(90, 24))
+    assert all("ansi" not in part[0] for part in title_rule("project", 60))
+
+
+def test_config_escape_restores_search_and_selection() -> None:
+    panel = Settings(StatusInfo("work"))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        pipe.send_text("/wake\r\x1b\x03")
+        assert panel.choose() is None
+    assert panel.searching
+    assert panel.query == "wake"
+    assert not panel.editing
+    assert panel.matches()[panel.selected][2] == "/wake"
+
+
+def test_right_opens_config_and_left_returns_to_same_row() -> None:
+    panel = Settings(StatusInfo("work"))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        pipe.send_text("\x1b[B\x1b[C\x1b[D\x1b[C\x1b[B\r\x03")
+        assert panel.choose() == "/wake on"
+
+
+def test_percentage_colours_apply_only_to_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    status = StatusInfo("work", context_pct=79, resources=(("CPU", 80), ("GPU", 99), ("RAM", 100)))
+    row = status.session_line(130)
+    assert ("ansiyellow", "80%") in row
+    assert ("ansiyellow", "99%") in row
+    assert ("ansired", "100%") in row
+    assert ("dim", "79%") in row
+    for label in ("CTX", "CPU", "GPU", "RAM"):
+        assert any(not style and label in text for style, text, *_ in row)
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert all("ansi" not in part[0] for part in status.session_line(130))
+
+
+def test_quick_choices_stay_above_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    output = Terminal()
+    ctx = Mock()
+    ctx.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    ctx.status = StatusInfo("work", title="Design notes", context_pct=27)
+    ctx.prompt_fn = None
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("jarvis.tui.picker.create_output", lambda **_: output)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        monkeypatch.setattr("jarvis.tui.picker.create_input", lambda: pipe)
+        pipe.send_text("\x03")
+        assert handle_slash("/effort", ctx)
+    visible = output.written.getvalue()
+    assert (
+        visible.index("Thinking effort")
+        < visible.index("Design notes")
+        < visible.index("Ask Jarvis")
+    )
+    assert "SHIFT+TAB" in visible
+    assert "CTX" in visible
+    assert title_rule("Title", 72)[0][0] == "ansimagenta dim"
+
+
+def test_banner_rule_tracks_live_width_after_submission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    output = Terminal()
+    output.size = Size(rows=25, columns=240)
+    widths = iter([67, 130])
+    seen = []
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        composer = Composer(
+            tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK
+        )
+        app = composer.viewport.session.app
+        writes = Mock(wraps=app.print_text)
+        monkeypatch.setattr(app, "print_text", writes)
+
+        def capture(current: Application[str]) -> None:
+            screen = current.renderer.last_rendered_screen
+            if not screen or current.is_done:
+                return
+            row = screen.data_buffer[0]
+            width = output.size.columns
+            seen.append(("".join(row[x].char for x in range(width)), row[0].style))
+            if narrow := next(widths, None):
+                output.size = Size(rows=25, columns=narrow)
+                asyncio.get_running_loop().call_soon(current.invalidate)
+            else:
+                pipe.send_text("hello\r")
+
+        app.after_render += capture
+        assert composer.prompt() == "hello"
+    assert [line for line, _ in seen[:3]] == ["─" * n for n in (240, 67, 130)]
+    assert all("ansimagenta" in style for _, style in seen)
+    assert writes.call_count == 1
+    assert "─" not in fragment_list_to_text(writes.call_args_list[0].args[0])
+
+
+def test_banner_survives_config_and_resizes_with_the_next_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    output = Terminal()
+    output.size = Size(rows=32, columns=150)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        composer = Composer(
+            tmp_path, StatusInfo("project"), on_cycle_mode=lambda: PermissionMode.ASK
+        )
+        pipe.send_text("/config\r")
+        assert composer.prompt() == "/config"
+        output.size = Size(rows=32, columns=71)
+        seen = []
+
+        def capture(current: Application[str]) -> None:
+            screen = current.renderer.last_rendered_screen
+            if not screen or current.is_done:
+                return
+            seen.append(
+                [
+                    "".join(screen.data_buffer[y][x].char for x in range(71)).rstrip()
+                    for y in range(32)
+                ]
+            )
+            pipe.send_text("\x03")
+
+        composer.viewport.session.app.after_render += capture
+        composer.prompt()
+        assert seen[0][0] == "─" * 71
+        assert sum(row == "─" * 71 for row in seen[0]) == 3
+
+
+def test_settings_keys_are_bright_and_descriptions_muted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    panel = Settings(StatusInfo("demo"), tab="Usage")
+    view = panel.render(94, 32)
+    assert (
+        fragment_list_to_text(view).splitlines()[-1].strip()
+        == "←→ sections · ↑↓ scroll · R refresh · ESC close"
+    )
+    for key in ("←→", "↑↓", "R", "ESC"):
+        assert ("nodim", key) in view
+    assert ("dim", " refresh") in view
+    panel.tab = "Config"
+    assert "TAB" not in fragment_list_to_text(panel.render(94, 32))
+    panel.editing = "Wake listening"
+    assert ("nodim", "ENTER") in panel.render(94, 32)
+
+
+@pytest.mark.parametrize("key", ["r", "R"])
+def test_usage_refresh_accepts_both_cases(key: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    panel = Settings(StatusInfo("work"), tab="Usage")
+    opened = Mock()
+    monkeypatch.setattr(panel, "_open", opened)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        pipe.send_text(key + "\x03")
+        panel.choose()
+    assert opened.call_count == 2
+    assert opened.call_args.kwargs == {"refresh": True}
+
+
+def test_short_panel_keeps_usage_shortcuts_above_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    output = Terminal()
+    output.size = Size(rows=5, columns=28)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        pipe.send_text("\x03")
+        panel = Settings(StatusInfo("work"), tab="Usage")
+        assert panel.choose() is None
+    text = output.written.getvalue()
+    assert "R" in text
+    assert "ESC" in text
+    assert "Ask Jarvis" in text
+    assert "─" not in text
+
+
+def test_stacked_usage_colours_numbers_and_keeps_reset_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    panel = Settings(
+        StatusInfo("demo"),
+        tab="Usage",
+        usage={
+            "tier": "T1",
+            "five_hours": {"used": 2600, "limit": 1000000, "resets_at": 1800000000},
+            "week": {"used": 9600000, "limit": 12000000, "resets_at": 1800500000},
+            "upload": {"used": 2000000000, "limit": 2000000000},
+            "download": {"used": 0, "limit": 10000000000},
+        },
+    )
+    for width in (41, 80, 208):
+        view = panel.render(width, 40)
+        rows = fragment_list_to_text(view).splitlines()
+        first = next(i for i, line in enumerate(rows) if "Five hours" in line)
+        assert "2.6k / 1.00M tokens" in rows[first]
+        assert "<1% used" in rows[first + 1]
+        assert "Resets" in rows[first + 2]
+        assert not rows[first + 3]
+        assert all(get_cwidth(row) <= width for row in rows)
+        assert sum("Resets" in row for row in rows) == 2
+        assert ("ansicyan bold", "  Token usage (T1)") in view
+        assert ("ansicyan bold", "  Hourly transfers (cloud workspace)") in view
+        assert "·  Tier" not in fragment_list_to_text(view)
+        for color, amount, percentage in (
+            ("nodim", "2.6k", "<1%"),
+            ("ansiyellow", "9.60M", "80%"),
+            ("ansired", "2.00 GB", "100%"),
+            ("nodim", "0 B", "0%"),
+        ):
+            assert (color, amount) in view
+            assert (color, percentage) in view
+            index = next(i for i, row in enumerate(rows) if amount in row)
+            assert rows[index].index(amount) == rows[index + 1].index(percentage + " used")
+            assert rows[index + 1][: rows[index].index(amount)].endswith("  ")
+        assert any(style == "ansiyellow" and "█" in text for style, text, *_ in view)
+        assert any(style == "ansired" and "█" in text for style, text, *_ in view)
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert all("ansi" not in part[0] for part in panel.render(100, 30))
+
+
+def test_config_arrow_focus_and_enter_are_separate() -> None:
+    panel = Settings(StatusInfo("demo"))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        pipe.send_text("\x1b[A\x03")
+        assert panel.choose() is None
+        header = fragment_list_to_text(panel.render(88, 28))
+        assert "\u276f Config" in header
+        assert "\u276f Thinking" not in header
+        pipe.send_text("\x1b[C\x1b[D\r\x1b[B\r\x1b[B\r\x03")
+        assert panel.choose() == "/wake on"
+
+
+def test_options_opens_the_config_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = Mock()
+    ctx.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    ctx.status = StatusInfo("demo")
+    ctx.prompt_fn = None
+    chosen = Mock(return_value=None)
+    monkeypatch.setattr(Settings, "choose", chosen)
+    assert handle_slash("/options", ctx)
+    chosen.assert_called_once()
+
+
+def test_panel_cannot_push_the_divider_out_of_the_opening() -> None:
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=20, columns=92), term="xterm", enable_cpr=False
+    )
+    output.opening = "older message\n" * 10 + "last message\n"
+    layout = choice_layout(Window(height=6), StatusInfo("demo"))
+    screen = Screen()
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](layout=layout, input=pipe, output=output)),
+    ):
+        layout.container.write_to_screen(
+            screen, MouseHandlers(), WritePosition(0, 0, 92, 20), "", True, None
+        )
+    rows = ["".join(screen.data_buffer[y][x].char for x in range(92)).rstrip() for y in range(20)]
+    assert rows[0] == "─" * 92
+    assert "last message" in rows
+
+
+def test_wrapped_usage_does_not_lose_the_warning_colour(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    settings = Settings(
+        StatusInfo("work"),
+        tab="Usage",
+        usage={"week": {"used": 9900000, "limit": 12000000, "resets_at": 1800000000}},
+    )
+    for columns in (18, 20, 24, 28, 40):
+        view = settings.render(columns, 35)
+        assert ("ansiyellow", "9.90M") in view
+        assert ("ansiyellow", "82%") in view
+        assert all(get_cwidth(line) <= columns for line in fragment_list_to_text(view).splitlines())
+
+
+def test_tiny_kitty_prioritizes_recent_reply_over_banner() -> None:
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=5, columns=28), term="xterm-kitty", enable_cpr=False
+    )
+    output.history_rows = 3
+    output.opening = "previous message\nanswer\nDone in 1s\n\n"
+    layout = choice_layout(Window(height=0), StatusInfo("demo"))
+    screen = Screen()
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](layout=layout, input=pipe, output=output)),
+    ):
+        get_app().renderer.report_absolute_cursor_row(4)
+        layout.container.write_to_screen(
+            screen, MouseHandlers(), WritePosition(0, 0, 28, 2), "", True, None
+        )
+    rows = ["".join(screen.data_buffer[y][x].char for x in range(28)).rstrip() for y in range(5)]
+    assert "Done in 1s" in rows
+    assert rows[-2].startswith("\u276f")
+    assert "Ask" in rows[-1]
+
+
+@pytest.mark.parametrize(("width", "height"), [(28, 14), (40, 18), (80, 24), (208, 45)])
+def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
+    width: int, height: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=height, columns=width), term="xterm", enable_cpr=False
+    )
+    monkeypatch.setattr(build_info, "BUILD_NUMBER", 1446)
+    monkeypatch.setattr(build_info, "BUILD_DATE", "14/12/2026")
+    status = StatusInfo("demo", title="Notes", update="Restart to update")
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO())
+    console.frames = output
+    console.commit("".join(f"row {n}\n" for n in range(100)))
+    layout = choice_layout(Window(height=0), status)
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](layout=layout, input=pipe, output=output)),
+    ):
+        for delta, last in [(0, 99), (5, 94), (-5, 99)]:
+            get_app().render_counter += 1
+            output.scroll(delta)
+            screen = Screen()
+            layout.container.write_to_screen(
+                screen, MouseHandlers(), WritePosition(0, 0, width, height), "", True, None
+            )
+            rows = [
+                "".join(screen.data_buffer[y][x].char for x in range(width)).rstrip()
+                for y in range(height)
+            ]
+            assert "Version: b1446" in rows[0]
+            assert "Restart" in rows[0]
+            if width >= 80:
+                assert "Version: b1446 (14/12/2026)  Restart to update" in rows[0]
+            assert "ansiyellow" in screen.data_buffer[0][rows[0].index("Restart")].style
+            for y, label in enumerate(("Version:", "Model:", "Working Directory:")):
+                assert "nodim" in screen.data_buffer[y][rows[y].index(label)].style
+            assert "Version:" in rows[0]
+            assert get_cwidth(rows[3]) == width
+            assert rows[3] == "▁" * width
+            assert f"row {last}" in rows
+            assert not rows[-5]
+            assert "Notes" in rows[-4]
+            assert "Ask Jarvis" in rows[-3]
+            assert "Ask" in rows[-1]
+    assert output.release_opening().count("row 99") == 1
+
+
+def test_inline_approval_cannot_authorize_rows_hidden_by_the_prompt() -> None:
+    output = Terminal()
+    output.size = Size(rows=10, columns=60)
+    menu = Menu(
+        "Run shell command?",
+        "first\nsecond\nthird\nfinal",
+        [Choice("y", "Allow once", hotkey="y"), Choice("n", "Deny", hotkey="n")],
+        1,
+        TuiConsole(file=io.StringIO()),
+        status=StatusInfo("project"),
+    )
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        app = Application[str](
+            layout=choice_layout(Window(height=1), menu.status),
+            key_bindings=menu.bindings(),
+            input=pipe,
+            output=output,
+        )
+        pipe.send_text("y\rn")
+        assert app.run() == "n"
+    view = menu.render(80, 15)
+    assert "[Y] Allow once" in fragment_list_to_text(view)
+    assert ("nodim", "ENTER") in view
+    assert ("nodim", "ESC") in view
+
+
+def test_short_approval_shows_command_before_choices() -> None:
+    output = Terminal()
+    output.size = Size(rows=6, columns=28)
+    menu = Menu(
+        "Run shell command?",
+        "printf example",
+        [Choice("y", "Allow once", hotkey="y"), Choice("n", "Deny", hotkey="n")],
+        1,
+        TuiConsole(file=io.StringIO()),
+        status=StatusInfo("project"),
+    )
+    with create_pipe_input() as pipe, set_app(Application[None](input=pipe, output=output)):
+        text = fragment_list_to_text(menu.view())
+    assert "printf example" in text
+    assert "[N] Deny" in text
+    assert len(text.splitlines()) <= 4
+
+
+@pytest.mark.parametrize(
+    ("command", "section"),
+    [("/config", "Config"), ("/options", "Config"), ("/usage", "Usage"), ("/status", "Status")],
+)
+def test_section_commands_open_on_heading(
+    command: str, section: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = Mock()
+    ctx.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    ctx.status = StatusInfo("demo")
+    ctx.prompt_fn = None
+    opened = []
+
+    def capture(panel: Settings) -> None:
+        opened.append((panel.tab, panel.heading))
+
+    monkeypatch.setattr(Settings, "choose", capture)
+    assert handle_slash(command, ctx)
+    assert opened == [(section, True)]
+
+
+@pytest.mark.parametrize("width", [20, 40, 80, 208])
+def test_config_search_box_keeps_its_edges_and_query(
+    width: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    panel = Settings(StatusInfo("demo"), heading=True)
+    for query in ("", "wake", "資料" * 40):
+        panel.query = query
+        panel.searching = bool(query)
+        view = panel.render(width, 24)
+        rows = fragment_list_to_text(view).splitlines()
+        top = next(i for i, line in enumerate(rows) if "╭" in line)
+        border, field, bottom = rows[top : top + 3]
+        assert border.endswith("╮")
+        assert field.strip().startswith("│ / ")
+        assert field.endswith("│")
+        assert bottom.endswith("╯")
+        assert get_cwidth(border) == get_cwidth(field) == get_cwidth(bottom) <= width
+        if query:
+            assert "▏" in field
+            assert any("ansicyan" in style for style, value, *_ in view if "╭" in value)
+        elif width >= 40:
+            assert "Search settings" in field
+
+
+def test_short_config_keeps_active_search_visible() -> None:
+    panel = Settings(StatusInfo("demo"), searching=True, query="wake")
+    for width in (28, 40, 80):
+        rows = fragment_list_to_text(panel.render(width, 3)).splitlines()
+        assert len(rows) == 3
+        assert "│ / wake▏" in rows[0]
+        assert "Wake listening" in rows[1]
+        assert "ESC" in rows[2]
+
+
+def test_resume_columns_align_and_keep_selected_session_visible() -> None:
+    choices = [
+        Choice(
+            f"abcd{i:08}",
+            f"Session {i} 資料",
+            hint=f"{i + 1},234 tokens",
+            last_active="14/12/2026  7:45 PM",
+        )
+        for i in range(12)
+    ]
+    menu = Menu("Resume session", "", choices, 11, TuiConsole(file=io.StringIO()))
+    for width, height in ((28, 3), (40, 10), (54, 16), (80, 15), (208, 22)):
+        rows = fragment_list_to_text(menu.render(width, height)).splitlines()
+        assert len(rows) <= height
+        assert all(get_cwidth(row) <= width for row in rows)
+        text = "\n".join(rows)
+        assert "abcd" not in text
+        assert "\u276f Session 11" in text
+        assert "7:45 PM" in text
+        assert "12,234 tokens" in text
+        if width >= 54:
+            assert "Last active" in rows[0]
+            assert "Context" in rows[0]
+            assert (
+                len({get_cwidth(row.split("14/12/2026")[0]) for row in rows if "14/12/2026" in row})
+                == 1
+            )
+
+
+def test_scroll_reaches_oldest_wrapped_line_after_shrink() -> None:
+    size = Size(rows=19, columns=100)
+    output = FrameOutput(io.StringIO(), lambda: size, term="xterm", enable_cpr=False)
+    output.start_chat(StatusInfo("work"))
+    console = TuiConsole(file=io.StringIO())
+    console.frames = output
+    original = "".join(f"\x1b[1m{digit * 90}\x1b[0m\n" for digit in "123456")
+    console.commit(original)
+    layout = choice_layout(Window(height=0), output.status)
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](layout=layout, input=pipe, output=output)),
+    ):
+        for width, scroll, expected in [
+            (100, 0, "1"),
+            (30, 0, "6"),
+            (30, 10, "1"),
+            (30, -10, "6"),
+            (100, 0, "1"),
+        ]:
+            size = Size(rows=19, columns=width)
+            output.scroll(scroll)
+            get_app().render_counter += 1
+            screen = Screen()
+            layout.container.write_to_screen(
+                screen, MouseHandlers(), WritePosition(0, 0, width, 19), "", True, None
+            )
+            rows = [
+                "".join(screen.data_buffer[y][x].char for x in range(width)).strip()
+                for y in range(4, 14)
+            ]
+            assert expected * min(width, 90) in rows
+            if width == 30 and scroll > 0:
+                assert rows[:3] == ["1" * 30] * 3
+                assert "bold" in screen.data_buffer[5][0].style
+    assert output.release_opening() == "\n" + original

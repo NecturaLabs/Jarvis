@@ -1,24 +1,19 @@
-name: Tester Release
+name: Verify CLI package
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to upload assets to (e.g. v0.1.0)"
-        required: true
-        type: string
 
 permissions: {}
 
 jobs:
   tester-release:
-    name: Build and publish tester package
+    name: Verify the CLI wheel
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 15
     env:
       UV_PYTHON_PREFERENCE: managed
@@ -56,19 +51,3 @@ jobs:
           set -euo pipefail
           wheel=$(find dist/user -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
           uv run python tools/check_user_package.py --wheel "$wheel"
-
-      - name: Publish user CLI assets to GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --generate-notes
-          fi
-          gh release upload "$TAG" \
-            dist/user/jarvis-*.whl \
-            dist/user/jarvis-*.whl.sha256 \
-            scripts/install-tester.sh \
-            scripts/install-tester.ps1 \
-            --clobber

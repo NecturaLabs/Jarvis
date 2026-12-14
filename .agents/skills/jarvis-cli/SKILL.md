@@ -24,7 +24,8 @@ personal guidance from its config directory’s `AGENTS.md` and project guidance
 | `-p` | `command` is `print`, with `reply` and `server` |
 | `spotify status` | `configured`, `linked`. Keep the one-use URL from `spotify login` private. |
 | `wake status` | `available`, plus `phrases` and `vad` when the server responds |
-| `update`, `uninstall` | `instruction` holds the shell command. Uninstall also returns `purged`. Only `--yes --purge-state` removes sessions and cached VAD. |
+| `update` | `updated` and `build` report the installed release. A source checkout returns `instruction` instead. |
+| `uninstall` | `instruction` holds the shell command. Uninstall also returns `purged`. Only `--yes --purge-state` removes sessions and cached VAD. |
 | `logout` | `signed_out`, `server`, `revoked` |
 | `trust` | `folders`, `removed` |
 | `usage` | `server`, `tier`, `paused`, `five_hours`, `week`, `upload`, `download` |

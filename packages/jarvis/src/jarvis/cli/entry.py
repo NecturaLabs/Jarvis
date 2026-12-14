@@ -7,12 +7,13 @@ import sys
 from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, paths
-from jarvis.cli.commands import dispatch
 from jarvis.cli.parser import REMOVED_CHAT_TIP, build_parser
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Sequence
+
+    from jarvis.client.cli import CliContext
 
 _AGENT_REFUSED: frozenset[str | None] = frozenset({None, "login", "listen", "acp"})
 
@@ -41,6 +42,15 @@ def _agent_payload(command: str, args: object) -> dict[str, object]:
         if isinstance(value, dict):
             return value
     return {}
+
+
+def dispatch(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, *, ctx: CliContext | None = None
+) -> int:
+    """Parser-only actions can finish before loading the agent and its tools."""
+    from jarvis.cli.commands import dispatch as run_command  # ruff: ignore[import-outside-top-level] - keep help and version lightweight
+
+    return run_command(args, parser, ctx=ctx)
 
 
 def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

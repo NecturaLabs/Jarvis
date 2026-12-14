@@ -1,5 +1,6 @@
 """Tests for the isolated Jarvis user wheel (`jarvis`), cross-OS helpers, and inline TUI."""
 
+import hashlib
 import io
 import time
 import zipfile
@@ -11,6 +12,7 @@ import httpx
 import pytest
 
 from jarvis import cli, clock, paths, posixutil
+from jarvis.client import build_info, client
 from jarvis.client import creds as creds_mod
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
@@ -219,3 +221,74 @@ def test_archive_uses_actual_history_and_refuses_overwrite(tmp_path: Path) -> No
     assert creds_mod.load() is not None
     assert cli.main(["archive", str(dest)]) == 1
     assert dest.read_bytes() == original
+
+
+def test_published_cli_checks_only_newer_verified_builds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_info, "UPDATE_SOURCE", "https://chat.example.com")
+    monkeypatch.setattr(client, "__version__", "0.9.9")
+    payload = b"new build"
+    digest = hashlib.sha256(payload).hexdigest()
+    manifest = {"version": "0.10.0", "sha256": digest}
+    requests = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        assert "Authorization" not in request.headers
+        requests.append(str(request.url))
+        if request.url.path.endswith(".json"):
+            return httpx.Response(200, json=manifest)
+        return httpx.Response(200, content=payload)
+
+    transport = httpx.MockTransport(serve)
+    notices = []
+    release = client.check_cli_update(notices.append, transport=transport)
+    assert release
+    assert release.wheel == payload
+    assert notices == ["0.10.0"]
+    assert requests == [
+        "https://chat.example.com/cli/latest.json",
+        f"https://chat.example.com/cli/{digest[:16]}/jarvis-0.10.0-py3-none-any.whl",
+    ]
+    for version in ("0.9.9", "0.8.0"):
+        manifest["version"] = version
+        assert client.check_cli_update(notices.append, transport=transport) is None
+    for version in ("../evil", "1.0.0rc1", "2.0.0\n"):
+        manifest["version"] = version
+        with pytest.raises(client.GatewayError):
+            client.check_cli_update(notices.append, transport=transport)
+    assert len(requests) == 7
+    manifest.update(version="1.0.0", sha256="0" * 64)
+    with pytest.raises(client.GatewayError, match="verification"):
+        client.check_cli_update(notices.append, transport=transport)
+    assert notices == ["0.10.0", "1.0.0"]
+
+
+def test_newer_build_of_same_version_from_site(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_info, "UPDATE_SOURCE", "https://chat.example.com")
+    monkeypatch.setattr(build_info, "BUILD_NUMBER", 1446)
+    wheel = b"verified"
+    manifest = {
+        "version": client.__version__,
+        "build": 1447,
+        "sha256": hashlib.sha256(wheel).hexdigest(),
+    }
+    notices = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "chat.example.com"
+        if request.url.path.endswith(".json"):
+            return httpx.Response(200, json=manifest)
+        return httpx.Response(200, content=wheel)
+
+    transport = httpx.MockTransport(serve)
+    assert client.check_cli_update(notices.append, transport=transport) == client.CliUpdate(
+        client.__version__, wheel, 1447
+    )
+    assert notices == ["b1447"]
+    for build in (1446, 1445):
+        manifest["build"] = build
+        assert client.check_cli_update(notices.append, transport=transport) is None
+    assert notices == ["b1447"]
+    for build in (-1, "oops"):
+        manifest["build"] = build
+        with pytest.raises(client.GatewayError):
+            client.check_cli_update(notices.append, transport=transport)

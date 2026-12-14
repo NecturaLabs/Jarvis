@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
+from math import floor, isfinite
 from typing import TYPE_CHECKING, ClassVar, override
 
-from rich.console import Console
+from rich.console import Console, ConsoleRenderable
 from rich.markdown import CodeBlock, Heading, Markdown, TableElement
+from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -26,7 +29,10 @@ class _Section(Heading):
 class _Source(CodeBlock):
     @override
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        yield Syntax(str(self.text).rstrip(), self.lexer_name, theme="ansi_dark", word_wrap=True)
+        # The streaming preview has no colour. Keep Rich's tab expansion and wrapping
+        # without running the language lexer on every partial code block.
+        language = self.lexer_name if console.color_system else "text"
+        yield Syntax(str(self.text).rstrip(), language, theme="ansi_dark", word_wrap=True)
 
 
 class _CompactTable(TableElement):
@@ -48,48 +54,95 @@ class _Answer(Markdown):
     }
 
 
-def rate_label(rate: float) -> str:
+_WHOLE_TPS = 100
+
+
+def rate_label(rate: float, *, measured: bool = False) -> str:
     """The agent estimates tokens from characters in the current model step."""
-    return f"~{rate:.1f} TPS" if rate > 0 else ""
+    if not isfinite(rate) or rate <= 0:
+        return ""
+    value = str(floor(rate + 0.5)) if rate >= _WHOLE_TPS else f"{rate:.1f}"
+    return f"{value} TPS" if measured else f"~{value} TPS"
 
 
-def _speaker(name: str, color: str) -> Text:
-    clock = datetime.now().astimezone().strftime("%H:%M")
-    return Text.assemble((name, "bold " + color), ("  " + clock, "jarvis.muted"))
+def duration(seconds: float) -> str:
+    """Use Web's hundredths, carrying rounded seconds into minutes."""
+    minutes, remainder = divmod(floor(seconds * 100 + 0.5), 6000)
+    prefix = f"{minutes}m " if minutes else ""
+    return f"{prefix}{remainder / 100:g}s"
 
 
-def user_turn(raw: str) -> Text:
-    """Separate submitted messages from commands and the still editable draft."""
-    plain = sanitize_terminal(raw)
-    if plain.lstrip().startswith(("/", "!")):
-        return Text.assemble(("\u276f ", "bold magenta"), plain)
-    out = Text("\u276f ", style="bold magenta")
-    out.append_text(_speaker("You", "magenta"))
-    out.append("\n  " + plain.replace("\n", "\n  "), style="not bold default")
-    return out
+_NOON = 12
+
+
+def local_clock() -> str:
+    """Return a compact local 12-hour time, including at noon and midnight."""
+    now = datetime.now().astimezone()
+    return f"{now.hour % _NOON or _NOON}:{now.minute:02d} {'PM' if now.hour >= _NOON else 'AM'}"
+
+
+@dataclass(frozen=True)
+class Turn(ConsoleRenderable):
+    """Use one terminal marker and a hanging indent, even for multiline Markdown."""
+
+    marker: Text
+    body: Text | Markdown
+    timing: str = ""
+
+    @override
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        """Keep prose, lists and code aligned with the first word."""
+        indent = self.marker.cell_len if options.max_width > self.marker.cell_len else 0
+        content = options.update(width=max(1, options.max_width - indent))
+        lines = console.render_lines(self.body, content, pad=False)
+        for index, line in enumerate(lines):
+            # Rich justifies Markdown before applying ANSI resets. Padding left in
+            # scrollback turns into blank rows when a terminal reflows the history.
+            while line and not line[-1].text.rstrip(" "):
+                line.pop()
+            if line:
+                last = line[-1]
+                line[-1] = Segment(last.text.rstrip(" "), last.style, last.control)
+            if not index and indent:
+                yield Segment(self.marker.plain, console.get_style(self.marker.style))
+            elif line and indent:
+                yield Segment(" " * indent)
+            yield from line
+            yield Segment.line()
+        if self.timing:
+            for line in console.render_lines(Text(self.timing, style="dim"), content, pad=False):
+                yield Segment(" " * indent)
+                yield from line
+                yield Segment.line()
+
+
+def user_turn(raw: str) -> Turn:
+    """Echo the input as it appeared at the prompt."""
+    return Turn(Text("\u276f ", style="bold magenta"), Text(sanitize_terminal(raw)))
 
 
 def reply_turn(
-    raw: str, rate: float, *, links: bool, measured: bool = False, elapsed: float = 0
-) -> Table:
-    """Keep the role and time outside Markdown, including for lists and code-first answers."""
-    heading = _speaker("Jarvis", "cyan")
-    heading.append(f"  ·  {elapsed:.1f}s", style="jarvis.muted")
-    if label := rate_label(rate):
-        if measured:
-            label = label.removeprefix("~")
-        heading.append("  ·  " + label, style="jarvis.muted")
-    reply = Table.grid(expand=True)
-    reply.add_column(width=2)
-    reply.add_column(ratio=1)
-    reply.add_row(Text("● ", style="jarvis.accent"), heading)
-    reply.add_row("", _Answer(sanitize_terminal(raw).strip(), hyperlinks=links))
-    return reply
+    raw: str,
+    label: str,
+    *,
+    links: bool,
+    clock: str,
+    elapsed: float | None = None,
+) -> Turn:
+    """Format prose and structured answers identically during and after streaming."""
+    answer = _Answer(sanitize_terminal(raw).strip(), hyperlinks=links)
+    timing = ""
+    if elapsed is not None:
+        timing = "Done in " + duration(elapsed)
+        if label:
+            timing += " · " + label
+        timing += " · " + clock
+    return Turn(Text("● ", style="cyan"), answer, timing)
 
 
-def preview_lines(raw: str, width: int) -> list[str]:
-    """Render the live tail with the same heading, table and code rules as the final turn."""
-    console = Console(width=max(1, min(width - 2, 102)), color_system=None)
+def preview_lines(raw: str, width: int, clock: str) -> list[str]:
+    """Use the final turn's exact layout while text is still arriving."""
+    console = Console(width=max(1, min(width, 104)), color_system=None)
     with console.capture() as capture:
-        console.print(_Answer(sanitize_terminal(raw).strip()))
+        console.print(reply_turn(raw, "", links=True, clock=clock))
     return [line.rstrip() for line in capture.get().splitlines()]

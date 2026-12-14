@@ -652,7 +652,7 @@ added to the prompt, and, when you set one, a model of its own.
 
 - **Switching.** `jarvisctl model` shows the mode, whether the model is loaded, and each mode's model by its
   short name with what the mode is for; the chat's `/model` menu lists each mode's model and purpose too. `jarvisctl model
-  coding` and `jarvisctl model normal` switch. The client’s `/model` only reports the current model. Where `auto` is on, the model
+  coding` and `jarvisctl model normal` switch. The client’s `/model` selects from the models the service offers. Where `auto` is on, the model
   switches by itself when a request is programming work, and back when you say that work is over
   (`switch_model`; switch it off like any tool with `jarvisctl tools switch_model off`). After
   `back_after_s` without a request in coding mode Jarvis goes back to normal. If coding mode has

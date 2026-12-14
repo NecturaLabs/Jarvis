@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -43,6 +44,8 @@ from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
+from jarvis.tui.footer import StatusInfo
+from jarvis.tui.slash import handle_slash
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -423,3 +426,65 @@ def test_reddit_limits_are_not_retried(tmp_path: Path) -> None:
     assert op
     assert not op.run({"url": "https://www.reddit.com/r/Coffee/new/"}).ok
     assert len(calls) == 1
+
+
+def test_model_menu_selects_only_advertised_models(tmp_path: Path) -> None:
+    sent: list[dict[str, object]] = []
+
+    def backend(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "first", "context_length": 8192},
+                        {"id": "second", "context_length": 16384},
+                        {"id": "second"},
+                        {"id": "bad\nname"},
+                        {"id": ""},
+                        {},
+                    ]
+                },
+            )
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    model = GatewayModel(session_for(backend))
+    windows: list[int] = []
+    model.on_context_window = windows.append
+    assert model.probe().name == "first"
+    ctx = Mock()
+    ctx.runtime.model = model
+    ctx.status = StatusInfo(str(tmp_path), model="first", context_pct=50)
+    ctx.runtime.agent.context_use.return_value = Mock(used=4096, window=16384)
+    out = io.StringIO()
+    ctx.console = TuiConsole(file=out)
+    ctx.prompt_fn = lambda _: "2"
+    assert handle_slash("/model", ctx)
+    text = out.getvalue()
+    assert "1. first" in text
+    assert "2. second" in text
+    assert "3." not in text
+    assert "jarvisctl" not in text
+    assert "gateway" not in text
+    assert "read-only" not in text
+    assert ctx.status.model == "second"
+    assert ctx.status.context_pct == 25
+    assert windows[-1] == 16384
+    assert model.probe().name == "second"
+    ctx.prompt_fn = lambda _: "unknown"
+    assert handle_slash("/model", ctx)
+    model.chat([], [])
+    assert sent[0]["model"] == "second"
+
+
+def test_model_menu_keeps_failure_details_private() -> None:
+    ctx = Mock()
+    ctx.runtime.model = GatewayModel(session_for(offline))
+    ctx.status = StatusInfo("work", model="previous")
+    out = io.StringIO()
+    ctx.console = TuiConsole(file=out)
+    assert handle_slash("/model", ctx)
+    assert ctx.status.model == "previous"
+    assert "Could not load models" in out.getvalue()
+    assert "example.com" not in out.getvalue()

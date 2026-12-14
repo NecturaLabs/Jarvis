@@ -962,7 +962,7 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
         np.array([float(args["input"][0, -1] > 0)]),
         args["state"],
     )
-    monkeypatch.setattr(vad.ort, "InferenceSession", lambda *_args, **_kwargs: inference)
+    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: inference)
     feed: list[Callable[[bytes], None]] = []
 
     def microphone(callback: Callable[[bytes], None]) -> contextlib.AbstractContextManager[None]:

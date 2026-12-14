@@ -5,10 +5,18 @@ terminal scrollback. For one request use `jarvis -p "question"`. For editor inte
 use `jarvis acp`. The host voice service has a separate conversation and cannot insert
 requests into the terminal.
 
-Jarvis prints the welcome banner once at startup and once after `/clear`.
+After the folder trust check, Jarvis checks the model and Spotify connection in
+parallel. It loads the voice detector only when wake listening starts.
+On Linux and macOS, Jarvis pins the banner in terminals with at least 12 rows.
+Windows uses native scrollback and a static banner. Use `jarvis update` to check for updates there.
+Shell and edit approvals appear above the prompt. Esc cancels. For long requests, use Page Down to review the full action before approving.
+The banner lists the release build and date, model, effort and working directory.
+A yellow message beside the version tells you when to restart for an update.
+Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt. Hold Shift while selecting text in Kitty.
 The input stays between two lines at the bottom of the terminal, even while a reply
-streams. The session name sits at the right of the top line. Suggestions open above it.
-The status line below the input shows permissions and the readings that fit.
+streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
+The status line shows permissions, context usage (CTX) and the readings that fit.
+Percentages turn yellow at 80% and red at 100%.
 Open `/status` for the full details. Shift+Tab changes permissions.
 Recording and exit hints take priority in narrow terminals. The interactive client scrolls
 the launch line into native history. Pipes and one-shot commands keep the shell in place.
@@ -22,7 +30,9 @@ pending steer or queued message for editing. Slash and shell commands stay in th
 draft until the regular prompt returns. The queue lives in this terminal session.
 Esc or Ctrl+C interrupts the current turn. An incomplete reply carries an interruption notice.
 
-The two speaker labels include local times. A finished reply shows elapsed time and
+A chevron marks your input and a dot marks the reply. Wrapped text, lists and
+code have a two-space indent. The local time appears once beside the reply statistics.
+A Thinking line appears below your message while Jarvis prepares the answer. The reply streams in its place and ends with elapsed time and
 tokens per second (TPS) when available. A tilde marks an estimate from the stream.
 Use `/context` for the token count, model window, prompt and memory breakdown.
 
@@ -86,18 +96,22 @@ snippets as unverified and keeps the page read marked as failed.
 
 ## Prompt status
 
-`tui/viewport.py` pins the draft and up to five suggestions. Finished replies go
-straight to native scrollback. Use the terminal’s usual scrolling and selection keys.
+`tui/viewport.py` pins the draft and up to five suggestions. On exit, Jarvis writes the conversation to native scrollback.
 Use the arrow keys to select a suggestion and Enter to run a slash command. Esc dismisses
 suggestions. `tui/activity.py` keeps the draft and cancel hint visible as replies stream.
 
-Open `/status`, `/config` or `/usage` to start on that tab. Switch with Tab, Shift+Tab
-or the left and right arrows. In Config, press `/` to search, then move with the up and
-down arrows and open a row with Enter. Esc clears the search or closes the panel.
+Open `/status`, `/config` or `/usage` to start in that section. `/options` also opens Config.
+The section heading starts selected. Left and Right change sections. Press Up from the first item to return to the headings.
+Down or Enter moves from a heading to its items.
+In Config, press `/` to focus the search box and use Up and Down to move through matches. Right or Enter opens
+the selected row. Left returns from a list of choices. Choose an effort level, turn wake listening on
+or off, or manage the Spotify connection. Enter applies your choice. Esc goes back
+one level, clears the search or closes the panel. Model opens the same list as `/model`.
 Status and Usage load in the background. You can switch tabs or close the panel
-while a request is pending. Use the up and down arrows to scroll and `r` to refresh.
+while a request is pending. Use the up and down arrows to scroll and `R` to refresh. Both lowercase and uppercase work.
 Page Up and Page Down move one page. Home and End jump to the first and last items.
-Usage shows token and transfer limits with local reset times. Closing the panel leaves
+Usage shows the account tier, token limits and hourly transfers with local reset times.
+Used amounts, percentages and filled bars turn yellow at 80% and red at 100%. Closing the panel leaves
 the conversation in place. Use `/effort` to change effort and `/wake on` or `/wake off`
 to change listening.
 
@@ -128,11 +142,19 @@ type a name. Esc cancels. The name also appears in `/status` and
 in the session picker. Renaming leaves the conversation and session ID unchanged.
 
 Use `/resume` or `jarvis -r` to choose a saved session in the current folder.
+The picker shows the session name, last activity in local time and estimated tokens in the saved conversation.
+This includes retained tool results and summaries, excluding the fixed system prompt and tool definitions.
 Use `jarvis -r ID` with a session ID or unique prefix, or `jarvis -c` for the latest one.
+Resuming replaces the visible chat with the saved requests and replies. Scroll up to
+read older turns. If older messages were condensed, their saved summary appears first.
+New messages continue the selected session. Cancelling or failing to load a session
+leaves the current conversation in place.
 `/clear` starts a new session, clears the visible terminal and resets the context indicator.
 Saved sessions remain available through `/resume`. The command does not erase terminal scrollback.
 `/status` shows the session ID, project, model and settings.
-`/model` reports the served model. The host controls model switching.
+`/model` lists the models available to this account. The current choice is marked.
+Use the arrow keys and Enter to choose a model for this CLI session. Esc cancels.
+The model, effort, resume and tool result menus sit above the input and status line.
 
 ## Speech and music
 

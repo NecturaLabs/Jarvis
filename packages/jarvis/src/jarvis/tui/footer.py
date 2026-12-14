@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.utils import get_cwidth
 
+from jarvis.tui.console import usage_color
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import fit
 
@@ -20,6 +22,29 @@ if TYPE_CHECKING:
 
 _HINT_COLUMNS = 56
 _FULL_HINT_COLUMNS = 88
+
+
+def key_parts(text: str, style: str = "dim") -> list[tuple[str, str]]:
+    """Keep shortcut names in the terminal foreground independently of their descriptions."""
+    chunks = re.split(r"\b(SHIFT\+TAB|CTRL\+[A-Z0-9]+|ENTER|ESC)\b", text)
+    return [("nodim" if i % 2 else style, chunk) for i, chunk in enumerate(chunks) if chunk]
+
+
+def metric_parts(line: str) -> list[tuple[str, str]]:
+    """Keep labels and padding neutral, including on the busy toolbar."""
+    parts: list[tuple[str, str]] = []
+    start = 0
+    for match in re.finditer(r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(\d+)%", line):
+        parts.extend(
+            [
+                ("", line[start : match.start(1)]),
+                (usage_color(int(match[1])) or "dim", match[1] + "%"),
+            ]
+        )
+        start = match.end()
+    if start < len(line):
+        parts.append(("", line[start:]))
+    return parts
 
 
 @dataclass(slots=True)
@@ -40,6 +65,7 @@ class StatusInfo:
     ctrl_c_hint: bool = False
     notice: str = ""
     title: str = ""
+    update: str = ""
     resources: tuple[tuple[str, int], ...] = ()
     ci: str = ""
     revision: str = ""
@@ -77,7 +103,7 @@ class StatusInfo:
 
     def _session_parts(self, room: int) -> tuple[list[tuple[str, str]], str]:
         ci = f"CI {self.ci}" if self.ci else ""
-        context = f"ctx {self.context_pct}%" if self.context_pct is not None else ""
+        context = f"CTX {self.context_pct}%" if self.context_pct is not None else ""
         tests = f"Local {self.tests}" if self.tests else ""
         if not tests and self.declarations:
             tests = f"~{self.declarations:,} tests"
@@ -92,7 +118,7 @@ class StatusInfo:
         left: list[tuple[str, str]] = []
         if label and room > len(" · …"):
             name = fit(label, min(room - 3, 48))
-            left.append(("", name))
+            left.append(("class:toolbar.dim", name))
             room -= get_cwidth(name) + 3
         if ci:
             style = {"passing": "ok", "failing": "rec", "running": "warn"}.get(self.ci, "dim")
@@ -120,9 +146,9 @@ class StatusInfo:
         if self.notice and room > len(" · …"):
             indicators.append(("class:toolbar.warn", fit(self.notice, room - 3)))
             room -= get_cwidth(indicators[-1][1]) + 3
-        hint = " (Shift+Tab to cycle)"
+        hint = " (SHIFT+TAB to cycle)"
         if separate:
-            hint = " (Shift+Tab)" if width < _FULL_HINT_COLUMNS else hint
+            hint = " (SHIFT+TAB)" if width < _FULL_HINT_COLUMNS else hint
             if width < _HINT_COLUMNS or room < len(hint) + 21 or self.notice:
                 hint = ""
             room -= len(hint)
@@ -136,12 +162,16 @@ class StatusInfo:
         for index, part in enumerate(indicators):
             if index:
                 parts.append(("class:toolbar.dim", " · "))
-            parts.append(part)
+            parts.extend(key_parts(part[1], part[0]))
             if show_hint and part[1] == self.mode.label:
-                parts.append(("class:toolbar.dim", hint))
+                parts.extend(key_parts(hint, "class:toolbar.dim"))
                 if not separate:
                     room -= len(hint)
-        parts.append(("class:toolbar.dim", " " * (room - get_cwidth(location)) + location))
+        tail = " " * (room - get_cwidth(location)) + location
+        if separate:
+            parts.extend(metric_parts(tail))
+        else:
+            parts.append(("", tail))
         return FormattedText(parts)
 
     def _fit_indicators(self, available: int, *, separate: bool) -> list[tuple[str, str]]:
@@ -160,7 +190,7 @@ class StatusInfo:
     def _indicators(self, *, separate: bool, compact: bool = False) -> list[tuple[str, str]]:
         parts: list[tuple[str, str]] = []
         if self.ptt_recording:
-            key = self.ptt_key.replace("c-", "Ctrl+").replace("Ctrl+g", "Ctrl+G")
+            key = self.ptt_key.replace("c-", "CTRL+").upper()
             parts.append(("class:toolbar.rec", "REC" if compact else f"● REC ({key} stop)"))
         elif self.voice_state != "off":
             parts.append(("class:toolbar.rec", "MIC" if compact else f"● MIC:{self.voice_state}"))
@@ -168,11 +198,11 @@ class StatusInfo:
             parts.append(
                 (
                     "class:toolbar.warn",
-                    "Ctrl+C"
+                    "CTRL+C"
                     if compact and (self.ptt_recording or self.voice_state != "off")
-                    else "Ctrl+C exit"
+                    else "CTRL+C exit"
                     if compact
-                    else "Press Ctrl+C again to exit",
+                    else "Press CTRL+C again to exit",
                 )
             )
         style = {
@@ -191,7 +221,7 @@ class StatusInfo:
         if not separate:
             parts.append(("class:toolbar.dim", self.effort))
         if not separate and self.context_pct is not None:
-            parts.append(("class:toolbar.dim", f"ctx:{self.context_pct}%"))
+            parts.append(("class:toolbar.dim", f"CTX:{self.context_pct}%"))
         if self.spotify_linked and not separate:
             parts.append(("class:toolbar.ok", "Spotify"))
         return parts

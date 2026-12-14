@@ -8,13 +8,38 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Resuming a session replaces the open chat with its saved messages. The same
+  transcript appears when you start Jarvis with `-r` or `-c`. The picker lists each
+  session’s name, last activity and estimated conversation size in tokens.
+
+- The CLI installed from Jarvis Web checks for a newer build when you open
+  an interactive chat and every hour afterward.
+  A yellow notice beside the version tells you when to restart the CLI.
+  Run `jarvis update` to install the same build from Jarvis Web immediately.
+  The banner shows the build number, date, model, effort and working directory.
+  Scroll with the mouse wheel or Page Up and Page Down while the banner and
+  prompt stay in place. Command and edit approvals open above the prompt.
+
+- `/model` and Config list the models available to your account. Command menus
+  open above the prompt and keep the session name and status line visible.
+- Settings open with the section heading selected. Use the arrow keys to move between headings and items. Enter
+  opens a choice and Esc returns. `/options` also opens Config.
+- Config now offers choices for effort, wake listening and Spotify. Right opens
+  a row and Left returns from the choices. Usage values turn yellow at 80% and red
+  at 100%. Config and Usage show shortcut keys in uppercase. The banner divider
+  stays full width through menu changes. Message text uses the terminal foreground
+  and the session name uses the prompt line colour at full intensity.
+- Text chat starts faster and Esc closes menus sooner. Jarvis shows finished
+  replies without waiting for the next spinner update. Long code previews and
+  tool results take less time to draw.
 - Redirected terminal output stays plain even when the environment forces colour.
 - One command on the desktop **CLI & ACP** page installs both clients from the site
   and starts sign-in. Run `jarvis` in a project folder or use `jarvis acp` in an editor.
 - Editors can now cancel a running prompt and see which target a tool is using.
 - The terminal keeps listening while Usage loads. The command menu stays open
   when you type a full command or delete a letter. Shift+Tab sits beside the mode.
-- User messages and replies have local times. Replies show duration and generation
+- Terminal replies stream below the message in place of the Thinking indicator.
+  A chevron marks your message and a dot marks the reply. Replies end with the local time, duration and generation
   speed when available. Use `/steps` for tool results and `/context` for token counts.
   While Jarvis works, Enter queues a follow-up and Ctrl+S steers the current request.
 - An approval shortcut selects an action. Press Enter to confirm. Starting or

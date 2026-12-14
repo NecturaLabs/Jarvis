@@ -12,9 +12,13 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import json
 import os
+import re
+import subprocess
 import tomllib
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -63,18 +67,27 @@ def _read_project() -> tuple[str, str, list[str]]:
     return version, requires_python, deps
 
 
-def _render_build_info(server_url: str) -> bytes:
+def release_number() -> int:
+    """Count commits in the publisher checkout, never in the user's current folder."""
+    return int(subprocess.check_output(["git", "rev-list", "--count", "HEAD"], cwd=REPO))
+
+
+def _render_build_info(server_url: str, update_source: str, build_number: int) -> bytes:
+    date = datetime.now(UTC).strftime("%d/%m/%Y") if build_number else ""
     source = (
         '"""Build-time markers for the Jarvis user CLI package (ADR 0062)."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Final\n\n"
         "TESTER_BUILD: Final[bool] = True\n"
+        f"BUILD_NUMBER: Final[int] = {build_number}\n"
+        f"BUILD_DATE: Final[str] = {date!r}\n"
+        f"UPDATE_SOURCE: Final[str] = {update_source!r}\n"
         f"DEFAULT_SERVER_URL: Final[str] = {server_url!r}\n"
     )
     return source.encode("utf-8")
 
 
-def _collect_sources(server_url: str) -> list[tuple[str, bytes]]:
+def _collect_sources(info: bytes) -> list[tuple[str, bytes]]:
     entries: dict[str, bytes] = {}
     for file in sorted(SRC.rglob("*")):
         if not file.is_file() or "__pycache__" in file.parts:
@@ -83,7 +96,7 @@ def _collect_sources(server_url: str) -> list[tuple[str, bytes]]:
             continue
         rel = file.relative_to(SRC).as_posix()
         entries[f"jarvis/{rel}"] = file.read_bytes()
-    entries["jarvis/client/build_info.py"] = _render_build_info(server_url)
+    entries["jarvis/client/build_info.py"] = info
     return sorted(entries.items())
 
 
@@ -106,25 +119,36 @@ def _metadata(version: str, requires_python: str, deps: list[str]) -> bytes:
     return "\n".join(lines).encode("utf-8")
 
 
-def build_wheel(out_dir: Path, *, server_url: str = "") -> Path:
-    """Build `jarvis-<version>-py3-none-any.whl` and its `.sha256` file in `out_dir`."""
-    normalized_url = validate_server_url(server_url)
+def build_wheel(
+    out_dir: Path, *, server_url: str = "", update_source: str = "", build_number: int | None = None
+) -> Path:
+    """Build `jarvis-<version>-py3-none-any.whl` and its `.sha256` file in `out_dir`.
+
+    Raises:
+        ValueError: the server or update source is invalid.
+    """
+    server_url = validate_server_url(server_url)
     version, requires_python, deps = _read_project()
     out_dir.mkdir(parents=True, exist_ok=True)
     wheel_path = out_dir / f"{DIST_NAME}-{version}-py3-none-any.whl"
     dist_info = f"{DIST_NAME}-{version}.dist-info"
 
-    files = _collect_sources(normalized_url)
+    if update_source and not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", update_source):
+        raise ValueError("Expected an HTTPS installer origin.")
+    if build_number is None:
+        build_number = release_number() if update_source else 0
+    files = _collect_sources(_render_build_info(server_url, update_source, build_number))
     wheel_meta = (
         b"Wheel-Version: 1.0\n"
         b"Generator: jarvis-build-user-wheel\n"
         b"Root-Is-Purelib: true\n"
         b"Tag: py3-none-any\n"
     )
-    entry_points = b"[console_scripts]\njarvis = jarvis.cli:main\n"
     files.append((f"{dist_info}/METADATA", _metadata(version, requires_python, deps)))
     files.append((f"{dist_info}/WHEEL", wheel_meta))
-    files.append((f"{dist_info}/entry_points.txt", entry_points))
+    files.append(
+        (f"{dist_info}/entry_points.txt", b"[console_scripts]\njarvis = jarvis.cli:main\n")
+    )
     license_file = PKG_ROOT / "LICENSE"
     if license_file.is_file():
         files.append((f"{dist_info}/licenses/LICENSE", license_file.read_bytes()))
@@ -146,6 +170,11 @@ def build_wheel(out_dir: Path, *, server_url: str = "") -> Path:
     (wheel_path.with_suffix(".whl.sha256")).write_text(
         f"{digest}  {wheel_path.name}\n", encoding="utf-8"
     )
+    if update_source:
+        (out_dir / "latest.json").write_text(
+            json.dumps({"version": version, "sha256": digest, "build": build_number}) + "\n",
+            encoding="utf-8",
+        )
     return wheel_path
 
 

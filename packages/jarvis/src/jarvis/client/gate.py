@@ -16,23 +16,28 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
 from dataclasses import dataclass
+from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO
 
-from jarvis import paths
-from jarvis.client import trust
+from jarvis import __version__, paths
+from jarvis.client import build_info, trust
 from jarvis.client.instructions import reserved
 from jarvis.files import write_atomic_bytes
 from jarvis.operations import Operation, Result, current_request
 from jarvis.policy import Origin
+from jarvis.posixutil import flock_exclusive
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from threading import Event
 
     from jarvis.audit import AuditLog
+    from jarvis.client.client import CliUpdate
 
 DEFAULT_TIMEOUT_S: Final = 180
 MAX_OUTPUT_CHARS: Final = 32_000
@@ -686,3 +691,105 @@ def file_operations(
             contained=False,
         ),
     ]
+
+
+def managed_cli() -> bool:
+    """Only installed site wheels can update themselves."""
+    return bool(build_info.TESTER_BUILD and build_info.UPDATE_SOURCE)
+
+
+def install_cli_update(update: CliUpdate, folder: Path) -> bool:
+    """Install the verified wheel in the same environment that launched the client."""
+    if not managed_cli() or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", update.version):
+        return False
+    try:
+        return _locked_install(update, folder)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        StopIteration,
+        subprocess.TimeoutExpired,
+        metadata.PackageNotFoundError,
+    ):
+        return False
+
+
+def _locked_install(update: CliUpdate, folder: Path) -> bool:
+    cache = paths.cache_dir()
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(cache / "update.lock", os.O_CREAT | os.O_WRONLY, 0o600), "wb") as lock:
+        flock_exclusive(lock.fileno(), nonblocking=True)
+        # A different session may have replaced this exact package version.
+        installed = Path(build_info.__file__).read_text(encoding="utf-8")
+        if metadata.version("jarvis") != __version__ or (
+            f"BUILD_NUMBER: Final[int] = {build_info.BUILD_NUMBER}" not in installed.splitlines()
+        ):
+            return False
+        with tempfile.TemporaryDirectory(dir=cache) as directory:
+            wheel = Path(directory) / f"jarvis-{update.version}-py3-none-any.whl"
+            write_atomic_bytes(wheel, update.wheel, mode=0o600)
+            return _install_wheel(wheel, folder)
+
+
+def _install_wheel(wheel: Path, folder: Path) -> bool:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "PIP_", "PYTHON"))}
+    binary = shutil.which("uv")
+    if binary and (
+        not Path(binary).is_absolute()
+        or (
+            Path(binary).resolve().is_relative_to(folder)
+            and Path(binary).parent != Path.home() / ".local/bin"
+        )
+    ):
+        binary = None
+    if not binary:
+        return _run_install(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "pip",
+                "--isolated",
+                "install",
+                "--only-binary=:all:",
+                "--force-reinstall",
+                str(wheel),
+            ],
+            wheel.parent,
+            env,
+        )
+    root = Path(sys.prefix)
+    command = [binary, "--no-config"]
+    if root.name == "jarvis" and (root / "uv-receipt.toml").is_file():
+        receipt = tomllib.loads((root / "uv-receipt.toml").read_text(encoding="utf-8"))
+        entry = next(item for item in receipt["tool"]["entrypoints"] if item["name"] == "jarvis")
+        script = Path(entry["install-path"])
+        if not script.is_absolute() or script.name not in {"jarvis", "jarvis.exe"}:
+            return False
+        env.update(UV_TOOL_DIR=str(root.parent), UV_TOOL_BIN_DIR=str(script.parent))
+        command.extend(["tool", "install", "--python", "3.14"])
+    else:
+        command.extend(["pip", "install", "--python", sys.executable])
+    command.extend(["--no-build", "--reinstall-package", "jarvis", str(wheel)])
+    # Most updates only change Jarvis. Try the local cache before consulting PyPI.
+    if _run_install([*command, "--offline"], wheel.parent, env):
+        return True
+    return not os.environ.get("UV_OFFLINE") and _run_install(command, wheel.parent, env)
+
+
+def _run_install(command: list[str], cwd: Path, env: dict[str, str]) -> bool:
+    return (
+        subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=120,
+            check=False,
+        ).returncode
+        == 0
+    )

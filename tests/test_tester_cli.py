@@ -7,11 +7,13 @@ import os
 import stat
 import sys
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, override
 from unittest.mock import Mock
 
 import httpx
 import pytest
+from prompt_toolkit.data_structures import Size
 
 from jarvis import cli as user_cli
 from jarvis import config, paths
@@ -20,7 +22,9 @@ from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.cli.commands import dispatch
 from jarvis.client import build_info, instructions, trust
+from jarvis.client import client as remote_client
 from jarvis.client import creds as creds_mod
+from jarvis.client import gate as client_gate
 from jarvis.client.acp import GatewayAcpServer
 from jarvis.client.cli import CliContext, cmd_login, cmd_logout, cmd_server, cmd_trust, cmd_usage
 from jarvis.client.client import (
@@ -54,17 +58,19 @@ from jarvis.client.runtime import (
 from jarvis.client.runtime import tester_status_lines as status_lines
 from jarvis.client.runtime import tester_usage_lines as usage_lines
 from jarvis.client.spotify import spotify_operations
+from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, Thinking
 from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.composer import SLASH_COMMANDS, list_project_files
 from jarvis.tui.console import TuiConsole
+from jarvis.tui.footer import StatusInfo
+from jarvis.tui.frames import FrameOutput
 from jarvis.tui.sessions import SessionStore
 from jarvis.voice_client import VoiceClientError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from rich.console import RenderableType
 
@@ -564,6 +570,7 @@ def test_inline_session_and_slash_commands(
             "/status",
             "/usage",
             "/model",
+            "1",
             "/wake on",
             "/wake off",
             "/trust",
@@ -1487,8 +1494,10 @@ def test_resume_flag_shows_picker_or_reports_bad_id(
     picker.assert_called_once()
     choices = picker.call_args.args[1]
     assert [c.value for c in choices] == ["123456789abc"]
-    assert "1 turn" in choices[0].hint
-    assert "1 turns" not in choices[0].hint
+    assert choices[0].label == "project session"
+    assert choices[0].hint == "—"
+    assert choices[0].last_active
+    assert choices[0].value not in choices[0].hint
     args = parser.parse_args(["--folder", str(tmp_path), "-r", "bad-id"])
     assert dispatch(args, parser, ctx=signed_client) == 2
     assert "bad-id" in capsys.readouterr().out
@@ -1567,6 +1576,9 @@ def test_auto_title_rename_and_resume_preserve_first_request(
     [first] = store.list_sessions()
     assert first.title == "Repair checkout totals"
     assert first.turns == 2
+    saved = Conversation(0)
+    assert saved.read(store.conversation_path(first.session_id))
+    assert first.context_tokens == saved.cost() > 0
     assert "Repair checkout totals" in run("/status", resume=True)
     run("/rename  Billing  字", resume=True)
     [named] = store.list_sessions()
@@ -1745,3 +1757,116 @@ def test_installer_login_preserves_existing_credentials(
         args = parser.parse_args(["login", "--if-needed", "--server", gateway])
         assert cmd_login(args, ctx=signed_client) == code
         assert creds_mod.load(state_dir=tmp_path) == saved
+
+
+def test_live_chat_separates_queued_and_typed_messages_from_replies(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    printed = Mock(wraps=console.print)
+    monkeypatch.setattr(console, "print", printed)
+    runner = Mock()
+    runner.next_message.side_effect = ["followup", "", ""]
+    runner.run.return_value.queued_input = ""
+    monkeypatch.setattr("jarvis.tui.app.TurnRunner", Mock(return_value=runner))
+    lines = iter(["y", "next", "/quit"])
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=signed_client.transport,
+        console=console,
+        prompt_fn=lambda _: next(lines),
+        no_voice=True,
+    )
+    assert run_tui(opts) == 0
+    assert [call.args[1] for call in runner.run.call_args_list] == ["followup", "next"]
+    queued, first_gap, next_gap = printed.call_args_list[-3:]
+    assert queued.args[0].body.plain == "followup"
+    assert not first_gap.args
+    assert not next_gap.args
+
+
+def test_manual_update_uses_the_same_checked_release_as_chat(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release = remote_client.CliUpdate("0.1.0", b"checked", 1447)
+    monkeypatch.setattr(client_gate, "managed_cli", lambda: True)
+    download = Mock(side_effect=[release, None, remote_client.GatewayError("Check failed")])
+    install = Mock(return_value=True)
+    monkeypatch.setattr(remote_client, "check_cli_update", download)
+    monkeypatch.setattr(client_gate, "install_cli_update", install)
+    assert user_cli.main(["update"]) == 0
+    assert "b1447" in capsys.readouterr().out
+    install.assert_called_once_with(release, Path.cwd())
+    assert user_cli.main(["update", "--agent"]) == 0
+    assert json.loads(capsys.readouterr().out)["updated"] is False
+    assert user_cli.main(["update", "--agent"]) == 1
+    assert "Check failed" in json.loads(capsys.readouterr().out)["error"]
+    assert install.call_count == 1
+
+
+@pytest.mark.parametrize("entry", ["slash", "picker", "id", "latest", "startup-picker"])
+def test_resume_replaces_visible_transcript_with_saved_turns(
+    entry: str, tmp_path: Path, signed_client: CliContext
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    store = SessionStore(tmp_path / "sessions")
+    sid = "123456789abc"
+    store.save_meta(sid, cwd=tmp_path, preview="Saved", turns=2)
+    saved = Conversation(
+        10000,
+        turns=[
+            Turn("First question\nwith more detail", "First **answer**"),
+            Turn("Second question", "Second answer with a final sentence that exceeds a title."),
+        ],
+    )
+    saved.save(store.conversation_path(sid))
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    frames = FrameOutput(console.stream, lambda: Size(rows=20, columns=100), term="xterm")
+    console.frames = frames
+    frames.start_chat(StatusInfo("previous"))
+    console.commit("Other session only\n" * 10)
+    frames.scroll(4)
+    commands = {"slash": ["/resume 12345678"], "picker": ["/resume", "1"], "startup-picker": ["1"]}
+    lines = iter([*commands.get(entry, []), "/exit"])
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                transport=signed_client.transport,
+                console=console,
+                no_voice=True,
+                prompt_fn=lambda _: next(lines),
+                resume_id={"id": sid, "startup-picker": ""}.get(entry),
+                continue_last=entry == "latest",
+            )
+        )
+        == 0
+    )
+    assert frames.offset == 0
+    text = "".join(frames.transcript or [])
+    assert "Other session only" not in text
+    assert text.count("First question") == 1
+    assert (
+        text.index("with more detail") < text.index("First answer") < text.index("Second question")
+    )
+    assert "Second answer with a final sentence that exceeds a title." in text
+    assert text.count("● ") == 2
+    assert "Done in" not in text
+    assert "Resumed session" not in text
+
+
+def test_old_session_context_uses_saved_messages_without_changing_files(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    sid = "123456789abc"
+    meta = store.save_meta(sid, cwd=tmp_path, preview="Legacy", turns=1)
+    data = json.loads(meta.read_text())
+    data.pop("context_tokens", None)
+    meta.write_text(json.dumps(data))
+    memory = Conversation(10000, turns=[Turn("Explain the code", "First **answer**")])
+    memory.save(store.conversation_path(sid))
+    before = meta.read_bytes()
+    [session] = store.list_sessions()
+    assert store.context_size(session) == memory.cost()
+    assert meta.read_bytes() == before

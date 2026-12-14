@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis.client import gate
+from jarvis.client import client, gate
 from jarvis.tui.console import sanitize_terminal
 
 if TYPE_CHECKING:
@@ -149,13 +149,18 @@ class Monitor:
         self.status = status
         self.refresh = refresh
         self.stop = threading.Event()
+        self.pending: client.CliUpdate | None = None
         self.workers: list[threading.Thread] = []
 
     def start(self, *, toolbar: bool = True, project_line: bool = True) -> None:
         """Start only the indicators enabled for this interactive terminal."""
         self.workers = [
             threading.Thread(target=task, daemon=True, name=task.__name__)
-            for task, enabled in ((self._resources, toolbar), (self._project, project_line))
+            for task, enabled in (
+                (self._resources, toolbar),
+                (self._project, project_line),
+                (self._updates, gate.managed_cli()),
+            )
             if enabled
         ]
 
@@ -167,6 +172,33 @@ class Monitor:
         self.stop.set()
         for worker in self.workers:
             worker.join(timeout=0.5)
+
+    def _updates(self) -> None:
+        def available(_version: str) -> None:
+            if not self.stop.is_set():
+                self.status.update = "Downloading update…"
+                self.refresh()
+
+        while not self.stop.is_set():
+            try:
+                release = client.check_cli_update(available)
+            except client.GatewayError:
+                release = None
+            if self.stop.is_set():
+                return
+            if release:
+                self.pending = release
+                self.status.update = "Restart to update"
+                self.refresh()
+                return
+            if self.status.update:
+                self.status.update = "Update failed. Retrying later."
+                self.refresh()
+            self.stop.wait(3600)
+
+    def apply_update(self) -> bool:
+        """Apply a completed download only after a normal exit."""
+        return self.pending is None or gate.install_cli_update(self.pending, self.folder)
 
     def _resources(self) -> None:
         sampler = Sampler(Path("/proc"), Path("/sys/class/drm"))

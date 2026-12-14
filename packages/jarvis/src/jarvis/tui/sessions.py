@@ -7,9 +7,11 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import files, paths
+from jarvis.memory import DAMAGED, Conversation
 from jarvis.redact import redact
 from jarvis.tui.console import sanitize_terminal
 from jarvis.tui.viewport import TITLE_CELLS, fit
@@ -31,6 +33,17 @@ class SessionSummary:
     preview: str
     turns: int
     title: str
+    context_tokens: int | None = None
+
+    @property
+    def last_active(self) -> str:
+        """Show the last save in the local time zone without a leading zero on the hour."""
+        try:
+            stamp = datetime.fromtimestamp(self.updated_at).astimezone()
+        except OSError, OverflowError, ValueError:
+            return "—"
+        clock = stamp.strftime("%I:%M %p").lstrip("0")
+        return f"{stamp:%d/%m/%Y}  {clock}"
 
 
 def session_title(text: str) -> str:
@@ -80,6 +93,7 @@ class SessionStore:
         turns: int,
         effort: str = "low",
         title: str = "",
+        context_tokens: int | None = None,
     ) -> Path:
         """Atomically persist session metadata for `session_id`."""
         self.root.mkdir(parents=True, exist_ok=True)
@@ -97,10 +111,24 @@ class SessionStore:
             "preview": trimmed,
             "title": session_title(title) or session_title(preview),
             "turns": turns,
+            "context_tokens": context_tokens,
         }
         target = self._meta_path(session_id)
         files.write_atomic(target, json.dumps(payload, indent=2) + "\n", mode=0o600)
         return target
+
+    def context_size(self, session: SessionSummary) -> int | None:
+        """Estimate older sessions only when displayed, without rewriting their files."""
+        if session.context_tokens is not None:
+            return session.context_tokens
+        if not session.turns:
+            return 0
+        saved = Conversation(0)
+        try:
+            saved.read(self.conversation_path(session.session_id))
+            return saved.cost()
+        except DAMAGED:
+            return None
 
     def resolve(self, session_id: str) -> SessionSummary | None:
         """Look up one saved session by full id or unique prefix; return None if not found."""
@@ -158,8 +186,10 @@ def _summary_from(path: Path) -> SessionSummary | None:
     sid = str(loaded.get("session_id") or path.stem)
     if sid != path.stem or not _SESSION_ID.fullmatch(sid):
         return None
+    tokens = loaded.get("context_tokens")
     try:
         return SessionSummary(
+            context_tokens=tokens if type(tokens) is int and tokens >= 0 else None,
             session_id=sid,
             cwd=str(loaded.get("cwd") or ""),
             updated_at=float(loaded.get("updated_at") or path.stat().st_mtime),

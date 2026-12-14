@@ -159,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser("doctor", help="Check local configuration, gateway sign-in and VAD cache.")
-    sub.add_parser("update", help="Show how to update the `jarvis` CLI package.")
+    sub.add_parser("update", help="Check for and install the latest Jarvis CLI build.")
 
     uninstall = sub.add_parser("uninstall", help="Show uninstall steps or clear local state.")
     uninstall.add_argument("--yes", action="store_true", help="Clear the saved local sign-in.")

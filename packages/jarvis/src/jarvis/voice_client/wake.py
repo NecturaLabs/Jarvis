@@ -9,8 +9,6 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-import numpy as np
-
 from jarvis.client.client import GatewayError, TokenSession, _extract_error, _json_object
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.mic import MicStream
@@ -211,6 +209,8 @@ class WakeClient:
         gate: VadBurstGate,
         pcm_buf: bytearray,
     ) -> None:
+        import numpy as np  # ruff: ignore[import-outside-top-level] - only wake listening needs arrays
+
         while True:
             try:
                 piece = self._audio_q.get_nowait()
