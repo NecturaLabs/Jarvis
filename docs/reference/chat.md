@@ -20,7 +20,8 @@ The status line shows permissions, context usage (CTX) and the readings that fit
 RAM and VRAM show used and total memory in whole gigabytes, such as
 `RAM 12/16 GB (75%)`. Jarvis calculates the percentage before rounding the
 memory sizes. Narrow terminals can show just the percentages.
-Percentages turn yellow at 80% and red at 100%.
+Percentages turn yellow at 80% and red at 100%. Each memory reading’s used and
+total amounts match the color of its percentage.
 Open `/status` for the full details. Shift+Tab changes permissions.
 Recording and exit hints take priority in narrow terminals. The interactive client scrolls
 the launch line into native history. Pipes and one-shot commands keep the shell in place.

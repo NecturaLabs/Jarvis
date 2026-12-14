@@ -60,7 +60,11 @@ def test_memory_readings_fit_the_footer(tmp_path: Path, monkeypatch: pytest.Monk
     full = "RAM 44/60 GB (73%)   GPU 21%   VRAM 13/16 GB (83%)"
     assert fragment_list_to_text(row).endswith(full)
     assert ("System", full) in status.project_details()
+    assert ("dim", "44") in row
+    assert ("dim", "60") in row
     assert ("dim", "73%") in row
+    assert ("ansiyellow", "13") in row
+    assert ("ansiyellow", "16") in row
     assert ("ansiyellow", "83%") in row
     compact = "RAM 73%   GPU 21%   VRAM 83%"
     assert status.resource_line(len(compact)) == compact
@@ -74,6 +78,24 @@ def test_memory_readings_fit_the_footer(tmp_path: Path, monkeypatch: pytest.Monk
         assert line.count(" GB") == line.count("%)") == line.count("/")
     monkeypatch.setenv("NO_COLOR", "1")
     assert all("ansi" not in part[0] for part in status.session_line(100))
+
+
+def test_memory_colours_follow_each_percentage(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    status = StatusInfo(
+        "work",
+        resources=(("RAM", monitor.Memory(48, 60, 80)), ("VRAM", monitor.Memory(16, 16, 100))),
+    )
+    row = status.session_line(100)
+    assert [(style, text) for style, text, *_ in row if style.startswith("ansi")] == [
+        ("ansiyellow", "48"),
+        ("ansiyellow", "60"),
+        ("ansiyellow", "80%"),
+        ("ansired", "16"),
+        ("ansired", "16"),
+        ("ansired", "100%"),
+    ]
 
 
 def test_impossible_memory_readings_are_omitted(tmp_path: Path) -> None:
