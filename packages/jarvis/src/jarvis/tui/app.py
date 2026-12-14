@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import queue
-from dataclasses import dataclass
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,9 +31,9 @@ from jarvis.tui.live import TurnRunner
 from jarvis.tui.modes import PermissionMode, next_mode
 from jarvis.tui.monitor import Monitor, test_summary
 from jarvis.tui.picker import Choice, pick_one
-from jarvis.tui.sessions import SessionStore, new_session_id, session_title
+from jarvis.tui.sessions import SessionStore, infer_title, new_session_id, title_context
 from jarvis.tui.slash import SlashContext, handle_slash
-from jarvis.tui.transcript import reply_turn, user_turn
+from jarvis.tui.transcript import print_prompt, reply_turn
 from jarvis.tui.viewport import banner_lines
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.ptt import PushToTalkSession
@@ -204,6 +206,10 @@ class _Interactive:
         self.session_id = new_session_id()
         self.turns_count = 0
         self.first_prompt = ""
+        self.timings: dict[str, str] = {}
+        self._metadata = threading.Lock()
+        self._titles = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-title")
+        self._naming: set[str] = set()
 
         self.wake_client: WakeClient | None = None
         self.wake_queue: queue.Queue[str] = queue.Queue()
@@ -267,12 +273,18 @@ class _Interactive:
         self._reset_shell()
         turns = self.runtime.agent.memory.turns
         self.status.steps.clear()
-        self.status.title = summary.title
-        self.status.context_pct = None
-        self.session_id = summary.session_id
+        with self._metadata:
+            latest = self.sessions.resolve(summary.session_id) or summary
+            self.status.title = latest.title
+            self.timings = latest.timings
+            self.session_id = summary.session_id
+        self.runtime.refresh()
+        usage = self.runtime.agent.context_use()
+        self.status.context_pct = (
+            min(100, round(usage.used * 100 / usage.window)) if usage.window else None
+        )
         self.turns_count = len(turns)
         self.first_prompt = summary.preview if turns else ""
-        self.runtime.refresh()
         self._show_session(self.runtime.agent.memory)
         if history := self.runtime.gate.journal.summary():
             self.console.warn(f"Prior actions and checks. Recheck before continuing. {history}")
@@ -293,10 +305,12 @@ class _Interactive:
             self.console.print()
         for turn in memory.turns:
             if turn.request:
-                self.console.print(user_turn(turn.request))
+                print_prompt(self.console, turn.request)
                 self.console.print()
             if turn.reply:
                 reply = reply_turn(turn.reply, "", links=self.console.is_tty, clock="")
+                if timing := self.timings.get(turn.uid):
+                    reply = replace(reply, timing=timing)
                 if frames and self.opts.prompt_fn is None:
                     self.composer.viewport.show_reply(reply)
                 else:
@@ -398,12 +412,15 @@ class _Interactive:
         self._reset_shell()
         self.runtime.agent.forget()
         self.status.steps.clear()
-        self.status.title = ""
+        with self._metadata:
+            self.session_id = new_session_id()
+            self.status.title = ""
+            self.timings = {}
         if self.console.is_tty and self.opts.prompt_fn is None:
             self.composer.viewport.welcome = True
         self.turns_count = 0
         self.first_prompt = ""
-        sid = new_session_id()
+        sid = self.session_id
         self.runtime.gate.journal.bind(sid)
         self.runtime.refresh()
         return sid
@@ -472,6 +489,7 @@ class _Interactive:
         try:
             self._loop()
         finally:
+            self._titles.shutdown()
             self.runtime.agent.release_operations()
             if monitor:
                 monitor.close()
@@ -499,7 +517,7 @@ class _Interactive:
         prefill = ""
         while True:
             if followup := self.runner.next_message():
-                self.console.print(user_turn(followup))
+                print_prompt(self.console, followup)
                 self.console.print()
                 prefill = self._turn(followup, spoken=False, draft=prefill)
                 continue
@@ -546,7 +564,7 @@ class _Interactive:
 
     def _read(self, spoken: str, prefill: str) -> str | None:
         if spoken:
-            self.console.print(user_turn(spoken))
+            print_prompt(self.console, spoken)
             return spoken
         if self.opts.prompt_fn is None:
             self.composer.voice_pending = (
@@ -580,8 +598,9 @@ class _Interactive:
         return ""
 
     def _rename(self, title: str) -> None:
-        self._save_meta(title)
-        self.status.title = title
+        with self._metadata:
+            self._save_meta(title)
+            self.status.title = title
 
     def _save_meta(self, title: str) -> None:
         self.sessions.save_meta(
@@ -592,7 +611,36 @@ class _Interactive:
             context_tokens=self.runtime.agent.memory.cost(),
             effort=self.status.effort,
             title=title,
+            timings=self.timings,
         )
+
+    def _name_session(self) -> None:
+        sid = self.session_id
+        with self._metadata:
+            if self.status.title or sid in self._naming:
+                return
+            self._naming.add(sid)
+        context = title_context(self.runtime.agent.memory)
+
+        def name() -> None:
+            try:
+                with self.runner.model_slot:
+                    title = infer_title(self.runtime.model, context)
+                self._apply_title(sid, title)
+            except GatewayError, OSError, ValueError, RecursionError:
+                # A later successful exchange can supply a clearer topic or retry a busy gateway.
+                return
+            finally:
+                with self._metadata:
+                    self._naming.discard(sid)
+
+        self._titles.submit(name)
+
+    def _apply_title(self, sid: str, title: str) -> None:
+        with self._metadata:
+            if title and self.sessions.finish_title(sid, title) and self.session_id == sid:
+                self.status.title = title
+                self._refresh()
 
     def _checkpoint(self, stripped: str) -> None:
         journal = self.runtime.gate.journal
@@ -607,9 +655,6 @@ class _Interactive:
         self.runner.checkpoint = journal.checkpoint
 
     def _turn(self, stripped: str, *, spoken: bool, draft: str = "") -> str:
-        generated = not self.status.title
-        if generated:
-            self.status.title = session_title(stripped)
         self._checkpoint(stripped)
         previous = self.runtime.agent.memory.turns[-1:]
         self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
@@ -623,16 +668,20 @@ class _Interactive:
         prefill = turn.queued_input
         memory = self.runtime.agent.memory
         if not memory.turns or memory.turns[-1:] == previous:
-            if generated:
-                self.status.title = ""
             return prefill
         self.turns_count = len(memory.turns)
         if not self.first_prompt:
             self.first_prompt = stripped
         memory.save(self.sessions.conversation_path(self.session_id))
-        self._save_meta(self.status.title)
+        if turn.timing:
+            self.timings[memory.turns[-1].uid] = turn.timing
+        self.timings = {t.uid: self.timings[t.uid] for t in memory.turns if t.uid in self.timings}
+        with self._metadata:
+            self._save_meta(self.status.title)
         if not turn.failed and not turn.cancelled:
             self.runtime.gate.journal.completed()
+            if turn.reply.strip() and not turn.error and not self.runner.followups.queued:
+                self._name_session()
         if (
             turn.reply.strip()
             and not turn.cancelled

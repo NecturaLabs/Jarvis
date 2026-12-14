@@ -5,12 +5,13 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
-from jarvis.client.research import ROUTES
+from jarvis.client.research import ROUTES, lookup_schema
 from jarvis.config import Config, ResearchConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.web.page import NoTextError, PageError
+from jarvis.web.reddit import reddit_thread
 from jarvis_host.app import web_ops
 from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
 from jarvis_host.web.searxng import SearchUnavailableError
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.gateway import Exchange
 
 _MAX_BODY: Final = 16_384
-_ALLOWED: Final = {"web_search": {"query", "count"}, "web_read": {"url", "find"}}
 
 
 @dataclass(frozen=True)
@@ -51,16 +51,21 @@ class ResearchGateway:
             self._slots.release()
 
     def _lookup(self, name: str, exchange: Exchange) -> None:
-        # Every request has its own result list. The client follows links by full URL.
+        # Every request has its own result list. The client follows links by full URL or post ID.
         settings = self.research.model_copy(update={"read_ahead": 0, "read_first": 0})
         web = web_ops(Config(research=settings))
         op = next(item for item in web.operations() if item.name == name)
         try:
             raw = exchange.read_json(max_bytes=_MAX_BODY)
-            _check_fields(name, raw)
+            validate_args(replace(op, parameters=lookup_schema(name), clamped=frozenset()), raw)
             args = validate_args(replace(op, clamped=frozenset()), raw)
         except ValueError, TimeoutError, RecursionError, ArgumentError:
             exchange.answer(HTTPStatus.BAD_REQUEST, {"error": {"message": "Invalid web request."}})
+            return
+        if name == "web_read" and "reddit_read" in self.denied and reddit_thread(args["url"]):
+            exchange.answer(
+                HTTPStatus.FORBIDDEN, {"error": {"message": "Reddit read disabled by host."}}
+            )
             return
         try:
             result = op.run(args)
@@ -74,16 +79,6 @@ class ResearchGateway:
             )
             return
         exchange.answer(HTTPStatus.OK, {"ok": result.ok, "text": result.text[:32_000]})
-
-
-def _check_fields(name: str, raw: dict[str, Any]) -> None:
-    """Reject implicit page reads or request-local result numbers.
-
-    Raises:
-        ValueError: the client asked for a field outside its web contract.
-    """
-    if raw.keys() - _ALLOWED[name] or (name == "web_read" and "url" not in raw):
-        raise ValueError
 
 
 def _reason(exc: Exception) -> str:

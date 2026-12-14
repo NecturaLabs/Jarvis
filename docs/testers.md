@@ -3,7 +3,8 @@
 A tester runs the cross-platform `jarvis` client on their own computer (Linux, Windows or macOS). The agent, its tools
 and its questions run there. The gateway on your PC receives model requests, including file contents and
 command output the agent puts in the conversation, plus [Jarvis guidance](reference/chat.md#jarvis-instructions).
-The host handles web searches and page reads. It also handles sign-in, usage and remote workspace
+The host searches the web and Reddit, reads pages and retrieves archived Reddit comments.
+It also handles sign-in, usage and remote workspace
 requests. Voice features send microphone audio and reply text for processing. Spotify actions use the signed-in account’s grant. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
 Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic

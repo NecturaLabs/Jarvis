@@ -52,6 +52,7 @@ class TurnResult:
     context_pct: int | None = None
     queued_input: str = ""
     failed: bool = False
+    timing: str = ""
 
 
 @dataclass(slots=True)
@@ -130,6 +131,8 @@ class TurnRunner:
         self.status = status
         self.expanded_tools = expanded_tools
         self.followups = FollowUps()
+        # A foreground turn and its background title share one gateway slot.
+        self.model_slot = threading.Lock()
         self._on_context_pct = on_context_pct
         self._active: _LiveState | None = None
         self.checkpoint: Callable[[dict[str, object]], None] | None = None
@@ -253,17 +256,17 @@ class TurnRunner:
         elif result.reply.strip():
             measured = agent.last_rate()
             rate = measured if isinstance(measured, (float, int)) and measured > 0 else None
-            self.publish_reply(
-                reply_turn(
-                    result.reply,
-                    rate_label(rate or state.rate, measured=bool(rate)),
-                    links=self.console.is_tty,
-                    clock=state.clock or local_clock(),
-                    elapsed=None
-                    if result.cancelled or result.failed
-                    else time.monotonic() - state.started,
-                )
+            reply = reply_turn(
+                result.reply,
+                rate_label(rate or state.rate, measured=bool(rate)),
+                links=self.console.is_tty,
+                clock=state.clock or local_clock(),
+                elapsed=None
+                if result.cancelled or result.failed
+                else time.monotonic() - state.started,
             )
+            result.timing = reply.timing
+            self.publish_reply(reply)
 
         if self.console.is_tty and (
             result.error or (result.cancelled and not result.reply.strip())
@@ -373,6 +376,7 @@ class TurnRunner:
 
         return Hooks(
             finished=finish,
+            model_turn=lambda: self.model_slot,
             checkpoint=self.checkpoint,
             steer=self.followups.take,
             steering=self.followups.steering,
@@ -399,6 +403,8 @@ class TurnRunner:
                 call, before, after = completed.get_nowait()
             except queue.Empty:
                 return
+            if self.status and self.status.steps:
+                self.console.print()
             self.console.print(
                 format_tool_block(
                     call,

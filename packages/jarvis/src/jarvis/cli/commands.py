@@ -187,6 +187,8 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         "calculate",
         "web_search",
         "web_read",
+        "reddit_search",
+        "reddit_read",
         "spotify_play",
         "spotify_pause",
         "spotify_resume",
@@ -224,6 +226,8 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
             "calculate",
             "web_search",
             "web_read",
+            "reddit_search",
+            "reddit_read",
             "workspace_list",
             "workspace_read",
             "artifact_list",
@@ -231,6 +235,8 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
             "spotify_now_playing",
         }
         tool_names = [name for name in tool_names if name in readable]
+    classes = config.load().boundaries.classes
+    tool_names = [name for name in tool_names if classes.get(name) != "deny"]
     args.tools_answer = {"tools": tool_names, "count": len(tool_names)}
     for name in tool_names:
         print(name)

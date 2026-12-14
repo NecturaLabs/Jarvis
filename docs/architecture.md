@@ -139,7 +139,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
-| `web/arctic.py` | The Arctic Shift archive: posts and top comments. | Ask for odd ids. |
+| `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
 | `media/download.py`, `media/watch.py` | Get or watch a video: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
 ### Services and CLI

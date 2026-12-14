@@ -17,7 +17,7 @@ from prompt_toolkit.data_structures import Size
 
 from jarvis import cli as user_cli
 from jarvis import config, paths
-from jarvis.agent import Hooks
+from jarvis.agent import Agent, Hooks
 from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.cli.commands import dispatch
@@ -55,6 +55,7 @@ from jarvis.client.runtime import (
     build_tester_runtime,
     run_tester_ask,
 )
+from jarvis.client.runtime import TesterRuntime as ClientRuntime
 from jarvis.client.runtime import tester_status_lines as status_lines
 from jarvis.client.runtime import tester_usage_lines as usage_lines
 from jarvis.client.spotify import spotify_operations
@@ -66,7 +67,7 @@ from jarvis.tui.composer import SLASH_COMMANDS, list_project_files
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput
-from jarvis.tui.sessions import SessionStore
+from jarvis.tui.sessions import SessionStore, title_context
 from jarvis.voice_client import VoiceClientError
 
 if TYPE_CHECKING:
@@ -734,6 +735,12 @@ def test_conversations_are_separate_and_effort_reaches_the_model(tmp_path: Path)
     run(first, ["y", "private detail", "/effort high", "another request", "/exit"])
     run(second, ["y", "new project", "/exit"], resume=True)
     run(first, ["continue here", "/exit"], resume=True)
+    titles = [r for r in requests if not r.get("stream")]
+    assert len(titles) == 2
+    assert "private detail" in str(titles[0]["messages"])
+    assert "private detail" not in str(titles[1]["messages"])
+    assert "new project" in str(titles[1]["messages"])
+    requests = [r for r in requests if r.get("stream")]
     assert len(requests) == 4
     assert requests[0]["tool_choice"] == "auto"
     assert "private detail" not in str(requests[2]["messages"])
@@ -1145,6 +1152,8 @@ def test_research_uses_signed_gateway_and_marks_results(tmp_path: Path) -> None:
         tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=httpx.MockTransport(handle))
     )
     for name, args in (
+        ("reddit_search", {"query": "beans", "subreddit": "Coffee"}),
+        ("reddit_read", {"post_id": "abc123"}),
         ("web_search", {"query": "news"}),
         ("web_read", {"url": "https://example.org"}),
     ):
@@ -1179,18 +1188,23 @@ def test_only_jarvis_instructions_reach_the_model(tmp_path: Path) -> None:
     gateway = FakeGateway()
     opts = RuntimeOptions(state_dir=tmp_path, transport=gateway.transport())
 
-    def received() -> str:
-        runtime = build_tester_runtime(root, options=opts)
+    def received(*, deny_read: bool = False) -> str:
+        cfg = config.Config()
+        if deny_read:
+            cfg.boundaries.classes["read_file"] = "deny"
+        runtime = build_tester_runtime(root, options=opts, cfg=cfg)
         runtime.agent.handle("hello", Hooks())
         return json.loads(gateway.requests[-1].content)["messages"][0]["content"]
 
     before = received()
     assert "User rule from Jarvis" in before
     assert "Jarvis project rule" not in before
+    assert "Jarvis project rule" not in received(deny_read=True)
     trust.trust(root, state_dir=tmp_path)
     runtime = build_tester_runtime(root, options=opts)
     prompt = received()
     assert "Jarvis project rule" in prompt
+    assert "Jarvis project rule" in received(deny_read=True)
     assert "foreign guidance" not in prompt
     assert not list_project_files(root)
     for name, args in (
@@ -1238,6 +1252,8 @@ def test_cli_project_tools_are_ready_and_other_groups_load_on_demand(
         "list_files",
         "write_file",
         "web_search",
+        "reddit_search",
+        "reddit_read",
         "calculate",
         "run_command",
         "use_tools",
@@ -1304,7 +1320,7 @@ def test_editor_exposes_project_files_only_after_trust(tmp_path: Path, *, truste
     )
     tools = json.loads(gateway.requests[-1].content)["tools"]
     names = {tool["function"]["name"] for tool in tools}
-    assert "web_search" in names
+    assert {"web_search", "reddit_search", "reddit_read"} <= names
     for name in ("read_file", "list_files", "search_files", "write_file", "run_command"):
         assert (name in names) is trusted
 
@@ -1504,7 +1520,7 @@ def test_resume_flag_shows_picker_or_reports_bad_id(
         "jarvis.tui.app.Composer", Mock(return_value=Mock(prompt=Mock(return_value=None)))
     )
     store = SessionStore(tmp_path / "sessions")
-    store.save_meta("123456789abc", cwd=tmp_path, preview="project session", turns=1)
+    store.save_meta("123456789abc", cwd=tmp_path, title="project session", preview="first", turns=1)
     store.save_meta("123456789def", cwd=tmp_path / "other", preview="another session", turns=2)
     parser = user_cli.build_parser()
     args = parser.parse_args(["--folder", str(tmp_path), "-r"])
@@ -1569,11 +1585,21 @@ def test_usage_notice_writes_only_on_terminal_thread(
     assert all(thread is threading.main_thread() for thread in calls)
 
 
-def test_auto_title_rename_and_resume_preserve_first_request(
-    tmp_path: Path, signed_client: CliContext
-) -> None:
+@pytest.mark.usefixtures("signed_client")
+def test_auto_title_rename_and_resume_preserve_first_request(tmp_path: Path) -> None:
     trust.trust(tmp_path, state_dir=tmp_path)
     store = SessionStore(tmp_path / "sessions")
+    gateway = FakeGateway()
+    titles = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/completions"):
+            data = json.loads(req.content)
+            if not data.get("stream"):
+                titles.append(data)
+                topic = "Checkout arithmetic" if len(titles) == 1 else "Compiler installation"
+                return httpx.Response(200, json={"choices": [{"message": {"content": topic}}]})
+        return gateway.transport().handle_request(req)
 
     def run(*commands: str, resume: bool = False) -> str:
         out = io.StringIO()
@@ -1581,7 +1607,7 @@ def test_auto_title_rename_and_resume_preserve_first_request(
         opts = TuiOptions(
             folder=tmp_path,
             state_dir=tmp_path,
-            transport=signed_client.transport,
+            transport=httpx.MockTransport(handle),
             no_voice=True,
             continue_last=resume,
             console=TuiConsole(file=out),
@@ -1592,12 +1618,19 @@ def test_auto_title_rename_and_resume_preserve_first_request(
 
     run("Repair checkout totals\n\nDetailed reproduction", "a follow-up")
     [first] = store.list_sessions()
-    assert first.title == "Repair checkout totals"
+    assert first.title == "Checkout arithmetic"
+    assert first.preview.startswith("Repair checkout totals")
+    assert len(titles) == 1
+    assert "tools" not in titles[0]
+    assert titles[0]["reasoning_effort"] == "none"
+    record = titles[0]["messages"][-1]["content"]
+    assert "Repair checkout totals" in record
+    assert "Hello stream" in record
     assert first.turns == 2
     saved = Conversation(0)
     assert saved.read(store.conversation_path(first.session_id))
     assert first.context_tokens == saved.cost() > 0
-    assert "Repair checkout totals" in run("/status", resume=True)
+    assert "Checkout arithmetic" in run("/status", resume=True)
     run("/rename  Billing  字", resume=True)
     [named] = store.list_sessions()
     assert named.title == "Billing 字"
@@ -1610,7 +1643,8 @@ def test_auto_title_rename_and_resume_preserve_first_request(
     assert updated.turns == 3
     run("/rename", "New job", "/clear", "Other work")
     names = {s.title for s in store.list_sessions()}
-    assert names == {"Billing 字", "New job", "Other work"}
+    assert names == {"Billing 字", "New job", "Compiler installation"}
+    assert len(titles) == 2
 
 
 def test_session_names_sanitize_and_upgrade_old_metadata(tmp_path: Path) -> None:
@@ -1621,7 +1655,9 @@ def test_session_names_sanitize_and_upgrade_old_metadata(tmp_path: Path) -> None
     meta.write_text(json.dumps(old))
     [restored] = store.list_sessions()
     assert restored.title == "first title"
-    store.save_meta("112233445566", cwd=tmp_path, turns=1, preview="\x1b[2J\n" + "猫" * 100)
+    store.save_meta(
+        "112233445566", cwd=tmp_path, turns=1, preview="other", title="\x1b[2J\n" + "猫" * 100
+    )
     title = store.resolve("112233")
     assert title
     assert "猫" in title.title
@@ -1846,8 +1882,16 @@ def test_manual_update_uses_the_same_checked_release_as_chat(
 
 @pytest.mark.parametrize("entry", ["slash", "picker", "id", "latest", "startup-picker"])
 def test_resume_replaces_visible_transcript_with_saved_turns(
-    entry: str, tmp_path: Path, signed_client: CliContext
+    entry: str, tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    readings = []
+
+    def refresh(runtime: ClientRuntime) -> None:
+        runtime.agent.set_system("folder guidance " * 1800)
+        usage = runtime.agent.context_use()
+        readings.append(min(100, round(usage.used * 100 / usage.window)))
+
+    monkeypatch.setattr(ClientRuntime, "refresh", refresh)
     trust.trust(tmp_path, state_dir=tmp_path)
     store = SessionStore(tmp_path / "sessions")
     sid = "123456789abc"
@@ -1884,6 +1928,8 @@ def test_resume_replaces_visible_transcript_with_saved_turns(
         == 0
     )
     assert frames.offset == 0
+    assert frames.status
+    assert frames.status.context_pct == readings[-1]
     text = "".join(frames.transcript or [])
     assert "Other session only" not in text
     assert text.count("First question") == 1
@@ -1909,3 +1955,122 @@ def test_old_session_context_uses_saved_messages_without_changing_files(tmp_path
     [session] = store.list_sessions()
     assert store.context_size(session) == memory.cost()
     assert meta.read_bytes() == before
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_resume_restores_reply_metrics_and_title_failure_does_not_echo_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    monkeypatch.setattr("jarvis.agent.Agent.last_rate", lambda _self: 42.5)
+    monkeypatch.setattr("jarvis.tui.live.local_clock", lambda: "2:37 PM")
+    gateway = FakeGateway()
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/completions") and not json.loads(req.content).get("stream"):
+            return httpx.Response(503)
+        return gateway.transport().handle_request(req)
+
+    def run(*commands: str) -> str:
+        out = io.StringIO()
+        lines = iter((*commands, "/exit"))
+        opts = TuiOptions(
+            folder=tmp_path,
+            state_dir=tmp_path,
+            transport=httpx.MockTransport(handle),
+            no_voice=True,
+            continue_last=not commands,
+            console=TuiConsole(file=out),
+            prompt_fn=lambda _: next(lines),
+        )
+        assert run_tui(opts) == 0
+        return out.getvalue()
+
+    live = run("What changed in the invoice?")
+    timing = next(line.strip() for line in live.splitlines() if "Done in " in line)
+    assert "42.5 TPS · 2:37 PM" in timing
+    assert timing in run()
+    [saved] = SessionStore(tmp_path / "sessions").list_sessions()
+    assert not saved.title
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_pending_title_cannot_override_rename_or_prevent_naming_next_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    gateway = FakeGateway()
+    started = threading.Event()
+    release = threading.Event()
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/completions") and not json.loads(req.content).get("stream"):
+            if not started.is_set():
+                started.set()
+                assert release.wait(timeout=5)
+                title = "First generated topic"
+            else:
+                title = "Second generated topic"
+            return httpx.Response(200, json={"choices": [{"message": {"content": title}}]})
+        return gateway.transport().handle_request(req)
+
+    original = Agent.handle
+    occupied = []
+
+    def handle_turn(agent: Agent, text: str, hooks: Hooks) -> str:
+        if started.is_set():
+            slot = hooks.model_turn() if hooks.model_turn else None
+            occupied.append(isinstance(slot, threading.Lock) and slot.locked())
+            release.set()
+        return original(agent, text, hooks)
+
+    monkeypatch.setattr(Agent, "handle", handle_turn)
+
+    def commands() -> Iterator[str]:
+        yield "Please check the ledger"
+        assert started.wait(timeout=5)
+        yield "/rename My title"
+        yield "/clear"
+        yield "Please review the messages"
+        release.set()
+        yield "/exit"
+
+    lines = commands()
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=httpx.MockTransport(handle),
+        no_voice=True,
+        console=TuiConsole(file=io.StringIO()),
+        prompt_fn=lambda _: next(lines),
+    )
+    assert run_tui(opts) == 0
+    items = SessionStore(tmp_path / "sessions").list_sessions()
+    assert [item.title for item in items] == ["Second generated topic", "My title"]
+    assert occupied == [True]
+
+
+def test_title_context_retains_outside_origin_and_omits_work() -> None:
+    token = "Bearer " + "x" * 42
+    turn = Turn(
+        "Read this", f"Article about {token}", outside="web", work=[{"content": "private output"}]
+    )
+    [record] = title_context(Conversation(1000, turns=[turn]))
+    assert record["origin"] == "web"
+    assert token not in record["reply"]
+    assert "private output" not in str(record)
+
+
+def test_tool_listing_respects_local_denials(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = paths.config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[boundaries.classes]\nreddit_read = "deny"\n')
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["--folder", str(tmp_path), "tools"])
+    assert dispatch(args, parser) == 0
+    names = capsys.readouterr().out.splitlines()
+    assert "reddit_search" in names
+    assert "reddit_read" not in names

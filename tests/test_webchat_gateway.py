@@ -24,13 +24,14 @@ from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
-from jarvis_host.web.arctic import ArcticShift, RedditBusyError
+from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink, spotify_path
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -115,7 +116,7 @@ def served(tmp_path: Path) -> Generator[Served]:
 
 
 @contextmanager
-def _served(tmp_path: Path) -> Generator[Served]:
+def _served(tmp_path: Path, *, denied: frozenset[str] = frozenset()) -> Generator[Served]:
     store = AuthStore(tmp_path / "access.sqlite3")
     store.allow_discord(ACCOUNT, permitted=True)
     token = store.grant(TESTER)
@@ -134,6 +135,7 @@ def _served(tmp_path: Path) -> Generator[Served]:
         ChatService(model),
         devices=devices,
         testers=LIMITS,
+        research=ResearchGateway(denied=denied),
         usage=UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
     )
     site.terms().accept(user.profile, TERMS_VERSION)
@@ -470,3 +472,50 @@ def test_research_gateway_distinguishes_missing_threads_and_read_failures(
         assert not reply["ok"]
         assert "busy" in reply["text"]
         assert "40" in reply["text"]
+
+
+def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def search(_self: Searxng, query: str, *, limit: int, site: str) -> list[Hit]:
+        calls.append((query, limit, site))
+        return [Hit("Roasting", "https://www.reddit.com/r/Coffee/comments/abc123/beans/", "")]
+
+    post = Post("abc123", "Coffee", "Roasting", 7, 1, "Light roast")
+    monkeypatch.setattr(Searxng, "search", search)
+    monkeypatch.setattr(
+        ArcticShift, "posts", lambda _self, ids: {post.id: post} if ids == [post.id] else {}
+    )
+    monkeypatch.setattr(ArcticShift, "top_comments", lambda *_: [Comment(4, "Good beans")])
+    route = "/gateway/v1/reddit/search"
+    read = "/gateway/v1/reddit/read"
+    with served.cli("") as visitor:
+        assert visitor.post(route, json={"query": "beans"}).status_code == 401
+    with served.cli() as client:
+        for args in ({}, {"query": "beans", "count": 9}, {"query": "beans", "subreddit": "../bad"}):
+            assert client.post(route, json=args).status_code == 400
+        for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
+            assert client.post(read, json=args).status_code == 400
+        assert not calls
+        data = client.post(route, json={"query": "beans", "subreddit": "Coffee", "count": 2}).json()
+        assert data["ok"]
+        assert "post_id abc123" in data["text"]
+        assert calls == [("beans", 4, "reddit.com/r/Coffee")]
+        details = client.post(read, json={"post_id": "abc123"}).json()
+        assert details["ok"]
+        assert "Light roast" in details["text"]
+        assert "Good beans" in details["text"]
+        served.usage().pause(served.profile, paused=True, actor="test")
+        assert client.post(read, json={"post_id": "abc123"}).status_code == 403
+
+
+def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ArcticShift, "posts", lambda *_: pytest.fail("Disabled archive read"))
+    with (
+        _served(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
+        server.cli() as client,
+    ):
+        assert client.post("/gateway/v1/reddit/search", json={"query": "coffee"}).status_code == 403
+        assert client.post("/gateway/v1/reddit/read", json={"post_id": "abc"}).status_code == 403
+        post = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}
+        assert client.post("/gateway/v1/web/read", json=post).status_code == 403

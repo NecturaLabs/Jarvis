@@ -440,7 +440,7 @@ def test_composer_rules_and_footer_respect_terminal_width() -> None:
 def test_read_tool_is_summarized_until_expanded() -> None:
     read = CallShown("read_file", {"path": "notes.md"}, "read", text="one\ntwo\nthree\n")
     compact = format_tool_block(read).plain
-    assert "Read(notes.md)" in compact
+    assert "Read (notes.md)" in compact
     assert "└" in compact
     assert "3 lines" in compact
     assert "two" not in compact

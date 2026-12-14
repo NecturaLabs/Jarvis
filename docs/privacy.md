@@ -1,7 +1,11 @@
 # What Jarvis keeps and sends
 
 The CLI sends [Jarvis instructions](reference/chat.md#jarvis-instructions) with model requests.
-Keep secrets out of them. The gateway receives search terms and page URLs. Its search provider
+Keep secrets out of them. To name an untitled session, the CLI sends the same gateway
+up to three recent requests and replies, at most 800 characters each. The title request
+omits tool calls and results. The CLI saves reply timings locally with the session name.
+
+The gateway receives search terms, subreddit names, Reddit post IDs and page URLs. Its search provider
 receives the query and websites see the host’s request. If a Reddit listing or post cannot
 be read, the CLI can send a site search with the public community name and post ID.
 It leaves the original query string out of that search. Web results are untrusted input.

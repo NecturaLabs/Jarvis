@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from jarvis import cli as user_cli
-from jarvis import paths
+from jarvis import config, paths
 from jarvis.audit import AuditLog
 from jarvis.cli import commands as user_commands
 from jarvis.client import creds, trust
@@ -488,3 +488,21 @@ def test_model_menu_keeps_failure_details_private() -> None:
     assert ctx.status.model == "previous"
     assert "Could not load models" in out.getvalue()
     assert "example.com" not in out.getvalue()
+
+
+@pytest.mark.parametrize("disabled", ["web_search", "reddit_search", "reddit_read"])
+def test_web_read_respects_disabled_reddit_routes(tmp_path: Path, disabled: str) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"ok": False, "text": "Reddit thread is not archived yet."})
+
+    cfg = config.Config()
+    cfg.boundaries.classes[disabled] = "deny"
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, cfg=cfg, options=opts).registry.get("web_read")
+    assert op
+    assert not op.run({"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}).ok
+    assert calls == ([] if disabled == "reddit_read" else ["/gateway/v1/web/read"])

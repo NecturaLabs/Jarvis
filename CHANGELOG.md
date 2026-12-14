@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis names CLI sessions from the conversation. A name you set with `/rename` wins.
+  When you resume a session, saved replies show their original timing and token rate
+  when available. On Linux and macOS, scrolling up through a long answer keeps
+  the first line of your question in view.
+- The CLI can search Reddit by topic, optionally within one subreddit, and read
+  archived posts and top comments.
+  Tool calls have more space between them. The Status, Config and Usage tabs open
+  without the extra line above them.
+
+- Interactive and one-shot CLI sessions now honor locally disabled tools, as editor
+  sessions already did. `jarvis tools` omits them.
+
 - The CLI status line shows used and total RAM and VRAM alongside the percentages.
   The entire reading matches the color of its percentage.
   When an update is ready, the version line shows the current and new builds

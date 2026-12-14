@@ -129,9 +129,7 @@ class Settings:
 
     def _header(self, width: int, height: int) -> list[Row]:
         roomy = height >= _FULL_HEIGHT
-        rows: list[Row] = []
-        if roomy:
-            rows.extend([[("ansimagenta dim", "─" * width)], []])
+        rows: list[Row] = [[]] if roomy else []
         if height == _TITLE_HEIGHT and self.searching and not self.editing and not self.heading:
             rows.extend(self._search_box(width, height))
         elif height >= _TITLE_HEIGHT:

@@ -31,7 +31,7 @@ from jarvis import __version__
 from jarvis.client import build_info
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.frames import PROMPT_ROWS, FrameOutput
-from jarvis.tui.transcript import user_turn
+from jarvis.tui.transcript import print_prompt
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -70,6 +70,14 @@ _INPUT_STYLE = Style.from_dict(
         "mark": "ansicyan",
     }
 )
+
+
+def parse_shell_escape(text: str) -> str | None:
+    """Return the command when `text` starts with `!` (inline shell escape), else None."""
+    stripped = text.strip()
+    if stripped.startswith("!") and len(stripped) > 1:
+        return stripped[1:].strip()
+    return None
 
 
 def input_style() -> Style:
@@ -268,7 +276,11 @@ class InlineRows(HSplit):
             output = get_app().output
             result = FormattedText()
             if isinstance(output, FrameOutput) and output.opening:
-                if output.wrapped is None or len(output.wrapped) < output.view_rows:
+                if (
+                    output.wrapped is None
+                    or len(output.wrapped) < output.view_rows
+                    or output.history_gap
+                ):
                     result.append(("", "\n"))
                 result.extend(content(output.opening))
             result.append(("[SetCursorPosition]", ""))
@@ -349,7 +361,9 @@ class InlineRows(HSplit):
             room = height - self.preferred_height(pos.width, height).preferred
             room = max(_banner_rows(), room)
             if room > 0:
-                output.show_history(room - (_banner_rows() or int(height >= RULE_HEIGHT)))
+                available = room - (_banner_rows() or int(height >= RULE_HEIGHT))
+                output.history_gap = _has_banner() and available > PROMPT_ROWS
+                output.show_history(available - int(output.history_gap))
                 offset = min(room, self.opening.preferred_height(pos.width, room).preferred)
                 self.opening.write_to_screen(
                     screen,
@@ -464,7 +478,8 @@ class PromptViewport:
     def commit_input(self, raw: str) -> None:
         """Print the full submitted draft once, without suggestions, chrome or expanded pastes."""
         if raw.strip():
-            self.console.print(user_turn(raw))
+            question = not raw.lstrip().startswith("/") and parse_shell_escape(raw) is None
+            print_prompt(self.console, raw, question=question)
 
     def attach(self) -> None:
         """Replace floating completion menus with rows that participate in layout."""

@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from jarvis import config
 from jarvis.agent import Hooks
 from jarvis.audit import digest_text
 from jarvis.cli.commands import cmd_tools
@@ -1452,3 +1453,39 @@ def test_exact_edit_can_intentionally_show_markup(runtime: ClientRuntime) -> Non
         ),
     )
     assert page.read_text() == "Example\n&lt;section&gt;\n"
+
+
+@pytest.mark.parametrize("channel", ["interactive", "one-shot", "editor"])
+@pytest.mark.parametrize("denied", [False, True])
+def test_reddit_tools_obey_local_boundaries(
+    runtime: ClientRuntime, channel: str, *, denied: bool
+) -> None:
+    calls: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/gateway/v1/models":
+            assert request.method == "GET"
+            return httpx.Response(200, json={"data": [{"id": "test"}]})
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"ok": True, "text": "post_id abc"})
+
+    cfg = config.Config()
+    names = {"reddit_search", "reddit_read"}
+    if denied:
+        cfg.boundaries.classes.update(dict.fromkeys(names, "deny"))
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent,
+            channel=channel,
+            transport=httpx.MockTransport(handle),
+            read_only=True,
+        ),
+    )
+    drive(client, ("reddit_search", {"query": "coffee"}), ("reddit_read", {"post_id": "abc"}))
+    if denied:
+        assert not calls
+        assert names.isdisjoint(client.registry.names())
+    else:
+        assert calls == ["/gateway/v1/reddit/search", "/gateway/v1/reddit/read"]

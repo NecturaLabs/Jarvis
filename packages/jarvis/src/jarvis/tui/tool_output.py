@@ -33,6 +33,8 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
+        "reddit_search": ("Reddit search", "query", ""),
+        "reddit_read": ("Reddit read", "post_id", ""),
         "web_read": ("Web read", "url", ""),
         "web_search": ("Web search", "query", ""),
         "calculate": ("Calculate", "expression", ""),
@@ -68,6 +70,8 @@ def activity_label(call: CallShown) -> str:
         "Write": "Writing file",
         "Search": "Searching files",
         "Bash": "Running command",
+        "Reddit search": "Searching Reddit",
+        "Reddit read": "Reading Reddit thread",
         "Web read": "Reading page",
     }.get(title, f"Using {title}")
 
@@ -101,7 +105,7 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             short = (
                 sanitize_terminal(summary) if expanded else fit(summary, min(room, SUMMARY_WIDTH))
             )
-            out.append(f"({short})", style="jarvis.muted")
+            out.append(f" ({short})", style="jarvis.muted")
     out.append(elapsed, style="jarvis.muted")
 
     if call.ok and call.op == "write_file" and diff_before is not None and diff_after is not None:
@@ -149,12 +153,12 @@ def _duration(seconds: float | None) -> str:
 
 
 def _summary(call: CallShown, body: str) -> str:
-    if call.op == "web_search":
+    if call.op in {"web_search", "reddit_search"}:
         count = len(re.findall(r"(?m)^ *[0-9]+[.)] +", body))
         if count:
             return f"{count} result" + ("s" if count != 1 else "")
         return body.splitlines()[0]
-    if call.op == "web_read":
+    if call.op in {"web_read", "reddit_read"}:
         return body.splitlines()[0].removeprefix("Page ").rstrip(":")
     if call.op in {"list_files", "list_dir", "search_files"}:
         count = len(body.splitlines())

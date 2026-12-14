@@ -164,6 +164,7 @@ def test_compact_research_does_not_dump_results_or_hide_errors() -> None:
     )
     call = CallShown("web_search", {"query": "parsing"}, "id", body)
     compact = format_tool_block(call).plain
+    assert "Web search (parsing)" in compact
     assert "2 results" in compact
     assert "many words" not in compact
     assert "https://example.org/b" in format_tool_block(call, expanded=True).plain
@@ -356,10 +357,12 @@ def test_tool_log_and_context_are_available_after_turn(tmp_path: Path) -> None:
                 "web_search", {"query": "sample"}, "found", "1. Result\n   https://example.org/data"
             )
         )
+        hooks.call_shown(CallShown("reddit_search", {"query": "coffee"}, "found2", "1. Post"))
         return "Done"
 
     agent.handle.side_effect = act
     runner.run(agent, "research")
+    assert "1 result\n\n✓ Reddit search (coffee)" in stream.getvalue()
     assert "https://example.org/data" not in stream.getvalue()
     assert handle_slash("/steps", ctx)
     assert "https://example.org/data" in stream.getvalue()

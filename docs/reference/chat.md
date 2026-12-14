@@ -13,7 +13,9 @@ Shell and edit approvals appear above the prompt. Esc cancels. For long requests
 The banner lists the build and date, model, effort and working directory.
 Once Jarvis verifies an update, the build and date give way to a restart message
 with the current and new builds, such as `(b1400 > b1401)`.
-Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt. Hold Shift while selecting text in Kitty.
+Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
+On Linux and macOS, scrolling up through a long answer pins the first line of its
+question above it. Hold Shift while selecting text in Kitty.
 The input stays between two lines at the bottom of the terminal, even while a reply
 streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
 The status line shows permissions, context usage (CTX) and the readings that fit.
@@ -136,7 +138,15 @@ detailed output for subsequent calls. `/steps` shows up to 64 of the last turnâ€
 tool results. Choose one for numbered detail, limited to 8,192 characters with
 recognizable tokens masked. This view stays in memory and resets with the next turn.
 
-A web search shows a result count. A successful page read shows the title when
+The CLI leaves tools set to `deny` in its local `[boundaries.classes]` out of
+`jarvis tools` and model requests in interactive, one-shot and editor sessions.
+The gateway also checks the hostâ€™s settings for each research request.
+Reading a Reddit thread by URL requires permission to read Reddit posts.
+The CLI skips its search fallback when web or Reddit search is disabled locally.
+
+Each tool call has a blank line before the next. Web and Reddit searches show a result count.
+Jarvis can use `reddit_search` across Reddit or within one subreddit. It passes a post ID
+to `reddit_read` for the archived post and top comments. A successful page read shows the title when
 available. When the gateway cannot read a public Reddit thread or listing, the
 client can search for the community or post by its public path. It labels any
 snippets as unverified and keeps the page read marked as failed.
@@ -183,17 +193,23 @@ To stop the background checks, see [configuration](../configuration.md#host-conv
 ## Conversations
 
 `tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
-Jarvis names a session from the first nonempty line of the first request, shortened to
-40 terminal cells. Longer names end in an ellipsis. Naming runs locally. Use `/rename New name` or enter `/rename` and
+After the first successful reply, Jarvis asks the selected model for a short title
+based on the conversation. This runs in the background and counts toward usage.
+If naming fails, the session stays untitled and Jarvis tries again after another reply.
+Names fit in 40 terminal cells. Use `/rename New name` or enter `/rename` and
 type a name. Esc cancels. The name also appears in `/status` and
-in the session picker. Renaming leaves the conversation and session ID unchanged.
+in the session picker. A manual name always takes precedence. Renaming leaves the
+conversation and session ID unchanged.
 
 Use `/resume` or `jarvis -r` to choose a saved session in the current folder.
 The picker shows the session name, last activity in local time and estimated tokens in the saved conversation.
 This includes retained tool results and summaries, excluding the fixed system prompt and tool definitions.
 Use `jarvis -r ID` with a session ID or unique prefix, or `jarvis -c` for the latest one.
 Resuming replaces the visible chat with the saved requests and replies. Scroll up to
-read older turns. If older messages were condensed, their saved summary appears first.
+read older turns.
+Each reply keeps its original elapsed time, token rate and clock time when available.
+Older sessions without saved timings still open. If earlier messages were condensed,
+their saved summary appears first.
 New messages continue the selected session. Cancelling or failing to load a session
 leaves the current conversation in place.
 `/clear` starts a new session, clears the visible terminal and resets the context indicator.

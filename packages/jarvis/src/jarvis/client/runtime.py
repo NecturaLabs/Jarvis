@@ -123,7 +123,7 @@ class TesterRuntime:
 
 
 def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
-    local = bool(registry.get("read_file") and gate.allowed())
+    local = opts.project_access and gate.allowed()
     mode = (
         "YOLO, no routine confirmations"
         if gate.yolo
@@ -283,6 +283,7 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     *,
     timeout_s: int,
     opts: RuntimeOptions,
+    denied: frozenset[str],
 ) -> Registry:
     out = sys.stderr if opts.stream is None else opts.stream
     write_cb = opts.on_written or (lambda path, size: report_written_file(path, size, stream=out))
@@ -298,7 +299,7 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
         no_action_operation(),
         *project,
         *calc.operations(),
-        *research.operations(session),
+        *research.operations(session, denied=denied),
         *spotify_operations(spotify),
         *(_remote_edit(op, gate) for op in workspace.workspace_operations()),
         *(_remote_edit(op, gate) for op in ArtifactOps(workspace).operations()),
@@ -337,8 +338,12 @@ def build_tester_runtime(
         raise TesterNotSignedInError(msg)
 
     active_cfg = cfg or config.load()
-    out = sys.stderr if opts.stream is None else opts.stream
-    warn_cb = opts.on_warning or (lambda msg: print(f"jarvis: {msg}", file=out))
+    warn_cb = opts.on_warning or (
+        lambda msg: print(f"jarvis: {msg}", file=opts.stream or sys.stderr)
+    )
+    denied = frozenset(
+        name for name, value in active_cfg.boundaries.classes.items() if value == "deny"
+    )
     audit = AuditLog(
         (opts.state_dir / "audit.jsonl") if opts.state_dir else paths.audit_file(),
         privacy=active_cfg.privacy,
@@ -351,7 +356,7 @@ def build_tester_runtime(
     )
     workspace = RemoteWorkspaceClient(session)
     spotify = GatewaySpotifyClient(session)
-    gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=out, audit=audit)
+    gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=opts.stream or sys.stderr, audit=audit)
     section = coding.settings(active_cfg, opts.effort or active_cfg.client.effort)
     gate.allowed = _access(folder, opts.state_dir, yolo=yolo and opts.channel != "editor")
     gate.budget = workspace.budget = section.tool_text_chars
@@ -364,17 +369,14 @@ def build_tester_runtime(
         gate,
         timeout_s=int(active_cfg.coding.shell.timeout_s or DEFAULT_TIMEOUT_S),
         opts=opts,
-    )
-    if opts.channel == "editor":
-        registry = registry.without(
-            name for name, value in active_cfg.boundaries.classes.items() if value == "deny"
-        )
+        denied=denied,
+    ).without(denied)
     agent = Agent(
         model,
         registry,
         _prompt(folder, registry, gate, opts),
         audit,
-        active_cfg.boundaries.classes if opts.channel == "editor" else {},
+        active_cfg.boundaries.classes,
         limits=replace(
             Limits.of(section, active_cfg.strata.context),
             require_initial_tool=False,

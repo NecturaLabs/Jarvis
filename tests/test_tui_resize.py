@@ -38,6 +38,7 @@ from jarvis.tui.modes import PermissionMode
 from jarvis.tui.picker import Choice, Menu
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
+from jarvis.tui.transcript import print_prompt
 from jarvis.tui.viewport import choice_layout, fit, suggestions, title_rule
 
 if TYPE_CHECKING:
@@ -809,11 +810,13 @@ def test_panel_accents_and_clear_tab_list(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("TERM", "xterm")
     panel = Settings(StatusInfo("work"))
     view = panel.render(90, 24)
-    assert fragment_list_to_text(view).splitlines()[2].split() == ["Status", "Config", "Usage"]
+    header = fragment_list_to_text(view).splitlines()
+    assert not header[0].strip()
+    assert header[1].split() == ["Status", "Config", "Usage"]
     assert all("ansi" not in style for style, text, *_ in view if "off" in text)
     assert all("ansi" not in style for style, text, *_ in view if "Usage" in text)
     assert title_rule("project", 60)[1] == ("ansimagenta", " project ")
-    assert view[0] == ("ansimagenta dim", "─" * 90)
+    assert "─" * 90 not in fragment_list_to_text(view)
     assert "CTX 7%" in fragment_list_to_text(
         StatusInfo("work", context_pct=7).toolbar_text(100, separate=True)
     )
@@ -1340,6 +1343,61 @@ def test_scroll_reaches_oldest_wrapped_line_after_shrink() -> None:
             ]
             assert expected * min(width, 90) in rows
             if width == 30 and scroll > 0:
-                assert rows[:3] == ["1" * 30] * 3
+                assert rows[:4] == ["", *(["1" * 30] * 3)]
                 assert "bold" in screen.data_buffer[5][0].style
     assert output.release_opening() == "\n" + original
+
+
+def test_scroll_pins_the_prompt_for_the_visible_answer_without_copying_history() -> None:
+    width = 56
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=18, columns=width), term="xterm", enable_cpr=False
+    )
+    output.start_chat(StatusInfo("demo"))
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    console.frames = output
+    for prompt in ("First question", "Second question"):
+        print_prompt(console, prompt)
+        console.commit("".join(f"line {n}\n" for n in range(10)))
+    output.show_history(5)
+    assert "question" not in (output.opening or "")
+    for offset, question in [(2, "Second question"), (13, "First question")]:
+        output.offset = offset
+        output.show_history(5)
+        rows = (output.opening or "").splitlines()
+        assert len(rows) == 5
+        assert rows[0].endswith(question)
+        assert rows[-1] == "line 7"
+    width = 12
+    output.show_history(5)
+    assert "First" in (output.opening or "").splitlines()[0]
+    output.scroll(100)
+    output.show_history(5)
+    assert (output.opening or "").count("First") == 1
+    history = output.release_opening()
+    assert history.count("First question") == history.count("Second question") == 1
+
+
+@pytest.mark.parametrize("entry", ["/help", "! echo notes", "!"])
+def test_scrolling_command_output_does_not_pin_an_unrelated_question(
+    tmp_path: Path, entry: str
+) -> None:
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=18, columns=52), term="xterm", enable_cpr=False
+    )
+    status = StatusInfo("demo")
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO())
+    console.frames = output
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        view = Composer(
+            tmp_path, status, on_cycle_mode=lambda: PermissionMode.ASK, console=console
+        ).viewport
+        view.commit_input("Coffee question")
+        console.commit("Answer\n")
+        view.commit_input(entry)
+        console.commit("details\n" * 12)
+        output.show_history(5)
+        output.scroll(2)
+        output.show_history(5)
+        assert (output.opening or "").splitlines()[0] == ("\u276f !" if entry == "!" else "details")

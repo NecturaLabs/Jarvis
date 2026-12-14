@@ -9,12 +9,74 @@ from urllib.parse import urlsplit
 from jarvis.client.client import GatewayError, TokenSession, _extract_error, _json_object
 from jarvis.operations import Operation, Result
 from jarvis.policy import Origin
+from jarvis.web.reddit import reddit_thread
 
-ROUTES: Final = {"/gateway/v1/web/search": "web_search", "/gateway/v1/web/read": "web_read"}
+_SEARCH_ROUTE = "/gateway/v1/web/search"
+_READ_ROUTE = "/gateway/v1/web/read"
+_REDDIT_SEARCH = "/gateway/v1/reddit/search"
+_REDDIT_READ = "/gateway/v1/reddit/read"
+ROUTES: Final = {
+    _SEARCH_ROUTE: "web_search",
+    _READ_ROUTE: "web_read",
+    _REDDIT_SEARCH: "reddit_search",
+    _REDDIT_READ: "reddit_read",
+}
 _QUERY: Final = {"type": "string", "minLength": 1, "maxLength": 200}
 
+_LOOKUPS: Final = {
+    "reddit_search": {
+        "type": "object",
+        "properties": {
+            "query": _QUERY,
+            "subreddit": {
+                "type": "string",
+                "pattern": r"(?:r/)?[a-zA-Z0-9_]{2,21}",
+                "maxLength": 23,
+            },
+            "count": {"type": "integer", "minimum": 1, "maximum": 8},
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+    "reddit_read": {
+        "type": "object",
+        "properties": {
+            "post_id": {"type": "string", "pattern": "[a-zA-Z0-9]{1,12}", "maxLength": 12}
+        },
+        "required": ["post_id"],
+        "additionalProperties": False,
+    },
+    "web_search": {
+        "type": "object",
+        "properties": {
+            "query": _QUERY,
+            "count": {"type": "integer", "minimum": 1, "maximum": 8},
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+    "web_read": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "minLength": 1, "maxLength": 2000},
+            "find": _QUERY,
+        },
+        "required": ["url"],
+        "additionalProperties": False,
+    },
+}
 
-def _request(session: TokenSession, path: str, args: dict[str, Any]) -> Result:
+
+def lookup_schema(name: str) -> dict[str, Any]:
+    """Limit client calls to fields that work across separate gateway requests."""
+    return _LOOKUPS[name]
+
+
+def _request(
+    session: TokenSession, path: str, args: dict[str, Any], *, denied: frozenset[str] = frozenset()
+) -> Result:
+    if path == _READ_ROUTE and "reddit_read" in denied and reddit_thread(args["url"]):
+        return Result("Reddit read disabled.", origin=Origin.WEB, ok=False)
     try:
         response = session.request("POST", path, json_body=args)
         if response.is_error:
@@ -26,7 +88,11 @@ def _request(session: TokenSession, path: str, args: dict[str, Any]) -> Result:
     text = body.get("text")
     if not isinstance(text, str) or not text.strip():
         return Result("The search server returned no usable text.", origin=Origin.WEB, ok=False)
-    if path == _READ_ROUTE and body.get("ok") is False:
+    if (
+        path == _READ_ROUTE
+        and body.get("ok") is False
+        and denied.isdisjoint({"web_search", "reddit_search"})
+    ):
         return _unreadable(session, args, text)
     return Result(text, origin=Origin.WEB, ok=body.get("ok") is True)
 
@@ -34,8 +100,6 @@ def _request(session: TokenSession, path: str, args: dict[str, Any]) -> Result:
 _REDDIT_PATH = re.compile(
     r"/r/([A-Za-z0-9_]{2,21})(?:/(?:new|hot|top|rising|comments/([a-z0-9]{1,12})(?:/[^/]*)?))?/?"
 )
-_SEARCH_ROUTE = "/gateway/v1/web/search"
-_READ_ROUTE = "/gateway/v1/web/read"
 
 
 def _reddit_query(address: str) -> str:
@@ -86,23 +150,42 @@ def _unreadable(session: TokenSession, args: dict[str, Any], text: str) -> Resul
     )
 
 
-def operations(session: TokenSession) -> list[Operation]:
-    """Offer the two public web tools. The server validates the same bounded schemas."""
+def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -> list[Operation]:
+    """Offer public lookups. The gateway validates the same bounded schemas."""
     return [
+        Operation(
+            "reddit_search",
+            "Find Reddit discussions, recommendations and experiences. Optionally limit to a "
+            "subreddit. Use reddit_read with a returned post_id for the post and comments.",
+            lookup_schema("reddit_search"),
+            lambda args: _request(session, _REDDIT_SEARCH, args),
+            side_effect=False,
+            contained=True,
+            sends_out=True,
+            slow=True,
+            concurrent=True,
+            hashed=frozenset({"query", "subreddit"}),
+            audit_text=False,
+        ),
+        Operation(
+            "reddit_read",
+            "Read a Reddit post and top comments by post_id from reddit_search, not result number.",
+            lookup_schema("reddit_read"),
+            lambda args: _request(session, _REDDIT_READ, args),
+            side_effect=False,
+            contained=True,
+            sends_out=True,
+            slow=True,
+            concurrent=True,
+            hashed=frozenset({"post_id"}),
+            audit_text=False,
+        ),
         Operation(
             "web_search",
             "Search the web for current information, news and sources. Use short search terms. "
-            "Use site:reddit.com/r/NAME for a subreddit. Use the results before searching "
+            "For Reddit use reddit_search. Use the results before searching "
             "again. Read a source with web_read by full URL.",
-            {
-                "type": "object",
-                "properties": {
-                    "query": _QUERY,
-                    "count": {"type": "integer", "minimum": 1, "maximum": 8},
-                },
-                "required": ["query"],
-                "additionalProperties": False,
-            },
+            lookup_schema("web_search"),
             lambda args: _request(session, _SEARCH_ROUTE, args),
             side_effect=False,
             contained=True,
@@ -120,17 +203,9 @@ def operations(session: TokenSession) -> list[Operation]:
         Operation(
             "web_read",
             "Read a public web page by full URL. Optional find selects relevant passages. "
-            "For Reddit use post links. If unavailable, the gateway may supply indexed snippets.",
-            {
-                "type": "object",
-                "properties": {
-                    "url": {"type": "string", "minLength": 1, "maxLength": 2000},
-                    "find": _QUERY,
-                },
-                "required": ["url"],
-                "additionalProperties": False,
-            },
-            lambda args: _request(session, _READ_ROUTE, args),
+            "For Reddit post IDs use reddit_read.",
+            lookup_schema("web_read"),
+            lambda args: _request(session, _READ_ROUTE, args, denied=denied),
             side_effect=False,
             contained=True,
             sends_out=True,

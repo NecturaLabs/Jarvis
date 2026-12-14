@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from bisect import bisect_left
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, override
 
@@ -87,6 +88,7 @@ class FrameOutput(Vt100_Output):
     pending = False
     drawing = False
     history_rows = 0
+    history_gap = False
     opening: str | None = None
     restored = 0
     status: StatusInfo | None = None
@@ -94,6 +96,8 @@ class FrameOutput(Vt100_Output):
     offset = 0
     view_rows = 1
     wrapped: list[str] | None = None
+    input_lines: dict[int, bool]
+    input_rows: list[tuple[int, bool]]
     wrap_width = 0
     wrapped_count = 0
 
@@ -101,6 +105,8 @@ class FrameOutput(Vt100_Output):
         """Keep the current conversation in the live viewport until exit."""
         self.status = status
         self.transcript = []
+        self.input_lines = {}
+        self.input_rows = []
         self.wrapped = []
         self.wrapped_count = 0
         self.offset = 0
@@ -126,13 +132,28 @@ class FrameOutput(Vt100_Output):
             self.wrap_width = width
             self.wrapped = []
             self.wrapped_count = 0
-        for line in self.transcript[self.wrapped_count :]:
+            self.input_rows = []
+        for index in range(self.wrapped_count, len(self.transcript)):
+            line = self.transcript[index]
+            if index in self.input_lines:
+                self.input_rows.append((len(self.wrapped), self.input_lines[index]))
             self.wrapped.extend(_wrap_line(line, width))
         self.wrapped_count = len(self.transcript)
         self.view_rows = max(1, rows)
         self.scroll(0)
         end = len(self.wrapped) - self.offset
-        self.opening = "".join(self.wrapped[max(0, end - self.view_rows) : end])
+        start = max(0, end - self.view_rows)
+        page = self.wrapped[start:end]
+        # Only submitted prompts can pin. Output that looks like a prompt is still data.
+        if self.offset and len(page) > 1 and self.input_rows:
+            before = bisect_left(self.input_rows, (start, False))
+            if before and (
+                before == len(self.input_rows) or self.input_rows[before][0] > start + 1
+            ):
+                row, question = self.input_rows[before - 1]
+                if question:
+                    page[0] = self.wrapped[row]
+        self.opening = "".join(page)
 
     def release_opening(self) -> str:
         """Transfer the first screen into scrollback without a width-dependent rule."""

@@ -26,7 +26,7 @@ from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
 from jarvis.tui.modes import PermissionMode
-from jarvis.tui.viewport import PromptViewport, input_style
+from jarvis.tui.viewport import PromptViewport, input_style, parse_shell_escape
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -169,14 +169,6 @@ def list_project_files(folder: Path, *, limit: int = 500) -> list[str]:
 
     _walk(root, Path(), 0)
     return results
-
-
-def parse_shell_escape(text: str) -> str | None:
-    """Return the command when `text` starts with `!` (inline shell escape), else None."""
-    stripped = text.strip()
-    if stripped.startswith("!") and len(stripped) > 1:
-        return stripped[1:].strip()
-    return None
 
 
 class PasteStore:

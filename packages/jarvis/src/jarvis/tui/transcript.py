@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from rich.markdown import MarkdownElement
     from rich.text import JustifyMethod
 
+    from jarvis.tui.console import TuiConsole
+
 
 class _Section(Heading):
     LEVEL_ALIGN: ClassVar[dict[str, JustifyMethod]] = {"h1": "left"}
@@ -114,6 +116,13 @@ class Turn(ConsoleRenderable):
                 yield Segment(" " * indent)
                 yield from line
                 yield Segment.line()
+
+
+def print_prompt(console: TuiConsole, raw: str, *, question: bool = True) -> None:
+    """Mark the first committed row so scrolling can keep the question in view."""
+    if (frames := console.frames) and frames.transcript is not None:
+        frames.input_lines[len(frames.transcript)] = question
+    console.print(user_turn(raw))
 
 
 def user_turn(raw: str) -> Turn:

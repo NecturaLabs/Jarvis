@@ -46,6 +46,7 @@ from jarvis.web.page import (
     check_url,
     site_of,
 )
+from jarvis.web.reddit import reddit_thread
 from jarvis_host.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
 from jarvis_host.web.forecast import (
     hour_result,
@@ -89,7 +90,6 @@ MAX_SAID = 60  # characters of a search or an address a question repeats
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING = ".,;:!?)]}"
 _POST_ID = re.compile(r"[a-z0-9]{1,12}")
-_REDDIT_POST = re.compile(r"^/r/(?P<sub>[A-Za-z0-9_]{2,21})/comments/(?P<id>[a-z0-9]{1,12})(?:/|$)")
 
 _TIME = Shortcut(
     r"(?:what time is it|whats the time|what is the time|tell me the time|(?:the )?time)",
@@ -214,16 +214,6 @@ def written_addresses(request: Request | None) -> set[str]:
         return set()
     found = _ADDRESS.findall(request.words)
     return {*found, *(address.rstrip(_TRAILING) for address in found)}
-
-
-def _reddit_thread(url: str) -> tuple[str, str] | None:
-    """Return the post id and subreddit of a Reddit thread's address, or None for anything else."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if host != "reddit.com" and not host.endswith(".reddit.com"):
-        return None
-    match = _REDDIT_POST.match(parts.path)
-    return None if match is None else (match["id"], match["sub"])
 
 
 MAX_OFFERED = 3  # results of the same search offered when a page can't be read
@@ -439,7 +429,7 @@ class WebOps:
         """
         for hit in hits:
             url, host = hit.url, _hostname(hit.url)
-            if _reddit_thread(url) is not None:
+            if reddit_thread(url) is not None:
                 continue
             with self._found.lock:
                 found = self._found
@@ -781,7 +771,7 @@ class WebOps:
         chosen = [
             (number, hit)
             for number, hit in enumerate(hits, first)
-            if _reddit_thread(hit.url) is None
+            if reddit_thread(hit.url) is None
         ][:count]
         self._read_ahead([hit for _number, hit in chosen])
         room = max(MIN_READ_ROOM, (self._research.page_chars - listed) // max(len(chosen), 1))
@@ -861,7 +851,7 @@ class WebOps:
             OperationError: no search listed the result named, or the page could not be read.
         """
         url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
-        thread = _reddit_thread(url)
+        thread = reddit_thread(url)
         if thread is not None:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
             self._remember(self._found.posts, thread[0])
@@ -1095,7 +1085,7 @@ class WebOps:
         site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
         found: list[tuple[str, str, Hit]] = []
         for hit in self._hits(query, count * 2, site):
-            thread = _reddit_thread(hit.url)
+            thread = reddit_thread(hit.url)
             if thread is None:
                 continue
             if all(post_id != thread[0] for post_id, _sub, _hit in found):
