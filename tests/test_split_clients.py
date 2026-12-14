@@ -442,3 +442,17 @@ def test_read_tool_is_summarized_until_expanded() -> None:
     assert "3 lines" in compact
     assert "two" not in compact
     assert "two" in format_tool_block(read, expanded=True).plain
+
+
+def test_approval_fallback_shows_literal_command() -> None:
+    output = io.StringIO()
+    command = "printf '[bold]literal[/bold]'"
+    answer = picker.pick_one(
+        "Run command?",
+        [picker.Choice("n", "Deny")],
+        subtitle=command,
+        console=TuiConsole(file=output, force_terminal=False),
+        prompt_fn=lambda _: "",
+    )
+    assert command in output.getvalue()
+    assert answer == "n"

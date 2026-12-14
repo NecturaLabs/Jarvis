@@ -135,13 +135,13 @@ def _pick_non_tty(  # ruff: ignore[too-many-parameters] - same dialog settings a
     con: TuiConsole,
     prompt_fn: Callable[[str], str],
 ) -> str | None:
-    con.print(f"[bold]{sanitize_terminal(title)}[/bold]")
+    con.print(Text(sanitize_terminal(title), style="bold"))
     if subtitle:
-        con.print(f"[jarvis.muted]{sanitize_terminal(subtitle)}[/jarvis.muted]")
+        con.print(Text(sanitize_terminal(subtitle), style="jarvis.muted"))
     hotkeys = {c.hotkey.lower(): c.value for c in choices if c.hotkey}
     for idx, choice in enumerate(choices, 1):
         tag = f"({choice.hotkey}) " if choice.hotkey else ""
-        con.print(f"  {idx}. {tag}{sanitize_terminal(choice.label)}")
+        con.print(Text(f"  {idx}. {tag}{sanitize_terminal(choice.label)}"))
     try:
         raw = prompt_fn(f"Choice [1-{len(choices)}, default {default + 1}]: ").strip().lower()
     except EOFError, KeyboardInterrupt:

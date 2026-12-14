@@ -8,6 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Plain terminal approvals preserve literal brackets in commands.
 - The inline prompt grows with your draft. File reads show a line count, and command
   approvals show the command with Deny selected. Ask mode covers remote edits too.
 - The gateway client can answer directly without calling a tool first.

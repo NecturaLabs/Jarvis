@@ -37,7 +37,7 @@ _COMPACT_LINES: Final = 4
 _COMPACT_CHARS: Final = 240
 
 
-def _tool_badge(call: CallShown) -> tuple[str, str]:
+def tool_badge(call: CallShown) -> tuple[str, str]:
     """Return `(short_title, compact_arg_summary)` for one tool call."""
     args = call.args
     op = call.op
@@ -74,7 +74,7 @@ def format_tool_block(
     diff_after: str | None = None,
 ) -> Text:
     """Format one completed tool call for permanent terminal scrollback."""
-    title, summary = _tool_badge(call)
+    title, summary = tool_badge(call)
     dot_style = "jarvis.ok" if call.ok else "jarvis.err"
     out = Text()
     out.append("● ", style=dot_style)
@@ -275,7 +275,7 @@ class TurnRunner:
             if (snapshot := self._snapshot(call)) is not None:
                 state.snapshots[call.digest] = snapshot
             with state.lock:
-                title, _ = _tool_badge(call)
+                title, _ = tool_badge(call)
                 state.phase = f"Running {title}"
         else:
             before = state.snapshots.pop(call.digest, None)

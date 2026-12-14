@@ -22,7 +22,7 @@ Starting with `--yolo` also skips the folder question.
 
 `tui/composer.py` completes slash commands and project paths after `@`. Enter sends the
 message. Alt+Enter adds a line. Long pastes expand when submitted. `tui/picker.py` handles
-arrow-key choices and numbered prompts on a plain stream. `tui/live.py` renders a running
+arrow-key choices and numbered prompts on a plain stream. Commands appear as literal text. `tui/live.py` renders a running
 turn, including tool calls and file changes. `tui/console.py` removes terminal controls
 from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
 
