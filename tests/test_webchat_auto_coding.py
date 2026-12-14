@@ -1156,3 +1156,43 @@ def test_web_scope_uses_greedy_decoding_and_requires_a_complete_answer(
     assert check["messages"][-1]["content"] == json.dumps({"request": words})
     assert check["temperature"] == 0
     assert model.config.temperature != 0
+
+
+def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "target.txt"
+    target.write_text("old")
+    (root / "notes.md").write_text("append to target.txt")
+    runs: list[dict[str, object]] = []
+
+    def check(args: dict[str, object]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    op = Operation(
+        "run_command",
+        "test",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        check,
+    )
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    worker.answer(
+        _model(
+            [],
+            ("list_dir", {"path": "."}),
+            ("read_file", {"path": "notes.md"}),
+            ("read_file", {"path": "target.txt"}),
+            ("write_file", {"mode": "append", "path": "target.txt", "content": "x"}),
+            ("run_command", {"command": "sh build.sh"}),
+        ),
+        [],
+        "Repair the project and build it.",
+        lambda _: None,
+        workspace_shell=True,
+        mode="coding",
+    )
+    assert target.read_text() == "old"
+    assert runs == [{"command": "sh build.sh", "read_only": True}]

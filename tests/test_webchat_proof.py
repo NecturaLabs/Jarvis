@@ -264,3 +264,103 @@ def test_an_edit_in_a_new_request_needs_fresh_build_output(tmp_path: Path) -> No
         _invoke(next_turn, create, path="source", content="changed")
     with pytest.raises(OperationRefusedError, match="old build"):
         _invoke(next_turn, _result("browser_preview", page), path="dist")
+
+
+@pytest.mark.parametrize("cause", ["outside", "stale", "denied", "review"])
+def test_a_command_cannot_replace_a_refused_write_after_restart(tmp_path: Path, cause: str) -> None:
+    turn = _turn(tmp_path)
+    file = tmp_path / "page.txt"
+    file.write_text("old")
+    seen: list[bool] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        seen.append(args.get("read_only") is True)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    shell = Operation("run_command", "test", {"properties": {"command": {}}}, run)
+    files = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    read, write = files.get("read_file"), files.get("write_file")
+    assert read
+    assert write
+    with request_scope(foreign=False, words="Update page.txt and test."):
+        stamp = ""
+        if cause == "outside":
+            turn.event({"event": "tool_rejected", "op": "write_file", "origin": "file"}, 1)
+        elif cause == "denied":
+            turn.event({"event": "tool_call", "op": "artifact_delete", "not_run": True}, 1)
+        else:
+            _invoke(turn, read, path="page.txt")
+            if cause == "stale":
+                file.write_text("other writer")
+            with pytest.raises(
+                OperationRefusedError, match="review=" if cause == "review" else "stale_revision"
+            ) as error:
+                _invoke(turn, write, path="page.txt", mode="replace", content="new")
+            stamp = str(error.value).partition("review=")[2].rstrip(".")
+        _invoke(turn, shell, command="build", read_only=False)
+        resumed = _turn(tmp_path, resume=turn.snapshot({}))
+        assert not resumed.reconcile
+        _invoke(resumed, shell, command="different")
+        if cause == "review":
+            _invoke(resumed, read, path="page.txt")
+            assert len(stamp) == 16
+            _invoke(resumed, write, path="page.txt", mode="replace", content="new", review=stamp)
+            _invoke(resumed, shell, command="build")
+            assert file.read_text() == "new"
+        fresh = _turn(tmp_path, "b")
+        _invoke(fresh, shell, command="build")
+    assert seen == [True, True, *([False] if cause == "review" else []), False]
+
+
+def test_a_full_review_list_never_drops_an_earlier_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(edits, "MAX_COPIES", 1)
+    turn = _turn(tmp_path)
+    files = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    read, write = files.get("read_file"), files.get("write_file")
+    assert read
+    assert write
+    with request_scope(foreign=False, words="Replace the files."):
+        for name in ["one.txt", "two.txt"]:
+            (tmp_path / name).write_text("old")
+            _invoke(turn, read, path=name)
+        with pytest.raises(OperationRefusedError, match="review="):
+            _invoke(turn, write, path="one.txt", mode="replace", content="first")
+        previous = turn.record.reviews.copy()
+        with pytest.raises(OperationRefusedError, match="review limit"):
+            _invoke(turn, write, path="two.txt", mode="replace", content="second")
+        assert turn.record.reviews == previous
+        assert turn.file
+        assert b"one.txt" not in turn.file.read_bytes()
+
+
+@pytest.mark.parametrize("refused", ["scope", "replay"])
+def test_an_early_file_refusal_restricts_commands_until_a_new_request(
+    tmp_path: Path, refused: str
+) -> None:
+    turn = _turn(tmp_path)
+    files = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    write = files.get("write_file")
+    assert write
+    seen: list[bool] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        seen.append(args.get("read_only") is True)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    shell = Operation("run_command", "test", {"properties": {"command": {}}}, run)
+    with request_scope(foreign=False, words="Create page.txt and run checks."):
+        if refused == "replay":
+            _invoke(turn, write, path="page.txt", content="test")
+            turn = _turn(tmp_path, resume=turn.snapshot({}))
+        else:
+            turn.change_check = lambda _: "READ"
+        with pytest.raises(OperationRefusedError, match=r"already|outside"):
+            _invoke(turn, write, path="page.txt", content="test")
+        turn.change_check = lambda _: "CHANGE"
+        _invoke(turn, shell, command="check")
+        resumed = _turn(tmp_path, resume=turn.snapshot({}))
+        assert not resumed.reconcile
+        _invoke(resumed, shell, command="other")
+    assert seen == [True, True]

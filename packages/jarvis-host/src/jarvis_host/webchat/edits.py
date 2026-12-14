@@ -39,6 +39,10 @@ REMOVALS = {
 }
 
 
+class ReviewRequiredError(OperationRefusedError):
+    """This exact replacement can proceed once the worker sees its review code."""
+
+
 def _revision(path: Path) -> str:
     fd, info = open_regular(path, "this workspace file", single=True)
     os.close(fd)
@@ -256,9 +260,13 @@ class Edits:
 
     def _review(self, rel: str, rev: str, old: str, content: str, given: object) -> None:
         stamp = hashlib.sha256((rel + "\0" + rev + "\0" + content).encode()).hexdigest()[:16]
-        if given == stamp and self.reviews.pop(rel, None) == stamp:
+        name = hashlib.sha256(rel.encode()).hexdigest()
+        if given == stamp and self.reviews.pop(name, None) == stamp:
             return
-        self.reviews[rel] = stamp
+        if name not in self.reviews and len(self.reviews) >= MAX_COPIES:
+            msg = "The replacement review limit was reached. Finish the pending reviews first."
+            raise OperationRefusedError(msg)
+        self.reviews[name] = stamp
         removed = set(old.splitlines()) - set(content.splitlines())
         lost = "\n".join(removed)
         flags = [label for label, pattern in REMOVALS.items() if re.search(pattern, lost)]
@@ -267,7 +275,7 @@ class Edits:
             f"Check {', '.join(flags) or 'existing behavior'}. "
             f"Prefer an exact edit. To apply the reviewed replacement, use review={stamp}."
         )
-        raise OperationRefusedError(msg)
+        raise ReviewRequiredError(msg)
 
     def write(self, op: Operation, args: dict[str, Any]) -> Result:
         """Apply the existing path checks and compare the original read at commit time.

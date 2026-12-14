@@ -12,6 +12,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   scrolling, focus and layout in a private preview. It keeps reviews in chat,
   reports blocked checks and refuses stale edits. The check for a requested
   change uses a fixed sampling setting to reduce false refusals.
+  Commands see a read-only workspace after a refused edit or while a replacement awaits review.
   If a restart might repeat an action, Jarvis stops and explains what needs checking.
 
 - Local edits now check the file again before saving. Jarvis can restore its last
