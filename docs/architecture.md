@@ -37,7 +37,7 @@ The uv workspace has two source roots. Paths below are relative to
 `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/`.
 
 - In the client, `cli/commands.py` dispatches requests. `client/acp.py` accepts editor messages.
-  `tui/app.py` connects `composer.py`, `picker.py` and `slash.py` to the same runtime.
+  `tui/app.py` connects `composer.py`, `footer.py`, `picker.py` and `slash.py` to the same runtime.
   `console.py`, `live.py`, `tool_output.py` and `diff.py` render output in terminal scrollback.
   `sessions.py` saves local conversations and `modes.py` tracks approvals.
 - `voice_client/errors.py` defines stream failures. `mic.py`, `vad.py` and `wake.py` gate microphone audio. `ptt.py` captures

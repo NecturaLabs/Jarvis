@@ -32,6 +32,11 @@ from displayed results and `tui/diff.py` limits the number of lines shown for an
 text. It never runs a tool or reads files. The turn runner in `tui/live.py` collects
 snapshots and decides when to print each result.
 
+## Prompt status
+
+`tui/footer.py` fits the project, permissions and activity indicators to one line.
+It works from values the app supplies. It never opens a terminal or queries the gateway.
+
 ## Conversations
 
 `tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
