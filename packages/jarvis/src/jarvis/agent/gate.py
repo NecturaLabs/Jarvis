@@ -840,6 +840,9 @@ class AgentGate(AgentWords):
             # A path a listing printed is not refused by the listing's own text, only by the rest.
             printed = key == PATH_ARG and listed(value, request.printed)
             heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            if self._registry.client and op.name == "run_command" and key == "command":
+                # The CLI command gate decides follow-ups to local command output (ADR 0042).
+                heard = [(source, text) for source, text in heard if source != Origin.SHELL.value]
             if self._registry.client and key == PATH_ARG:
                 namespace = "remote" if op.name.startswith(("workspace_", "artifact_")) else "local"
                 heard = [

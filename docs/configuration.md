@@ -36,6 +36,10 @@ Hands-free listening (`--listen` or `/wake on`)
 sends speech bursts, including speech before a match, to the server. With `speak_replies` enabled, typed replies also
 go to the server for synthesis. `--no-voice` disables both input and playback.
 
+[CLI command approvals](reference/chat.md#input-and-approvals) also apply when Jarvis
+uses earlier command output. Set `run_command = "deny"` under `[boundaries.classes]`
+to disable the model’s command tool in every permission mode.
+
 ## Where things live
 
 | What | Where (default) | Set by |

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI can run a follow-up command using earlier command output. Your usual
+  shell permissions apply, including session approval and YOLO.
+
 - Jarvis names CLI sessions from the conversation. A name you set with `/rename` wins.
   When you resume a session, saved replies show their original timing and token rate
   when available. On Linux and macOS, scrolling up through a long answer keeps

@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output.
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -245,3 +245,19 @@ text". The model, told the owner "can ask for it themselves", guessed where the 
 
 The refusal of a serious call over other audio, named above, is gone. With PC audio off or muted, a microphone
 request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).
+
+## Amendment (2026-12-15): CLI commands can use earlier command output
+
+A test runner can print the command to rerun one failing test. The CLI used to
+reject that command before the user could review it, even with session approval
+or YOLO.
+
+For the CLI’s `run_command`, `AgentGate._outside_refused` leaves shell output out
+of the comparison for the `command` argument. It still checks other sources,
+including files and web pages that contain the same text. Shell output keeps
+its origin for every other operation. The host and web chat keep their own rules.
+
+The CLI runs commands on the local machine. A program can print a misleading
+command that the model follows. Ask and Auto-accept edits still require shell
+approval. With session approval or YOLO, that command can run without review.
+Read-only mode and a disabled command tool still prevent execution.

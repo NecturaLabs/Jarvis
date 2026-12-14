@@ -1489,3 +1489,48 @@ def test_reddit_tools_obey_local_boundaries(
         assert names.isdisjoint(client.registry.names())
     else:
         assert calls == ["/gateway/v1/reddit/search", "/gateway/v1/reddit/read"]
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "session", "yolo", "decline"])
+@pytest.mark.parametrize("kind", ["shell", "check"])
+def test_command_output_can_supply_the_next_cli_command(
+    runtime: ClientRuntime, mode: str, kind: str
+) -> None:
+    runtime.gate.yolo = mode == "yolo"
+    runtime.gate.allow_all = mode == "session"
+    if mode == "ask":
+        runtime.gate.confirm_edit = lambda _: True
+    approve = Mock(side_effect=["y", "n" if mode == "decline" else "y"])
+    runtime.gate.confirm_command = approve
+    follow = "echo project check complete"
+    calls = drive(
+        runtime,
+        ("run_command", {"command": f"printf '%s\\n' '{follow}'"}),
+        ("run_command", {"command": follow, "mode": kind}),
+        prompt="Run the project checks",
+    )
+    completed = [call for call in calls if call.op == "run_command" and call.text]
+    first, second = completed
+    assert first.ok
+    assert first.text
+    assert follow in first.text
+    assert approve.call_count == (0 if mode in {"session", "yolo"} else 2)
+    assert second.ok == (mode != "decline")
+    if second.ok:
+        assert second.text
+        assert "project check complete" in second.text
+    assert len(runtime.gate.journal.actions) == (1 if mode == "decline" else 2)
+
+
+def test_cli_command_matching_shell_and_file_still_checks_file(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    follow = "echo project check complete"
+    (runtime.folder / "notes").write_text(follow)
+    calls = drive(
+        runtime,
+        ("run_command", {"command": f"printf '%s\\n' '{follow}'"}),
+        ("read_file", {"path": "notes"}),
+        ("run_command", {"command": follow}),
+    )
+    assert not calls[-1].ok
+    assert len(runtime.gate.journal.actions) == 1

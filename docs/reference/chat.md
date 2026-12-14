@@ -73,6 +73,13 @@ the command gate. Approve one command, allow commands for the session or deny th
 In Ask mode, Jarvis asks before writing a local file or changing a remote file or artifact.
 Shift+Tab switches to Auto-accept edits, then YOLO, then back to Ask. Auto-accept edits
 keeps shell approval separate. YOLO allows shell commands too.
+
+A follow-up shell command can use a path, test name or command printed earlier
+in the same request. In Ask and Auto-accept edits, Jarvis prompts before running
+it unless you’ve approved commands for the session. YOLO skips the prompt.
+A program can print misleading instructions, so use session approval and YOLO
+only with programs you trust.
+
 Starting with `--yolo` also skips the folder question. An approval shortcut selects
 the action. Press Enter to confirm. Session-wide shell approval appears beside the
 mode and expires on a mode change, `/clear` or resume. Local file approvals show the proposed diff. Page through it before you decide.
