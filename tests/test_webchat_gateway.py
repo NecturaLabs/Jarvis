@@ -277,6 +277,7 @@ def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> N
         busy = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
     assert busy.status_code == 409
     assert busy.json()["error"]["type"] == "busy"
+    assert busy.headers["Jarvis-Dispatch"] == "not-started"
     assert gateway.prepared({"messages": "nope"}) is None
 
 

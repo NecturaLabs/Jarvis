@@ -10,30 +10,45 @@ path and byte size. Commands stop after 180 seconds by default unless `[coding.s
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, TextIO
+from typing import TYPE_CHECKING, Any, BinaryIO, Final, TextIO
 
-from jarvis import __version__, paths
-from jarvis.client import build_info, trust
-from jarvis.client.instructions import reserved
-from jarvis.files import write_atomic_bytes
-from jarvis.operations import Operation, Result, current_request
-from jarvis.policy import Origin
-from jarvis.posixutil import flock_exclusive
+# The preview worker runs without the Jarvis package.
+if __name__ != "__main__":
+    from jarvis import __version__, paths
+    from jarvis.client import build_info, checks, project, trust
+    from jarvis.client.instructions import reserved
+    from jarvis.client.recovery import Journal
+    from jarvis.files import write_atomic_bytes
+    from jarvis.operations import (
+        FileReference,
+        Operation,
+        Result,
+        current_request,
+        cut_inert,
+        inert,
+        inert_chars,
+    )
+    from jarvis.policy import Origin
+    from jarvis.posixutil import flock_exclusive
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from threading import Event
 
     from jarvis.audit import AuditLog
@@ -123,6 +138,10 @@ class CommandGate:
 
     yolo: bool = False
     allow_all: bool = False
+    allowed: Callable[[], bool] = field(default=lambda: True)
+    review_edit: Callable[[str], bool] | None = None
+    journal: Journal = field(init=False)
+    budget: int = 20000
     confirm_command: Callable[[str], str] | None = None
     confirm_edit: Callable[[str], bool] | None = None
     prompt: Callable[[str], str] = input
@@ -328,30 +347,111 @@ def count_test_declarations(
     return sum(int(n) for n in counts.splitlines() if n.isdecimal()) if counts else None
 
 
-def _shell_argv(command: str) -> list[str]:
-    if os.name == "nt":
-        return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command]
-    return ["/bin/sh", "-c", command]
+MAX_STREAM = 16000
+
+
+def _drain(stream: BinaryIO | None, output: bytearray, tail: bytearray, done: Event) -> None:
+    if stream is None:
+        return
+    os.set_blocking(stream.fileno(), False)
+    while not done.is_set():
+        try:
+            chunk = os.read(stream.fileno(), 8192)
+        except BlockingIOError:
+            done.wait(0.01)
+            continue
+        if not chunk:
+            break
+        output.extend(chunk[: max(0, MAX_STREAM + 1 - len(output))])
+        tail.extend(chunk)
+        del tail[:-4096]
 
 
 def _collect_command(
-    proc: subprocess.Popen[bytes], timeout_s: int, cancelled: Callable[[], bool]
-) -> tuple[bytes, bytes] | Result:
-    deadline = time.monotonic() + max(1, timeout_s)
-    while True:
-        try:
-            return proc.communicate(timeout=0.1)
-        except subprocess.TimeoutExpired:
-            stop = cancelled()
-            if stop or time.monotonic() >= deadline:
-                break
-    with contextlib.suppress(ProcessLookupError):
-        if os.name == "posix":
-            os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            proc.kill()
-    reason = "Command cancelled." if stop else f"Command timed out after {timeout_s} seconds."
-    return Result(reason, ok=False)
+    proc: subprocess.Popen[bytes],
+    timeout: float,
+    cancelled: Callable[[], bool],
+    on_output: Callable[[str], None] | None,
+) -> Result:
+    """Drain both pipes in parallel. Never infer an exit from the text printed by the child."""
+    start = time.monotonic()
+    outputs = [bytearray(), bytearray()]
+    tails = [bytearray(), bytearray()]
+    done = threading.Event()
+    readers = [
+        threading.Thread(
+            target=_drain, args=(stream, out, tail, done), daemon=True, name="jarvis-command-output"
+        )
+        for stream, out, tail in zip((proc.stdout, proc.stderr), outputs, tails, strict=True)
+    ]
+    for thread in readers:
+        thread.start()
+    while any(thread.is_alive() for thread in readers) or proc.poll() is None:
+        stop = cancelled()
+        if stop or time.monotonic() - start >= timeout:
+            with contextlib.suppress(ProcessLookupError):
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            done.set()
+            for thread in readers:
+                thread.join()
+            reason = "Command cancelled." if stop else "Command timed out."
+            return Result(
+                reason + " Inspect possible changes before proceeding.",
+                ok=False,
+                acted=True,
+                uncertain=True,
+                origin=Origin.SHELL,
+                elapsed=time.monotonic() - start,
+            )
+        time.sleep(0.015)
+    if on_output:
+        on_output(b"\n".join(t for t in tails if t)[-4096:].decode("utf-8", "replace"))
+    truncated = any(len(out) > MAX_STREAM for out in outputs)
+    body = "\n".join(out[:MAX_STREAM].decode("utf-8", "replace") for out in outputs if out)
+    return Result(
+        f"exit {proc.returncode}\n{body}".rstrip(),
+        ok=proc.returncode == 0,
+        dispatched=True,
+        origin=Origin.SHELL,
+        truncated=truncated,
+        exit_code=proc.returncode,
+        elapsed=time.monotonic() - start,
+        note="Output truncated." if truncated else "",
+    )
+
+
+def _run_command(  # ruff: ignore[too-many-parameters] - per-call execution and cancellation settings
+    command: str,
+    cwd: Path,
+    *,
+    timeout_s: float,
+    on_output: Callable[[str], None] | None,
+    cancelled: Callable[[], bool],
+    check: bool = False,
+) -> Result:
+    """Execute on the local machine. The working directory does not sandbox the process."""
+    if not command.strip() or cancelled():
+        return Result("Empty or cancelled command.", ok=False, category="cancelled")
+    shell = [os.environ.get("COMSPEC", "cmd.exe"), "/c"] if os.name == "nt" else ["/bin/sh", "-c"]
+    try:
+        argv = checks.direct(command) if check else [*shell, command]
+        with subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as proc:
+            result = _collect_command(proc, timeout_s, cancelled, on_output)
+    except (OSError, ValueError) as exc:
+        return Result(
+            f"Could not run command: {exc}", ok=False, category="blocked", origin=Origin.SHELL
+        )
+    return result
 
 
 def run_local_command(
@@ -363,33 +463,7 @@ def run_local_command(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> Result:
     """Run one shell command in `cwd` across Linux, macOS, and Windows with a hard timeout."""
-    if not command.strip():
-        return Result("Provide a command to run.", ok=False)
-    if cancelled():
-        return Result("Command cancelled.", ok=False)
-    try:
-        with subprocess.Popen(
-            _shell_argv(command),
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        ) as proc:
-            response = _collect_command(proc, timeout_s, cancelled)
-            if isinstance(response, Result):
-                return response
-            stdout, stderr = response
-    except OSError as exc:
-        return Result(f"Could not run command: {exc}", ok=False)
-    combined = (stdout + (b"\n" if stdout and stderr else b"") + stderr).decode("utf-8", "replace")
-    if on_output is not None:
-        on_output(combined[-4096:])
-    if len(combined) > MAX_OUTPUT_CHARS:
-        combined = combined[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
-    header = f"exit {proc.returncode}"
-    body = f"{header}\n{combined}".strip() if combined else header
-    return Result(body, ok=proc.returncode == 0, acted=True, origin=Origin.SHELL)
+    return _run_command(command, cwd, timeout_s=timeout_s, on_output=on_output, cancelled=cancelled)
 
 
 def shell_operation(
@@ -399,78 +473,163 @@ def shell_operation(
     timeout_s: int = DEFAULT_TIMEOUT_S,
 ) -> Operation:
     """Return the tester-mode `run_command` operation guarded by `gate`."""
+    if not hasattr(gate, "journal"):
+        gate.journal = Journal(root)
 
     def _run(args: dict[str, Any]) -> Result:
-        command = str(args["command"])
-        if not gate.approve(command):
-            return Result("Command refused by user.", ok=False)
-        request = current_request()
-        return run_local_command(
-            command,
-            root,
-            timeout_s=timeout_s,
-            on_output=gate.on_output,
-            cancelled=request.cancelled if request else lambda: False,
-        )
+        return checks.execute(root, gate, timeout_s, args, _run_command)
 
     return Operation(
         name="run_command",
         description=(
-            "Run a shell command in the trusted project folder. The user is asked before each "
-            "command runs unless --yolo was enabled."
+            "Run on the local machine, outside a sandbox. Use mode check for a single direct "
+            "executable with arguments and a reliable exit code. Shell pipelines are weak evidence."
         ),
         parameters={
             "type": "object",
-            "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 4000}},
+            "properties": {
+                "mode": {"type": "string", "enum": ["shell", "check"]},
+                "command": {"type": "string", "minLength": 1, "maxLength": 4000},
+            },
             "required": ["command"],
             "additionalProperties": False,
         },
         run=_run,
+        hashed=frozenset({"command"}),
         side_effect=True,
         audit_text=False,
         contained=False,
     )
 
 
-def _list_folder(root: Path, args: dict[str, Any]) -> Result:
-    sub = str(args.get("path", "."))
-    try:
-        target = project_path(root, sub)
-    except ValueError as exc:
-        return Result(str(exc), ok=False)
-    if not target.is_dir():
-        return Result(f"{sub} is not a folder.", ok=False)
-    lines: list[str] = []
-    entries = (
-        p
-        for p in target.iterdir()
-        if not reserved(p.relative_to(root.resolve())) and not p.is_symlink() and not _protected(p)
+_OFFSET = {"type": "integer", "minimum": 0, "maximum": MAX_SCAN_BYTES}
+_REVISION = {"type": "string", "pattern": "[a-f0-9]{64}"}
+_PAGE = {"offset": _OFFSET, "revision": _REVISION}
+_RESERVE = 190
+
+
+def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
+    target = project_path(root, str(args["path"]))
+    rel = target.relative_to(root)
+    with project.parent(root, rel) as fd:
+        image = project.image(target, fd)
+    if args.get("revision", image.revision) != image.revision:
+        raise ValueError(project.STALE)
+    text = image.data.decode()
+    if "offset" in args and "from_line" in args:
+        raise ValueError("Use offset or from_line, not both.")
+    start = int(args.get("offset", 0))
+    for _ in range(int(args.get("from_line", 1)) - 1):
+        start = text.find("\n", start) + 1
+        if start == 0:
+            raise ValueError("No lines at this position.")
+    if start > len(text) or (start and start == len(text)):
+        raise ValueError("No text at this position.")
+    page = cut_inert(text[start : start + budget], budget - _RESERVE)
+    if "lines" in args:
+        page = "".join(page.splitlines(keepends=True)[: int(args["lines"])])
+    end = start + len(page)
+    more = end < len(text)
+    note = f"Local revision {image.revision}. " + (
+        f"Truncated. Continue with offset={end} and this revision." if more else "Complete."
     )
-    for entry in sorted(entries, key=lambda p: (not p.is_dir(), p.name.lower()))[:200]:
+    request = current_request()
+
+    def delivered(body: str) -> None:
+        if not request or not body.startswith(f'<data origin="file">{inert(page)}</data>'):
+            return
+        key = rel.as_posix()
+        previous = request.inspections.get(key)
+        if start and (not previous or previous[:2] != (image.revision, len(text[:start].encode()))):
+            return
+        request.inspections[key] = (image.revision, len(text[:end].encode()), request.message)
+
+    return Result(page, origin=Origin.FILE, note=note, delivered=delivered, truncated=more)
+
+
+type Row = tuple[str, FileReference, str]
+
+
+def _rows(rows: Iterator[Row], args: dict[str, Any], budget: int, limit: int) -> Result:
+    offset = int(args.get("offset", 0))
+    selected: list[Row] = []
+    digest = hashlib.sha256()
+    used = 0
+    more = False
+    for index, row in enumerate(rows):
+        digest.update(repr(row).encode())
+        if index < offset:
+            continue
+        size = inert_chars(row[0]) + 1
+        if len(selected) >= limit or used + size > budget - _RESERVE:
+            more = True
+            continue
+        if not more:
+            selected.append(row)
+            used += size
+    rev = digest.hexdigest()
+    if args.get("revision", rev) != rev:
+        raise ValueError("Results changed. Restart from offset zero.")
+    if more and not selected:
+        raise ValueError("Entry exceeds the available result budget.")
+    note = f"Local revision {rev}. " + (
+        f"Truncated. Continue with offset={offset + len(selected)} and this revision."
+        if more
+        else "Complete."
+    )
+    return Result(
+        "\n".join(row[0] for row in selected) or "No entries.",
+        origin=Origin.FILE,
+        entries=tuple(row[1] for row in selected),
+        prose="\n".join(row[2] for row in selected),
+        note=note,
+        truncated=more,
+    )
+
+
+def _list_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
+    target = project_path(root, str(args.get("path", ".")))
+    for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower(), p.name)):
+        rel = entry.relative_to(root)
+        if reserved(rel) or entry.is_symlink() or _protected(entry) or not str(rel).isprintable():
+            continue
+        info = entry.lstat()
         kind = "dir" if entry.is_dir() else "file"
-        rel = entry.relative_to(root.resolve()).as_posix()
-        size = entry.stat().st_size if entry.is_file() and not entry.is_symlink() else 0
-        lines.append(f"{kind:4} {rel}" + (f" ({format_size(size)})" if kind == "file" else ""))
-    return Result("\n".join(lines) if lines else "Folder is empty.", origin=Origin.FILE)
+        key = rel.as_posix()
+        size = f" ({format_size(info.st_size)})" if kind == "file" else ""
+        yield f"{kind:4} {key}{size}", FileReference(key, project.revision(info), "list_files"), ""
 
 
-def _read_folder_file(root: Path, args: dict[str, Any]) -> Result:
-    try:
-        target = project_path(root, str(args["path"]))
-    except ValueError as exc:
-        return Result(str(exc), ok=False)
-    if not target.is_file():
-        return Result(f"{args['path']} does not exist.", ok=False)
-    start = int(args.get("from_line", 1))
-    count = int(args.get("lines", MAX_READ_BYTES))
-    with target.open("rb") as handle:
-        for _ in range(start - 1):
-            if not handle.readline(MAX_SCAN_BYTES + 1 - handle.tell()):
-                return Result("No lines at this position.", ok=False)
-            if handle.tell() > MAX_SCAN_BYTES:
-                return Result("Line exceeds the project scan limit.", ok=False)
-        raw = handle.read(MAX_READ_BYTES + 1)
-    return _line_page(raw, start, count)
+def _search_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
+    query = str(args["query"]).lower()
+    for dirpath, dirnames, filenames in os.walk(root):
+        directory = Path(dirpath)
+        dirnames[:] = [
+            d
+            for d in sorted(dirnames)
+            if d not in _SKIP_DIRS
+            and not reserved(Path(d))
+            and not (directory / d).is_symlink()
+            and not _protected(directory / d)
+        ]
+        for name in sorted(filenames):
+            file = directory / name
+            rel = file.relative_to(root)
+            if reserved(rel) or not str(rel).isprintable() or file.is_symlink() or _protected(file):
+                continue
+            try:
+                with project.parent(root, rel) as fd:
+                    image = project.image(file, fd, MAX_READ_BYTES)
+            except ValueError, OSError:
+                continue
+            for lineno, line in enumerate(image.data.decode().splitlines(), 1):
+                if query in line.lower():
+                    excerpt = line.strip()[:160]
+                    yield (
+                        f"{rel.as_posix()}:{lineno}: {excerpt}",
+                        FileReference(rel.as_posix(), image.revision, "search_files"),
+                        excerpt,
+                    )
 
 
 def _line_page(raw: bytes, start: int, count: int) -> Result:
@@ -491,96 +650,6 @@ def _line_page(raw: bytes, start: int, count: int) -> Result:
     return Result(selected.decode("utf-8", errors="replace"), origin=Origin.FILE, note=note)
 
 
-def _file_hits(file: Path, base: Path, query: str, limit: int) -> list[str]:
-    if file.is_symlink() or not file.is_file() or _protected(file):
-        return []
-    try:
-        if file.stat().st_size > MAX_READ_BYTES:
-            return []
-        text = file.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return []
-    rel = file.relative_to(base).as_posix()
-    out: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        if query in line.lower():
-            out.append(f"{rel}:{lineno}: {line.strip()[:160]}")
-            if len(out) >= limit:
-                break
-    return out
-
-
-def _search_folder(root: Path, args: dict[str, Any]) -> Result:
-    query = str(args["query"]).lower()
-    hits: list[str] = []
-    base = root.resolve()
-    for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = [
-            d
-            for d in sorted(dirnames)
-            if d not in _SKIP_DIRS
-            and not reserved(Path(d))
-            and not (Path(dirpath) / d).is_symlink()
-            and not _protected(Path(dirpath) / d)
-        ]
-        for name in sorted(filenames):
-            if reserved(Path(name)):
-                continue
-            hits.extend(_file_hits(Path(dirpath) / name, base, query, MAX_SEARCH_HITS - len(hits)))
-            if len(hits) >= MAX_SEARCH_HITS:
-                return Result("\n".join(hits), origin=Origin.FILE)
-    return Result("\n".join(hits) if hits else "No matches found.", origin=Origin.FILE)
-
-
-def _updated_bytes(target: Path, args: dict[str, Any]) -> bytes:
-    """Apply one unambiguous change without normalizing newlines outside it.
-
-    Raises:
-        ValueError: the target or requested replacement is ambiguous or invalid.
-    """
-    mode = args.get("mode", "write")
-    data = str(args["content"]).encode("utf-8")
-    if mode != "edit" and "find" in args:
-        msg = "Use mode edit with find."
-        raise ValueError(msg)
-    if mode == "write":
-        return data
-    if not target.is_file() or target.stat().st_size > MAX_WRITE_BYTES:
-        msg = "Choose an existing text file within the project size limit."
-        raise ValueError(msg)
-    old = target.read_bytes()
-    old.decode("utf-8")
-    if mode == "append":
-        return old + data
-    find = str(args.get("find", "")).encode("utf-8")
-    if mode != "edit" or not find or old.find(find) < 0 or old.find(find) != old.rfind(find):
-        msg = "Edit refused. Read the file and supply one unique exact passage in find."
-        raise ValueError(msg)
-    return old.replace(find, data, 1)
-
-
-def _write_folder_file(
-    root: Path, args: dict[str, Any], notify: Callable[[Path, int], None]
-) -> Result:
-    try:
-        target = project_path(root, str(args["path"]))
-    except ValueError as exc:
-        return Result(str(exc), ok=False)
-    try:
-        encoded = _updated_bytes(target, args)
-    except (OSError, ValueError) as exc:
-        return Result(str(exc), ok=False)
-    if len(encoded) > MAX_WRITE_BYTES:
-        return Result(f"File exceeds the {format_size(MAX_WRITE_BYTES)} write limit.", ok=False)
-    if target.exists() and not target.is_file():
-        return Result("Choose a regular file.", ok=False)
-    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
-    write_atomic_bytes(target, encoded, mode)
-    rel = target.relative_to(root.resolve())
-    notify(rel, len(encoded))
-    return Result(f"Wrote {rel.as_posix()} ({format_size(len(encoded))}).", acted=True)
-
-
 _EXCERPT = 320
 
 
@@ -598,6 +667,17 @@ def edit_preview(label: str, args: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
+def _read_lines(root: Path, args: dict[str, Any]) -> Result:
+    target = project_path(root, str(args["path"]))
+    with project.parent(root, target.relative_to(root)) as fd:
+        data = project.image(target, fd).data
+    start = int(args.get("from_line", 1))
+    raw = b"".join(data.splitlines(keepends=True)[start - 1 :])
+    if start > 1 and not raw:
+        raise ValueError("No lines at this position.")
+    return _line_page(raw, start, int(args.get("lines", MAX_READ_BYTES)))
+
+
 def file_operations(
     root: Path,
     *,
@@ -607,22 +687,36 @@ def file_operations(
     """Return list, read, search, and write operations scoped to the tester's trusted folder."""
     notify = on_written or report_written_file
 
-    def write(args: dict[str, Any]) -> Result:
-        if (
-            gate is not None
-            and not gate.yolo
-            and gate.confirm_edit is not None
-            and not gate.confirm_edit(
-                edit_preview(
-                    str(args.get("mode", "write")).capitalize()
-                    + " "
-                    + terminal_text(str(args["path"])),
-                    args,
-                )
+    root = root.resolve()
+    access = gate or CommandGate()
+    if not hasattr(access, "journal"):
+        access.journal = Journal(root)
+    bound = project.identity(root)
+
+    def perform(name: str, args: dict[str, Any]) -> Result:
+        if root.is_symlink() or project.identity(root) != bound or not access.allowed():
+            raise ValueError("Project access changed. Trust the folder before continuing.")
+        if name == "list_files":
+            return _rows(_list_folder(root, args), args, access.budget, 200)
+        if name == "search_files":
+            return _rows(_search_folder(root, args), args, access.budget, MAX_SEARCH_HITS)
+        if name == "read_file":
+            if gate is None and not {"offset", "revision"}.intersection(args):
+                return _read_lines(root, args)
+            return _read_folder_file(root, args, access.budget)
+        target = project_path(root, str(args["path"]))
+        return project.write(root, target.relative_to(root), args, access, notify)
+
+    def dispatch(name: str, args: dict[str, Any]) -> Result:
+        try:
+            return perform(name, args)
+        except (OSError, ValueError) as exc:
+            return Result(
+                str(exc),
+                ok=False,
+                category="stale" if str(exc) == project.STALE else "invalid",
+                origin=Origin.FILE,
             )
-        ):
-            return Result("File edit refused.", ok=False)
-        return _write_folder_file(root, args, notify)
 
     return [
         Operation(
@@ -630,10 +724,11 @@ def file_operations(
             description="List files and folders inside the trusted project folder.",
             parameters={
                 "type": "object",
-                "properties": {"path": {"type": "string", "maxLength": 200}},
+                "properties": {**_PAGE, "path": {"type": "string", "maxLength": 200}},
                 "additionalProperties": False,
             },
-            run=lambda args: _list_folder(root, args),
+            run=lambda args: dispatch("list_files", args),
+            audit_text=False,
             side_effect=False,
             contained=False,
         ),
@@ -644,13 +739,15 @@ def file_operations(
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    **_PAGE,
                     "from_line": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
                     "lines": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
                 },
                 "required": ["path"],
                 "additionalProperties": False,
             },
-            run=lambda args: _read_folder_file(root, args),
+            run=lambda args: dispatch("read_file", args),
+            audit_text=False,
             side_effect=False,
             contained=False,
         ),
@@ -659,33 +756,42 @@ def file_operations(
             description="Search text files inside the trusted project folder for a substring.",
             parameters={
                 "type": "object",
-                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "properties": {
+                    **_PAGE,
+                    "query": {"type": "string", "minLength": 1, "maxLength": 200},
+                },
                 "required": ["query"],
                 "additionalProperties": False,
             },
-            run=lambda args: _search_folder(root, args),
+            run=lambda args: dispatch("search_files", args),
+            audit_text=False,
             side_effect=False,
             contained=False,
         ),
         Operation(
             name="write_file",
-            description="Write a project file. Default write replaces it. For edits set "
+            description="Create a new local file. Read existing text first. For edits set "
             "mode=edit, find=one unique exact passage and content=its replacement. "
-            "Use append to add content at the end.",
+            "Append adds text. Write needs a reason and review. Restore with empty content.",
             parameters={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
                     "content": {"type": "string", "maxLength": MAX_WRITE_BYTES},
-                    "mode": {"type": "string", "enum": ["write", "edit", "append"]},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["create", "write", "edit", "append", "restore"],
+                    },
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 300},
                     "find": {"type": "string", "minLength": 1, "maxLength": MAX_WRITE_BYTES},
                 },
                 "required": ["path", "content"],
                 "additionalProperties": False,
             },
-            run=write,
+            run=lambda args: dispatch("write_file", args),
+            audit_text=False,
             verbatim=frozenset({"content", "find"}),
-            hashed=frozenset({"content", "find"}),
+            hashed=frozenset({"content", "find", "reason"}),
             targets=("path",),
             side_effect=True,
             contained=False,
@@ -793,3 +899,133 @@ def _run_install(command: list[str], cwd: Path, env: dict[str, str]) -> bool:
         ).returncode
         == 0
     )
+
+
+def preview_browser(root: Path) -> str | None:
+    """Find installed isolated preview support without starting or installing it."""
+    browser = shutil.which("agent-browser")
+    if (
+        sys.platform != "linux"
+        or not browser
+        or not Path(browser).is_absolute()
+        or Path(browser).resolve().is_relative_to(root)
+        or not all(
+            os.access(path, os.X_OK)
+            for path in ("/usr/bin/bwrap", "/usr/bin/python3", "/usr/lib/chromium/chromium")
+        )
+    ):
+        return None
+    return browser
+
+
+def launch_preview(root: Path, folder: Path, build: str) -> subprocess.Popen[bytes]:
+    """Start only the shipped worker in a fresh network namespace.
+
+    Raises:
+        ValueError: this platform cannot isolate the browser.
+    """
+    browser = preview_browser(root)
+    if not browser:
+        raise ValueError("Isolated browser unavailable. Rendered checks are blocked.")
+    argv = [
+        "/usr/bin/bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib",
+        "/lib64",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--ro-bind",
+        "/etc/fonts",
+        "/etc/fonts",
+        "--ro-bind",
+        browser,
+        "/agent-browser",
+        "--ro-bind",
+        str(folder),
+        "/build",
+        "--ro-bind",
+        str(Path(__file__).with_name("preview_worker.py")),
+        "/worker.py",
+        "--ro-bind",
+        str(Path(__file__)),
+        "/gate.py",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/profile",
+        "--chdir",
+        "/profile",
+        "/usr/bin/python3",
+        "-I",
+        "-S",
+        "/gate.py",
+        build,
+    ]
+    env = {
+        "HOME": "/profile",
+        "TMPDIR": "/profile",
+        "PATH": "/usr/bin",
+        "AGENT_BROWSER_NO_VERSION_CHECK": "1",
+        "AGENT_BROWSER_SOCKET_DIR": "/profile/socket",
+        "PIPEWIRE_REMOTE": "/nonexistent",
+        "PULSE_SERVER": "unix:/nonexistent",
+    }
+    return subprocess.Popen(
+        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
+
+
+def _browser_batch(commands: list[list[str]]) -> list[dict[str, Any]]:
+    argv = [
+        "/agent-browser",
+        "--session",
+        "preview",
+        "--json",
+        "--headed",
+        "false",
+        "--executable-path",
+        "/usr/lib/chromium/chromium",
+        "--no-webmcp",
+        "--engine",
+        "chrome",
+        "--proxy-bypass",
+        "<-loopback>",
+        "--args",
+        (
+            "--mute-audio\n--disable-quic\n--disable-background-networking\n"
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp\n--deny-permission-prompts\n"
+            "--disable-extensions\n--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+        ),
+        "batch",
+        "--bail",
+    ]
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(
+            argv,
+            input=json.dumps(commands).encode(),
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            timeout=16,
+            check=True,
+        )
+        output.seek(0)
+        rows = json.loads(output.read(2_000_000))
+    if len(rows) != len(commands) or not all(row.get("success") for row in rows):
+        raise ValueError("Browser action failed.")
+    return [row["result"] for row in rows]
+
+
+if __name__ == "__main__" and __file__ == "/gate.py":
+    runpy.run_path("/worker.py")["serve"](_browser_batch)

@@ -188,6 +188,9 @@ _UPDATE_ERRORS: dict[type[Exception], Answer] = {
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be updated."),
 }
 _DELETE_ERRORS: dict[type[Exception], Answer] = {
+    WorkspaceStaleError: Answer.error(
+        HTTPStatus.CONFLICT, "This file changed. Read it again before deleting."
+    ),
     **_CHANGE_ERRORS,
     ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Use a valid workspace path to delete."),
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be deleted."),
@@ -372,18 +375,28 @@ def update(
     )
 
 
-def delete(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
+def delete(
+    chat: ChatService, profile: str, body: dict[str, object], *, conditional: bool = False
+) -> Answer:
     """Delete a file or folder in the profile's workspace."""
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     rel = body.get("path")
     recursive = body.get("recursive", False)
+    revision = body.get("revision")
+    if (conditional or "revision" in body) and not isinstance(revision, str):
+        return Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
     if not isinstance(rel, str) or not isinstance(recursive, bool):
         return Answer.error(HTTPStatus.BAD_REQUEST, "Choose a workspace path to delete.")
     return _change(
         chat,
         profile,
-        lambda mount: delete_file(mount, rel, recursive=recursive),
+        lambda mount: delete_file(
+            mount,
+            rel,
+            recursive=recursive,
+            revision=revision if isinstance(revision, str) else None,
+        ),
         _DELETE_ERRORS,
     )
 

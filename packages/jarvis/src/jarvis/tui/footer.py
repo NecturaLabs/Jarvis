@@ -138,6 +138,13 @@ class StatusInfo:
             location = fit(self.cwd.rsplit("/", 1)[-1], room)
         return location if get_cwidth(location) + 2 <= room else ""
 
+    def _mode_hint(self, width: int, *, separate: bool) -> str:
+        if self.mode is PermissionMode.READ_ONLY:
+            return ""
+        if separate and width < _FULL_HINT_COLUMNS:
+            return " (SHIFT+TAB)"
+        return " (SHIFT+TAB to cycle)"
+
     def toolbar_text(self, width: int = 100, *, separate: bool = False) -> FormattedText:
         """Keep active input and permission indicators visible before optional details."""
         available = max(0, width - 2)
@@ -146,9 +153,8 @@ class StatusInfo:
         if self.notice and room > len(" · …"):
             indicators.append(("class:toolbar.warn", fit(self.notice, room - 3)))
             room -= get_cwidth(indicators[-1][1]) + 3
-        hint = " (SHIFT+TAB to cycle)"
+        hint = self._mode_hint(width, separate=separate)
         if separate:
-            hint = " (SHIFT+TAB)" if width < _FULL_HINT_COLUMNS else hint
             if width < _HINT_COLUMNS or room < len(hint) + 21 or self.notice:
                 hint = ""
             room -= len(hint)
@@ -206,6 +212,7 @@ class StatusInfo:
                 )
             )
         style = {
+            PermissionMode.READ_ONLY: "class:toolbar.mode",
             PermissionMode.ASK: "class:toolbar.mode",
             PermissionMode.AUTO_EDIT: "class:toolbar.warn",
             PermissionMode.YOLO: "class:toolbar.rec",

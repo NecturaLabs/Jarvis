@@ -178,3 +178,11 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("web_search", "count"),
         ("web_search", "read"),
     }
+
+
+def test_client_size_counts_only_loaded_groups(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--client", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ask"]["tools"] > data["untrusted"]["tools"]
+    assert data["ask"]["groups"]["guides"] > 0
+    assert data["ask"]["first_call"] == data["ask"]["system"] + data["ask"]["schemas"]

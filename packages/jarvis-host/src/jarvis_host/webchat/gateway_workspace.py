@@ -37,6 +37,7 @@ POST_ROUTES: Final = frozenset(
         "/gateway/v1/workspace/update",
         "/gateway/v1/workspace/rename",
         "/gateway/v1/workspace/delete",
+        "/gateway/v1/workspace/delete-if-current",
     }
 )
 ROUTES: Final = GET_ROUTES | POST_ROUTES
@@ -116,7 +117,10 @@ class WorkspaceGateway:
         if url.path == "/gateway/v1/workspace/download":
             return workspace_api.download(self.chat, auth, url.query, meter=self._meter())
         if url.path in {"/gateway/v1/workspace/files", "/gateway/v1/workspace/file"}:
-            return workspace_api.files(self.chat, auth, url.path, url.query, meter=self._meter())
+            answer = workspace_api.files(self.chat, auth, url.path, url.query, meter=self._meter())
+            if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
+                answer.body["conditional_delete"] = True
+            return answer
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 
     def serve_post(
@@ -144,6 +148,9 @@ class WorkspaceGateway:
                 self.chat, auth, body, meter=self._meter()
             ),
             "/gateway/v1/workspace/rename": lambda: workspace_api.rename(self.chat, auth, body),
+            "/gateway/v1/workspace/delete-if-current": lambda: workspace_api.delete(
+                self.chat, auth, body, conditional=True
+            ),
             "/gateway/v1/workspace/delete": lambda: workspace_api.delete(self.chat, auth, body),
         }
         handler = handlers.get(path)

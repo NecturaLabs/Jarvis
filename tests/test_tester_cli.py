@@ -156,7 +156,15 @@ class FakeGateway:
         if path == "/gateway/v1/workspace/file":
             rel = req.url.params["path"]
             return httpx.Response(
-                200, json={"path": rel, "content": self.files[rel], "binary": False}
+                200,
+                json={
+                    "path": rel,
+                    "content": self.files[rel],
+                    "binary": False,
+                    "revision": "b" * 64,
+                    "truncated": False,
+                    "conditional_delete": True,
+                },
             )
         if path == "/gateway/v1/workspace/files":
             prefix = req.url.params.get("path", "")
@@ -166,7 +174,7 @@ class FakeGateway:
                 if not prefix or p.startswith(prefix + "/")
             ]
             return httpx.Response(200, json={"entries": entries})
-        if path == "/gateway/v1/workspace/delete":
+        if path == "/gateway/v1/workspace/delete-if-current":
             body = json.loads(req.content)
             self.files.pop(body["path"], None)
             return httpx.Response(200, json={"deleted": body["path"]})
@@ -415,11 +423,14 @@ def test_gateway_usage_and_remote_workspace_artifacts(tmp_path: Path) -> None:
         .ok
     )
     assert "artifacts/research/study.md" in art_ops["artifact_list"].run({}).text
+    ops = {op.name: op for op in ws.workspace_operations()}
+    assert ops["workspace_read"].run({"path": "artifacts/research/study.md"}).ok
     assert (
         art_ops["artifact_update"]
         .run({"path": "artifacts/research/study.md", "content": "# Study v2\n"})
         .ok
     )
+    assert ops["workspace_read"].run({"path": "artifacts/research/study.md"}).text == "# Study v2\n"
     assert art_ops["artifact_delete"].run({"path": "artifacts/research/study.md"}).ok
 
 

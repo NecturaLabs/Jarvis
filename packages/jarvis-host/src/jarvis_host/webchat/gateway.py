@@ -304,7 +304,7 @@ class Gateway:
             exchange.answer(
                 HTTPStatus.CONFLICT,
                 error("Another call from this account is still running.", "busy"),
-                (("Retry-After", str(BUSY_RETRY_S)),),
+                (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
         extra = (
@@ -324,7 +324,7 @@ class Gateway:
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 error("The server is busy. Try again shortly.", "busy"),
-                (("Retry-After", str(BUSY_RETRY_S)),),
+                (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
         except ChatStoppedError:  # the computer left while it waited: nothing was sent on

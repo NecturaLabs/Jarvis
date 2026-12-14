@@ -1,0 +1,165 @@
+"""Bounded command output and evidence for local process exits."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import stat
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from jarvis.client.instructions import reserved
+from jarvis.client.project import revision
+from jarvis.client.recovery import digest
+from jarvis.operations import Result, current_request
+from jarvis.policy import action_hash
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.client.gate import CommandGate
+
+MAX_FILES = 10000
+_MAX_PATHS = 50
+
+
+@dataclass(slots=True)
+class Inventory:
+    """Fingerprints include untracked files. Omitted files prevent a whole-project claim."""
+
+    files: dict[str, str] = field(default_factory=dict)
+    pages: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+    incomplete: bool = False
+
+    @property
+    def key(self) -> str:
+        """Identify this inventory, including its gaps."""
+        return digest(json.dumps([self.files, self.incomplete], sort_keys=True).encode())
+
+    def missed(self, _error: OSError) -> None:
+        """Record an unreadable directory."""
+        self.incomplete = True
+
+
+def inventory(root: Path) -> Inventory:
+    """Collect metadata without executing project code or following links."""
+    result = Inventory()
+    for base, dirs, names in os.walk(root, onerror=result.missed):
+        for name in [*dirs, *names]:
+            path = Path(base) / name
+            if len(result.files) >= MAX_FILES:
+                result.incomplete = True
+                return result
+            if name in {".git", "node_modules", ".venv", "__pycache__"} or reserved(Path(name)):
+                result.incomplete = True
+                if name in dirs:
+                    dirs.remove(name)
+                continue
+            try:
+                info = path.lstat()
+            except OSError:
+                result.incomplete = True
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                relative = path.relative_to(root).as_posix()
+                result.files[relative] = revision(info)
+                if name == "index.html":
+                    result.pages[relative] = info.st_dev, info.st_ino, info.st_size
+    return result
+
+
+def direct(command: str) -> list[str]:
+    """Parse a direct command and reject shell composition.
+
+    Raises:
+        ValueError: the command is blank or contains shell syntax.
+    """
+    if any(c in command for c in "|;&<>\n`$"):
+        raise ValueError("Run one executable directly. Shell pipelines cannot verify a check.")
+    argv = shlex.split(command, posix=os.name != "nt")
+    if not argv or Path(argv[0]).stem.lower() in {
+        "sh",
+        "bash",
+        "zsh",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "fish",
+        "dash",
+    }:
+        raise ValueError("Use a single check executable without a shell.")
+    return argv
+
+
+def execute(
+    root: Path, gate: CommandGate, timeout: int, args: dict[str, Any], run: Callable[..., Result]
+) -> Result:
+    """Record intent, receipt and coverage on both successful and unsuccessful commands."""
+    command = str(args["command"])
+    check = args.get("mode") == "check"
+    request = current_request()
+    if request and "write_file" in request.blocked:
+        return Result(
+            "A local edit was denied. Do not bypass it with a command.", ok=False, category="denied"
+        )
+    if check:
+        try:
+            direct(command)
+        except ValueError as exc:
+            return Result(str(exc), ok=False, category="invalid")
+    key = action_hash("run_command", args)
+    journal = gate.journal
+    if not gate.allowed() or not gate.approve(command) or not gate.allowed():
+        if check:
+            journal.observe(key, "exit", "blocked", "not started", "")
+        return Result("Command refused. Do not work around it.", ok=False, category="denied")
+    old = inventory(root)
+    journal.begin("run_command", digest((key + old.key).encode()) if check else key)
+    result = run(
+        command,
+        root,
+        timeout_s=min(timeout, request.time_left()) if request else timeout,
+        on_output=gate.on_output,
+        cancelled=request.cancelled if request else lambda: False,
+        check=check,
+    )
+    new = inventory(root)
+    changed = sorted(
+        path
+        for path in old.files.keys() | new.files.keys()
+        if old.files.get(path) != new.files.get(path)
+    )
+    gaps = old.incomplete or new.incomplete or len(changed) > _MAX_PATHS
+    journal.actions[-1].update(changed=changed[:_MAX_PATHS], incomplete=gaps)
+    status = "uncertain" if result.uncertain else ("ok" if result.ok else "failed")
+    journal.finish(status)
+    if check and result.ok:
+        journal.builds.update(_outputs(old, new))
+    if check:
+        verdict = (
+            "verified" if result.ok else ("failed" if result.exit_code is not None else "blocked")
+        )
+        journal.observe(key, "exit", verdict, str(result.exit_code), new.key)
+    else:
+        journal.observe(key, "shell", "unverified", str(result.exit_code), new.key)
+    note = (
+        "Direct process exit only." if check else "Shell exit only. Pipeline stages are unverified."
+    )
+    if changed or gaps:
+        note += f" {len(changed)} project changes. Shell changes cannot be restored."
+    if gaps:
+        note += " Inventory incomplete."
+    return replace(result, note=f"{result.note} {note}".strip())
+
+
+def _outputs(old: Inventory, new: Inventory) -> dict[str, str]:
+    # Metadata alone cannot establish a fresh output. In-place rewrites the same size
+    # as an earlier build need a clean build directory to disambiguate.
+    revision_key = new.key
+    return {
+        path.removesuffix("/index.html"): revision_key
+        for path, identity in new.pages.items()
+        if path.endswith("/index.html") and old.pages.get(path) != identity
+    }

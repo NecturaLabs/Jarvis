@@ -38,6 +38,7 @@ class GatewayAcpServer:
     state_dir: Path | None = None
     transport: Transport | None = None
     yolo: bool = False
+    read_only: bool = False
     _write_lock: threading.Lock = field(default_factory=threading.Lock)
     _workers: list[threading.Thread] = field(default_factory=list)
     _sessions: dict[str, TesterRuntime] = field(default_factory=dict)
@@ -111,6 +112,8 @@ class GatewayAcpServer:
                 cfg=config.load(),
                 options=RuntimeOptions(
                     state_dir=self.state_dir,
+                    channel="editor",
+                    read_only=self.read_only,
                     project_access=self.yolo or trust.is_trusted(folder, state_dir=self.state_dir),
                     prompt=lambda _msg: "n",  # non-interactive ACP denies unapproved shell
                     transport=self.transport,
@@ -154,6 +157,7 @@ class GatewayAcpServer:
 
     def _tool_update(self, sid: str, call: CallShown, active: dict[str, str]) -> None:
         title, detail = tool_badge(call)
+        new = call.digest not in active
         step_id = active.setdefault(call.digest, uuid.uuid4().hex)
         if call.text is not None:
             active.pop(call.digest, None)
@@ -162,7 +166,7 @@ class GatewayAcpServer:
             {
                 "sessionId": sid,
                 "update": {
-                    "sessionUpdate": "tool_call" if call.text is None else "tool_call_update",
+                    "sessionUpdate": "tool_call" if new else "tool_call_update",
                     "toolCallId": step_id,
                     "title": fit(redact(f"{title} {detail}".strip()), 110),
                     "status": "in_progress"
@@ -201,6 +205,7 @@ class GatewayAcpServer:
 
         failure: tuple[int, str] | None = None
         try:
+            runtime.refresh()
             reply = runtime.agent.handle(
                 prompt_text,
                 Hooks(cancelled=cancel.is_set, preview=_on_preview, call_shown=_on_call),
@@ -236,6 +241,8 @@ class GatewayAcpServer:
             self.handle_message(parsed, background=True)
         for worker in self._workers:
             worker.join()
+        for runtime in self._sessions.values():
+            runtime.agent.release_operations()
         return 0
 
 

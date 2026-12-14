@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Local edits now check the file again before saving. Jarvis can restore its last
+  edit while the file still matches. Use `--read-only` for a review without changes.
+  The CLI has guides for repairs, frontend design, rendered checks and documentation.
+  It distinguishes a command’s exit status from an observed browser result.
+- Remote updates and deletions use the revision Jarvis read. When another session
+  changes the file, Jarvis leaves the newer version in place.
 - Resuming a session replaces the open chat with its saved messages. The same
   transcript appears when you start Jarvis with `-r` or `-c`. The picker lists each
   session’s name, last activity and estimated conversation size in tokens.

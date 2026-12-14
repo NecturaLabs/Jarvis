@@ -3,6 +3,7 @@
 import itertools
 import json
 import logging
+import time
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.agent.calls import AgentCalls
@@ -380,9 +381,7 @@ class AgentSteps(AgentCalls):
                 mode=str(self._mode),
                 heard=turn.request is not None and Origin.PC_AUDIO.value in turn.request.outside,
             )
-        calls = self._unique(objs(message.get("tool_calls")))
-        if only_answer:
-            calls = [c for c in calls if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
+        calls = self._unique(objs(message.get("tool_calls")), hooks, only_answer=only_answer)
         return self._answered(turn, hooks, message, calls)
 
     def _answered(
@@ -582,6 +581,14 @@ class AgentSteps(AgentCalls):
         if part is not None:
             turn.part = part
             return self._act(turn, hooks, message, [*calls[:-1], part], cut=True)
+        if self._registry.client:
+            for call in calls if turn.call_cut else calls[-1:]:
+                self._terminal(
+                    str(obj(call.get("function")).get("name", "")),
+                    Result("Incomplete call. No action taken.", ok=False, category="invalid"),
+                    hooks,
+                    time.monotonic(),
+                )
         if turn.call_cut:
             return CALL_TOO_LONG
         turn.call_cut = True

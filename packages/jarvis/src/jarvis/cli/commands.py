@@ -74,6 +74,7 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
             yolo=yolo,
             cfg=config.load(env.config_file),
             options=RuntimeOptions(
+                read_only=bool(getattr(args, "read_only", False)),
                 effort=args.effort,
                 state_dir=env.state_dir,
                 prompt=env.prompt,
@@ -89,7 +90,13 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     except GatewayError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
-    args.print_answer = {"reply": reply, "server": runtime.session.server}
+    finally:
+        runtime.agent.release_operations()
+    args.print_answer = {
+        "reply": reply,
+        "server": runtime.session.server,
+        "checks": list(runtime.gate.journal.checks.values()),
+    }
     if outcomes and outcomes[-1] != "completed":
         args.print_answer["error"] = reply
         print(reply, file=sys.stderr)
@@ -168,6 +175,11 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     tool_names = [
         "use_tools",
         "list_files",
+        "read_guide",
+        "preview_open",
+        "preview_inspect",
+        "preview_interact",
+        "preview_close",
         "read_file",
         "search_files",
         "write_file",
@@ -198,6 +210,27 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         "artifact_list",
         "artifact_delete",
     ]
+    folder = Path(args.folder).expanduser().resolve() if args.folder else Path.cwd().resolve()
+    read_only = bool(getattr(args, "read_only", False))
+    if read_only or not gate.preview_browser(folder):
+        tool_names = [name for name in tool_names if not name.startswith("preview_")]
+    if read_only:
+        readable = {
+            "use_tools",
+            "read_guide",
+            "list_files",
+            "read_file",
+            "search_files",
+            "calculate",
+            "web_search",
+            "web_read",
+            "workspace_list",
+            "workspace_read",
+            "artifact_list",
+            "spotify_playlists",
+            "spotify_now_playing",
+        }
+        tool_names = [name for name in tool_names if name in readable]
     args.tools_answer = {"tools": tool_names, "count": len(tool_names)}
     for name in tool_names:
         print(name)
@@ -249,7 +282,10 @@ def cmd_listen(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
             folder,
             yolo=yolo,
             options=RuntimeOptions(
-                state_dir=env.state_dir, prompt=env.prompt, transport=env.transport
+                read_only=bool(getattr(args, "read_only", False)),
+                state_dir=env.state_dir,
+                prompt=env.prompt,
+                transport=env.transport,
             ),
         )
     except (TesterNotSignedInError, GatewayError) as exc:
@@ -304,6 +340,7 @@ def cmd_acp(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
         state_dir=env.state_dir,
         transport=env.transport,
         yolo=bool(getattr(args, "yolo", False)),
+        read_only=bool(getattr(args, "read_only", False)),
     )
     return server.serve_forever()
 
@@ -494,6 +531,7 @@ def dispatch(
             TuiOptions(
                 folder=folder,
                 yolo=bool(args.yolo),
+                read_only=bool(args.read_only),
                 effort=args.effort,
                 continue_last=bool(args.continue_last),
                 resume_id=args.resume_id,

@@ -36,7 +36,13 @@ from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.grounding import printed_paths, read_path
 from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
-from jarvis.operations import OperationError, OperationStoppedError, Result
+from jarvis.operations import (
+    DATA_WRAP_CHARS,
+    OperationError,
+    OperationStoppedError,
+    Result,
+    inert_chars,
+)
 from jarvis.policy import ON_THE_PC, TRUSTED_ORIGINS, Origin
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
@@ -46,7 +52,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from jarvis.agent.hooks import Hooks
-    from jarvis.operations import Operation
+    from jarvis.operations import Operation, Request
 
 _UNKNOWN = "unknown operation"
 _NOT_LOOK_UPS = frozenset(
@@ -132,7 +138,10 @@ class AgentCalls(AgentGate):
                     for call, result in zip(group, ran, strict=True)
                 )
                 continue
-            results += (self._record(call, waits, turn, tried=False) for call in group)
+            for call in group:
+                if self._registry.client:
+                    self._terminal(call_name(call), waits, hooks, time.monotonic())
+                results.append(self._record(call, waits, turn, tried=False))
         # A repeat is told to use the result it already has, and the request goes on; a model that
         # only repeats calls again after reading that is stuck, and may only answer.
         turn.repeated = turn.repeated + 1 if results and all(r is REPEATED for r in results) else 0
@@ -210,6 +219,23 @@ class AgentCalls(AgentGate):
             return None
         return read_path(obj(args).get(PATH_ARG))
 
+    def _remember_source(
+        self, request: Request, call: dict[str, Any], result: Result, body: str, cap: int
+    ) -> None:
+        name = call_name(call)
+        # What the model read (`body` below is cut to the same room), listings included: a
+        # file's line, a window title or a process name is for anyone to write.
+        if self._registry.client:
+            complete = result.ok and inert_chars(result.text) + DATA_WRAP_CHARS <= cap
+            request.saw(
+                result.origin.value,
+                body,
+                entries=result.entries if complete else (),
+                prose=result.prose,
+            )
+        else:
+            request.saw(result.origin.value, body, printed=self._printed(name, call, body))
+
     def _record(
         self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
     ) -> Result:
@@ -268,9 +294,7 @@ class AgentCalls(AgentGate):
             ):
                 turn.outside = result.origin.value
             if turn.request is not None:
-                # What the model read (`body` below is cut to the same room), listings included: a
-                # file's line, a window title or a process name is for anyone to write.
-                turn.request.saw(result.origin.value, body, printed=self._printed(name, call, body))
+                self._remember_source(turn.request, call, result, body, cap)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
             body = wrapped_data(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper

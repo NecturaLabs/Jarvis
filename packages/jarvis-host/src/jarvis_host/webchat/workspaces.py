@@ -547,12 +547,24 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
         raise OSError
 
 
-def delete_file(root: Path, rel: str, *, recursive: bool = False) -> dict[str, object]:
-    """Delete a regular file or folder inside `root` without following symlinks."""
+def delete_file(
+    root: Path, rel: str, *, recursive: bool = False, revision: str | None = None
+) -> dict[str, object]:
+    """Delete an entry. A conditional delete always targets one regular file.
+
+    Raises:
+        ValueError: invalid revision or a recursive conditional delete.
+    """
+    if revision is not None and (recursive or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+        raise ValueError
     parts = _clean_write_parts(root, rel)
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _delete_entry(parent_fd, parts[-1], recursive=recursive)
+        if revision is None:
+            _delete_entry(parent_fd, parts[-1], recursive=recursive)
+        else:
+            _expect_regular_file(parent_fd, parts[-1], revision)
+            os.unlink(parts[-1], dir_fd=parent_fd)
     finally:
         os.close(parent_fd)
     return {"deleted": "/".join(parts)}

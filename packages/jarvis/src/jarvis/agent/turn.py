@@ -170,6 +170,8 @@ class TurnState:
     calls: int = 0
     earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
     step_began: float = 0.0  # when the step in flight asked the model
+    stale: dict[str, tuple[str, tuple[str, int, int] | None]] = field(default_factory=dict)
+    denied: dict[str, tuple[str, str]] = field(default_factory=dict)
     seen: set[str] = field(default_factory=set[str])
     # The calls the remembered conversation holds with their results (`kept_calls`), and those of
     # them the model was already pointed to in this request.
@@ -254,6 +256,7 @@ class ApprovedCall:
     op: Operation
     args: dict[str, Any]
     digest: str
+    began: float = 0.0
 
 
 REPEATED = Result(

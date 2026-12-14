@@ -134,6 +134,15 @@ REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVA
 MAX_ONCE = 64
 
 
+class FileReference(NamedTuple):
+    """One structural path in a delivered result, distinct from text supplied by a file."""
+
+    path: str
+    revision: str
+    source: str
+    namespace: str = "local"
+
+
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
@@ -144,6 +153,8 @@ class Heard(NamedTuple):
     origin: str
     text: str
     listing: bool = False
+    entries: tuple[FileReference, ...] = ()
+    prose: str = ""
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -214,6 +225,10 @@ class Request:
     refused: dict[str, int] = field(default_factory=dict[str, int])
     told: set[str] = field(default_factory=set[str])
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
+    inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
+    blocked: set[str] = field(default_factory=set, repr=False)
+    refused_files: set[str] = field(default_factory=set, repr=False)
+    remote_reads: dict[str, int] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     first_outside: list[str] = field(default_factory=list[str])
@@ -328,7 +343,15 @@ class Request:
         """Whether outside text came into this request itself, not only the conversation's."""
         return bool(self.first_outside)
 
-    def saw(self, origin: str, text: str = "", *, printed: Iterable[str] | None = None) -> None:
+    def saw(
+        self,
+        origin: str,
+        text: str = "",
+        *,
+        printed: Iterable[str] | None = None,
+        entries: tuple[FileReference, ...] = (),
+        prose: str = "",
+    ) -> None:
         """Note that text of `origin` came into the request, and keep `text` to compare with.
 
         `printed` is given for a listing of paths: the paths (in plain form) it printed.
@@ -339,7 +362,9 @@ class Request:
         if not self.first_outside:
             self.first_outside.append(origin)
         if text:
-            self.heard_text.append(Heard(origin, text[:MAX_KEPT], printed is not None))
+            self.heard_text.append(
+                Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
+            )
             kept = sum(len(heard.text) for heard in self.heard_text)
             while kept > MAX_KEPT and len(self.heard_text) > 1:
                 kept -= len(self.heard_text.pop(0).text)
@@ -536,6 +561,15 @@ class Result:
     delivered: Callable[[str], None] | None = None
     note: str = ""
     uncertain: bool = False
+    entries: tuple[FileReference, ...] = ()
+    prose: str = ""
+    change: tuple[str, str] | None = field(default=None, repr=False)
+    category: str = ""
+    dispatched: bool = False
+    source: str = ""
+    exit_code: int | None = None
+    truncated: bool = False
+    elapsed: float | None = None
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""
@@ -856,12 +890,14 @@ class Registry:
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
+        client: bool = False,
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to.
         """
         super().__init__()
+        self.client = client
         self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
@@ -894,7 +930,9 @@ class Registry:
         """Return the same registry without the named operations, which are then not offered."""
         dropped = set(names)
         kept = [op for name, op in self._ops.items() if name not in dropped]
-        return Registry(kept, resets=self._resets, leaves=self._leaves, groups=self._groups)
+        return Registry(
+            kept, resets=self._resets, leaves=self._leaves, groups=self._groups, client=self.client
+        )
 
     def with_replaced(self, operations: Iterable[Operation]) -> Registry:
         """Replace named operations in place in the offered order, keeping the same resets."""
@@ -904,6 +942,7 @@ class Registry:
             resets=self._resets,
             leaves=self._leaves,
             groups=self._groups,
+            client=self.client,
         )
 
     def tool_schemas(

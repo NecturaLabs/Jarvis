@@ -68,8 +68,7 @@ Shift+Tab switches to Auto-accept edits, then YOLO, then back to Ask. Auto-accep
 keeps shell approval separate. YOLO allows shell commands too.
 Starting with `--yolo` also skips the folder question. An approval shortcut selects
 the action. Press Enter to confirm. Session-wide shell approval appears beside the
-mode and expires on a mode change, `/clear` or resume. File approvals show a bounded
-preview before writing.
+mode and expires on a mode change, `/clear` or resume. Local file approvals show the proposed diff. Page through it before you decide.
 
 `tui/composer.py` completes slash commands and project paths after `@`. Enter sends the
 message with the highlighted completion. Tab inserts it without sending.
@@ -80,11 +79,51 @@ several pages, use Page Up and Page Down. Read to the last page before approving
 Esc cancels. `tui/live.py` coordinates the running turn and pauses for approvals. `tui/console.py` removes terminal controls
 from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
 
+## Local edits and checks
+
+Use `jarvis --read-only` for planning or review. This also works with `-p` and
+`jarvis acp --read-only`. The agent can inspect trusted project files but cannot
+write them, launch commands or previews, or change a remote workspace.
+
+The client lists optional groups in `use_tools`. In a project session it can load
+`guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
+audit or documentation. Frontend design includes React and Apple guidance for
+matching targets. These short guides ship with the client. An untrusted editor
+session without `--yolo` has no project guides, local files, commands or previews.
+
+The default write creates a file. For an existing file, Jarvis reads the current
+text or shows a diff for review. An exact edit needs one unique match. Whole-file
+replacement requires an explicit reason and review even in YOLO. Without an
+interactive reviewer, use exact edits. If a file changes during approval, read it
+again. Ask Jarvis to undo its last edit to that file within 24 hours, in the same
+session, if the file still matches. Recovery covers existing text files up to 256 KiB. Shell changes have no
+automatic undo.
+
+Direct checks run one executable with arguments. An exit code describes that
+process alone. To check a rendered measurement, run the production build as a
+direct check and open its fresh output directory. An older build is available
+for inspection but cannot verify the current project. A shell pipeline can hide an earlier failure. After a timeout, check
+the files before continuing. Jarvis records which project entries changed and flags
+gaps in the inventory. It cannot see every change outside the project.
+
+A local preview needs Linux, bubblewrap, an installed `agent-browser` and Chromium
+at `/usr/lib/chromium/chromium`. Jarvis starts a muted browser with a fresh profile
+in a network namespace. Its loopback listener serves a private copy of one static
+build. Each observation returns a new handle, a build digest, control references
+and measurements. Use the newest handle. The default lifetime is three minutes,
+up to 15 minutes within the session. Closing a preview discards the copy. If
+isolation is unavailable, rendered checks stay blocked. The client never installs
+a browser or attaches to an existing development server.
+
+A busy gateway can ask Jarvis to wait before dispatch. Quota refusals, a broken
+stream and an ambiguous network failure end the request. Resume the conversation
+to inspect prior actions and continue explicitly. Jarvis checks local receipts
+against the project and leaves uncertain actions pending.
 ## Tool output
 
 `tui/tool_output.py` formats a supplied tool call, its result and any before and after
-text. It never runs a tool or reads files. The turn runner in `tui/live.py` collects
-snapshots and decides when to print each result. Ctrl+O during a turn toggles
+text. It never runs a tool or reads files. The local writer supplies the original and committed text.
+The turn runner in `tui/live.py` decides when to print each result. Ctrl+O during a turn toggles
 detailed output for subsequent calls. `/steps` shows up to 64 of the last turn’s
 tool results. Choose one for numbered detail, limited to 8,192 characters with
 recognizable tokens masked. This view stays in memory and resets with the next turn.

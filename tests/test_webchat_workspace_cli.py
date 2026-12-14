@@ -402,6 +402,7 @@ def test_remote_client_uses_workspace_wire_format(tmp_path: Path) -> None:
         assert ops["workspace_read"].run({"path": "first.txt"}).text == "first"
         assert "first.txt" in ops["workspace_list"].run({}).text
         assert workspace.rename_file("first.txt", "next.txt")["path"] == "next.txt"
+        assert ops["workspace_read"].run({"path": "next.txt"}).text == "first"
         assert ops["workspace_delete"].run({"path": "next.txt"}).acted
         assert not ops["workspace_read"].run({"path": "next.txt"}).ok
 
@@ -476,3 +477,45 @@ def test_gateway_voice_uses_the_signed_in_profile(
     with ws_server.cli(ws_server.tester_a_token) as client:
         assert client.post("/gateway/v1/speech", json={"text": " "}).status_code == 400
         assert client.post("/gateway/v1/speech", json={"text": "hello"}).content == b"wave"
+
+
+def test_conditional_delete_never_removes_a_new_revision(ws_server: WorkspaceServer) -> None:
+    endpoint = "/gateway/v1/workspace/"
+    target = {"path": "report.txt"}
+    with ws_server.cli(ws_server.tester_a_token) as a, ws_server.cli(ws_server.tester_a_token) as b:
+        assert a.post(endpoint + "create", json={**target, "content": "before"}).status_code == 200
+        preview = a.get(endpoint + "file", params=target).json()
+        observed = {**target, "revision": preview["revision"]}
+        assert (
+            b.post(endpoint + "update", json={**observed, "content": "edited"}).status_code == 200
+        )
+        stale = a.post(endpoint + "delete-if-current", json=observed)
+        assert stale.status_code == 409
+        for revision in ("", None, False, "short"):
+            assert (
+                a.post(
+                    endpoint + "delete-if-current", json={**target, "revision": revision}
+                ).status_code
+                == 400
+            )
+        assert a.post(endpoint + "delete-if-current", json=target).status_code == 400
+        assert a.post(endpoint + "delete", json=observed).status_code == 409
+        current = a.get(endpoint + "file", params=target).json()
+        assert current["conditional_delete"] is True
+        assert current["content"] == "edited"
+        assert (
+            a.post(
+                endpoint + "delete-if-current", json={**target, "revision": current["revision"]}
+            ).status_code
+            == 200
+        )
+        assert a.get(endpoint + "file", params=target).status_code == 404
+
+
+def test_delete_revision_is_for_one_regular_file(tmp_path: Path) -> None:
+    path = tmp_path / "directory"
+    path.mkdir()
+    (path / "keep").write_bytes(b"keep")
+    with pytest.raises(ValueError, match=r"^$"):
+        delete_file(tmp_path, "directory", revision="0" * 64, recursive=True)
+    assert (path / "keep").read_bytes() == b"keep"

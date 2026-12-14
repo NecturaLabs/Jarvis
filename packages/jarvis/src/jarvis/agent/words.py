@@ -7,6 +7,7 @@ from jarvis.agent.claims import (
     asks_what_was_meant,
     claimed_deeds,
     claims_action,
+    claims_verification,
     own_words,
     partial_reply,
     report_of,
@@ -290,6 +291,9 @@ class AgentWords(AgentLongRun):
         self, turn: TurnState, reply: str, lines: Mapping[str, str] | None
     ) -> str | None:
         """Return the reply once its claims of deeds are checked, or None after challenging one."""
+        if self._registry.client and turn.actions and claims_verification(reply):
+            # Only scoped runner results confer verification. Model prose cannot expand them.
+            return self._scope_report(turn, reply)
         if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
         if not claims_action(report_of(reply), worked=turn.worked):
@@ -311,6 +315,23 @@ class AgentWords(AgentLongRun):
             reminder = NO_ACTION_REMINDER
         turn.messages.extend(
             ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+        )
+        return None
+
+    @staticmethod
+    def _scope_report(turn: TurnState, reply: str) -> str | None:
+        if turn.nudged or turn.last:
+            return "I could not confirm that claim. Only the recorded checks establish what passed."
+        turn.nudged = True
+        turn.messages.extend(
+            (
+                {"role": "assistant", "content": reply},
+                {
+                    "role": "user",
+                    "content": "Report what the runner observed and what remains unchecked. "
+                    "Use exact measurements and exit codes. Avoid general verification claims.",
+                },
+            )
         )
         return None
 

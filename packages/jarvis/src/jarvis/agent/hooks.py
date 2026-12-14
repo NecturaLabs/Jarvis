@@ -2,7 +2,7 @@
 
 import hashlib
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import shortcuts
@@ -77,6 +77,7 @@ class CallShown:
     text: str | None = None
     ok: bool = True
     seconds: float | None = None
+    change: tuple[str, str] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

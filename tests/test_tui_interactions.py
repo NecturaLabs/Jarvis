@@ -78,7 +78,7 @@ def test_mode_hint_and_widths() -> None:
             text = fragment_list_to_text(status.session_line(width))
             assert get_cwidth(text) < width
             if width >= 60:
-                assert "SHIFT+TAB" in text
+                assert ("SHIFT+TAB" in text) == (mode is not PermissionMode.READ_ONLY)
                 assert mode.label in text
                 assert "CI failing" in text
 

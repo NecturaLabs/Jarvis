@@ -8,6 +8,7 @@ from enum import StrEnum
 class PermissionMode(StrEnum):
     """How file edits and shell commands are approved during an interactive TUI session."""
 
+    READ_ONLY = "read_only"
     ASK = "ask"
     AUTO_EDIT = "auto_edit"
     YOLO = "yolo"
@@ -15,6 +16,8 @@ class PermissionMode(StrEnum):
     @property
     def label(self) -> str:
         """Short human label shown in the status bar."""
+        if self is PermissionMode.READ_ONLY:
+            return "Read-only"
         if self is PermissionMode.ASK:
             return "Ask"
         if self is PermissionMode.AUTO_EDIT:
@@ -24,7 +27,7 @@ class PermissionMode(StrEnum):
     @property
     def style(self) -> str:
         """Rich theme style name for this mode."""
-        if self is PermissionMode.ASK:
+        if self in {PermissionMode.ASK, PermissionMode.READ_ONLY}:
             return "jarvis.badge.ask"
         if self is PermissionMode.AUTO_EDIT:
             return "jarvis.badge.edit"
@@ -40,5 +43,7 @@ _ORDER: tuple[PermissionMode, ...] = (
 
 def next_mode(current: PermissionMode) -> PermissionMode:
     """Cycle `Ask` -> `Auto-accept edits` -> `YOLO` -> `Ask`."""
+    if current is PermissionMode.READ_ONLY:
+        return current
     idx = _ORDER.index(current)
     return _ORDER[(idx + 1) % len(_ORDER)]

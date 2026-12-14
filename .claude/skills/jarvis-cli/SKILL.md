@@ -21,7 +21,7 @@ personal guidance from its config directory’s `AGENTS.md` and project guidance
 |---|---|
 | `server` | `server`, `source`, `configured`, `default`. Changing the address affects the next login. |
 | `status` | `version`, `signed_in`, `server`, `server_source`, `model`, `model_reachable`, `spotify_linked`, `vad_cached` |
-| `-p` | `command` is `print`, with `reply` and `server` |
+| `-p` | `command` is `print`, with `reply`, `server` and runner `checks`. Use `--read-only` for review |
 | `spotify status` | `configured`, `linked`. Keep the one-use URL from `spotify login` private. |
 | `wake status` | `available`, plus `phrases` and `vad` when the server responds |
 | `update` | `updated` and `build` report the installed release. A source checkout returns `instruction` instead. |

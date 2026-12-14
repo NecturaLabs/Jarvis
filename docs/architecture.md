@@ -36,13 +36,14 @@ The remote voice unit does not depend on Strata. See
 The uv workspace has two source roots. Paths below are relative to
 `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/`.
 
-- `cli/commands.py` and `client/acp.py` share `coding.py` budgets and `instructions.py` guidance.
-  `research.py` and `spotify.py` call the gateway.
-- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`, `viewport.py` and
-  `slash.py`. `live.py` uses `activity.py` and `followups.py` during turns. `frames.py` coordinates terminal updates.
-  `console.py`, `transcript.py`, `tool_output.py` and `diff.py`
-  render output. `monitor.py` samples system counters and requests project checks through
-  `client/gate.py` on separate threads. Only the terminal renders the results.
+- `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py` and gateway
+  tools in `research.py` and `spotify.py`. Local tools use `project.py` for edits, `checks.py`
+  for inventories and `recovery.py` for receipts. `preview.py` copies builds for the
+  isolated browser in `preview_worker.py`.
+- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
+  `viewport.py` and `slash.py`. Turns use `live.py`, `activity.py` and `followups.py`.
+  `frames.py`, `console.py`, `transcript.py`, `tool_output.py` and `diff.py` render output.
+  `monitor.py` samples counters and checks projects through `client/gate.py`.
   `sessions.py` saves chats and `modes.py` tracks approvals.
 - `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
   `ws.py` streams it and `tts.py` plays replies.
@@ -239,7 +240,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `sandbox.py`, `worker.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
 | `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py` | Tester sign-in, gateway, limits, artifacts | [Testers](testers.md) |
-| `tester/`: `build_info.py`, `creds.py`, `trust.py`, `client.py`, `gate.py`, `runtime.py`, `cli.py`, `chat_cli.py`, `dispatch.py` | Tester remote CLI mode, gateway client, local safety gates, isolated tester entry | [Testers](testers.md) |
+| `client/`: `build_info.py`, `creds.py`, `trust.py`, `client.py`, `gate.py`, `runtime.py`, `cli.py` | Tester CLI and gateway | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |

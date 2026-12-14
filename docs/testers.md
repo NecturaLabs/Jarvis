@@ -86,6 +86,13 @@ Every file it writes is shown with its path and size. `jarvis --yolo` skips the 
 command question, prints a warning and logs each command. Every model call, answer and refusal is kept in the
 tester's local log. A command stops after 180 seconds unless `[coding.shell]` says otherwise.
 
+When asking Jarvis to work on remote files, name the remote workspace or document.
+A local refusal never grants permission to write remotely. The CLI creates new
+files without overwriting. For changes and deletions it first reads the complete
+remote file. A conflict requires another read. The server advertises conditional
+deletion in the file response. The new `delete-if-current` route requires a revision
+and accepts one regular file. A client connected to a server without this capability
+leaves the file in place.
 ## Usage limits
 
 | Tier | Five hours | Week |

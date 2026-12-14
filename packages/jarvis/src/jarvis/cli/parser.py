@@ -60,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Thinking effort level for this session.",
     )
     parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Allow review without file changes, commands or service actions.",
+    )
+    parser.add_argument(
         "--yolo",
         action="store_true",
         help="Skip folder trust and shell command approval prompts for this session.",
@@ -143,6 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tools", help="List available local and gateway tools.")
 
     acp = sub.add_parser("acp", help="Run gateway-backed ACP JSON-RPC stdio server for editors.")
+    acp.add_argument(
+        "--read-only", action="store_true", default=argparse.SUPPRESS, help="Offer read-only tools."
+    )
     acp.add_argument("--yolo", action="store_true", help="Auto-approve shell commands in ACP.")
 
     memory_p = sub.add_parser("memory", help="List, search, correct or remove local memories.")
