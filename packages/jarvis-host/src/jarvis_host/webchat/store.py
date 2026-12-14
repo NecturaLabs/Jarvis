@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
@@ -27,6 +28,7 @@ MAX_CHATS = 100
 MAX_TURNS = 100
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
+_OPENING: WeakValueDictionary[Path, threading.Lock] = WeakValueDictionary()
 
 
 class Message(TypedDict):
@@ -125,6 +127,18 @@ class Chats:
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         resolved = self.file.resolve()
+        with _READY_LOCK:
+            opening = _OPENING.setdefault(resolved, threading.Lock())
+        with contextlib.closing(sqlite3.connect(self.file, timeout=5.0)) as db:
+            # Two simultaneous WAL upgrades can fail immediately despite busy_timeout.
+            # Check readiness inside the same lock as setup, then release it before use.
+            with opening:
+                self._configure(db, resolved)
+            with db:
+                yield db
+
+    @staticmethod
+    def _configure(db: sqlite3.Connection, resolved: Path) -> None:
         try:
             info = resolved.stat()
             key = (resolved, info.st_dev, info.st_ino) if info.st_size > 0 else None
@@ -132,85 +146,79 @@ class Chats:
             key = None
         with _READY_LOCK:
             ready = key is not None and key in _READY
-        db = sqlite3.connect(self.file, timeout=5.0)
-        try:
-            db.execute("PRAGMA busy_timeout = 5000")
-            db.execute("PRAGMA synchronous = NORMAL")
-            db.execute("PRAGMA foreign_keys = ON")
-            if not ready:
-                with db:
-                    db.execute("PRAGMA journal_mode = WAL")
-                    db.executescript("""
-                        CREATE TABLE IF NOT EXISTS chat (
-                            id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
-                        );
-                        CREATE TABLE IF NOT EXISTS turn (
-                            seq INTEGER PRIMARY KEY, chat TEXT NOT NULL,
-                            message TEXT NOT NULL, reply TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
-                        CREATE TABLE IF NOT EXISTS reply_image (
-                            id TEXT PRIMARY KEY, turn INTEGER NOT NULL, pos INTEGER NOT NULL,
-                            caption TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS turn_activity (
-                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS turn_todos (
-                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS turn_memory (
-                            turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS turn_stopped (
-                            turn INTEGER PRIMARY KEY,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS turn_sent (
-                            turn INTEGER PRIMARY KEY, at INTEGER NOT NULL,
-                            FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_web_state (
-                            chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_title_job (
-                            chat TEXT PRIMARY KEY, until INTEGER NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_session (
-                            chat TEXT PRIMARY KEY, session TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_effort (
-                            chat TEXT PRIMARY KEY, effort TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_mode (
-                            chat TEXT PRIMARY KEY, mode TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_context (
-                            chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        CREATE TABLE IF NOT EXISTS chat_memory_summary (
-                            chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL,
-                            FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
-                        );
-                        """)
-                info = resolved.stat()
-                with _READY_LOCK:
-                    _READY.add((resolved, info.st_dev, info.st_ino))
+        db.execute("PRAGMA busy_timeout = 5000")
+        db.execute("PRAGMA synchronous = NORMAL")
+        db.execute("PRAGMA foreign_keys = ON")
+        if not ready:
             with db:
-                yield db
-        finally:
-            db.close()
+                db.execute("PRAGMA journal_mode = WAL")
+                db.executescript("""
+                    CREATE TABLE IF NOT EXISTS chat (
+                        id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS turn (
+                        seq INTEGER PRIMARY KEY, chat TEXT NOT NULL,
+                        message TEXT NOT NULL, reply TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS chat_turn ON turn(chat, seq);
+                    CREATE TABLE IF NOT EXISTS reply_image (
+                        id TEXT PRIMARY KEY, turn INTEGER NOT NULL, pos INTEGER NOT NULL,
+                        caption TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_activity (
+                        turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_todos (
+                        turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_memory (
+                        turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_stopped (
+                        turn INTEGER PRIMARY KEY,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_sent (
+                        turn INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_web_state (
+                        chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_title_job (
+                        chat TEXT PRIMARY KEY, until INTEGER NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_session (
+                        chat TEXT PRIMARY KEY, session TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_effort (
+                        chat TEXT PRIMARY KEY, effort TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_mode (
+                        chat TEXT PRIMARY KEY, mode TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_context (
+                        chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS chat_memory_summary (
+                        chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
+                    );
+                    """)
+            info = resolved.stat()
+            with _READY_LOCK:
+                _READY.add((resolved, info.st_dev, info.st_ino))
 
     def recent(self) -> list[dict[str, str | bool]]:
         """Return recent conversations, marking first titles still being inferred."""

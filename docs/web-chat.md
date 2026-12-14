@@ -2,6 +2,8 @@
 
 Jarvis Chat uses the Strata model already running on this PC. Each approved profile gets
 its own conversations, persona, voice preference, memories and workspace.
+When several requests open a new profile’s chat database together, one sets it up before
+the others read or save messages. Other profiles can open their databases independently.
 
 ## Run it
 

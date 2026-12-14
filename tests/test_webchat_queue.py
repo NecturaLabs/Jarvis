@@ -1,9 +1,11 @@
 """A web chat's queue is the server's: it sends itself when a run ends (ADR 0055)."""
 
 import json
+import sqlite3
 import stat
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -810,3 +812,37 @@ def test_a_new_message_in_a_paused_queue_emptied_by_remove_is_not_paused(tmp_pat
     queues.add(root, chat, Queued("Fresh."))  # typed anew, not an Undo
     assert queues.view(root, chat)["held"] is False
     assert queues.has(root, chat)
+
+
+def test_first_reply_and_simultaneous_readers_initialize_chat_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "chat.sqlite3"
+    start = threading.Barrier(8)
+    connect = sqlite3.connect
+    initializations: list[str] = []
+
+    def trace(statement: str) -> None:
+        if statement.startswith("PRAGMA journal_mode"):
+            initializations.append(statement)
+
+    def traced(file: Path, *, timeout: float) -> sqlite3.Connection:
+        db = connect(file, timeout=timeout)
+        db.set_trace_callback(trace)
+        return db
+
+    def access(index: int) -> None:
+        chats = Chats(path)
+        start.wait(timeout=5)
+        if index == 0:
+            chats.add("a" * 32, "Title", "Question", "Answer", 1)
+        else:
+            chats.get("a" * 32)
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    with ThreadPoolExecutor(max_workers=start.parties) as pool:
+        list(pool.map(access, range(start.parties)))
+    saved = Chats(path).get("a" * 32)
+    assert saved
+    assert saved[1][-1]["content"] == "Answer"
+    assert len(initializations) == 1

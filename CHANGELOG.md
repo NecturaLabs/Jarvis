@@ -481,6 +481,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Web chat initializes a new conversation database once when the first reply and readers
+  arrive together. This prevents a database lock from losing that reply.
+
 - The tester package starts without the owner package and keeps separate local data. Archive includes
   the saved conversation and refuses to replace an existing file.
 - The tester CLI shows the gateway's reset times, sends the file revision on rename, and reports
