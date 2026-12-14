@@ -10,7 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `jarvis acp` accepts `--coding` and uses the CLI’s thinking effort levels.
   Editors receive the final answer once, including code with angle brackets.
-  They can approve changes, cancel stalled requests and resume saved threads.
+  Threads can open when the editor offers a tool bridge. Jarvis leaves it unused.
+  You can approve changes, cancel stalled requests and resume saved threads.
   Jarvis reports sign-in, usage and connection failures separately.
 
 - Jarvis Web has a design guide for new interfaces and redesigns. It checks

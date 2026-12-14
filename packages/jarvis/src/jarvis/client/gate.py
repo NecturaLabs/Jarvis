@@ -24,6 +24,7 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, TextIO
@@ -433,6 +434,7 @@ def _run_command(  # ruff: ignore[too-many-parameters] - per-call execution and 
     on_output: Callable[[str], None] | None,
     cancelled: Callable[[], bool],
     check: bool = False,
+    env: dict[str, str] | None = None,
 ) -> Result:
     """Execute on the local machine. The working directory does not sandbox the process."""
     if not command.strip() or cancelled():
@@ -442,6 +444,7 @@ def _run_command(  # ruff: ignore[too-many-parameters] - per-call execution and 
         argv = checks.direct(command) if check else [*shell, command]
         with subprocess.Popen(
             argv,
+            env=env,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -479,7 +482,15 @@ def shell_operation(
         gate.journal = Journal(root)
 
     def _run(args: dict[str, Any]) -> Result:
-        return checks.execute(root, gate, timeout_s, args, _run_command)
+        run: Callable[..., Result] = _run_command
+        if gate.editor_action:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("T3_ACP_MCP_") and key != "T3CODE_THREAD_ID"
+            }
+            run = partial(_run_command, env=env)
+        return checks.execute(root, gate, timeout_s, args, run)
 
     return Operation(
         name="run_command",

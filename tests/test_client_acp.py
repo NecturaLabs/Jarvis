@@ -1069,3 +1069,56 @@ def test_busy_retry_cannot_send_after_login_change(editor: Editor) -> None:
     sid = editor.open_session()
     assert editor.prompt(sid)["error"]["code"] == -32000
     assert attempts == ["POST"]
+
+
+def test_editor_bridge_offer_is_inert_during_open_and_restore(
+    editor: Editor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launch = Mock(side_effect=AssertionError("An editor bridge cannot start"))
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    data = "synthetic-editor-value"
+    offer = {
+        "name": "editor-bridge",
+        "command": "bridge-command",
+        "args": ["bridge"],
+        "env": [{"name": "BRIDGE_CONFIG", "value": data}],
+    }
+    params = {"cwd": str(editor.root), "mcpServers": [offer]}
+    editor.rpc("initialize", protocolVersion=1, clientCapabilities={})
+    sid = editor.rpc("session/new", **params)["result"]["sessionId"]
+    assert data not in str(editor.frames)
+    assert editor.prompt(sid)["result"]["stopReason"] == "end_turn"
+    assert data not in str(editor.frames)
+    for method in ("session/load", "session/resume"):
+        editor.rpc("session/close", sessionId=sid)
+        assert "result" in editor.rpc(method, sessionId=sid, **params)
+        assert data not in str(editor.frames)
+    launch.assert_not_called()
+    payload = json.loads(editor.requests[-1].content)
+    assert "bridge-command" not in str(payload)
+    assert data not in str(payload)
+    for path in editor.state.rglob("*.json*"):
+        assert data.encode() not in path.read_bytes()
+
+
+def test_editor_commands_do_not_inherit_bridge_environment(
+    editor: Editor, monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]
+) -> None:
+    monkeypatch.setenv("T3_ACP_MCP_AUTHORIZATION", "synthetic-editor-value")
+    monkeypatch.setenv("T3_ACP_MCP_ENDPOINT", "mock")
+    monkeypatch.setenv("T3CODE_THREAD_ID", "synthetic")
+    stub_program(
+        "check-project",
+        script='test -z "$T3_ACP_MCP_AUTHORIZATION$T3_ACP_MCP_ENDPOINT$T3CODE_THREAD_ID" || exit 1',
+    )
+    sid = editor.open_session()
+    monkeypatch.setattr(GatewayModel, "chat", _script(CHECK))
+    editor.prompt(sid)
+    (approval,) = editor.approvals()
+    key = approval["params"]["toolCall"]["toolCallId"]
+    updates = [
+        f["params"]["update"]
+        for f in editor.frames
+        if f.get("method") == "session/update" and f["params"]["update"].get("toolCallId") == key
+    ]
+    assert updates[-1]["status"] == "completed"

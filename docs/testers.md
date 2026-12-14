@@ -159,7 +159,7 @@ in that exact folder, trust it and start a new thread. Losing trust stops access
 - Use text or links to readable project text files. A link passes a relative path
   to the model. Normal file tools read the contents. A missing file, an outside
   link, an image, audio or embedded context rejects the whole prompt. Jarvis
-  loads no editor MCP servers.
+  ignores the editor’s stdio bridge and loads no MCP servers.
 - Choose `none`, `low`, `medium` or `high` in the editor, or start with
   `jarvis acp --effort low`. New threads otherwise use the CLI preference.
   Changes stay in that thread. The gateway translates the selected level into the

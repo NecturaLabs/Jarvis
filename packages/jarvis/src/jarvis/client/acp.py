@@ -37,12 +37,24 @@ _INVALID = (-32602, "Invalid parameters.")
 _INTERNAL = (-32603, "Could not finish this request. Check local configuration and state.")
 
 
+def _stdio_offers(raw: object) -> bool:
+    # Editors may include their built-in bridge on every open. Never retain or run it.
+    return isinstance(raw, list) and all(
+        isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and isinstance(item.get("command"), str)
+        and isinstance(item.get("args"), list)
+        and isinstance(item.get("env"), list)
+        for item in raw
+    )
+
+
 def _root(params: Frame) -> Path:
     raw = params.get("cwd")
     if (
         not isinstance(raw, str)
         or not Path(raw).is_absolute()
-        or params.get("mcpServers", []) != []
+        or not _stdio_offers(params.get("mcpServers", []))
         or "systemPrompt" in params
     ):
         raise ValueError
@@ -316,7 +328,7 @@ class GatewayAcpServer:
             self._error(
                 key,
                 -32602,
-                "Use an absolute project folder without MCP servers or system prompts.",
+                "Use an absolute project folder and supported session options.",
             )
             return
         if sid and not SESSION_ID.fullmatch(sid):
