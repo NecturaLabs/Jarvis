@@ -276,7 +276,10 @@ or web results. It uses a temperature of zero for this decision, leaving reply s
 alone. After you steer the request, the worker checks again before the next proposed
 action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A file-only request cannot start a command.
+own temporary folder. A file-only request cannot start a command. If a file change
+fails or a permission check refuses it, commands see a read-only workspace for the
+rest of the request, even after recovery. Commands also see a read-only workspace
+while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must
 return the review code for those exact bytes and revision.

@@ -23,7 +23,7 @@ from jarvis.operations import (
 )
 from jarvis.transcript import SESSION_ID
 from jarvis_host.web.inspection import EXPECT, Observation
-from jarvis_host.webchat.edits import Edits, scan
+from jarvis_host.webchat.edits import MAX_COPIES, Edits, ReviewRequiredError, scan
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -82,6 +82,8 @@ class Record(BaseModel):
     builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     stale_builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     checkpoint: str = ""
+    write_refused: bool = False
+    reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
 
 def _binding(rec: Record) -> dict[str, object]:
@@ -105,7 +107,10 @@ def _signature(op: Operation, args: dict[str, Any]) -> str:
                 bool(args.get("restore")),
             ]
         )
-    return digest([op.name, {k: v for k, v in args.items() if k in op.parameters["properties"]}])
+    fields = {k: v for k, v in args.items() if k in op.parameters["properties"]}
+    if op.name == "run_command" and args.get("read_only"):
+        fields["read_only"] = True
+    return digest([op.name, fields])
 
 
 class Proof:
@@ -138,6 +143,7 @@ class Proof:
         self.preview_stamp = self.preview_build = ""
         self.preview_path = ""
         self._load(resume, recovering=recovering)
+        self.edits.reviews = self.record.reviews
 
     def _load(self, resume: dict[str, object] | None, *, recovering: bool) -> None:
         if self.file is None:
@@ -204,7 +210,14 @@ class Proof:
         """Count one terminal audit event per attempt, independent of detail delivery."""
         event = entry.get("event")
         self.record.step = step
-        if event in {"tool_call", "steer", "steered"} and self.record.checkpoint:
+        refused = entry.get("op") in WRITERS and (
+            event in {"tool_denied", "action_limit"}
+            or (event == "tool_rejected" and "origin" in entry)
+            or (event == "tool_call" and entry.get("not_run") is True)
+        )
+        if refused:
+            self.record.write_refused = True
+        if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
             # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
             self.record.checkpoint = ""
             self._save()
@@ -286,14 +299,26 @@ class Proof:
         if request is None:
             raise OperationRefusedError("There is no current request.")
         scope = self.change_check(request) if self.change_check else "CHANGE"
-        if scope == "CHANGE" or (scope == "FILES" and name in WRITERS):
+        if name == "run_command" and scope in {"COMMAND", "CHANGE"}:
+            if scope == "COMMAND" or self.record.write_refused or self.record.reviews:
+                return {**args, "read_only": True}
             return args
-        if scope == "COMMAND" and name == "run_command":
-            return {**args, "read_only": True}
+        if name in WRITERS and scope in {"FILES", "CHANGE"}:
+            return args
         msg = "This action is outside the requested workspace changes. Report what remains."
         raise OperationRefusedError(msg)
 
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:
+        try:
+            return self._attempt(op, args)
+        except OperationError as exc:
+            if op.name in WRITERS and not isinstance(exc, ReviewRequiredError):
+                self.record.write_refused = True
+                self.record.checkpoint = ""
+                self._save()
+            raise
+
+    def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         rec = self.record
         name = op.name
         if name in WRITERS or name == "run_command":
@@ -349,6 +374,8 @@ class Proof:
                 if not before.stamp or before.stamp != after.stamp:
                     self._invalidate()
             changes = self.edits.compared(before, after)
+            if args.get("read_only"):
+                changes += " The workspace was read-only for this command."
             return replace(result, text=f"{result.text}\n{changes}")
         if name == "browser_preview":
             self.preview_stamp = self.preview_build = ""
