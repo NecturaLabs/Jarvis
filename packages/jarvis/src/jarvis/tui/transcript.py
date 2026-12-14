@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from math import floor, isfinite
@@ -62,6 +63,12 @@ class _CompactTable(TableElement):
             yield element
 
 
+def _misleading(label: str, url: str) -> bool:
+    if "://" in label:
+        return label != url
+    return bool(re.search(r"\b[\w-]+(?:\.[\w-]+)+\b", label))
+
+
 def _show_destination(url: str, label: str) -> bool:
     """Expose local targets and conflicting URL labels before a browser click."""
     try:
@@ -74,8 +81,8 @@ def _show_destination(url: str, label: str) -> bool:
         or page.username is not None
         or not host.rpartition(".")[2].isalpha()
         or "." not in host
-        or host.endswith((".local", ".localhost"))
-        or ("://" in label and label != url)
+        or host.endswith((".local", ".localhost", ".internal", ".lan", ".home", ".arpa"))
+        or _misleading(label, url)
     )
 
 

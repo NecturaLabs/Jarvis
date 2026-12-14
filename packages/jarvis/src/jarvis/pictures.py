@@ -186,7 +186,7 @@ def pasted_path(text: str, home: Path, *, suffixes: frozenset[str] = SUFFIXES) -
 
     A terminal pastes a dropped file as its path, quoted, with its spaces escaped, or as a
     `file://` address; `~/` means `home`. Only one absolute path to an existing picture file is
-    a picture: anything else stays text.
+    a picture. Other text stays in the editor. Linked paths raise `ValueError`.
     """
     value = text.strip()
     if not value or "\n" in value or "\r" in value:
@@ -208,7 +208,15 @@ def pasted_path(text: str, home: Path, *, suffixes: frozenset[str] = SUFFIXES) -
     path = Path(value)
     if not path.is_absolute() or path.suffix.lower() not in suffixes:
         return None
-    return path if path.is_file() else None
+    _check_local_path(path)
+    return path if path.is_file(follow_symlinks=False) else None
+
+
+def _check_local_path(path: Path) -> None:
+    # Check each component before descending through a link to another volume.
+    for part in (*reversed(path.parents), path):
+        if part.is_symlink() or part.is_junction():
+            raise ValueError("Paste the original media file instead of a link.")
 
 
 def newest(folders: Iterable[Path]) -> Path | None:

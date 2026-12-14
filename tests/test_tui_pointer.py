@@ -215,3 +215,12 @@ def test_long_url_retains_its_target_across_rich_wrapping(
         if "https" in row or "end" in row:
             view.click(row.index("https" if "https" in row else "end"), i)
     assert [c.args[0] for c in visit.call_args_list] == [address] * 4
+
+
+@pytest.mark.parametrize(
+    ("label", "target"),
+    [("example.org", "https://example.net/path"), ("Docs", "https://foo.internal")],
+)
+def test_hidden_link_shows_actual_destination(view: View, label: str, target: str) -> None:
+    view.console.print(reply_turn(f"[{label}]({target})", "", links=True, clock=""))
+    assert target in "\n".join(view.paint())

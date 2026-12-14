@@ -59,7 +59,7 @@ the terminal open between requests preserves the conversation.
 ## Paste an image or video
 
 Press Ctrl+V to paste a screenshot or copied media. You can also paste a single
-absolute file path or local `file://` address. Backspace after a marker removes it.
+absolute file path or local `file://` address. Use the original file, without symlinks. Backspace after a marker removes it.
 Review the markers and press Enter to send to a model that accepts images.
 
 Jarvis reads PNG, JPEG, WebP, GIF and BMP images. For MP4, MOV, M4V, WebM or MKV,

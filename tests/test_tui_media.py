@@ -169,3 +169,61 @@ def test_native_oversized_image_never_decodes(monkeypatch: pytest.MonkeyPatch) -
     )
     with pytest.raises(ValueError, match="large"):
         gate.clipboard()
+
+
+def test_attachment_labels_are_never_owner_words(tmp_path: Path) -> None:
+    agent = Mock()
+    agent.handle.return_value = "ok"
+    runner = TurnRunner(TuiConsole(file=io.StringIO()), tmp_path)
+    for marked, words in [
+        ("[Video #1 · 4 frames] Describe it", "Describe it"),
+        ("explain 4 [Image #1]", "explain 4"),
+        ("[Image #1]", ""),
+    ]:
+        photo = prepare(png(), "Video #1 frame #1" if marked.startswith("[Video") else "Image #1")
+        runner.run(agent, marked, pictures=(photo,))
+        assert agent.handle.call_args.args[0] == words
+        assert agent.handle.call_args.kwargs["pictures"] == (photo,)
+
+
+def test_linked_media_paths_do_not_attach_content(tmp_path: Path) -> None:
+    folder = tmp_path / "local"
+    folder.mkdir()
+    image = folder / "tiny.png"
+    image.write_bytes(png())
+    linked = tmp_path / "other"
+    linked.symlink_to(folder, target_is_directory=True)
+    status = StatusInfo("project")
+    buf = Buffer()
+    status.media.paste(buf, status, str(linked / image.name))
+    assert not buf.text
+    assert status.notice
+    assert not status.media.items
+
+
+def test_video_reader_only_uses_local_input_and_omits_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Mock(side_effect=[Mock(stdout=b"20"), *(Mock(stdout=b"frame") for _ in range(4))])
+    monkeypatch.setattr("subprocess.run", run)
+    assert gate.video_frames(b"clip") == [b"frame"] * 4
+    assert len(run.call_args_list) == 5
+    for index, call in enumerate(run.call_args_list):
+        command = call.args[0]
+        assert command[command.index("-i") + 1] == "fd:"
+        assert command[command.index("-protocol_whitelist") + 1] == "fd"
+        assert command[command.index("-format_whitelist") + 1] == "mov,matroska,webm"
+        assert 0 < call.kwargs["timeout"] <= 5
+        if index:
+            assert "-an" in command
+            assert "-nostdin" in command
+            assert command[command.index("-ss") + 1] == f"{5 * (index - 1)}.0"
+            assert command[command.index("-frames:v") + 1] == "1"
+
+
+def test_image_reference_in_typed_text_is_preserved(tmp_path: Path) -> None:
+    runner = TurnRunner(TuiConsole(file=io.StringIO()), tmp_path)
+    agent = Mock()
+    agent.handle.return_value = "ok"
+    runner.run(agent, "[Image #7] Compare to [Image #4]", pictures=(prepare(png(), "Image #7"),))
+    assert agent.handle.call_args.args[0] == "Compare to [Image #4]"

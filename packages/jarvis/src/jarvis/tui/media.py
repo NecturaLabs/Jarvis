@@ -42,12 +42,24 @@ class Attachment:
         return gate.VIDEO_FRAMES if self.video else 1
 
 
+def owner_words(text: str, images: tuple[pictures.Picture, ...]) -> str:
+    """Keep generated marker labels and frame counts out of command permissions."""
+    for image in images:
+        name, frame, _ = image.name.partition(" frame #")
+        label = f"[{name} · {gate.VIDEO_FRAMES} frames]" if frame else f"[{name}]"
+        text = text.replace(label, " ")
+    return text.strip()
+
+
 def _prepare(items: list[Attachment]) -> tuple[pictures.Picture, ...]:
     prepared = []
     for item in items:
         frames = gate.video_frames(item.data) if item.video else [item.data]
-        for frame in frames:
-            image = pictures.prepare(frame, f"Image {len(prepared) + 1}", drop_metadata=True)
+        for index, frame in enumerate(frames, 1):
+            name = item.label[1:-1].partition(" · ")[0]
+            if item.video:
+                name += f" frame #{index}"
+            image = pictures.prepare(frame, name, drop_metadata=True)
             prepared.append(image)
             if sum(len(pic.data) for pic in prepared) > _LIMIT:
                 raise ValueError("Images exceed 12 MiB. Remove an attachment.")

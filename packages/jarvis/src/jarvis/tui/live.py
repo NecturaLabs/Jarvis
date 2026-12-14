@@ -20,6 +20,7 @@ from jarvis.client.gate import MAX_READ_BYTES, project_path, run_local_command
 from jarvis.tui.activity import Activity, Frame
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.followups import FollowUps
+from jarvis.tui.media import owner_words
 from jarvis.tui.tool_output import (
     SUMMARY_WIDTH,
     activity_label,
@@ -213,7 +214,7 @@ class TurnRunner:
             logger.addHandler(warnings)
             try:
                 result.reply = (
-                    agent.handle(text, hooks, pictures=pictures)
+                    agent.handle(owner_words(text, pictures), hooks, pictures=pictures)
                     if pictures
                     else agent.handle(text, hooks)
                 )
