@@ -179,17 +179,33 @@ def test_local_results_only_from_completed_test_runs() -> None:
     assert not monitor.test_summary("exit 0\nExpect 4 passed but got none")
 
 
-def test_monitor_shutdown_stops_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("managed", [False, True])
+def test_monitor_shutdown_stops_updates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool
+) -> None:
     refresh = Mock()
     status = StatusInfo("work")
+    checked = threading.Event()
+    monkeypatch.setattr(build_info, "TESTER_BUILD", True)
+    monkeypatch.setattr(build_info, "UPDATE_SOURCE", "https://example.com" if managed else "")
+    monkeypatch.setattr(client, "check_cli_update", lambda _: checked.set())
     monkeypatch.setattr(gate, "project_checks", lambda *_: None)
     watcher = monitor.Monitor(tmp_path, None, status, refresh)
     watcher.start()
-    watcher.close()
+    try:
+        if managed:
+            assert checked.wait(2)
+    finally:
+        watcher.close()
+    assert checked.is_set() == managed
+    assert len(watcher.workers) == (3 if managed else 2)
     assert not any(worker.is_alive() for worker in watcher.workers)
 
 
-def test_disabled_indicators_start_no_workers(tmp_path: Path) -> None:
+def test_disabled_indicators_start_no_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build_info, "UPDATE_SOURCE", "")
     status = StatusInfo("work")
     watcher = monitor.Monitor(tmp_path, None, status, Mock())
     watcher.start(toolbar=False, project_line=False)
