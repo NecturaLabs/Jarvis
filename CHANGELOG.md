@@ -9,7 +9,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - The CLI status line shows used and total RAM and VRAM alongside the percentages.
-  Both amounts match the color of their percentage.
+  The entire reading matches the color of its percentage.
   When an update is ready, the version line shows the current and new builds
   and tells you to restart.
 

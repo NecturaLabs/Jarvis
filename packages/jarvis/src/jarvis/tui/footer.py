@@ -32,16 +32,15 @@ def key_parts(text: str, style: str = "dim") -> list[tuple[str, str]]:
 
 
 def metric_parts(line: str) -> list[tuple[str, str]]:
-    """Give each reading's numbers one usage color, leaving labels and separators neutral."""
+    """Color each complete reading by its percentage, leaving labels and padding neutral."""
     parts: list[tuple[str, str]] = []
     start = 0
-    pattern = r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(?:(\d+)/(\d+) GB \()?(?P<percent>\d+%)"
+    pattern = r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(\d+/\d+ GB \((\d+)%\)|(\d+)%)"
     for match in re.finditer(pattern, line):
-        style = usage_color(int(match["percent"].removesuffix("%"))) or "dim"
-        for index, value in enumerate(match.groups(), start=1):
-            if value is not None:
-                parts.extend((("", line[start : match.start(index)]), (style, value)))
-                start = match.end(index)
+        reading, memory_pct, plain_pct = match.groups()
+        style = usage_color(int(memory_pct or plain_pct)) or "dim"
+        parts.extend((("", line[start : match.start(1)]), (style, reading)))
+        start = match.end()
     if start < len(line):
         parts.append(("", line[start:]))
     return parts
