@@ -7,6 +7,7 @@ Conversations and audit logs stay local on the computer and never mix with web c
 from __future__ import annotations
 
 import sys
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from http import HTTPStatus
@@ -127,13 +128,15 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
         "YOLO, no routine confirmations"
         if gate.yolo
         else {
-            "editor": "editor, shell denied and exact edits automatic",
+            "editor": "editor, ask before edits and commands. Replacements need diff review",
             "one-shot": "one-shot, shell asks and exact edits automatic",
             "interactive": "Ask, confirm edits and commands"
             if gate.confirm_edit
             else "Auto-accept edits, confirm commands",
         }[opts.channel]
     )
+    if gate.yolo and opts.channel == "editor":
+        mode = "editor, commands automatic. Ask before edits. Replacements need diff review"
     if not local:
         mode = "No local files, commands or previews"
     elif opts.read_only:
@@ -148,6 +151,12 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
             "Use relative paths. Review replacements. For new UI or redesigns, first call "
             "use_tools with guides and read_guide frontend_design. Use project_repair for "
             "repairs, rendered_ui for browser checks and documentation for guides."
+        )
+    if opts.channel == "editor":
+        capabilities.append(
+            "No service changes."
+            if opts.read_only
+            else "Remote actions need separate permission. Never redirect a refused local change."
         )
     if gate.journal.actions or gate.journal.checks:
         capabilities.append(
@@ -206,9 +215,27 @@ def _remote_edit(op: Operation, gate: CommandGate) -> Operation:
             )
         if not gate.yolo and gate.confirm_edit and not gate.confirm_edit(edit_preview(label, args)):
             return Result("Remote edit refused.", ok=False, category="denied")
+        if gate.editor_action and not _approve_remote(
+            gate.editor_action, op.name, args, label, target
+        ):
+            return Result("Remote edit refused.", ok=False, category="denied")
         return _record_remote(op, gate, args, target)
 
     return replace(op, run=run)
+
+
+def _approve_remote(
+    approve: Callable[[str, dict[str, Any], str], bool],
+    name: str,
+    args: dict[str, Any],
+    label: str,
+    target: str,
+) -> bool:
+    if not unicodedata.is_normalized("NFC", target) or "\\" in target:
+        return False
+    if any(part in {"", ".", ".."} for part in target.split("/")):
+        return False
+    return approve(name, args, label)
 
 
 def _record_remote(op: Operation, gate: CommandGate, args: dict[str, Any], target: str) -> Result:
@@ -234,6 +261,17 @@ def _record_remote(op: Operation, gate: CommandGate, args: dict[str, Any], targe
         raise
     gate.journal.finish("ok" if result.ok else "failed")
     return result
+
+
+def _editor_operation(op: Operation, gate: CommandGate) -> Operation:
+    def run(args: dict[str, Any]) -> Result:
+        if not gate.editor_action or not gate.editor_action(op.name, args, ""):
+            return Result("Action refused.", ok=False, category="denied")
+        return op.run(args)
+
+    if op.side_effect and op.name.startswith(("spotify_", "preview_")):
+        return replace(op, run=run)
+    return op
 
 
 def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client capabilities and command policy
@@ -267,6 +305,8 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     ]
     if opts.read_only:
         ops = [op for op in ops if not op.side_effect and not op.name.startswith("preview_")]
+    if opts.channel == "editor":
+        ops = [_editor_operation(op, gate) for op in ops]
     return coding.project_registry(ops, cleanup=(previews.close, workspace.observed.clear))
 
 
@@ -313,7 +353,7 @@ def build_tester_runtime(
     spotify = GatewaySpotifyClient(session)
     gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=out, audit=audit)
     section = coding.settings(active_cfg, opts.effort or active_cfg.client.effort)
-    gate.allowed = _access(folder, opts.state_dir, yolo=yolo)
+    gate.allowed = _access(folder, opts.state_dir, yolo=yolo and opts.channel != "editor")
     gate.budget = workspace.budget = section.tool_text_chars
     gate.journal = Journal(folder.resolve(), opts.state_dir or paths.state_dir())
     registry = _tester_registry(
@@ -325,12 +365,16 @@ def build_tester_runtime(
         timeout_s=int(active_cfg.coding.shell.timeout_s or DEFAULT_TIMEOUT_S),
         opts=opts,
     )
+    if opts.channel == "editor":
+        registry = registry.without(
+            name for name, value in active_cfg.boundaries.classes.items() if value == "deny"
+        )
     agent = Agent(
         model,
         registry,
         _prompt(folder, registry, gate, opts),
         audit,
-        {},
+        active_cfg.boundaries.classes if opts.channel == "editor" else {},
         limits=replace(
             Limits.of(section, active_cfg.strata.context),
             require_initial_tool=False,

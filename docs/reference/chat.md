@@ -89,7 +89,7 @@ The client lists optional groups in `use_tools`. In a project session it can loa
 `guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
 audit or documentation. Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
-session without `--yolo` has no project guides, local files, commands or previews.
+session has no project guides, local files, commands or previews, even with `--yolo`.
 
 The default write creates a file. For an existing file, Jarvis reads the current
 text or shows a diff for review. An exact edit needs one unique match. Whole-file

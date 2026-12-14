@@ -338,6 +338,8 @@ def cmd_acp(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
 
     server = GatewayAcpServer(
         state_dir=env.state_dir,
+        config_file=env.config_file,
+        effort=args.effort,
         transport=env.transport,
         yolo=bool(getattr(args, "yolo", False)),
         read_only=bool(getattr(args, "read_only", False)),
@@ -381,6 +383,14 @@ def cmd_archive(args: argparse.Namespace, *, ctx: CliContext | None = None) -> i
     return 0
 
 
+def _erase_sessions(removed: list[str]) -> None:
+    sessions = paths.tui_sessions_dir()
+    with creds_mod.locked(sessions.with_suffix(".lock")):
+        if sessions.is_dir():
+            shutil.rmtree(sessions)
+            removed.append(str(sessions))
+
+
 def cmd_forget(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
     """Erase local sessions, history, audit log, and conversation state (keeps sign-in)."""
     del ctx
@@ -392,10 +402,7 @@ def cmd_forget(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
         if path.is_file():
             path.unlink()
             removed.append(str(path))
-    sessions_dir = paths.tui_sessions_dir()
-    if sessions_dir.is_dir():
-        shutil.rmtree(sessions_dir)
-        removed.append(str(sessions_dir))
+    _erase_sessions(removed)
     args.forget_answer = {"removed": removed}
     print(cliout.check(f"cleared {len(removed)} local item(s)", ok=True))
     return 0
@@ -481,10 +488,11 @@ def cmd_uninstall(args: argparse.Namespace, *, ctx: CliContext | None = None) ->
     if args.yes and creds_mod.clear(state_dir=env.state_dir):
         purged.append("credentials")
     if args.purge_state:
-        for folder in (paths.tui_sessions_dir(), paths.vad_cache_file().parent):
-            if folder.is_dir():
-                shutil.rmtree(folder)
-                purged.append(str(folder))
+        _erase_sessions(purged)
+        folder = paths.vad_cache_file().parent
+        if folder.is_dir():
+            shutil.rmtree(folder)
+            purged.append(str(folder))
     args.uninstall_answer = {"instruction": "uv tool uninstall jarvis", "purged": purged}
     for item in purged:
         print(cliout.check(f"removed {item}", ok=True))
@@ -492,9 +500,21 @@ def cmd_uninstall(args: argparse.Namespace, *, ctx: CliContext | None = None) ->
     return 0
 
 
+def _editor_options(args: argparse.Namespace) -> str:
+    if args.resume_id is not None or args.continue_last or args.folder is not None:
+        return "the editor selects the ACP session and project folder"
+    if args.listen or args.no_voice:
+        return "voice options do not apply to ACP"
+    if args.read_only and args.yolo:
+        return "choose either --read-only or --yolo"
+    return ""
+
+
 def _invalid_options(args: argparse.Namespace) -> str:
     if args.print_prompt is not None and args.command:
         return "use -p on its own, without a subcommand"
+    if args.command == "acp":
+        return _editor_options(args)
     if args.no_voice and (args.listen or args.command == "listen"):
         return "listening requires voice input. Remove --no-voice to listen."
     if args.folder and not Path(args.folder).expanduser().is_dir():

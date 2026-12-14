@@ -7,6 +7,7 @@ tester's local clock time, and atomically saves rotated refresh tokens on every 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import platform
@@ -14,10 +15,11 @@ import re
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast, override
 
 import httpx
 
@@ -67,6 +69,95 @@ _UNIT_SCALES: Final[dict[str, tuple[tuple[int, str, str], ...]]] = {
     "bytes": ((1_000_000_000, " GB", ".2f"), (1_000_000, " MB", ".1f"), (1_000, " KB", ".1f")),
     "tokens": ((1_000_000, "M", ".2f"), (1_000, "k", ".1f")),
 }
+
+
+_MAX_RESPONSE = 16 * 1024 * 1024
+_READERS = threading.BoundedSemaphore(32)
+
+
+class EditorTransport(httpx.BaseTransport):
+    """Only the reader can outlive cancellation. It never calls the agent or dispatches tools."""
+
+    def __init__(self, transport: httpx.BaseTransport | None) -> None:
+        """Keep the injected offline transport, or create a fresh connection per request."""
+        self.transport = transport
+        self.cancelled: Callable[[], bool] = lambda: False
+        self.rotations: set[threading.Thread] = set()
+
+    @override
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        """Wait for bounded gateway data, including while waiting for headers."""
+        cancelled = self.cancelled
+        active: list[httpx.Response] = []
+        return self.wait(lambda: _read(self.transport, request, active, cancelled), active)
+
+    def wait[T](self, operation: Callable[[], T], active: list[httpx.Response] | None = None) -> T:
+        """Detach the prompt on cancellation. A dispatched device rotation must still finish.
+
+        Raises:
+            httpx.ReadError: cancelled or no reader available.
+        """
+        cancelled = self.cancelled
+        if cancelled() or not _READERS.acquire(blocking=False):
+            raise httpx.ReadError("Request stopped.")
+        future: Future[T] = Future()
+
+        def read() -> None:
+            try:
+                future.set_result(operation())
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - return transport errors to the caller
+                if not future.done():
+                    future.set_exception(exc)
+            finally:
+                self.rotations.discard(threading.current_thread())
+                _READERS.release()
+
+        worker = threading.Thread(target=read, daemon=True, name="jarvis-acp-http")
+        if active is None:
+            self.rotations.add(worker)
+        worker.start()
+        while not future.done():
+            if cancelled():
+                if active:
+                    _interrupt(active[0])
+                raise httpx.ReadError("Request stopped.")
+            try:
+                return future.result(timeout=0.01)
+            except TimeoutError:
+                continue
+        return future.result()
+
+
+def _read(
+    transport: httpx.BaseTransport | None,
+    request: httpx.Request,
+    active: list[httpx.Response],
+    cancelled: Callable[[], bool],
+) -> httpx.Response:
+    with transport or httpx.HTTPTransport(trust_env=False) as client:
+        if cancelled():
+            raise httpx.ReadError("Request stopped.")
+        response = client.handle_request(request)
+        active.append(response)
+        with contextlib.closing(response):
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                if cancelled() or len(data) + len(chunk) > _MAX_RESPONSE:
+                    raise httpx.ReadError("Request stopped.")
+                data.extend(chunk)
+            headers = response.headers.copy()
+            for name in ("content-encoding", "content-length", "transfer-encoding"):
+                headers.pop(name, None)
+            return httpx.Response(response.status_code, headers=headers, content=bytes(data))
+
+
+def _interrupt(response: httpx.Response) -> None:
+    # Closing an HTTP stream alone can leave a concurrent socket recv waiting for another byte.
+    stream = response.extensions.get("network_stream")
+    with contextlib.suppress(OSError, httpx.HTTPError):
+        if stream and (connection := stream.get_extra_info("socket")):
+            connection.shutdown(socket.SHUT_RDWR)
+        response.close()
 
 
 class GatewayError(ModelError):
@@ -314,6 +405,7 @@ def refresh_credentials(
     state_dir: Path | None = None,
     clock: Callable[[], float] = time.time,
     transport: httpx.BaseTransport | None = None,
+    check_login: bool = False,
 ) -> creds_mod.Credentials:
     """Exchange `creds.refresh_token` for a fresh pair and save atomically.
 
@@ -337,11 +429,15 @@ def refresh_credentials(
     body = _json_object(resp)
     updated = creds_mod.Credentials(
         server=creds.server,
+        login_id=creds.scope,
         access_token=str(body["access_token"]),
         refresh_token=str(body["refresh_token"]),
         expires_at=clock() + float(body.get("expires_in", 3600)),
     )
-    creds_mod.save(updated, state_dir=state_dir)
+    try:
+        creds_mod.save(updated, state_dir, previous=creds if check_login else None)
+    except ValueError as exc:
+        raise GatewayError("The sign-in changed.", code="invalid_token") from exc
     return updated
 
 
@@ -374,6 +470,9 @@ class TokenSession:
     ) -> None:
         """Create a token session initialized with `creds`."""
         self._creds = creds
+        self._persisted = (
+            isinstance(transport, EditorTransport) or creds_mod.load(state_dir) == creds
+        )
         self._state_dir = state_dir
         self._clock = clock
         self.transport = transport
@@ -384,30 +483,70 @@ class TokenSession:
         """Gateway origin URL."""
         return self._creds.server
 
+    def _check_login(self) -> None:
+        if self._persisted:
+            active = creds_mod.load(self._state_dir)
+            if active is None or (active.server, active.scope) != (self.server, self._creds.scope):
+                raise GatewayError("Sign in again.", code="invalid_token")
+            self._creds = active
+
+    def _rotate(
+        self,
+        previous: creds_mod.Credentials,
+        transport: Transport | None,
+        cancelled: Callable[[], bool],
+    ) -> creds_mod.Credentials:
+        # Only one process may spend a refresh token. A replay revokes the device grant.
+        with creds_mod.locked(creds_mod.auth_path(self._state_dir).with_suffix(".rotate")):
+            active = creds_mod.load(self._state_dir)
+            if active is None or (active.server, active.scope) != (previous.server, previous.scope):
+                raise GatewayError("Sign in again.", code="invalid_token")
+            if active != previous:
+                return active
+            if cancelled():
+                raise ModelCancelledError("Request cancelled.")
+            return refresh_credentials(
+                previous,
+                state_dir=self._state_dir,
+                clock=self._clock,
+                transport=transport,
+                check_login=True,
+            )
+
+    def _refresh(self) -> creds_mod.Credentials:
+        previous = self._creds
+        transport = self.transport
+        if isinstance(transport, EditorTransport):
+            cancelled = transport.cancelled
+            try:
+                self._creds = transport.wait(
+                    lambda: self._rotate(previous, transport.transport, cancelled)
+                )
+            except httpx.HTTPError as exc:
+                raise GatewayError("Sign-in interrupted.", code="network") from exc
+        elif self._persisted:
+            self._creds = self._rotate(previous, transport, lambda: False)
+        else:
+            self._creds = refresh_credentials(
+                previous, state_dir=self._state_dir, clock=self._clock, transport=transport
+            )
+        return self._creds
+
     def current(self) -> creds_mod.Credentials:
         """Return valid credentials, refreshing proactively when close to expiry."""
         with self._lock:
+            self._check_login()
             if self._creds.expires_at - REFRESH_MARGIN_S <= self._clock():
-                self._creds = refresh_credentials(
-                    self._creds,
-                    state_dir=self._state_dir,
-                    clock=self._clock,
-                    transport=self.transport,
-                )
+                return self._refresh()
             return self._creds
 
     def refresh_after_401(self, failed_access: str) -> creds_mod.Credentials:
         """Refresh once after an HTTP 401, deduplicating concurrent callers."""
         with self._lock:
+            self._check_login()
             if self._creds.access_token != failed_access:
                 return self._creds
-            self._creds = refresh_credentials(
-                self._creds,
-                state_dir=self._state_dir,
-                clock=self._clock,
-                transport=self.transport,
-            )
-            return self._creds
+            return self._refresh()
 
     def request(
         self,
@@ -601,6 +740,7 @@ class GatewayModel:
         self._clock = clock
         self._warned: set[str] = set()
         self._selected: str | None = None
+        self.on_failure: Callable[[GatewayError], None] | None = None
         self.on_context_window: Callable[[int], None] | None = None
 
     def _note_warning(self, response: httpx.Response) -> None:
@@ -695,7 +835,10 @@ class GatewayModel:
     ) -> dict[str, Any]:
         """Send one chat completion to `/gateway/v1/chat/completions`.
 
-        The gateway can refuse this request. Quota refusals are final.
+        Quota refusals are final.
+
+        Raises:
+            GatewayError: the gateway refused or interrupted the generation.
         """
         body: dict[str, Any] = {
             "messages": messages,
@@ -720,18 +863,24 @@ class GatewayModel:
         payload = cast("dict[str, Any]", unbroken_json(body))
         base_timeout = self.request_timeout_s + load_s
         timeout = min(base_timeout, timeout_s or base_timeout)
-        return self._generate(payload, timeout, on_delta)
+        try:
+            return self._generate(payload, timeout, on_delta)
+        except GatewayError as exc:
+            if self.on_failure is None:
+                raise
+            self.on_failure(exc)
+            raise GatewayError("Gateway generation failed.") from None
 
     def _generate(
         self, payload: dict[str, Any], timeout: float, on_delta: Callable[[Delta], None] | None
     ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
-        cred = self.session.current()
         refreshed = False
         max_waits, max_delay = 2, 10
         waits = 0
         while True:
             _cancelled()
+            cred = self.session.current()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise GatewayError(
@@ -744,7 +893,7 @@ class GatewayModel:
             except GatewayError as exc:
                 if exc.status == HTTPStatus.UNAUTHORIZED and not refreshed:
                     refreshed = True
-                    cred = self.session.refresh_after_401(cred.access_token)
+                    self.session.refresh_after_401(cred.access_token)
                     continue
                 if exc.retry_after is None or waits >= max_waits:
                     raise
@@ -807,8 +956,9 @@ class GatewayModel:
             except ValueError as exc:
                 msg = f"Gateway sent an unexpected stream event: {exc}"
                 raise GatewayError(msg) from exc
-            if isinstance(event, dict):
-                state.feed(event, on_delta)
+            if not isinstance(event, dict) or "error" in event:
+                raise GatewayError("Gateway reported an invalid or failed stream.")
+            state.feed(event, on_delta)
         msg = "Gateway closed the stream before the answer finished."
         raise GatewayError(msg)
 
@@ -831,6 +981,8 @@ class GatewayModel:
                 client.stream("POST", "/gateway/v1/chat/completions", json=payload) as resp,
             ):
                 self._consume_sse(resp, state, on_delta)
+                if self.on_failure and state.finish_reason not in {"stop", "tool_calls", "length"}:
+                    raise GatewayError("Incomplete gateway reply.")
         except httpx.HTTPError as exc:
             msg = f"Could not reach {cred.server}: {exc}"
             raise GatewayError(msg, code="network") from exc

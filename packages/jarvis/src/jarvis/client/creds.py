@@ -8,15 +8,21 @@ are accepted as gateway servers.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from jarvis import paths
+from jarvis.posixutil import O_NOFOLLOW, flock_exclusive
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 AUTH_FILE: Final = "tester-auth.json"
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -49,6 +55,12 @@ class Credentials:
     access_token: str
     refresh_token: str
     expires_at: float
+    login_id: str = ""
+
+    @property
+    def scope(self) -> str:
+        """Identify one device grant across refreshes, including grants saved before this field."""
+        return self.login_id or hashlib.sha256(self.refresh_token.encode()).hexdigest()
 
     def to_dict(self) -> dict[str, object]:
         """Serialize to a JSON-compatible dictionary."""
@@ -57,6 +69,7 @@ class Credentials:
             "access_token": self.access_token,
             "refresh_token": self.refresh_token,
             "expires_at": self.expires_at,
+            **({"login_id": self.login_id} if self.login_id else {}),
         }
 
     @classmethod
@@ -86,6 +99,7 @@ class Credentials:
             access_token=access,
             refresh_token=refresh,
             expires_at=float(expires),
+            login_id=value if isinstance(value := data.get("login_id"), str) else "",
         )
 
 
@@ -132,18 +146,69 @@ def load(state_dir: Path | None = None) -> Credentials | None:
     return Credentials.from_dict(raw)
 
 
-def save(creds: Credentials, state_dir: Path | None = None) -> Path:
-    """Persist `creds` atomically with private file permissions."""
+def lease(path: Path) -> int:
+    """Open a private nonblocking lease. Closing the descriptor releases it.
+
+    Raises:
+        OSError: the path cannot be locked.
+    """
+    if os.name == "nt":
+        return os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL | os.O_TEMPORARY, 0o600)
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY | O_NOFOLLOW, 0o600)
+    try:
+        flock_exclusive(fd, nonblocking=True)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+@contextlib.contextmanager
+def locked(target: Path) -> Generator[None]:
+    """Serialize grant rotation or a short credential update across local processes.
+
+    Raises:
+        BlockingIOError: another process kept the POSIX lock.
+        FileExistsError: another process kept the Windows lock.
+    """
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            fd = lease(target)
+            break
+        except BlockingIOError, FileExistsError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+def save(
+    creds: Credentials, state_dir: Path | None = None, *, previous: Credentials | None = None
+) -> Path:
+    """Save privately unless the device signed out or changed during rotation.
+
+    Raises:
+        ValueError: another login replaced the grant before this refresh finished.
+    """
     target = auth_path(state_dir)
-    write_private_json(target, creds.to_dict())
+    with locked(target.with_suffix(".lock")):
+        if previous is not None and load(state_dir) != previous:
+            raise ValueError("The sign-in changed.")
+        write_private_json(target, creds.to_dict())
     return target
 
 
 def clear(state_dir: Path | None = None) -> bool:
     """Delete saved credentials; return whether a file was removed."""
     target = auth_path(state_dir)
-    try:
-        target.unlink()
-    except FileNotFoundError:
-        return False
-    return True
+    with locked(target.with_suffix(".lock")):
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            return False
+        return True

@@ -637,7 +637,9 @@ def test_editor_session_streams_gateway_reply(tmp_path: Path, signed_client: Cli
             {"id": i, "method": "session/prompt", "params": {"sessionId": target, "prompt": prompt}}
         )
     _, unknown, empty, *updates, done = map(json.loads, out.getvalue().splitlines())
-    assert unknown["error"]["code"] == empty["error"]["code"] == -32602
+    assert unknown["error"]["code"] == -32002
+    assert unknown["error"]["data"] == {"sessionId": "missing"}
+    assert empty["error"]["code"] == -32602
     assert done == {"id": 4, "jsonrpc": "2.0", "result": {"stopReason": "end_turn"}}
     assert all(u["params"]["sessionId"] == sid for u in updates)
     assert "".join(u["params"]["update"]["content"]["text"] for u in updates) == "Hello stream"
@@ -1018,7 +1020,9 @@ def test_cli_session_cleanup_and_stdio(
     assert run("forget", "--everything") == 0
     assert not paths.tui_sessions_dir().exists()
     assert creds_mod.load(state_dir=tmp_path)
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"id":1,"method":"initialize"}\n'))
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n')
+    )
     capsys.readouterr()
     assert run("acp") == 0
     assert json.loads(capsys.readouterr().out)["id"] == 1
@@ -1309,12 +1313,14 @@ def test_editor_recovers_after_bad_input_and_reports_missing_login(tmp_path: Pat
     requests = [
         {"id": 1, "method": "initialize"},
         {"id": 2, "method": "bad"},
-        {"id": 3, "method": "session/new"},
+        {"id": 3, "method": "session/new", "params": {"cwd": str(tmp_path)}},
         {"id": 4, "method": "session/cancel", "params": {"sessionId": "missing"}},
         {"method": "session/cancel"},
         {"method": "unknown"},
     ]
-    inp = io.StringIO("\n{broken\n[]\n" + "\n".join(map(json.dumps, requests)))
+    inp = io.StringIO(
+        "\n{broken\n[]\n" + "\n".join(json.dumps({"jsonrpc": "2.0", **req}) for req in requests)
+    )
     out = io.StringIO()
     assert GatewayAcpServer(stdin=inp, stdout=out, state_dir=tmp_path).serve_forever() == 0
     parse, invalid, init, bad, login, cancel = map(json.loads, out.getvalue().splitlines())
@@ -1323,7 +1329,8 @@ def test_editor_recovers_after_bad_input_and_reports_missing_login(tmp_path: Pat
     assert init["result"]["agentInfo"]["name"] == "jarvis"
     assert bad["error"]["code"] == -32601
     assert "jarvis login" in login["error"]["message"]
-    assert cancel["result"]["cancelled"] is True
+    assert cancel["error"]["code"] == -32002
+    assert cancel["error"]["data"] == {"sessionId": "missing"}
 
 
 def test_local_file_tools_bound_reads_search_and_edits(tmp_path: Path) -> None:
@@ -1693,7 +1700,18 @@ def test_shell_permission_does_not_outlive_mode_or_session(
 def test_acp_cancel_reaches_a_prompt_in_progress(
     tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    output = io.StringIO()
+    trust.trust(tmp_path, state_dir=tmp_path)
+    received = threading.Event()
+
+    class Output(io.StringIO):
+        @override
+        def write(self, s: str, /) -> int:
+            count = super().write(s)
+            if json.loads(s).get("id") == 2:
+                received.set()
+            return count
+
+    output = Output()
     server = GatewayAcpServer(stdout=output, state_dir=tmp_path, transport=signed_client.transport)
     runtime = build_tester_runtime(
         tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
@@ -1712,13 +1730,23 @@ def test_acp_cancel_reaches_a_prompt_in_progress(
     monkeypatch.setattr("jarvis.client.acp.build_tester_runtime", lambda *_a, **_kw: runtime)
     server.handle_message({"id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
     sid = json.loads(output.getvalue())["result"]["sessionId"]
+    server.handle_message({"id": 0, "method": "initialize"})
 
     def incoming() -> Iterator[str]:
         yield json.dumps(
-            {"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": "work"}}
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {"sessionId": sid, "prompt": "work"},
+            }
         )
         assert started.wait(1)
-        yield json.dumps({"method": "session/cancel", "params": {"sessionId": sid}})
+        yield json.dumps(
+            {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}
+        )
+        # EOF now disconnects the editor. Keep the reader open for the cancellation result.
+        assert received.wait(1)
 
     server.stdin = Mock()
     server.stdin.__iter__ = lambda _self: incoming()

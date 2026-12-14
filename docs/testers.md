@@ -65,10 +65,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis uninstall` | Print removal instructions. |
 | `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 
-Use `jarvis acp` in your editor’s local stdio agent settings.
-The editor starts `jarvis acp` and can cancel a running prompt. It receives the action
-and target for each tool call. Open `jarvis` in the project first to trust it. By default
-an editor session in an untrusted folder can chat but has no local file or shell tools.
+Use [`jarvis acp`](#editor-sessions) in your editor’s local stdio agent settings.
 Use `jarvis spotify login` to connect Spotify through the
 same account as Jarvis Web. `jarvis spotify status` checks the grant and `jarvis spotify logout`
 disconnects it for both clients. Spotify credentials stay on the server.
@@ -80,7 +77,7 @@ PC audio and desktop controls stay on the host.
 The trust list and audit log mask token-shaped secrets and credentials such as `token=…` in folder
 names. The approval prompt shows the exact folder so you can check what you are authorizing.
 
-The first time Jarvis works in a folder it asks whether to trust it; no means it exits. After that, before
+In the terminal, Jarvis asks whether to trust each new folder. Declining exits the client. After that, before
 each command it asks: `y` runs it, `a` runs it and every command for the rest of the session, `n` refuses it.
 Every file it writes is shown with its path and size. `jarvis --yolo` skips the folder question and every
 command question, prints a warning and logs each command. Every model call, answer and refusal is kept in the
@@ -151,3 +148,30 @@ from the Artifacts tab if you want people to see it.
 - One computer: the tester's Devices list in the web chat, your Accounts page, or the tester's `jarvis logout`.
 - An account: `--revoke` as for the web chat. All its computers stop at once.
 - Everyone: a new version of the terms pauses every computer until its owner accepts.
+
+## Editor sessions
+
+Install the CLI. If you haven’t signed in, run `jarvis login` in a terminal. Start a local ACP provider with
+`jarvis acp`. Existing `jarvis acp --coding` commands work unchanged. The editor
+supplies the absolute project folder. To grant local file access, open `jarvis`
+in that exact folder, trust it and start a new thread. Losing trust stops access.
+
+- Use text or links to readable project text files. A link passes a relative path
+  to the model. Normal file tools read the contents. A missing file, an outside
+  link, an image, audio or embedded context rejects the whole prompt. Jarvis
+  loads no editor MCP servers.
+- Choose `none`, `low`, `medium` or `high` in the editor, or start with
+  `jarvis acp --effort low`. New threads otherwise use the CLI preference.
+  Changes stay in that thread. The gateway translates the selected level into the
+  [served model’s effort](models.md#thinking).
+- By default, review each edit or command and allow it once or deny it. Commands
+  run as your user, outside a sandbox. An editor can answer ordinary prompts
+  automatically. A whole-file replacement requires a separate review form.
+  If the editor cannot show one, use an exact edit or review it in the terminal.
+  Jarvis refuses changes it cannot display safely or in full within 32,768 characters across both file versions.
+- Remote changes require separate approval even in a trusted folder.
+  `--read-only` blocks changes, commands and previews. In ACP, `--yolo` skips
+  command prompts only in a trusted folder.
+- Stop cancels a turn. Check any completed edits before continuing. Closing a
+  thread releases its tools. The editor can reopen it with the same sign-in,
+  project and trust. A new thread starts empty. See [local storage](privacy.md#cli-recovery).

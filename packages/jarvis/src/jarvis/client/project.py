@@ -345,6 +345,8 @@ def _review(
     ):
         raise ValueError(STALE)
     review = gate.review_edit or gate.confirm_edit if replace else gate.confirm_edit
+    if gate.editor_edit:
+        return _editor_review(rel, before, args, gate.editor_edit, data)
     if replace and not review:
         if request:
             request.refused_files.add(rel.as_posix())
@@ -371,3 +373,22 @@ def _review(
             category="stale",
         )
     return None
+
+
+def _editor_review(
+    rel: Path,
+    before: Image | None,
+    args: dict[str, Any],
+    approve: Callable[[dict[str, Any], str | None, str], bool],
+    data: bytes,
+) -> Result | None:
+    request = current_request()
+    if before and args.get("mode") != "write" and request:
+        seen = request.inspections.get(rel.as_posix())
+        if not seen or seen[1] != len(before.data) or request.message <= seen[2]:
+            raise ValueError(STALE)
+    if approve(args, before.data.decode() if before else None, data.decode()):
+        return None
+    if request:
+        request.refused_files.add(rel.as_posix())
+    return Result("Local edit refused. Leave the file unchanged.", ok=False, category="denied")

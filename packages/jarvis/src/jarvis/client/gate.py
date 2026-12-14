@@ -140,6 +140,8 @@ class CommandGate:
     allow_all: bool = False
     allowed: Callable[[], bool] = field(default=lambda: True)
     review_edit: Callable[[str], bool] | None = None
+    editor_edit: Callable[[dict[str, Any], str | None, str], bool] | None = None
+    editor_action: Callable[[str, dict[str, Any], str], bool] | None = None
     journal: Journal = field(init=False)
     budget: int = 20000
     confirm_command: Callable[[str], str] | None = None

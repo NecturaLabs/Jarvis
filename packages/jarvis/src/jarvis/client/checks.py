@@ -93,6 +93,22 @@ def direct(command: str) -> list[str]:
     return argv
 
 
+def _invalid_check(command: str) -> Result | None:
+    try:
+        direct(command)
+    except ValueError as exc:
+        return Result(str(exc), ok=False, category="invalid")
+    return None
+
+
+def _approved(gate: CommandGate, args: dict[str, Any]) -> bool:
+    if not gate.allowed():
+        return False
+    if gate.editor_action and not gate.yolo:
+        return gate.editor_action("run_command", args, "") and gate.allowed()
+    return gate.approve(str(args["command"])) and gate.allowed()
+
+
 def execute(
     root: Path, gate: CommandGate, timeout: int, args: dict[str, Any], run: Callable[..., Result]
 ) -> Result:
@@ -104,25 +120,26 @@ def execute(
         return Result(
             "A local edit was denied. Do not bypass it with a command.", ok=False, category="denied"
         )
-    if check:
-        try:
-            direct(command)
-        except ValueError as exc:
-            return Result(str(exc), ok=False, category="invalid")
+    if check and (invalid := _invalid_check(command)):
+        return invalid
     key = action_hash("run_command", args)
     journal = gate.journal
-    if not gate.allowed() or not gate.approve(command) or not gate.allowed():
+
+    if not _approved(gate, args):
         if check:
             journal.observe(key, "exit", "blocked", "not started", "")
         return Result("Command refused. Do not work around it.", ok=False, category="denied")
     old = inventory(root)
     journal.begin("run_command", digest((key + old.key).encode()) if check else key)
+    if not gate.allowed():
+        journal.finish("withheld")
+        return Result("Project access changed.", ok=False, category="denied")
     result = run(
         command,
         root,
         timeout_s=min(timeout, request.time_left()) if request else timeout,
         on_output=gate.on_output,
-        cancelled=request.cancelled if request else lambda: False,
+        cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
         check=check,
     )
     new = inventory(root)

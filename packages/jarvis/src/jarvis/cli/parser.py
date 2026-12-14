@@ -148,10 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tools", help="List available local and gateway tools.")
 
     acp = sub.add_parser("acp", help="Run gateway-backed ACP JSON-RPC stdio server for editors.")
-    acp.add_argument(
-        "--read-only", action="store_true", default=argparse.SUPPRESS, help="Offer read-only tools."
-    )
-    acp.add_argument("--yolo", action="store_true", help="Auto-approve shell commands in ACP.")
+    _editor_options(acp)
 
     memory_p = sub.add_parser("memory", help="List, search, correct or remove local memories.")
     memory_cli.add_arguments(memory_p)
@@ -179,3 +176,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("help", help="Show command help.")
     return parser
+
+
+def _editor_options(acp: argparse.ArgumentParser) -> None:
+    acp.add_argument(
+        "--read-only", action="store_true", default=argparse.SUPPRESS, help="Offer read-only tools."
+    )
+    acp.add_argument(
+        "--coding",
+        action="store_true",
+        help="Compatibility option. Uses the same model and permissions as jarvis acp.",
+    )
+    acp.add_argument("--effort", choices=config.EFFORTS, default=argparse.SUPPRESS)
+    acp.add_argument(
+        "--yolo",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Skip command prompts in trusted editor projects.",
+    )

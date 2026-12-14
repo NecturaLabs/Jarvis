@@ -294,7 +294,7 @@ address first using `jarvis server https://chat.example.com`. See [client setup]
 | `jarvis server [URL]` | Show or save the address for login. Use `--reset` for the release default. |
 | `jarvis status` / `doctor` | Show the current connection or check login, gateway and voice detector cache. |
 | `jarvis wake test` | Download and verify the public speech detector without opening the microphone. |
-| `jarvis acp` | Connect an editor to the gateway over standard input and output. |
+| `jarvis acp` | [Connect an editor](#using-jarvis-in-t3-code) to the gateway over standard input and output. |
 | `jarvis --read-only` | Review a project without file changes, shell commands or service actions. See [local edits and checks](docs/reference/chat.md#local-edits-and-checks). |
 | `jarvis spotify login` | Connect the Spotify account shared with your Jarvis Web profile. |
 | `jarvis listen` | Dictate through the gateway. Hands-free listening is opt-in and sends speech bursts to the host. |
@@ -324,7 +324,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files kept for 3 days instead, by `--since`, `--level` and `--request`. |
 | `jarvisctl help` | List the commands by group, each with what it does (the same as `jarvisctl --help`); `jarvisctl <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
 | `jarvisctl -p <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
-| `jarvisctl acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
+| `jarvisctl acp` | [Host configuration](docs/configuration.md#acp-jarvis-in-t3-code) for local Strata and announcements. |
 | `jarvisctl wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvisctl plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
 | `jarvisctl pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
@@ -342,32 +342,19 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 
 ### Using Jarvis in T3 Code
 
-[T3 Code](https://github.com/pingdotgg/t3code) takes any [Agent Client Protocol](https://agentclientprotocol.com)
-agent. In T3 Code open Settings, Providers, Add provider, Show more, Local ACP command. Set the executable
-to the path of `jarvisctl` (`which jarvisctl`; `jarvisctl doctor` prints it when T3 Code is set up on this PC), add
-one argument, `acp`, and give it a name. T3 Code then lists Jarvis's two modes as its models, each titled
-with its model's short name (led by the mode when both names are the same): the normal mode for everyday
-requests and coding mode for programming work (the coding prompt, tools and limits). Pick one per thread, with
-the thinking
-effort beside it: it starts at the mode's own (`none` and `medium` by default). A thread in coding mode on a
-local Strata setup uses the same switch as `/model coding` on its first request if
-`strata.coding_run_config` resolves to a separate run config. With a shared run config it keeps the voice
-service's mode and uses the normal context limit. The argument `--coding` makes coding mode the first choice.
+If you haven’t signed in, run `jarvis login` in a terminal. In [T3 Code](https://github.com/pingdotgg/t3code),
+open Settings → Providers → Add provider → Show more → Local ACP command.
+Use the path to the installed `jarvis` executable and one argument, `acp`.
+Existing providers that pass `acp --coding` use the same client and permissions.
 
-- Each thread is a chat conversation of its own with the host agent and the model
-  Strata already serves. Jarvis answers in text; nothing is spoken, and the voice service keeps speaking
-  only for what you say aloud.
-- Attach pictures (PNG, JPEG, GIF or WebP, up to 20 MB, four a request) and Jarvis reads them as in the chat.
-- Jarvis asks nothing before an action, and never uses T3 Code's own permission buttons, which T3 Code
-  answers by itself in Full access mode.
-- Stop cancels the request and suppresses further reply chunks. Jarvis loads no MCP servers.
-- Reminders (and later watch alerts) Jarvis says aloud also reach T3 Code. T3 Code shows nothing that
-  arrives while no request is open, so with `push_to_t3` turned on (it is off by default) Jarvis sends the line into your newest open Jarvis thread with T3 Code's own
-  `t3 thread send` (`[acp]` in the [configuration](docs/configuration.md#acp-jarvis-in-t3-code)), and answers
-  that turn with the line itself, without the model: T3 Code shows it with its own turn-finished notice. Without
-  that, `t3` or such a thread the line waits for your next message and comes first in the reply (after the reply
-  when it arrives during one). A pushed announcement also waits for the reply if T3 Code delivers
-  it while the session is busy.
+Each thread uses the CLI’s gateway model. Choose the same thinking effort as in the
+terminal, from `none` through `low` and `medium` to `high` (the default).
+Open `jarvis` in the project folder first to trust it. You can chat without trusting
+a folder. Use `acp --read-only` to review a trusted project without making changes.
+
+Jarvis shows tool activity while it works and sends the answer once it is final.
+Editors can answer permission requests automatically. Check the editor’s permission
+settings before allowing commands. See [editor approvals and recovery](docs/testers.md#editor-sessions).
 
 For scripts, add `--agent` to a noninteractive command, or set `JARVIS_AGENT_FORMAT=1`:
 the answer is then one line of JSON with `command`, `ok` and `exit`, plus the command's own keys or its output

@@ -36,10 +36,10 @@ The remote voice unit does not depend on Strata. See
 The uv workspace has two source roots. Paths below are relative to
 `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/`.
 
-- `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py` and gateway
-  tools in `research.py` and `spotify.py`. Local tools use `project.py` for edits, `checks.py`
-  for inventories and `recovery.py` for receipts. `preview.py` copies builds for the
-  isolated browser in `preview_worker.py`.
+- `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,
+  `spotify.py`, `project.py`, `checks.py` and `recovery.py`. `preview.py` isolates builds in
+  `preview_worker.py`. Editors use `acp_io.py` for content, `acp_session.py` for recovery
+  and `acp_tools.py` for approvals.
 - `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
   `viewport.py` and `slash.py`. Turns use `live.py`, `activity.py` and `followups.py`.
   `frames.py`, `console.py`, `transcript.py`, `tool_output.py` and `diff.py` render output.

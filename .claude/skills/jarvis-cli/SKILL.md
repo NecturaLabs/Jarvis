@@ -17,6 +17,10 @@ personal guidance from its config directory’s `AGENTS.md` and project guidance
 
 ## Client fields
 
+`jarvis acp` uses ACP v1 on stdio. `--coding` is optional. Keep stdin open through the
+final response, use an absolute project directory and test with isolated state.
+The editor’s `effort` option uses the same values as the CLI’s `--effort`.
+
 | Command | Fields |
 |---|---|
 | `server` | `server`, `source`, `configured`, `default`. Changing the address affects the next login. |

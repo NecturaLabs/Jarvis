@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `jarvis acp` accepts `--coding` and uses the CLI’s thinking effort levels.
+  Editors receive the final answer once, including code with angle brackets.
+  They can approve changes, cancel stalled requests and resume saved threads.
+  Jarvis reports sign-in, usage and connection failures separately.
+
 - Jarvis Web has a design guide for new interfaces and redesigns. It checks
   scrolling, focus and layout in a private preview. It keeps reviews in chat,
   reports blocked checks and refuses stale edits. The check for a requested

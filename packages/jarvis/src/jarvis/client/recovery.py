@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -12,10 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 from jarvis import paths
-from jarvis.client.creds import write_private_json
+from jarvis.client.creds import locked, write_private_json
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj
 
@@ -63,6 +64,7 @@ class Journal:
     snapshot: dict[str, Any] = field(default_factory=dict)
     recovering: bool = False
     on_intent: Callable[[], None] | None = None
+    available: Callable[[], bool] | None = None
     project: str = field(init=False)
     builds: dict[str, str] = field(default_factory=dict)
 
@@ -110,9 +112,14 @@ class Journal:
             if path.is_symlink():
                 raise ValueError("Unsafe link in recovery data.")
 
-    def _prepare(self) -> None:
-        self._validate(self.directory)
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    @contextlib.contextmanager
+    def _saving(self) -> Generator[None]:
+        with locked(self.state / "sessions.lock") if self.available else contextlib.nullcontext():
+            if self.available and not self.available():
+                raise ValueError("Session no longer available.")
+            self._validate(self.directory)
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            yield
 
     def _load(self, file: Path) -> dict[str, Any]:
         if file.stat().st_size > MAX_STATE or file.stat().st_nlink != 1:
@@ -178,8 +185,8 @@ class Journal:
         }
         if len(json.dumps(payload, indent=2)) >= MAX_STATE:
             raise ValueError("Recovery record is full. Start a new session.")
-        self._prepare()
-        write_private_json(self.directory / "task.json", payload)
+        with self._saving():
+            write_private_json(self.directory / "task.json", payload)
 
     def checkpoint(self, snapshot: dict[str, object]) -> None:
         """Keep only bounded request context, separate from receipts."""
@@ -248,12 +255,12 @@ class Journal:
             "after": digest(after) if after is not None else "",
         }
         if before is not None:
-            self._prepare()
-            target = self.directory / entry["before"]
-            used = sum(p.stat().st_size for p in self.directory.glob("*") if p.is_file())
-            if used + len(before) + MAX_STATE > MAX_BYTES:
-                raise ValueError("Recovery limit reached. No file changed.")
-            write_atomic_bytes(target, before, 0o600)
+            with self._saving():
+                target = self.directory / entry["before"]
+                used = sum(p.stat().st_size for p in self.directory.glob("*") if p.is_file())
+                if used + len(before) + MAX_STATE > MAX_BYTES:
+                    raise ValueError("Recovery limit reached. No file changed.")
+                write_atomic_bytes(target, before, 0o600)
         if operation == "write_file":
             self.observe(key, "behavior", "unverified", "not checked", "")
         if self.on_intent:

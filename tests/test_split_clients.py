@@ -98,7 +98,7 @@ def test_gateway_acp_replies_on_stdio_and_rejects_unsigned_sessions(tmp_path: Pa
     source = io.StringIO(
         "bad json\n"
         + "".join(
-            json.dumps({"id": i, "method": name, "params": params}) + "\n"
+            json.dumps({"jsonrpc": "2.0", "id": i, "method": name, "params": params}) + "\n"
             for i, (name, params) in enumerate(requests)
         )
     )
@@ -108,7 +108,7 @@ def test_gateway_acp_replies_on_stdio_and_rejects_unsigned_sessions(tmp_path: Pa
     assert bad["error"]["code"] == -32700
     assert hello["result"]["agentInfo"]["name"] == "jarvis"
     assert denied["id"] == 1
-    assert denied["error"]["code"] == -32001
+    assert denied["error"]["code"] == -32000
     assert unknown["error"]["code"] == -32601
 
 

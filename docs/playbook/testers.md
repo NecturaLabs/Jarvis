@@ -85,6 +85,16 @@ environment and checks it with `tools/check_user_package.py`. Running the checks
 alone can hide missing distribution metadata or dependencies. The wheel tests need both `pytest` and
 `pytest-timeout` at the versions pinned in `pyproject.toml`.
 
+## Verify the editor client
+
+Run `uv run pytest -q -m "not local" tests/test_client_acp.py`. The pipe test
+uses the installed interpreter with an isolated home and an offline gateway.
+Check both `acp` and `acp --coding` in a fresh wheel environment. Keep stdin open
+until the prompt response arrives. EOF cancels work, including pending approvals.
+Compare effort names at the client boundary before the gateway maps them to
+the served template. To check the mapping, run
+`uv run pytest -q tests/test_webchat_gateway.py::test_gateway_routes_cli_effort_like_host_chat`.
+
 ## Publish a CLI build
 
 Build Jarvis Web from the full Git history with the production page and gateway origins.
