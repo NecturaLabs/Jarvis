@@ -79,6 +79,7 @@ class Record(BaseModel):
     step: int = 0
     sequence: int = 0
     revision: str = ""
+    builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     stale_builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     checkpoint: str = ""
 
@@ -120,7 +121,7 @@ class Proof:
         words: str,
         resume: dict[str, object] | None,
         recovering: bool,
-        change_check: Callable[[Request], bool] | None = None,
+        change_check: Callable[[Request], str] | None = None,
     ) -> None:
         """Read only this chat's state, with no preimages or browser handles restored."""
         self.edits = Edits(root, boundary)
@@ -135,6 +136,7 @@ class Proof:
         self.replayed: set[str] = set()
         self.active = False
         self.preview_stamp = self.preview_build = ""
+        self.preview_path = ""
         self._load(resume, recovering=recovering)
 
     def _load(self, resume: dict[str, object] | None, *, recovering: bool) -> None:
@@ -163,12 +165,14 @@ class Proof:
                 return
             self.record = prior
             self.replayed = set(prior.effects)
+            self.active = bool(prior.effects or prior.checks)
         else:
             self.record.checks = [c for c in prior.checks if c.state != "verified"]
+            self.record.builds = prior.builds
             self.record.stale_builds = prior.stale_builds
             self.record.revision = prior.revision
             if prior.revision and prior.revision != scan(self.edits.root).stamp:
-                self._retire(prior.checks)
+                self._invalidate()
         for check in self.record.checks:
             if check.state == "verified" and (
                 check.build or check.revision != scan(self.edits.root).stamp
@@ -270,46 +274,30 @@ class Proof:
                 verbatim=op.verbatim | {"content"},
                 hashed=op.hashed | {"content"},
             )
-        if op.name in WRITERS or op.name == "run_command":
-            spec = op.parameters
-            quoted = {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200,
-                "description": "Quote user words requesting a change or command.",
-            }
-            op = replace(
-                op,
-                parameters={
-                    **spec,
-                    "properties": {**spec["properties"], "change": quoted},
-                    "required": [*spec.get("required", []), "change"],
-                },
-                targets=op.target_args,
-                hashed=op.hashed | {"change"},
-            )
         return replace(op, run=partial(self._call, op), concurrent=False)
 
-    def _check_change(self, quote: object) -> None:
-        """Keep read-only requests from reaching command or file operations.
+    def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Keep independent command and file restrictions for the current request.
 
         Raises:
-            OperationRefusedError: missing or unconfirmed request for a change.
+            OperationRefusedError: no request for the proposed kind of change.
         """
         request = current_request()
-        if not request or not isinstance(quote, str) or not quote or quote not in request.words:
-            msg = "Only change files or run commands the user requested. Keep reviews read-only."
-            raise OperationRefusedError(msg)
-        if self.change_check and not self.change_check(request):
-            msg = "No workspace change was established for this request. Report findings only."
-            raise OperationRefusedError(msg)
+        if request is None:
+            raise OperationRefusedError("There is no current request.")
+        scope = self.change_check(request) if self.change_check else "CHANGE"
+        if scope == "CHANGE" or (scope == "FILES" and name in WRITERS):
+            return args
+        if scope == "COMMAND" and name == "run_command":
+            return {**args, "read_only": True}
+        msg = "This action is outside the requested workspace changes. Report what remains."
+        raise OperationRefusedError(msg)
 
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:
         rec = self.record
         name = op.name
         if name in WRITERS or name == "run_command":
-            self._check_change(args.get("change"))
-            args = {k: v for k, v in args.items() if k != "change"}
+            args = self._checked(name, args)
         effect = op.side_effect and name not in TRANSIENT
         signature = _signature(op, args)
         if effect:
@@ -373,6 +361,10 @@ class Proof:
                 raise OperationRefusedError(msg)
             if isinstance(page, Observation) and page.ok and stamp and stamp == scan(root).stamp:
                 self.preview_stamp, self.preview_build = stamp, page.build
+                self.preview_path = str(args.get("path", ""))
+                self.record.builds = list(dict.fromkeys([*self.record.builds, page.build]))[
+                    -MAX_CHECKS:
+                ]
             return page
         preview = name == "browser_act" or (
             name == "browser_screenshot" and args.get("private_preview")
@@ -381,14 +373,10 @@ class Proof:
             raise OperationRefusedError("The workspace changed. Reopen the current build.")
         return op.run(args)
 
-    def _retire(self, checks: list[Check]) -> None:
-        stale = self.record.stale_builds
-        self.record.stale_builds = list(
-            dict.fromkeys([*stale, *(c.build for c in checks if c.build)])
-        )[-MAX_CHECKS:]
-
     def _invalidate(self) -> None:
-        self._retire(self.record.checks)
+        saved = self.record
+        saved.stale_builds = list(dict.fromkeys([*saved.stale_builds, *saved.builds]))[-MAX_CHECKS:]
+        saved.builds = []
         self.preview_stamp = self.preview_build = ""
         for check in self.record.checks:
             if check.state == "verified":
@@ -427,6 +415,9 @@ class Proof:
             [
                 kind,
                 expect,
+                self.preview_path if kind == "interaction" else "",
+                str(args.get("page", "")).split("/", 3)[-1],
+                result.viewport if isinstance(result, Observation) else (),
                 {
                     k: args[k]
                     for k in (

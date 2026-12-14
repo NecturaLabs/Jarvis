@@ -60,7 +60,9 @@ class _Process:
         return None
 
 
-def _argv(monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = ()) -> list[str]:
+def _argv(
+    monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = (), *, read_only: bool = False
+) -> list[str]:
     """Run `ls` as the owner's request that read `outside` first; return the argv it started."""
     started: list[list[str]] = []
 
@@ -77,7 +79,7 @@ def _argv(monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = ()) -> lis
     with request_scope(foreign=False, words="list my files") as request:
         for origin in outside:
             request.saw(origin)
-        shell.operation().run({"command": "ls"})
+        shell.operation().run({"command": "ls", "read_only": read_only})
     return started[0]
 
 
@@ -406,3 +408,10 @@ def test_eof_before_exit_still_obeys_stop(monkeypatch: pytest.MonkeyPatch) -> No
     assert killed
     assert not result.ok
     assert "stopped" in result.text
+
+
+def test_a_check_without_edits_has_a_read_only_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    argv = _argv(monkeypatch, read_only=True)
+    work = argv.index("/workspace")
+    assert argv[work - 1 : work + 2] == ["--ro-bind", "/workspace", "/workspace"]
+    assert "--bind-fd" not in argv

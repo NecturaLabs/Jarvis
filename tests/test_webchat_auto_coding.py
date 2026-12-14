@@ -68,7 +68,7 @@ def _model(
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
         payload = json.loads(request.content)
-        if not payload.get("tools") and payload.get("max_tokens") == 6:
+        if not payload.get("tools") and payload.get("max_tokens") == 12:
             assert len(payload["messages"]) == 2
             return httpx.Response(
                 200, json={"choices": [{"message": {"content": decision}, "finish_reason": "stop"}]}
@@ -348,7 +348,6 @@ def test_worker_never_rebases_a_write_onto_a_competing_change(
         "mode": mode,
         "path": "page",
         "content": "edited",
-        "change": "Change page",
     }
     if mode == "edit":
         args["find"] = "original"
@@ -377,7 +376,7 @@ def test_worker_requires_a_complete_read_before_replacement(
         ("read_file", {"path": "page"}),
         (
             "write_file",
-            {"path": "page", "mode": "replace", "content": "x", "change": "Change page"},
+            {"path": "page", "mode": "replace", "content": "x"},
         ),
     )
     worker.answer(model, [], "Change page.", lambda _: None)
@@ -400,7 +399,6 @@ def test_worker_keeps_artifact_content_verbatim(
                 "category": "code",
                 "kind": "code",
                 "content": body,
-                "change": "Save Example",
             },
         ),
     )
@@ -435,7 +433,7 @@ def test_verification_only_credits_the_observed_predicate_and_not_the_build(
             got.delivered(inert(got.text))
 
     with request_scope(foreign=False, words="Check scroll."):
-        run("run_command", Result("Exit status 0.\nOK", Origin.SHELL), change="Check scroll")
+        run("run_command", Result("Exit status 0.\nOK", Origin.SHELL))
         run("browser_preview", Observation("loaded", Origin.WEB, build="b" * 64))
         run(
             "browser_act",
@@ -476,7 +474,7 @@ def test_worker_does_not_replay_a_write_after_a_checkpoint(
         ("read_file", {"path": "sample.txt"}),
         (
             "write_file",
-            {"path": "sample.txt", "mode": "append", "content": "!", "change": "Append !"},
+            {"path": "sample.txt", "mode": "append", "content": "!"},
         ),
     )
     reports: list[dict[str, object]] = []
@@ -556,7 +554,7 @@ def test_discovery_never_licenses_a_namesake(
     model = _model(
         calls,
         (source, args),
-        ("write_file", {"path": "second/other.txt", "content": "bad", "change": "Inspect first"}),
+        ("write_file", {"path": "second/other.txt", "content": "bad"}),
     )
     worker.answer(model, [], "Inspect first for a project.", lambda _: None)
     assert not (root / "second").exists()
@@ -639,7 +637,7 @@ def test_an_artifact_link_never_redirects_an_operation(
             args["content"] = "new"
     calls: list[dict[str, Any]] = []
     worker.answer(
-        _model(calls, *steps, ("artifact_" + action, {**args, "change": action + " Example"})),
+        _model(calls, *steps, ("artifact_" + action, args)),
         [],
         f"{action} Example in artifacts/notes/example.md.",
         lambda _: None,
@@ -679,7 +677,7 @@ def test_discovery_does_not_clear_instructions_in_a_file(
             [],
             source,
             ("read_file", {"path": "first/target.txt"}),
-            ("write_file", {**args, "change": "Inspect the project"}),
+            ("write_file", args),
         ),
         [],
         "Inspect the project.",
@@ -811,7 +809,7 @@ def test_a_write_alone_never_verifies_behavior(
         [],
         (
             "write_file",
-            {"path": "index.html", "content": "<button>Click</button>", "change": "Build a page"},
+            {"path": "index.html", "content": "<button>Click</button>"},
         ),
     )
     reply = worker.answer(model, [], "Build a page", lambda _: None)
@@ -952,7 +950,7 @@ def test_measured_failure_survives_a_refused_rebuild_in_the_real_worker(
         calls,
         ("browser_preview", {"path": "dist"}),
         ("browser_act", {"action": "wheel", "dy": 400, "expect": "down"}),
-        ("run_command", {"command": "true", "change": "Rebuild"}),
+        ("run_command", {"command": "true"}),
     )
     answer = worker.answer(
         model,
@@ -998,7 +996,7 @@ def test_broad_edit_is_reviewed_and_reversible_only_while_current(
     assert write.prepare
 
     def change(**kwargs: object) -> Result:
-        args = validate_args(write, {"path": "page.txt", "change": "Edit page.txt", **kwargs})
+        args = validate_args(write, {"path": "page.txt", **kwargs})
         assert write.prepare
         return write.run(write.prepare(args))
 
@@ -1050,7 +1048,7 @@ def test_command_changes_are_counted_without_git_and_restore_cannot_erase_new_wo
     assert read
     assert write
     with request_scope(foreign=False, words="Build"):
-        result = cmd.run({"change": "Build"})
+        result = cmd.run({})
         assert "Workspace files changed: 2" in result.text
         got = read.run({"path": "page.txt"})
         assert got.delivered
@@ -1063,9 +1061,72 @@ def test_command_changes_are_counted_without_git_and_restore_cannot_erase_new_wo
                     "mode": "replace",
                     "content": "",
                     "restore": True,
-                    "change": "Build",
                 }
             )
         )
     assert target.read_bytes() == b"before"
     assert (root / "untracked").read_text() == "keep"
+
+
+def test_authorized_workspace_calls_need_no_model_generated_quote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    calls: list[dict[str, Any]] = []
+    model = _model(
+        calls,
+        ("write_file", {"path": "unit.py", "content": "ok"}),
+        (
+            "artifact_create",
+            {"title": "Notes", "category": "notes", "kind": "markdown", "content": "ok"},
+        ),
+    )
+    worker.answer(
+        model,
+        [],
+        "Create unit.py and save Notes. Check both.",
+        lambda _: None,
+        mode="coding",
+        workspace_shell=True,
+    )
+    assert (root / "unit.py").read_text() == "ok"
+    assert (root / "artifacts/notes/notes.md").read_text() == "ok"
+    for op in ("write_file", "run_command", "artifact_create"):
+        assert "change" not in _tools(calls[0])[op]["parameters"]["properties"]
+
+
+def test_commands_alone_never_permit_file_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    runs: list[dict[str, object]] = []
+
+    def check(args: dict[str, object]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    op = Operation(
+        "run_command",
+        "test",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        check,
+    )
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    model = _model(
+        [],
+        ("run_command", {"command": "test -f README"}),
+        ("write_file", {"path": "bad", "content": "oops"}),
+        decision="COMMAND",
+    )
+    worker.answer(
+        model,
+        [],
+        "Run the tests only. Do not edit files.",
+        lambda _: None,
+        workspace_shell=True,
+        mode="coding",
+    )
+    assert runs == [{"command": "test -f README", "read_only": True}]
+    assert not (root / "bad").exists()

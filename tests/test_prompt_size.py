@@ -191,5 +191,5 @@ def test_web_measurement_uses_each_workers_actual_request(
     assert coding["system_prompt"] > normal["system_prompt"] > 0
     assert coding["tools"] > normal["tools"] > 0
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
-    assert normal["first_call"] <= 10338
-    assert coding["first_call"] <= 11993
+    assert normal["first_call"] <= 10221
+    assert coding["first_call"] <= 11850

@@ -270,12 +270,15 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 ### Conditional changes
 
 All chats in a profile use the same workspace. A Web agent has to read an existing file
-through the last page before changing it. For a write or command, the model must quote
-the part of the current request that calls for it. On the first such proposal, the
-worker also checks the request with the same model, without tools, file contents or
-web results. It repeats the check when you steer the request. The check counts toward
-usage. An unclear answer leaves the workspace unchanged. For a whole-file replacement it receives a
-summary of removals and must return the review code for those exact bytes and revision.
+through the last page before changing it. When the model first proposes a write or
+command, the worker checks the request with the same model, without tools, file contents
+or web results. After you steer the request, the worker checks again before the next
+proposed action. Each check counts toward usage. An unclear answer blocks the action.
+When you ask only to run checks, the command sees a read-only workspace and gets its
+own temporary folder. A file-only request cannot start a command.
+
+Before replacing a whole file, the model receives a summary of removals and must
+return the review code for those exact bytes and revision.
 An exact edit needs a unique match, including overlaps. A command can change files too.
 The worker compares file revisions before and after it and can undo a retained change only
 while its result is unchanged. The service excludes other profile writers during a turn.

@@ -1,0 +1,266 @@
+"""Checks owned by a single cloud worker, including interrupted edits and incomplete results."""
+
+import codecs
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from jarvis import config
+from jarvis.artifacts import ArtifactOps
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Registry,
+    Result,
+    UncertainOutcomeError,
+    inert,
+    request_scope,
+    validate_args,
+)
+from jarvis.policy import Origin
+from jarvis_host.app import files_boundary
+from jarvis_host.pc.files import FileOps
+from jarvis_host.web.inspection import Observation, commands, compare
+from jarvis_host.webchat import edits, proof
+from jarvis_host.webchat.proof import Proof
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _turn(root: Path, run: str = "a", resume: dict[str, object] | None = None) -> Proof:
+    settings = config.FilesConfig(
+        workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
+    )
+    return Proof(
+        files_boundary(config.Config(files=settings)),
+        root=root,
+        session="20260101-000000-abcdef",
+        run=run * 32,
+        words="Check this page.",
+        resume=resume,
+        recovering=resume is not None,
+    )
+
+
+def _invoke(turn: Proof, op: Operation, *, delivered: bool = True, **args: object) -> Result:
+    bound = turn.registry(Registry([op])).get(op.name)
+    assert bound
+    result = bound.run(args)
+    if delivered and result.delivered:
+        result.delivered(inert(result.text))
+    return result
+
+
+def _result(name: str, result: Result) -> Operation:
+    return Operation(
+        name, "test", {"properties": {}}, lambda _: result, side_effect=name == "run_command"
+    )
+
+
+def test_a_new_turn_keeps_the_failure_and_retires_the_changed_build(tmp_path: Path) -> None:
+    page = Observation("page", Origin.WEB, build="a" * 64)
+    first = _turn(tmp_path)
+    _invoke(first, _result("browser_preview", page))
+    failed = Observation(
+        "failed", Origin.WEB, ok=False, build=page.build, check="down", measured="y=0"
+    )
+    _invoke(first, _result("browser_act", failed), expect="down")
+    snap = first.snapshot({})
+    resumed = _turn(tmp_path, resume=snap)
+    assert [c.state for c in resumed.record.checks] == ["unverified", "failed"]
+    assert "down" in resumed.finish("Finished.")
+    (tmp_path / "source").write_text("edit from another chat")
+    second = _turn(tmp_path, "b")
+    assert "down" in second.guidance()
+    with pytest.raises(OperationRefusedError, match="old build"):
+        _invoke(second, _result("browser_preview", page))
+    assert "down" in second.finish("Done")
+
+
+def test_undo_is_private_bounded_and_cannot_restore_over_a_newer_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    monkeypatch.setattr(edits, "MAX_COPIES", 1)
+    file_ops = FileOps(turn.edits.boundary, max_chars=1600)
+    ops = turn.registry(Registry([*file_ops.operations(), *ArtifactOps.operations_for(tmp_path)]))
+
+    def use(name: str, **kw: object) -> Result:
+        op = ops.get(name)
+        assert op
+        args = validate_args(op, kw)
+        seen = op.run(op.prepare(args) if op.prepare else args)
+        if seen.delivered:
+            seen.delivered(inert(seen.text))
+        return seen
+
+    with request_scope(foreign=False, words="Edit a.txt and b.txt and remove the note."):
+        for leaf in ("a.txt", "b.txt"):
+            path = tmp_path / leaf
+            path.write_bytes(codecs.BOM_UTF8 + b"old")
+            use("read_file", path=leaf)
+            use("write_file", path=leaf, mode="edit", find="old", content="updated")
+            assert path.read_bytes() == codecs.BOM_UTF8 + b"updated"
+        with pytest.raises(OperationError, match="stale_revision"):
+            use("write_file", path="a.txt", mode="replace", content="", restore=True)
+        use("write_file", path="b.txt", mode="append", content="\n")
+        assert (tmp_path / "b.txt").read_bytes() == codecs.BOM_UTF8 + b"updated\n"
+        use("artifact_create", title="Example", category="notes", kind="markdown", content="note")
+        use("artifact_delete", path="artifacts/notes/example.md")
+        assert not (tmp_path / "artifacts/notes/example.md").exists()
+        assert turn.file
+        assert turn.file.stat().st_mode & 0o777 == 0o600
+        assert not turn.file.is_relative_to(tmp_path)
+        assert b"updated" not in turn.file.read_bytes()
+
+
+def test_a_missing_or_cut_result_never_certifies_the_command(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    with request_scope(foreign=False, words="Run the command."):
+        cmd = _result("run_command", Result("Exit status 0.\nMore details", Origin.SHELL))
+        response = _invoke(turn, cmd, delivered=False)
+        assert response.delivered
+        response.delivered("Exit status 0.")
+        assert turn.record.checks[-1].state == "unverified"
+        _invoke(turn, cmd)
+        assert "command exited successfully" in turn.finish("Passed")
+        limit = _result(
+            "run_command", Result("Command stopped at the output limit.", Origin.SHELL, ok=False)
+        )
+        _invoke(turn, limit)
+        assert turn.record.checks[-1].state == "blocked"
+        _invoke(turn, _result("browser_screenshot", Result("image", Origin.WEB)))
+        assert turn.record.checks[-1].state == "unverified"
+        assert "capture only" in turn.finish("Passed")
+
+
+def test_uncertain_command_and_lost_receipt_storage_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    snapshot = turn.snapshot({})
+
+    def interrupted(_args: dict[str, Any]) -> Result:
+        (tmp_path / "output").write_text("partial")
+        raise UncertainOutcomeError("worker interrupted")
+
+    action = Operation("run_command", "test", {"properties": {}}, interrupted)
+    with request_scope(foreign=False, words="Build."):
+        with pytest.raises(UncertainOutcomeError):
+            _invoke(turn, action)
+        assert _turn(tmp_path, resume=snapshot).reconcile
+        with pytest.raises(OperationRefusedError, match="already"):
+            _invoke(turn, action)
+        assert (tmp_path / "output").read_text() == "partial"
+    with monkeypatch.context() as bound:
+        bound.setattr(proof, "MAX_RECORD", 1)
+        with pytest.raises(OperationRefusedError, match="limit"):
+            turn.snapshot({})
+
+    def no_room(*_args: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(proof, "write_atomic", no_room)
+    with pytest.raises(OperationRefusedError, match="could not be saved"):
+        turn.snapshot({})
+
+
+def test_a_paged_read_must_be_contiguous_and_current(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    path = tmp_path / "input"
+    path.write_bytes(b"hello")
+    seen: list[str] = []
+
+    def reader(args: dict[str, Any]) -> Result:
+        return Result(
+            "hello",
+            Origin.FILE,
+            note="from_line=2" if args["from_line"] == 1 else "",
+            delivered=seen.append,
+        )
+
+    op = Operation("read_file", "test", {"properties": {}}, reader, side_effect=False)
+    _invoke(turn, op, path="input", from_line=1)
+    _invoke(turn, op, path="input", from_line=3)
+    assert turn.edits.reads[path].next_page == (2, 1)
+    _invoke(turn, op, path="input", from_line=2)
+    assert turn.edits.reads[path].next_page is None
+    assert seen == ["hello"] * 3
+
+    def changed(_: dict[str, Any]) -> Result:
+        path.write_bytes(b"new content")
+        return Result("hello", Origin.FILE)
+
+    with pytest.raises(OperationRefusedError, match="stale_revision"):
+        _invoke(turn, Operation("read_file", "test", {"properties": {}}, changed), path="input")
+
+
+def test_snapshot_excludes_linked_or_private_preimages_and_never_trusts_partial_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    path = tmp_path / "file"
+    path.write_bytes(b"abc")
+    (tmp_path / ".env").write_bytes(b"private")
+    (tmp_path / "link").symlink_to(path)
+    assert edits.scan(tmp_path, copy_for=turn.edits.boundary).copies == {"file": b"abc"}
+    monkeypatch.setattr(edits, "MAX_FILES", 1)
+    assert not edits.scan(tmp_path).stamp
+    assert not edits.scan(tmp_path / "missing").stamp
+
+
+def test_preview_checks_reject_invalid_combinations_and_missing_geometry() -> None:
+    with pytest.raises(OperationError):
+        commands({"action": "wheel", "dy": 2, "key": "Tab"})
+    with pytest.raises(OperationError):
+        commands({"action": "key", "key": "Control+l"})
+    assert not compare({}, {}, "fits")
+    assert not compare({"status": 200}, {"status": 200}, "down")
+
+
+def test_a_desktop_or_other_page_pass_never_resolves_a_mobile_failure(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    page = Observation("page", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", page), path="site")
+
+    def wheel(width: int, path: str, *, ok: bool) -> None:
+        act = Observation(
+            "wheel",
+            Origin.WEB,
+            build=page.build,
+            ok=ok,
+            check="down",
+            measured=json.dumps({"width": width, "height": 844}),
+            viewport=(width, 844),
+        )
+        _invoke(
+            turn,
+            _result("browser_act", act),
+            action="wheel",
+            dy=400,
+            page=f"http://127.0.0.1:42341/{path}",
+            expect="down",
+        )
+
+    wheel(390, "home", ok=False)
+    wheel(1440, "home", ok=True)
+    wheel(390, "about", ok=True)
+    assert "Failed checks: down" in turn.finish("Done")
+    wheel(390, "home", ok=True)
+    assert "Failed checks" not in turn.finish("Done")
+
+
+def test_an_edit_in_a_new_request_needs_fresh_build_output(tmp_path: Path) -> None:
+    first = _turn(tmp_path)
+    page = Observation("loaded", Origin.WEB, build="b" * 64)
+    _invoke(first, _result("browser_preview", page), path="dist")
+    next_turn = _turn(tmp_path, "b")
+    ops = FileOps(next_turn.edits.boundary, max_chars=1600).operations()
+    create = next(op for op in ops if op.name == "write_file")
+    with request_scope(foreign=False, words="Add source"):
+        _invoke(next_turn, create, path="source", content="changed")
+    with pytest.raises(OperationRefusedError, match="old build"):
+        _invoke(next_turn, _result("browser_preview", page), path="dist")

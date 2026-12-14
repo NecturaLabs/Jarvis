@@ -922,16 +922,16 @@ class ChatService:
         profile = chats.file.parent.name
         meta = read_meta(meta_file)
         events = meta_file.with_suffix(".ndjson")
-        if meta is None or int(str(meta["resumes"])) >= MAX_RESUMES:
+        saved = meta and chats.has_reply(
+            str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"]))
+        )
+        if meta is None or saved or int(str(meta["resumes"])) >= MAX_RESUMES:
             meta_file.unlink(missing_ok=True)
             events.unlink(missing_ok=True)
-            return False
-        if chats.has_reply(str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"]))):
-            from jarvis_host.webchat.run_control import start_next  # ruff: ignore[import-outside-top-level] - circular import guard
+            if saved and meta:
+                from jarvis_host.webchat.run_control import start_next  # ruff: ignore[import-outside-top-level] - circular import guard
 
-            meta_file.unlink(missing_ok=True)
-            events.unlink(missing_ok=True)
-            start_next(self, chats, alive, prefer=str(meta["chat"]))
+                start_next(self, chats, alive, prefer=str(meta["chat"]))
             return False
         chat = str(meta["chat"])
         meta["resumes"] = int(str(meta["resumes"])) + 1

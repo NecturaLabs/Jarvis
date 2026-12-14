@@ -1061,7 +1061,8 @@ def test_invalid_recovery_timestamp_never_interrupts_startup(tmp_path: Path, bad
     assert not again.words
 
 
-def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path) -> None:
+@pytest.mark.parametrize("resumes", [0, 3])
+def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path, resumes: int) -> None:
     first, worker = _open()
     chats = _chats(tmp_path, "mine")
     chats.recent()
@@ -1079,6 +1080,7 @@ def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path) -> No
         sent=meta["sent_ms"],
         session=meta["session"],
     )
+    run.file.with_suffix(".json").write_text(json.dumps({**meta, "resumes": resumes}))
     first.queues.add(chats.file.parent, run.chat, Queued("Next"))
     second, again = _open()
     again.gate.set()

@@ -349,10 +349,13 @@ def _diagnostics(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]
     if not isinstance(data, dict) or not isinstance(messages, list) or not isinstance(errors, list):
         msg = "The preview diagnostics were invalid."
         raise BrowserError(msg)
+    if any(not isinstance(m, dict) or not isinstance(m.get("type"), str) for m in messages[-20:]):
+        msg = "The preview console data was invalid."
+        raise BrowserError(msg)
     warnings = [
         str(m.get("text", ""))[:160]
         for m in messages[-20:]
-        if isinstance(m, dict) and m.get("type") in {"error", "warning"}
+        if m.get("type") in {"error", "warning"}
     ]
     return data, (warnings + [str(e)[:160] for e in errors[-3:]])[-4:]
 

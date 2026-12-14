@@ -897,7 +897,7 @@ def test_preview_focus_requires_element_identity_not_accessible_text() -> None:
     assert not inspection.compare(page, {**page, "focusId": None}, "focus_moved")
 
 
-@pytest.mark.parametrize("bad", ["eval", "console", "errors"])
+@pytest.mark.parametrize("bad", ["eval", "console", "errors", "nested"])
 def test_malformed_diagnostics_after_key_are_uncertain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -932,6 +932,12 @@ def test_malformed_diagnostics_after_key_are_uncertain(
                     row["result"] = {"result": {"status": 200}}
                 if cmd in {"console", "errors"}:
                     row["result"] = {"messages": [], "errors": []}
+                if (
+                    bad == "nested"
+                    and cmd == "console"
+                    and any(c[0] == "press" for c in fake.commands())
+                ):
+                    row["result"] = {"messages": [{"type": []}]}
                 if cmd == bad and any(c[0] == "press" for c in fake.commands()):
                     row["result"] = None
         return json.dumps(rows)

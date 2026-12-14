@@ -8,9 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- Jarvis Web has a design guide for new interfaces and redesigns. It checks scrolling, focus and layout in a private preview. It reports
-  blocked checks and refuses stale edits. When an interrupted run might repeat
-  an action, it stops and explains what needs checking.
+- Jarvis Web has a design guide for new interfaces and redesigns. It checks
+  scrolling, focus and layout in a private preview. It keeps reviews in chat,
+  reports blocked checks and refuses stale edits. When an interrupted run might
+  repeat an action, it stops and explains what needs checking.
 
 - Resuming a session replaces the open chat with its saved messages. The same
   transcript appears when you start Jarvis with `-r` or `-c`. The picker lists each

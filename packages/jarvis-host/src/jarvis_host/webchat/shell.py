@@ -221,7 +221,7 @@ def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mou
     auth_path: Path,
     bridge_path: Path,
     *,
-    tmp_fd: int,
+    tmp_fd: int | None,
     filter_fd: int,
 ) -> list[str]:
     return [
@@ -246,9 +246,8 @@ def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mou
         *no_hardware(),
         "--dev",
         "/dev",
-        "--bind-fd",
-        str(tmp_fd),
-        "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own scratch folder
+        *(["--bind-fd", str(tmp_fd)] if tmp_fd is not None else ["--size", "134217728", "--tmpfs"]),
+        "/tmp",  # ruff: ignore[hardcoded-temp-file] - private scratch for this command
         "--tmpfs",
         "/run",
         "--bind",
@@ -260,7 +259,7 @@ def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mou
         "--ro-bind",
         str(bridge_path),
         "/run/egress-bridge.py",
-        "--bind",
+        "--bind" if tmp_fd is not None else "--ro-bind",
         WORKSPACE,
         WORKSPACE,
         "--chdir",
@@ -350,6 +349,8 @@ def _run(args: dict[str, Any]) -> Result:
     if not os.path.ismount(WORKSPACE):
         msg = "This profile's workspace is unavailable."
         raise OperationError(msg)
+    if args.get("read_only"):
+        return _run_in(str(args["command"]), request, None)
     try:
         tmp_fd = open_tmp(Path(WORKSPACE))
     except OSError as exc:
@@ -361,7 +362,7 @@ def _run(args: dict[str, Any]) -> Result:
         os.close(tmp_fd)
 
 
-def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
+def _run_in(command: str, request: Request | None, tmp_fd: int | None) -> Result:
     """Run the command with only the selected profile and scratch mounted."""
     egress_dir = _egress_tempdir()
     sock_path = egress_dir / "p.sock"
@@ -379,7 +380,7 @@ def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
         )
         with subprocess.Popen(
             line,
-            pass_fds=(tmp_fd, filter_fd),
+            pass_fds=(tmp_fd, filter_fd) if tmp_fd is not None else (filter_fd,),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

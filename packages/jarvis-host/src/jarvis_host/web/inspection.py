@@ -107,6 +107,7 @@ class Observation(Result):
     build: str = ""
     check: str = ""
     measured: str = ""
+    viewport: tuple[int, int] = (0, 0)
 
 
 def compare(before: dict[str, Any], after: dict[str, Any], expect: str) -> bool:

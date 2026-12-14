@@ -507,6 +507,7 @@ class BrowserOps:
             build=build,
             check=check,
             measured=measured,
+            viewport=(after.get("width", 0), after.get("height", 0)),
         )
 
     # --- the operations ---------------------------------------------------------------------
