@@ -1279,3 +1279,31 @@ def test_wake_event_lifecycle_and_connection_failure(
     assert errors == ["busy", "offline"]
     stream.send_json.assert_any_call({"type": "cancel"})
     assert states[:4] == ["listening", "hearing", "listening", "listening"]
+
+
+def test_wake_ready_in_handshake_needs_no_second_socket_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peer = WSConnection(ConnectionType.SERVER)
+
+    class Socket:
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        @staticmethod
+        def sendall(raw: bytes) -> None:
+            peer.receive_data(raw)
+
+        @staticmethod
+        def recv(_size: int) -> bytes:
+            assert list(peer.events()), "waited for another packet despite buffered ready"
+            return peer.send(AcceptConnection()) + peer.send(
+                TextMessage(data='{"type":"ready","mode":"wake"}')
+            )
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: Socket())
+    with GatewayWebSocket("ws://localhost/wake-listen", "") as conn:
+        assert conn.receive() == [{"type": "ready", "mode": "wake"}]

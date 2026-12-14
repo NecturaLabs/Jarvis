@@ -410,7 +410,8 @@ in that browser and off until you turn it on:
   a match on the same connection. `/api/wake` exposes phrases and availability. Only the public
   detector is downloadable at `/api/vad/model`. The private wake models stay on the server.
 - The CLI uses its device token on `/gateway/v1/wake-listen`, `/gateway/v1/listen` and
-  `/gateway/v1/speech`. Its Spotify commands use the same profile grant as Jarvis Web.
+  `/gateway/v1/speech`. The client reads the first ready message even when it arrives with
+  the WebSocket handshake. Its Spotify commands use the same profile grant as Jarvis Web.
 
 - After the wake word, two short tones say it was heard. Say the request; it is
   sent when you stop talking. **Cancel** or Esc drops it. If the connection fails meanwhile, the page says so.

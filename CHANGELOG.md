@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Wake listening starts even when the gateway sends its ready message in the same
+  packet as the WebSocket handshake.
 - The prompt shows how to cycle permissions when space allows. Live steps name the
   action, and approval prompts separate commands from the choices.
 - Plain terminal approvals preserve literal brackets in commands.

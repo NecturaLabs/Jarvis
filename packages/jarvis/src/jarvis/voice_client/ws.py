@@ -154,26 +154,31 @@ class GatewayWebSocket:
         if self._closed:
             msg = "Voice connection is closed."
             raise VoiceClientError(msg)
-        self._sock.settimeout(timeout_s)
         try:
-            chunk = self._sock.recv(65_536)
+            # The HTTP upgrade and first WebSocket frame can arrive together.
+            if buffered := self._messages():
+                return buffered
+            self._read_frames(timeout_s)
+            return self._messages()
         except TimeoutError:
             return []
         except OSError as exc:
             self._closed = True
             msg = f"Voice connection closed: {exc}"
             raise VoiceClientError(msg) from exc
-        if not chunk:
-            self._closed = True
-            msg = "Voice gateway closed the connection."
-            raise VoiceClientError(msg)
-        try:
-            self._conn.receive_data(chunk)
-            return self._messages()
         except ProtocolError as exc:
             self._closed = True
             msg = f"Voice protocol error: {exc}"
             raise VoiceClientError(msg) from exc
+
+    def _read_frames(self, timeout_s: float) -> None:
+        self._sock.settimeout(timeout_s)
+        chunk = self._sock.recv(65_536)
+        if not chunk:
+            self._closed = True
+            msg = "Voice gateway closed the connection."
+            raise VoiceClientError(msg)
+        self._conn.receive_data(chunk)
 
     def _messages(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
