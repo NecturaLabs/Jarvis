@@ -9,6 +9,7 @@ import math
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
@@ -550,9 +551,63 @@ _SCOPE = (
 )
 
 
-def _change_check(model: StrataModel, turns: ModelTurns | None) -> Callable[[Request], str]:
+def _scope_label(reply: dict[str, object], request: Request, metrics: dict[str, str | int]) -> str:
+    usage = reply.get("usage")
+    if isinstance(usage, dict):
+        for key in ("prompt_tokens", "completion_tokens"):
+            count = usage.get(key)
+            if type(count) is int and 0 <= count <= 10**9:
+                metrics[key] = int(metrics.get(key, 0)) + count
+    finish = reply.get("finish_reason")
+    metrics["finish"] = (
+        finish if isinstance(finish, str) and finish in {"stop", "length"} else "other"
+    )
+    label = str(reply.get("content", "")).strip()
+    if request.cancelled():
+        metrics["status"] = "cancelled"
+    elif request.time_left() <= 0:
+        metrics["status"] = "timeout"
+    elif finish == "length":
+        metrics["status"] = "cutoff"
+    elif (
+        finish != "stop"
+        or reply.get("tool_calls")
+        or label not in {"READ", "CHANGE", "COMMAND", "FILES"}
+    ):
+        metrics["status"] = "invalid"
+    else:
+        metrics["status"] = label.lower()
+        return label
+    return "READ"
+
+
+def _change_check(
+    model: StrataModel, turns: ModelTurns | None, metrics: dict[str, str | int]
+) -> Callable[[Request], str]:
     """Ask the same metered model only on a proposed mutation, without outside content."""
     decision: tuple[str, str] | None = None
+
+    def remaining(request: Request) -> float:
+        if request.cancelled():
+            raise ModelCancelledError
+        return min(12.0, request.time_left(), model.config.request_timeout_s)
+
+    def classify(request: Request, left: float) -> dict[str, object]:
+        settings = model.config.model_copy(update={"temperature": 0.0})
+        metrics["calls"] = int(metrics.get("calls", 0)) + 1
+        return model.with_mode_settings(settings).chat(
+            [
+                {"role": "system", "content": _SCOPE},
+                {
+                    "role": "user",
+                    "content": json.dumps({"request": request.words}, ensure_ascii=False),
+                },
+            ],
+            [],
+            timeout_s=left,
+            max_tokens=12,
+            cancelled=request.cancelled,
+        )
 
     def requested(request: Request) -> str:
         nonlocal decision
@@ -560,36 +615,31 @@ def _change_check(model: StrataModel, turns: ModelTurns | None) -> Callable[[Req
         if decision and decision[0] == words:
             return decision[1]
         decision = (words, "READ")
+        began = time.monotonic()
+        metrics.update(
+            status="cancelled" if request.cancelled() else "timeout", finish="interrupted"
+        )
         if request.cancelled() or request.time_left() <= 0:
             return "READ"
+        deadline = None
         try:
             with turns() if turns else contextlib.nullcontext():
-                left = min(12.0, request.time_left())
-                if left <= 0 or request.cancelled():
+                left = remaining(request)
+                if left <= 0:
                     return "READ"
-                # Sampling can turn a single label into a truncated explanation.
-                settings = model.config.model_copy(update={"temperature": 0.0})
-                reply = model.with_mode_settings(settings).chat(
-                    [
-                        {"role": "system", "content": _SCOPE},
-                        {
-                            "role": "user",
-                            "content": json.dumps({"request": words}, ensure_ascii=False),
-                        },
-                    ],
-                    [],
-                    timeout_s=left,
-                    max_tokens=12,
-                    cancelled=request.cancelled,
-                )
-        except ModelError, ModelCancelledError:
+                deadline = time.monotonic() + left
+                reply = classify(request, left)
+        except ModelCancelledError:
+            metrics["status"] = "cancelled"
             return "READ"
-        if (
-            reply.get("finish_reason") == "stop"
-            and not reply.get("tool_calls")
-            and not request.cancelled()
-        ):
-            decision = (words, str(reply.get("content", "")).strip())
+        except ModelError:
+            expired = deadline is not None and time.monotonic() >= deadline
+            metrics["status"] = "timeout" if expired or request.time_left() <= 0 else "failed"
+            return "READ"
+        finally:
+            elapsed = round(1000 * (time.monotonic() - began))
+            metrics["elapsed_ms"] = int(metrics.get("elapsed_ms", 0)) + max(0, elapsed)
+        decision = (words, _scope_label(reply, request, metrics))
         return decision[1]
 
     return requested
@@ -704,9 +754,9 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         words=words,
         resume=resume,
         recovering=recovering,
-        change_check=_change_check(model, turns),
     )
-    if proof.reconcile:
+    proof.change_check = _change_check(model, turns, proof.record.intent)
+    if proof.reconcile or (resume is not None and resume.get("mode") != mode):
         return INTERRUPTED
     jarvis = build(
         cfg,
@@ -732,6 +782,9 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         agent.release_operations()
     if stats is not None:
         stats.update(_stats(agent))
+        stats["outcomes"] = proof.record.counters
+        if proof.record.intent:
+            stats["intent"] = proof.record.intent
     if remembered is not None:
         _keep_newest(agent, restored[0], remembered, had_summary=restored[1])
     return proof.finish(web_reply(reply))

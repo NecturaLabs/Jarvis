@@ -19,10 +19,13 @@ letter or an accent in a page's copy does not hide it. A look-alike from another
 
 import re
 import unicodedata
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+
+    from jarvis.operations import Request
 
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
 MIN_VALUE = 4
@@ -277,3 +280,66 @@ def read_path(path: object) -> set[str]:
 def listed(value: str, printed: Iterable[str]) -> bool:
     """Whether a path (or the last part of one) is one a listing printed (`printed_paths`)."""
     return any(plain(part).strip() in printed for part in (value, _SEPARATORS.split(value)[-1]))
+
+
+_QUOTES = {
+    '"': '"',
+    "'": "'",
+    "\x60": "\x60",
+    "\u2018": "\u2019",
+    "“": "”",
+    "«": "»",
+    "\u2039": "\u203a",
+    "「": "」",
+    "『": "』",
+}
+
+
+def _path_tokens(words: str) -> Iterator[str]:
+    """Preserve a quoted phrase as one candidate, even with punctuation next to it."""
+    start = 0
+    closing = ""
+    for index, char in enumerate(words + " "):
+        if (
+            char in {"'", "\u2019"}
+            and index
+            and words[index - 1].isalnum()
+            and words[index + 1 : index + 2].isalnum()
+        ):
+            continue
+        if closing:
+            if char == closing:
+                closing = ""
+        elif char in _QUOTES:
+            closing = _QUOTES[char]
+        elif char.isspace():
+            if index > start:
+                yield words[start:index]
+            start = index + 1
+
+
+def _named_path(words: str, path: str) -> bool:
+    """Only a whole, exactly spelled path can override an outside mention."""
+    if not path.isprintable() or any(char in _QUOTES or char in _QUOTES.values() for char in path):
+        return False
+    names = {f"{left}{path}{right}" for left, right in _QUOTES.items()}
+    if not any(char.isspace() for char in path):
+        names.add(path)
+    return any(
+        token in names or (token[-1] in ".,;:!?" and token[:-1] in names)
+        for token in _path_tokens(words)
+    )
+
+
+def workspace_source(value: str, root: str, request: Request) -> str:
+    """Compare a Web target with the outside words and every *other* structural name."""
+    target = PurePosixPath(root) / value
+    if request.lost_sources or not target.is_relative_to(root) or ".." in target.parts:
+        return "file"
+    relative = str(target.relative_to(root))
+    if any(_named_path(request.words, name) for name in (relative, "./" + relative, str(target))):
+        return ""
+    for heard in request.heard_text:
+        if heard.mentions_path(root, str(target), relative):
+            return heard.origin
+    return ""

@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from jarvis_host.webchat.sandbox import clean_stats
 from jarvis_host.webchat.wire import (
     MAX_TODOS,
     clean_checkpoint,
@@ -175,3 +176,21 @@ def test_receipt_checkpoint_requires_a_complete_binding() -> None:
         {"page": "localhost"},
     ):
         assert clean_checkpoint({**snapshot, "proof": {**proof, **bad}}) is None
+
+
+def test_intent_and_terminal_stats_only_carry_bounded_labels_and_counts() -> None:
+    intent = {
+        "status": "cutoff",
+        "finish": "length",
+        "calls": 1,
+        "elapsed_ms": 20,
+        "completion_tokens": 12,
+    }
+    stats = clean_stats(
+        {"intent": {**intent, "words": "private"}, "outcomes": {"stale": 1, "ok": True, "raw": 7}}
+    )
+    assert stats == {"intent": intent, "outcomes": {"stale": 1}}
+    assert (
+        clean_stats({"intent": {"status": "private", "calls": -1}, "outcomes": {"ok": 10**40}})
+        == {}
+    )

@@ -591,6 +591,12 @@ class AgentSteps(AgentCalls):
                     time.monotonic(),
                 )
         if turn.call_cut:
+            if self._registry.web_root:
+                for call in calls:
+                    self._web_outcome(
+                        str(obj(call.get("function")).get("name", "")),
+                        Result("", ok=False, category="cutoff"),
+                    )
             return CALL_TOO_LONG
         turn.call_cut = True
         whole = calls[:-1]
@@ -600,7 +606,7 @@ class AgentSteps(AgentCalls):
         raw = obj(calls[-1].get("function")).get("arguments")
         note = CUT_BEFORE_ARGUMENTS if not str(raw or "").strip() else self._cut_note(name)
         # It never ran, so it is no action tried: it blocks no `switch_model` or hand-off.
-        self._record(cut, Result(note, ok=False), turn, tried=False)
+        self._record(cut, Result(note, ok=False, category="cutoff"), turn, tried=False)
         if self._silent(turn, results, after=1):
             hooks.quiet()
             hooks.hush()

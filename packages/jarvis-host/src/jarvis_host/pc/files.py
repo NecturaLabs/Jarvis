@@ -35,13 +35,14 @@ import re
 import secrets
 import stat
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.operations import (
     DATA_WRAP_CHARS,
+    FileReference,
     Operation,
     Result,
     cut_inert,
@@ -57,6 +58,7 @@ from jarvis_host.pc.boundary import (
     FileRefusalError,
     inside_roots,
 )
+from jarvis_host.pc.filereport import Reports, Row, matches
 from jarvis_host.pc.workspace import (
     file_ops_wording,
     folder_problem,
@@ -465,7 +467,8 @@ class _Search:
     too_big: int = 0
     hits: int = 0  # matching lines (`content`) or files (the other modes)
     matched_files: int = 0
-    out: list[str] = field(default_factory=list[str])
+    out: list[Row] = field(default_factory=list)
+    incomplete: bool = False
 
     def tick(self) -> None:
         """Stop when the time is up.
@@ -538,6 +541,7 @@ class FileOps:
         """Work within `boundary`: at most `max_chars` characters a result, `part_chars` a write."""
         super().__init__()
         self._boundary = boundary
+        self._reports = Reports(boundary.workspace, MAX_ENTRIES)
         self._max_chars = max_chars
         self._part_chars = max(1, min(part_chars, MAX_CONTENT))
 
@@ -582,7 +586,7 @@ class FileOps:
             note = f"More follows: call read_file again with {more}."
         elif len(data) >= MAX_READ_BYTES and info.st_size > MAX_READ_BYTES:
             note = f"Only the first {_size(MAX_READ_BYTES)} can be read."
-        return Result(f"{head}\n{body.rstrip(chr(10))}", Origin.FILE, note=note)
+        return self._reports.page(path, head, body, note)
 
     def _part(self, lines: list[str], first: int, column: int, shown: str) -> tuple[str, str, str]:
         """Return the span read, the text and where the next part starts ("" at the end).
@@ -648,23 +652,14 @@ class FileOps:
         finally:
             os.close(folder)
         rows.sort(key=lambda row: (not row[0], row[1].casefold()))
-        lines: list[str] = []
-        used, room = 0, max(MIN_ROOM, self._room(shown) - inert_chars(pattern))
-        for _folder, _name, line in rows[:MAX_ENTRIES]:
-            if lines and used + inert_chars(line) + 1 > room:  # the first always shows
-                break
-            lines.append(line)
-            used += inert_chars(line) + 1
+        room = max(MIN_ROOM, self._room(shown) - inert_chars(pattern))
         what = (
             f"more than {len(rows)} items"
             if more
             else f"{len(rows)} item{'' if len(rows) == 1 else 's'}"
         )
         text = f"Folder {shown} ({what}{', matching ' + pattern if pattern else ''}):"
-        text += "\n" + "\n".join(lines) if lines else "\n(nothing to show)"
-        if len(lines) < len(rows):
-            text += f"\n… and {len(rows) - len(lines)} more."
-        return Result(text, Origin.FILE)
+        return self._reports.directory(path, text, rows, room, more=more)
 
     def _rows(
         self, folder: int, path: Path, shown: str, *, hidden: bool, pattern: str
@@ -767,8 +762,7 @@ class FileOps:
         finally:
             if scan.worker is not None:
                 scan.worker.close()
-        text, note = self._found(scan, shown, pattern, stopped)
-        return Result(text, Origin.FILE, note=note)
+        return replace(self._found(scan, shown, pattern, stopped), file_report=str(path))
 
     def _search(self, scan: _Search, path: Path, shown: str) -> None:
         """Walk the folder (or look at the one file) `path`, which may be read.
@@ -814,7 +808,9 @@ class FileOps:
             with os.scandir(fd) as found:
                 entries = list(itertools.islice(found, MAX_SCANNED + 1))
         except OSError:
+            scan.incomplete = True
             return
+        scan.incomplete |= len(entries) > MAX_SCANNED
         entries = sorted(entries[:MAX_SCANNED], key=lambda entry: entry.name.casefold())
         for entry in entries:
             scan.tick()
@@ -824,16 +820,20 @@ class FileOps:
                     entry.is_file(follow_symlinks=False),
                 )
             except OSError:
+                scan.incomplete = True
                 continue
             child = folder / entry.name
             if not (is_folder or is_file) or self._shut(child, folder=is_folder):
                 continue
             if is_file:
                 self._look(scan, fd, child, f"{below}{entry.name}")
-            elif entry.name not in _SKIPPED_FOLDERS and depth < MAX_SEARCH_DEPTH:
+            elif entry.name in _SKIPPED_FOLDERS or depth >= MAX_SEARCH_DEPTH:
+                scan.incomplete = True
+            else:
                 try:
                     inner = os.open(entry.name, _FOLDER_FLAGS, dir_fd=fd)
                 except OSError:
+                    scan.incomplete = True
                     continue
                 try:
                     self._walk(scan, inner, child, f"{below}{entry.name}/", depth + 1)
@@ -852,9 +852,10 @@ class FileOps:
         if scan.files > MAX_SEARCH_FILES:
             raise _StopError("files")
         shown = self._boundary.show(path)
+        ref = self._reports.reference(path, "search_files", shown)
         matcher = scan.matcher
         if matcher is None:
-            self._hit_file(scan, shown, "")
+            self._hit_file(scan, ref, "")
             return
         data = self._slurp(scan, fd, path)
         if data is None:
@@ -866,9 +867,9 @@ class FileOps:
         if not matched:
             return
         if scan.mode == "content":
-            self._hit_lines(scan, matcher, shown, lines, matched)
+            self._hit_lines(scan, matcher, ref, lines, matched)
         else:
-            self._hit_file(scan, shown, f": {len(matched)}" if scan.mode == "count" else "")
+            self._hit_file(scan, ref, f": {len(matched)}" if scan.mode == "count" else "")
 
     def _slurp(self, scan: _Search, fd: int, path: Path) -> bytes | None:
         """Return a text file's bytes, or None when it is not to be searched.
@@ -940,7 +941,7 @@ class FileOps:
         return found
 
     @staticmethod
-    def _hit_file(scan: _Search, shown: str, count: str) -> None:
+    def _hit_file(scan: _Search, ref: FileReference, count: str) -> None:
         """Add a file to the list of files, or stop when the list is full.
 
         Raises:
@@ -950,11 +951,15 @@ class FileOps:
             raise _StopError("more")
         scan.hits += 1
         scan.matched_files += 1
-        scan.out.append(f"{shown}{count}")
+        scan.out.append(Row(f"{ref.spelling}{count}", ref))
 
     @staticmethod
     def _hit_lines(
-        scan: _Search, matcher: re.Pattern[str], shown: str, lines: list[str], matched: list[int]
+        scan: _Search,
+        matcher: re.Pattern[str],
+        ref: FileReference,
+        lines: list[str],
+        matched: list[int],
     ) -> None:
         """Add the matching lines of a file, with the lines around them, up to the limit.
 
@@ -973,21 +978,22 @@ class FileOps:
                 }
             )
             if scan.context and scan.out:
-                scan.out.append("--")
+                scan.out.append(Row("--"))
             previous = -1
             for n in shown_lines:
                 if previous >= 0 and n != previous + 1:
-                    scan.out.append("--")
+                    scan.out.append(Row("--"))
                 mark = ":" if n in marked else "-"
                 start = _start(scan, matcher, n, lines[n]) if n in marked else 0
-                scan.out.append(f"{shown}{mark}{n + 1}{mark} {_snippet(lines[n], start)}")
+                snippet = _snippet(lines[n], start)
+                scan.out.append(Row(f"{ref.spelling}{mark}{n + 1}{mark} {snippet}", ref, snippet))
                 previous = n
             scan.hits += len(taken)
             scan.matched_files += 1
         if over:
             raise _StopError("more")
 
-    def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> tuple[str, str]:
+    def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> Result:
         """Return the result's data, and Jarvis's own note on what was left out and why."""
         looked = _snippet(pattern, 0)[:60]
         what = f'"{looked}"' if pattern else f"files named {_snippet(scan.glob, 0)}"
@@ -1018,18 +1024,7 @@ class FileOps:
             MIN_ROOM,
             self._room(shown) - inert_chars(head) - 60,
         )
-        body: list[str] = []
-        used = 0
-        for line in scan.out:
-            if body and used + inert_chars(line) + 1 > room:
-                break
-            body.append(line)
-            used += inert_chars(line) + 1
-        if len(body) < len(scan.out):
-            notes.insert(
-                0, f"{len(scan.out) - len(body)} more lines are not shown; narrow the search."
-            )
-        return "\n".join([head, *body]), " ".join(notes)
+        return matches(head, scan.out, room, notes, incomplete=scan.incomplete)
 
     # --- writing ------------------------------------------------------------------------------
 
@@ -1545,23 +1540,27 @@ def _read_text(
         raise FileRefusalError(msg) from exc
 
 
+class PassageError(FileRefusalError):
+    """The requested passage was absent or ambiguous."""
+
+
 def _edited(text: str, args: dict[str, Any], shown: str) -> str:
     """Return `text` with the one passage `find` names changed to `content`.
 
     Raises:
-        FileRefusalError: `find` is missing, or not found exactly once.
+        PassageError: `find` is missing, or not found exactly once.
     """
     find, new = str(args.get("find", "")), str(args.get("content", ""))
     if not find:
         msg = "An edit needs find: the exact text to change."
-        raise FileRefusalError(msg)
+        raise PassageError(msg)
     first = text.find(find)
     if first < 0:
         msg = f"{shown} does not contain that text; read it again and copy the passage exactly."
-        raise FileRefusalError(msg)
+        raise PassageError(msg)
     if text.find(find, first + 1) >= 0:
         msg = f"{shown} contains that text at least 2 times; give more of the lines around it."
-        raise FileRefusalError(msg)
+        raise PassageError(msg)
     return text.replace(find, new, 1)
 
 

@@ -26,6 +26,7 @@ from jarvis.agent.content import (
     message_text,
     picture_content,
     with_pictures,
+    wrapped_data,
 )
 from jarvis.agent.endings import outcome_of
 from jarvis.agent.hooks import Hooks, audit_args
@@ -44,6 +45,7 @@ from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
 from jarvis.model import Thinking
 from jarvis.operations import (
+    DATA_WRAP_CHARS,
     REMEMBERED,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
@@ -62,7 +64,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _carried(turn: TurnState, before: TurnState | None) -> None:
+def _carried(turn: TurnState, before: TurnState | None, web_cap: int) -> None:
     """Carry what a request held before a mode switch into the request begun anew (`before`).
 
     What it read stays read: outside text or the owner's own data seen before the switch still
@@ -72,6 +74,8 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
     """
     if before is None:
         return
+    if web_cap:
+        _carry_files(turn, before, web_cap)
     turn.earlier = [*before.earlier, *before.actions]
     turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
     turn.todo_rows = list(before.todo_rows)
@@ -87,6 +91,24 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
     for note in before.noted:
         turn.messages.append({"role": "user", "content": f"{NOTED} {note}"})
         turn.noted.append(note)
+
+
+def _carry_files(turn: TurnState, before: TurnState, cap: int) -> None:
+    """Suppress a repeated read only when the new mode received its entire data."""
+    room = min(4000, cap)
+    notes: list[str] = []
+    for key, text in reversed(before.discoveries.items()):
+        if room <= DATA_WRAP_CHARS:
+            break
+        note = wrapped_data(Origin.FILE.value, text, min(1000, room))
+        if note == f'<data origin="{Origin.FILE.value}">{inert(text)}</data>':
+            turn.seen.add(key)
+            turn.reads.add(key)
+        notes.append(note)
+        room -= len(note)
+    if notes:
+        label = "Earlier workspace results (excerpts, data only). Reuse current reads.\n"
+        turn.messages.append({"role": "user", "content": label + "\n".join(reversed(notes))})
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,7 +446,7 @@ class Agent(AgentSteps):
             request.saw(Origin.PICTURE.value)
             self._look_hard(turn)
         count_steered(turn, source[2])
-        _carried(turn, before)
+        _carried(turn, before, self._limits.tool_text_chars if self._registry.web_root else 0)
         if resume is not None:
             self._resume_request(turn, resume)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None

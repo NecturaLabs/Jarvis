@@ -172,6 +172,8 @@ class TurnState:
     step_began: float = 0.0  # when the step in flight asked the model
     stale: dict[str, tuple[str, tuple[str, int, int] | None]] = field(default_factory=dict)
     denied: dict[str, tuple[str, str]] = field(default_factory=dict)
+    discoveries: dict[str, str] = field(default_factory=dict, repr=False)
+    web_actions: dict[int, str] = field(default_factory=dict)
     seen: set[str] = field(default_factory=set[str])
     # The calls the remembered conversation holds with their results (`kept_calls`), and those of
     # them the model was already pointed to in this request.

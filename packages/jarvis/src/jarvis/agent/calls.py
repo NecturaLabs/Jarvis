@@ -41,6 +41,7 @@ from jarvis.operations import (
     OperationError,
     OperationStoppedError,
     Result,
+    cut_inert,
     inert_chars,
 )
 from jarvis.policy import ON_THE_PC, TRUSTED_ORIGINS, Origin
@@ -59,6 +60,7 @@ _NOT_LOOK_UPS = frozenset(
     {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
+MAX_DISCOVERIES = 8
 MAX_REPEATED_MESSAGES = 2  # messages in a row of repeated calls alone before the model must answer
 
 
@@ -91,7 +93,7 @@ def _caught(
     A look-up still waiting for a worker when the request is stopped does not start.
     """
     if cancelled():
-        return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False))
+        return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled"))
     began = time.monotonic()
     try:
         outcome: Result | Exception = run(args)
@@ -225,7 +227,26 @@ class AgentCalls(AgentGate):
         name = call_name(call)
         # What the model read (`body` below is cut to the same room), listings included: a
         # file's line, a window title or a process name is for anyone to write.
-        if self._registry.client:
+        if self._registry.web_root:
+            overhead = len(f'<data origin="{result.origin.value}"></data>')
+            visible = wrapped_data(result.origin.value, body, cap)
+            delivered = cut_inert(body, max(0, len(visible) - overhead))
+            structural = (
+                result.ok
+                and result.file_report
+                and result.origin is Origin.FILE
+                and name in {"list_dir", "search_files", READ_FILE}
+                and delivered == result.text
+                and result.look is None
+            )
+            request.saw(
+                result.origin.value,
+                delivered,
+                printed=() if structural else None,
+                entries=result.entries if structural else (),
+                prose=result.prose if structural else "",
+            )
+        elif self._registry.client:
             complete = result.ok and inert_chars(result.text) + DATA_WRAP_CHARS <= cap
             request.saw(
                 result.origin.value,
@@ -235,6 +256,21 @@ class AgentCalls(AgentGate):
             )
         else:
             request.saw(result.origin.value, body, printed=self._printed(name, call, body))
+
+    def _delivered_outcome(
+        self, turn: TurnState, call: dict[str, Any], result: Result, text: str, body: str
+    ) -> None:
+        if self._registry.web_root:
+            required = len(text)
+            if result.origin not in TRUSTED_ORIGINS:
+                required = inert_chars(text) + len(f'<data origin="{result.origin.value}"></data>')
+            action = turn.web_actions.pop(id(call), "")
+            if result.ok and result.file_report and action and required <= len(body):
+                name = result.file_report.removeprefix(self._registry.web_root + "/")
+                turn.discoveries[action] = f"{name}\n{result.note}\n{result.text}"
+                if len(turn.discoveries) > MAX_DISCOVERIES:
+                    del turn.discoveries[next(iter(turn.discoveries))]
+            self._web_outcome(call_name(call), result, action, cut=required > len(body))
 
     def _record(
         self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
@@ -297,6 +333,7 @@ class AgentCalls(AgentGate):
                 self._remember_source(turn.request, call, result, body, cap)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
             body = wrapped_data(result.origin.value, text, cap)
+        self._delivered_outcome(turn, call, result, text, body)
         body += note  # Jarvis's own word about the call, after the data wrapper
         if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
             given = op.answer_of(body) if op is not None and op.answer_of is not None else body
@@ -367,7 +404,7 @@ class AgentCalls(AgentGate):
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
         if ready and hooks.cancelled():  # stopped before the group started
-            stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
+            stopped = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
             return [
                 item if isinstance(item, Result) else self._finished(item, stopped, hooks)
                 for item in admitted
@@ -535,7 +572,7 @@ class AgentCalls(AgentGate):
         if not (result.ok and result.mode):
             return [result]
         if hooks.cancelled():
-            return [Result("Stopped: Jarvis is shutting down.", ok=False)]
+            return [Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")]
         refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
             return [

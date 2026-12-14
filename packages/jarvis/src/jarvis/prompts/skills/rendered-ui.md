@@ -9,7 +9,10 @@ working behavior to preserve. Open the built folder with browser_preview. Verify
 page loaded, including its assets. A static preview cannot test a live backend.
 
 Use browser_act with fresh references. Set expect to the exact property you check.
-A stationary page only measures scroll position. Compare visible results independently. Compare before and after each action. Check actual labels,
+Compare the visible labels and selected controls before and after each action. The list can
+be partial. Use focus_inside to check whether focus is in the dialog and focus_selected
+to check whether the focused control is selected. A stationary page only measures scroll
+position. Check actual labels,
 identities and counts, including empty results with a container present. Try both selection
 orders, clear and reload. Check persistence and failure states. Try narrow and wide viewports,
 wheel and keyboard scrolling separately. Check overflow, focus visibility and clipping. In a

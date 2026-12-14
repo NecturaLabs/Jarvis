@@ -126,6 +126,28 @@ _RESULTS = {
     "tool_uncertain": "unconfirmed",
     "action_limit": "blocked",
 }
+CATEGORIES = frozenset(
+    {
+        "ok",
+        "failed",
+        "denied",
+        "scope",
+        "target",
+        "review",
+        "invalid",
+        "incomplete",
+        "stale",
+        "ambiguous",
+        "exists",
+        "exit",
+        "cancelled",
+        "timeout",
+        "cutoff",
+        "uncertain",
+        "blocked",
+        "repeat",
+    }
+)
 _OUTCOMES = frozenset({"done", "failed", "blocked", "stopped", "unconfirmed"})
 # The audit events that start a compaction, and the line the page shows while it runs (a
 # `status` step): it ends with the `compacted` event or the next step.
@@ -142,6 +164,7 @@ class StepRow(TypedDict):
     action: str
     label: str
     status: str
+    category: NotRequired[str]
     detail: NotRequired[str]
     name: NotRequired[str]
     call: NotRequired[str]
@@ -346,6 +369,8 @@ def _row(raw: dict[str, object], status: str) -> StepRow | None:
         return None
     action, label = _LABELS.get(op, _OTHER)
     row: StepRow = {"step_id": step_id, "action": action, "label": label, "status": status}
+    if isinstance(code := raw.get("category"), str) and code in CATEGORIES:
+        row["category"] = code
     if detail := _target(action, raw.get("detail")):
         row["detail"] = detail
     if name := _bounded(raw.get("name"), 40):
@@ -383,6 +408,12 @@ def _results(raw: dict[str, object]) -> tuple[str, str]:
 
 def _add_results(row: StepRow, raw: dict[str, object]) -> None:
     summary, output = _results(raw)
+    if (
+        "category" not in row
+        and isinstance(code := raw.get("category"), str)
+        and code in CATEGORIES
+    ):
+        row["category"] = code
     if summary and "summary" not in row:
         row["summary"] = summary
     if output and "output" not in row:
@@ -400,6 +431,7 @@ class OperationSteps:
     """
 
     count: int = 0
+    terminals: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     pending: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     waiting: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     given: dict[tuple[str, str], list[Mapping[str, object]]] = field(default_factory=dict)
@@ -414,9 +446,14 @@ class OperationSteps:
         op = entry.get("op")
         if not isinstance(kind, str) or not isinstance(op, str) or op in _HIDDEN:
             return None
-        key = (op, str(entry.get("action", "")))
+        key = ("other" if entry.get("unavailable") else op, str(entry.get("action", "")))
         if kind in {"tool_call", "tool_rejected", "tool_denied"}:
-            return self._called(kind, op, key, entry)
+            start = self._called(kind, op, key, entry)
+            if start:
+                self.terminals.setdefault(key, []).append(self.count)
+            return start
+        if kind == "tool_outcome":
+            return self._terminal(op, key, entry)
         outcome = (
             ("done" if entry.get("ok") is True else "failed")
             if kind == "tool_result"
@@ -440,6 +477,21 @@ class OperationSteps:
                 payload["seconds"] = round(self.clock() - began, 1)
             return payload
         return None
+
+    def _terminal(
+        self, op: str, key: tuple[str, str], entry: dict[str, object]
+    ) -> dict[str, object] | None:
+        code = entry.get("outcome")
+        if not isinstance(code, str) or code not in CATEGORIES:
+            return None
+        if ids := self.terminals.get(key):
+            step = ids.pop(0)
+            if not ids:
+                del self.terminals[key]
+            return {"kind": "tool_detail", "step_id": step, "category": code}
+        if start := self._called("tool_outcome", op, key, entry):
+            start["category"] = code
+        return start
 
     def _called(
         self, kind: str, op: str, key: tuple[str, str], entry: dict[str, object]
@@ -531,7 +583,11 @@ def _clean_tool(raw: dict[str, object]) -> dict[str, object] | None:
         "op": raw["op"] if raw["op"] in _LABELS else "",
     }
     payload.update(
-        {key: value for key, value in row.items() if key in {"name", "call", "input", "summary"}}
+        {
+            key: value
+            for key, value in row.items()
+            if key in {"name", "call", "input", "summary", "category"}
+        }
     )
     if blocked:
         payload["outcome"] = "blocked"
@@ -559,9 +615,14 @@ def _clean_done(raw: dict[str, object]) -> dict[str, object] | None:
 def _clean_detail(raw: dict[str, object]) -> dict[str, object] | None:
     step_id = _step_id(raw.get("step_id"))
     summary, output = _results(raw)
-    if step_id is None or not (summary or output):
+    code = raw.get("category")
+    if not isinstance(code, str) or code not in CATEGORIES:
+        code = ""
+    if step_id is None or not (summary or output or code):
         return None
     payload: dict[str, object] = {"kind": "tool_detail", "step_id": step_id}
+    if code:
+        payload["category"] = code
     if summary:
         payload["summary"] = summary
     if output:

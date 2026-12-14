@@ -492,7 +492,7 @@ class BrowserOps:
         measured = json.dumps(after, ensure_ascii=False)[:1200].replace(
             self._preview_origin, "[preview]"
         )
-        report = f"Build {build[:12] or 'incomplete'}. {measured}\n{result.text}"
+        report = f"Output manifest {build[:12] or 'incomplete'}. {measured}\n{result.text}"
         note = result.note
         if not complete:
             note = "A preview asset or response was missing. Check the build and reopen it."
@@ -507,6 +507,7 @@ class BrowserOps:
             build=build,
             check=check,
             measured=measured,
+            initial=inspection.initial_state(before),
             viewport=(after.get("width", 0), after.get("height", 0)),
         )
 

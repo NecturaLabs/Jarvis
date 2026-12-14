@@ -34,7 +34,15 @@ from jarvis.agent.turn import (
     found_above,
 )
 from jarvis.agent.words import AgentWords
-from jarvis.grounding import listed, owned, owns_effect, repeats, taken_from, word_from
+from jarvis.grounding import (
+    listed,
+    owned,
+    owns_effect,
+    repeats,
+    taken_from,
+    word_from,
+    workspace_source,
+)
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
@@ -250,9 +258,13 @@ class AgentGate(AgentWords):
         # A reply call changes nothing, so saying it again is an answer, not a loop; an action
         # may be made again once another action ran since, as what it acts on may have changed.
         again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
+        if asked_for in turn.seen and op.refresh:
+            again = op.refresh(args)
         if asked_for in turn.stale and turn.request:
             path, seen = turn.stale[asked_for]
             again = turn.request.inspections.get(path) != seen
+            if again and self._registry.web_root:
+                del turn.stale[asked_for]
         if asked_for in turn.denied:
             target, previous = turn.denied[asked_for]
             request = turn.request
@@ -363,6 +375,15 @@ class AgentGate(AgentWords):
         seconds = time.monotonic() - began
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
+        if (
+            self._registry.web_root
+            and turn.request
+            and isinstance(outcome, _Failed)
+            and outcome.result.category == "stale"
+            and item.op.name == "write_file"
+        ):
+            path = str(item.args["path"])
+            turn.stale[turn.asked[id(call)]] = (path, turn.request.inspections.get(path))
         if self._registry.client and turn.request:
             result = outcome.result if isinstance(outcome, _Failed) else outcome
             self._retry_state(item, result, turn)
@@ -401,6 +422,29 @@ class AgentGate(AgentWords):
         """Return how many tool calls the request may make (`Limits.deeper` when thorough)."""
         deeper = self._limits.deeper if turn.thorough else 0
         return self._limits.max_tool_calls + turn.earned + deeper
+
+    def _web_outcome(
+        self, name: str, result: Result, action: str = "", *, cut: bool = False
+    ) -> None:
+        """One terminal classification, separate from all status and detail messages."""
+        category = result.category
+        if result is REPEATED:
+            category = "repeat"
+        elif result.uncertain:
+            category = "uncertain"
+        elif result.source and not result.ok:
+            category = "target"
+        elif result.ok and (cut or result.truncated):
+            category = "cutoff"
+        if not category:
+            category = "ok" if result.ok else "failed" if result.dispatched else "denied"
+        self._audit.record(
+            "tool_outcome",
+            op=name if self._registry.get(name) else "other",
+            action=action,
+            outcome=category,
+            exit_code=result.exit_code,
+        )
 
     def _terminal(
         self, name: str, result: Result, hooks: Hooks, began: float, *, admitted: bool = False
@@ -477,7 +521,7 @@ class AgentGate(AgentWords):
         request that used them up would end with no answer, though the policy still decides it.
         """
         if hooks.cancelled():
-            return Result("Stopped: Jarvis is shutting down.", ok=False)
+            return Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
             return self._decided(call, hooks, turn)
         turn.calls += 1
@@ -490,7 +534,9 @@ class AgentGate(AgentWords):
             )
         if self._clock() - turn.started > turn.limit_s:
             return Result(
-                "Not run: this request ran out of time. Tell the owner what is left.", ok=False
+                "Not run: this request ran out of time. Tell the owner what is left.",
+                ok=False,
+                category="timeout",
             )
         return self._decided(call, hooks, turn)
 
@@ -521,28 +567,28 @@ class AgentGate(AgentWords):
             if key not in keys:
                 keys.add(key)
                 unique.append(call)
+            elif self._registry.web_root:
+                self._web_outcome(str(function.get("name", "")), REPEATED)
             elif self._registry.client:
                 self._terminal(str(function.get("name", "")), REPEATED, hooks, time.monotonic())
         if len(unique) < len(calls):
             self._audit.record("tool_duplicates_dropped", dropped=len(calls) - len(unique))
-        if only_answer:
-            reply = [c for c in unique if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
-            if self._registry.client:
-                for call in unique:
-                    if not reply or call is not reply[0]:
-                        refused = Result(
-                            "No more tools available for this request.",
-                            ok=False,
-                            category="blocked",
-                        )
-                        self._terminal(
-                            str(obj(call.get("function")).get("name", "")),
-                            refused,
-                            hooks,
-                            time.monotonic(),
-                        )
-            return reply
-        return unique
+        return self._answer_only(unique, hooks) if only_answer else unique
+
+    def _answer_only(self, unique: list[dict[str, Any]], hooks: Hooks) -> list[dict[str, Any]]:
+        reply = [c for c in unique if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
+        for call in unique:
+            if reply and call is reply[0]:
+                continue
+            name = str(obj(call.get("function")).get("name", ""))
+            refused = Result(
+                "No more tools available for this request.", ok=False, category="blocked"
+            )
+            if self._registry.web_root:
+                self._web_outcome(name, refused)
+            elif self._registry.client:
+                self._terminal(name, refused, hooks, time.monotonic())
+        return reply
 
     def _parse_call(
         self, call: dict[str, Any], hooks: Hooks
@@ -558,7 +604,12 @@ class AgentGate(AgentWords):
         op = self._registry.get(name)
         if op is None:
             reason = decide(None, name, self._overrides).reason
-            self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
+            self._audit.record(
+                "tool_denied",
+                op=name[:MAX_AUDIT_TEXT],
+                reason=reason,
+                **({"unavailable": True} if self._registry.web_root else {}),
+            )
             return Result(_NO_SUCH_TOOL, ok=False)
         asked: object = None
         try:
@@ -588,6 +639,34 @@ class AgentGate(AgentWords):
         if moved:
             self._audit.record("tool_clamped", op=name, args=moved)
         return op, args
+
+    def _show_bound(
+        self,
+        turn: TurnState,
+        call: dict[str, Any],
+        op: Operation,
+        args: dict[str, Any],
+        digest: str,
+    ) -> None:
+        if self._registry.web_root:
+            turn.web_actions[id(call)] = digest
+        if turn.hooks and turn.hooks.call_shown is not None and not self._registry.client:
+            turn.hooks.call_shown(CallShown(op.name, args, digest))
+
+    def _unbind(
+        self, turn: TurnState, op: Operation, args: dict[str, Any], asked_for: str, failure: _Failed
+    ) -> None:
+        if (
+            self._registry.web_root
+            and failure.result.category == "stale"
+            and op.name == "write_file"
+            and turn.request
+        ):
+            path = str(Path(self._registry.web_root) / args["path"])
+            turn.stale[asked_for] = (path, turn.request.inspections.get(path))
+        else:
+            # A failed preparation gets one retry. A nudge decides its own limit.
+            turn.unbind(asked_for, nudge=failure.nudge)
 
     def _decided(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState
@@ -624,15 +703,11 @@ class AgentGate(AgentWords):
                 bound = self._attempt(op.prepare, op, args, asked_for)
             if isinstance(bound, _Failed):
                 stopped = bound.result
-                # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say), but only once; refused again, it is a repeat after. A
-                # nudge frees it each time: the operation decides when it stops (`refuse_once`).
-                turn.unbind(asked_for, nudge=bound.nudge)
+                self._unbind(turn, op, args, asked_for, bound)
             else:
                 args = bound
         digest = action_hash(op.name, args)
-        if hooks.call_shown is not None and not self._registry.client:
-            hooks.call_shown(CallShown(op.name, args, digest))
+        self._show_bound(turn, call, op, args, digest)
         self._audit.record(
             "tool_call",
             op=op.name,
@@ -778,7 +853,12 @@ class AgentGate(AgentWords):
                     )
                     for h in request.heard_text
                 ]
-            if origin := taken_from(value, owner, heard):
+            origin = (
+                workspace_source(value, self._registry.web_root, request)
+                if self._registry.web_root and key == PATH_ARG
+                else taken_from(value, owner, heard)
+            )
+            if origin:
                 self._audit.record(
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )
@@ -867,6 +947,8 @@ class AgentGate(AgentWords):
         if isinstance(outcome, _Failed):
             return outcome.result
         result, op, digest = outcome, item.op, item.digest
+        if self._registry.web_root:
+            result = replace(result, dispatched=True)
         shown: dict[str, object] = (
             {"picture": result.picture, "caption": result.caption} if result.picture else {}
         )
@@ -953,7 +1035,9 @@ class AgentGate(AgentWords):
                 "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]
             )
             log.info("%s was stopped: %s", op.name, exc)
-            return _Failed(Result(wording.line(wording.STOPPED, str(exc)), ok=False))
+            return _Failed(
+                Result(wording.line(wording.STOPPED, str(exc)), ok=False, category="cancelled")
+            )
         except OperationError as exc:
             self._audit.record(
                 "tool_failed", op=op.name, action=digest, error=str(exc)[:MAX_AUDIT_TEXT]
@@ -968,7 +1052,16 @@ class AgentGate(AgentWords):
                 else f"{prefix}: {reason}"
             )
             return _Failed(
-                Result(text, exc.origin, ok=False, note=exc.note),
+                Result(
+                    text,
+                    exc.origin,
+                    ok=False,
+                    note=exc.note,
+                    category=exc.category
+                    or ("denied" if isinstance(exc, OperationRefusedError) else "failed")
+                    if self._registry.web_root
+                    else "",
+                ),
                 nudge=isinstance(exc, OperationNudgeError),
             )
         except Exception as exc:
@@ -980,5 +1073,6 @@ class AgentGate(AgentWords):
                         wording.FAILED, "an internal error stopped it", wording.TELL_OWNER
                     ),
                     ok=False,
+                    category="failed",
                 )
             )

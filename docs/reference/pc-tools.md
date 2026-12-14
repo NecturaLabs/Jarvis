@@ -22,6 +22,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Read or write outside the roots, follow a link anywhere on the way, open a pipe or device, start a program to search (no `rg`; the regex child only matches lines it is sent), write a hidden file, make a file executable or a folder the call was not bound to, or pass file text on as trusted.
 
+### `pc/filereport.py`
+
+**Owns.** File results with structural path references and outside prose. The same size limit determines the displayed rows and their metadata.
+
+**Must not.** Read a file, grant a write or infer a path from a snippet.
+
 ### `pc/hyprland.py`
 
 **Owns.** Hyprland's own socket (`$XDG_RUNTIME_DIR/hypr/<signature>/.socket.sock`): `clients` (the windows, `j/clients`), `monitors` (`j/monitors`), `run_lua` (`hyprctl eval`) and `lua_string`, each answer read whole up to `MAX_HYPR_BYTES` within `HYPR_TIMEOUT_S`.

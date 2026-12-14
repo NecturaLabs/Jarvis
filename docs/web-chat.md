@@ -223,6 +223,11 @@ layout, type, contrast, keyboard navigation and motion. React performance advice
 to React projects. Apple conventions apply to Apple targets and Apple-inspired designs.
 A separate guide covers testing the rendered page when preview controls are available.
 
+With listing and search enabled, use `search_files` in `inventory` mode with path `.`
+for a bounded recursive list of searchable files. A partial inventory can omit matches.
+A switch to Coding carries short excerpts as file data. The worker can reuse complete
+reads in the same request. Restarting a worker requires fresh reads and a new preview.
+
 Run short build and test commands before opening the static preview. A command that
 exceeds 8 KiB of output stops. For a verbose build, redirect its output to a scratch file,
 save the exit status, print a short tail and exit with that status. Closing stdout early
@@ -241,6 +246,18 @@ establish that a control works or that a backend accepted a transaction. A scree
 does not establish that the model inspected the picture. After outside research or a preview,
 a blocked rebuild and any remaining failures belong in the reply. A new user request can
 run the build and repeat those checks.
+
+The manifest identifies the served bytes. An external rebuild and a successful worker
+command provide separate evidence. Observations include a bounded sample of visible labels
+and selections. The worker can check whether focus is inside a dialog or on a selected
+control. A passing interaction only clears a failure for the same output, page, viewport,
+action, input and starting state. If the bounded record drops an unresolved check,
+the reply flags the gap.
+
+For each operation the worker records a result code, including stale reads, reviews,
+refusals, repeats, unsuccessful exits, timeouts, output limits and uncertain effects.
+The workspace decision reports its status, completion reason, call count, elapsed time
+and available token counts. These fields contain no source text.
 
 Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The worker has
 no speech engine or graphics card, so it hands the call to the server, which watches it as the
@@ -283,7 +300,18 @@ while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must
 return the review code for those exact bytes and revision.
-An exact edit needs a unique match, including overlaps. A command can change files too.
+An exact edit needs a unique match, including overlaps. By default, `find` is literal.
+With `as_read` enabled, the worker maps a unique displayed match back to whole characters
+of that revision. It refuses ambiguous matches between literal entities and escaped
+brackets. New content stays literal. If another writer changed the file, read the new
+revision through the last page before retrying.
+
+A listing, an import and a search result grant no permission. The worker checks file
+contents, search context and command output even after a later listing. To identify
+a target yourself, give its exact workspace path, including its directories and case.\nQuote the whole path if it contains spaces.
+A different file with the same name cannot authorize the change.
+
+A command can change files too.
 The worker compares file revisions before and after it and can undo a retained change only
 while its result is unchanged. The service excludes other profile writers during a turn.
 
