@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from rich.console import RenderableType
 
     from jarvis.agent import Agent
+    from jarvis.pictures import Picture
     from jarvis.tui.footer import StatusInfo
 
 __all__ = ["SUMMARY_WIDTH", "TurnResult", "TurnRunner", "format_tool_block", "tool_badge"]
@@ -130,7 +131,7 @@ class TurnRunner:
         self.folder = folder
         self.status = status
         self.expanded_tools = expanded_tools
-        self.followups = FollowUps()
+        self.followups = FollowUps(status)
         # A foreground turn and its background title share one gateway slot.
         self.model_slot = threading.Lock()
         self._on_context_pct = on_context_pct
@@ -160,6 +161,8 @@ class TurnRunner:
     def shell(self, command: str, on_output: Callable[[str], None] | None, timeout: int) -> str:
         """Keep input responsive for a foreground ! command after its approval."""
         state = _LiveState(phase="Running command")
+        if self.status:
+            state.draft.on_text_changed += self.status.media.discard_removed
 
         def run() -> None:
             outcome = run_local_command(
@@ -189,13 +192,17 @@ class TurnRunner:
         )
         return state.draft.text
 
-    def run(self, agent: Agent, text: str, *, draft: str = "") -> TurnResult:
+    def run(
+        self, agent: Agent, text: str, *, draft: str = "", pictures: tuple[Picture, ...] = ()
+    ) -> TurnResult:
         """Execute one turn, streaming progress & committing tools + final Markdown reply."""
         state = _LiveState(expanded=self.expanded_tools)
         if self.status:
             self.status.steps.clear()
         if draft:
             state.draft.insert_text(draft)
+        if self.status:
+            state.draft.on_text_changed += self.status.media.discard_removed
         hooks = self._hooks(state)
         result = state.result
 
@@ -205,7 +212,11 @@ class TurnRunner:
             logger = logging.getLogger("jarvis")
             logger.addHandler(warnings)
             try:
-                result.reply = agent.handle(text, hooks)
+                result.reply = (
+                    agent.handle(text, hooks, pictures=pictures)
+                    if pictures
+                    else agent.handle(text, hooks)
+                )
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - report worker failures to the terminal thread
                 result.error = str(exc)
             finally:

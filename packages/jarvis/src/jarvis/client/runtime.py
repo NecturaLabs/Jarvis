@@ -377,6 +377,7 @@ def build_tester_runtime(
         _prompt(folder, registry, gate, opts),
         audit,
         active_cfg.boundaries.classes,
+        pictures=opts.channel == "interactive",
         limits=replace(
             Limits.of(section, active_cfg.strata.context),
             require_initial_tool=False,

@@ -945,6 +945,7 @@ class AgentGate(AgentWords):
                     ran.ok,
                     seconds,
                     change=ran.change,
+                    cancelled=ran.category == "cancelled",
                 )
             )
         if isinstance(outcome, _Failed):

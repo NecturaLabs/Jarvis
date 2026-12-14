@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.client.runtime import TesterRuntime
+    from jarvis.pictures import Picture
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +199,8 @@ class _Interactive:
             mode=mode,
             spotify_linked=spotify_linked,
             ptt_key=self.cfg.client.ptt_key,
+            while_working=self.cfg.chat.while_working,
+            vision=probed.pictures,
         )
 
         self.sessions = SessionStore(
@@ -286,8 +289,14 @@ class _Interactive:
         self.turns_count = len(turns)
         self.first_prompt = summary.preview if turns else ""
         self._show_session(self.runtime.agent.memory)
-        if history := self.runtime.gate.journal.summary():
-            self.console.warn(f"Prior actions and checks. Recheck before continuing. {history}")
+        journal = self.runtime.gate.journal
+        if journal.recovering and (journal.actions or journal.checks):
+            self.console.print(
+                Text(
+                    "Previous turn interrupted. Check for changes before continuing.",
+                    style="jarvis.warn",
+                )
+            )
         return True
 
     def _show_session(self, memory: Conversation) -> None:
@@ -546,7 +555,10 @@ class _Interactive:
                 continue
             if self.console.is_tty:
                 self.console.print()
-            prefill = self._turn(stripped, spoken=bool(spoken))
+            images = (
+                self.composer.take_pictures() if not spoken and self.opts.prompt_fn is None else ()
+            )
+            prefill = self._turn(stripped, spoken=bool(spoken), pictures=images)
 
     def _command(self, line: str) -> bool:
         previous = self.console.frames.transcript if self.console.frames else None
@@ -654,7 +666,9 @@ class _Interactive:
         self.runtime.refresh()
         self.runner.checkpoint = journal.checkpoint
 
-    def _turn(self, stripped: str, *, spoken: bool, draft: str = "") -> str:
+    def _turn(
+        self, stripped: str, *, spoken: bool, draft: str = "", pictures: tuple[Picture, ...] = ()
+    ) -> str:
         self._checkpoint(stripped)
         previous = self.runtime.agent.memory.turns[-1:]
         self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
@@ -662,7 +676,7 @@ class _Interactive:
             self.runner.publish_reply = self.composer.viewport.show_reply
         else:
             self.runner.publish_reply = self.console.print
-        turn = self.runner.run(self.runtime.agent, stripped, draft=draft)
+        turn = self.runner.run(self.runtime.agent, stripped, draft=draft, pictures=pictures)
         if turn.cancelled or turn.failed:
             self.runtime.gate.journal.interrupted()
         prefill = turn.queued_input

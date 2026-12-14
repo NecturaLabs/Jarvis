@@ -181,7 +181,7 @@ def read_file(path: Path, *, max_bytes: int = MAX_FILE_BYTES) -> Picture:
 _QUOTES = ("'", '"')
 
 
-def pasted_path(text: str, home: Path) -> Path | None:
+def pasted_path(text: str, home: Path, *, suffixes: frozenset[str] = SUFFIXES) -> Path | None:
     """Return the picture file that pasted or dropped `text` names, or None when it is text.
 
     A terminal pastes a dropped file as its path, quoted, with its spaces escaped, or as a
@@ -202,8 +202,11 @@ def pasted_path(text: str, home: Path) -> Path | None:
         value = value.replace("\\ ", " ")
     if value.startswith("~/"):
         value = str(home / value[2:])
+    # Reject UNC shares and device paths before even asking the OS for metadata.
+    if value.replace("\\", "/").startswith("//"):
+        return None
     path = Path(value)
-    if not path.is_absolute() or path.suffix.lower() not in SUFFIXES:
+    if not path.is_absolute() or path.suffix.lower() not in suffixes:
         return None
     return path if path.is_file() else None
 

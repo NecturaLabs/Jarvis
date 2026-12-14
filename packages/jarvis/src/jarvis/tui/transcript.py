@@ -6,22 +6,38 @@ from dataclasses import dataclass
 from datetime import datetime
 from math import floor, isfinite
 from typing import TYPE_CHECKING, ClassVar, override
+from urllib.parse import urlsplit
 
 from rich.console import Console, ConsoleRenderable
-from rich.markdown import CodeBlock, Heading, Markdown, TableElement
+from rich.markdown import CodeBlock, Heading, Markdown, Paragraph, TableElement
 from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
 from jarvis.tui.console import sanitize_terminal
+from jarvis.tui.pointer import addresses
 
 if TYPE_CHECKING:
     from rich.console import ConsoleOptions, RenderResult
-    from rich.markdown import MarkdownElement
+    from rich.markdown import MarkdownContext, MarkdownElement
     from rich.text import JustifyMethod
 
     from jarvis.tui.console import TuiConsole
+
+
+class _Paragraph(Paragraph):
+    @override
+    def on_text(self, context: MarkdownContext, text: str | Text) -> None:
+        """Give plain URLs the same terminal hyperlinks as Markdown before line wrapping."""
+        start = len(self.text)
+        super().on_text(context, text)
+        if isinstance(text, str) and not context.current_style.link:
+            for index, link in addresses(text):
+                self.text.stylize(
+                    Style(link=link, underline=True), start + index, start + index + len(link)
+                )
 
 
 class _Section(Heading):
@@ -46,9 +62,42 @@ class _CompactTable(TableElement):
             yield element
 
 
+def _show_destination(url: str, label: str) -> bool:
+    """Expose local targets and conflicting URL labels before a browser click."""
+    try:
+        page = urlsplit(url)
+    except ValueError:
+        return True
+    host = page.hostname or ""
+    return (
+        page.scheme not in {"http", "https"}
+        or page.username is not None
+        or not host.rpartition(".")[2].isalpha()
+        or "." not in host
+        or host.endswith((".local", ".localhost"))
+        or ("://" in label and label != url)
+    )
+
+
 class _Answer(Markdown):
+    def expose_links(self) -> None:
+        """Use Rich's visible address format when a label could mislead."""
+        for token in self.parsed:
+            url = label = ""
+            for child in token.children or []:
+                if child.type == "link_open":
+                    url, label = str(child.attrs.get("href", "")), ""
+                elif child.type == "link_close":
+                    if _show_destination(url, label):
+                        self.hyperlinks = False
+                        return
+                    url = ""
+                elif url:
+                    label += child.content
+
     elements: ClassVar[dict[str, type[MarkdownElement]]] = {
         **Markdown.elements,
+        "paragraph_open": _Paragraph,
         "heading_open": _Section,
         "table_open": _CompactTable,
         "code_block": _Source,
@@ -127,7 +176,10 @@ def print_prompt(console: TuiConsole, raw: str, *, question: bool = True) -> Non
 
 def user_turn(raw: str) -> Turn:
     """Echo the input as it appeared at the prompt."""
-    return Turn(Text("\u276f ", style="bold magenta"), Text(sanitize_terminal(raw)))
+    body = Text(sanitize_terminal(raw))
+    for index, url in addresses(body.plain):
+        body.stylize(Style(link=url, underline=True), index, index + len(url))
+    return Turn(Text("\u276f ", style="bold magenta"), body)
 
 
 def reply_turn(
@@ -140,6 +192,8 @@ def reply_turn(
 ) -> Turn:
     """Format prose and structured answers identically during and after streaming."""
     answer = _Answer(sanitize_terminal(raw).strip(), hyperlinks=links)
+    if links:
+        answer.expose_links()
     timing = ""
     if elapsed is not None:
         timing = "Done in " + duration(elapsed)

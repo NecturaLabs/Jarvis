@@ -11,6 +11,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.utils import get_cwidth
 
 from jarvis.tui.console import usage_color
+from jarvis.tui.media import MediaDraft
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import fit
 
@@ -60,6 +61,9 @@ class StatusInfo:
     voice_state: str = "off"
     ptt_recording: bool = False
     ptt_key: str = "c-g"
+    while_working: str = "steer"
+    vision: bool | None = None
+    media: MediaDraft = field(default_factory=MediaDraft)
     shell_allowed: bool = False
     ctrl_c_hint: bool = False
     notice: str = ""

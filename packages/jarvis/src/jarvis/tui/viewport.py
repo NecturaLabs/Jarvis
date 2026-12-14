@@ -132,13 +132,24 @@ def title_rule(title: str, width: int) -> FormattedText:
 def prompt_top(status: StatusInfo | None) -> HSplit:
     """Keep the session name in the same place throughout a turn."""
 
+    def notice() -> FormattedText:
+        output = get_app().output
+        if not isinstance(output, FrameOutput) or not output.status:
+            return FormattedText()
+        width = output.get_size().columns
+        text = fit(output.pointer.notice(), width - 2)
+        if not text:
+            return FormattedText()
+        return FormattedText([("class:suggestion", " " * (width - get_cwidth(text) - 2) + text)])
+
     def label() -> FormattedText:
         return title_rule(status.title if status else "", get_app().output.get_size().columns)
 
     return HSplit(
         [
             ConditionalContainer(
-                Window(height=1), Condition(lambda: _gap(get_app().output.get_size().rows))
+                Window(FormattedTextControl(notice), height=1, wrap_lines=False),
+                Condition(lambda: _gap(get_app().output.get_size().rows)),
             ),
             Window(
                 FormattedTextControl(label), height=1, wrap_lines=False, always_hide_cursor=True
@@ -149,11 +160,15 @@ def prompt_top(status: StatusInfo | None) -> HSplit:
 
 def _gap(rows: int) -> bool:
     output = get_app().output
-    return rows >= PROMPT_ROWS + 5 and isinstance(output, FrameOutput) and output.status is not None
+    if not isinstance(output, FrameOutput) or not output.status:
+        return False
+    return rows >= PROMPT_ROWS + 5 or (rows >= RULE_HEIGHT and bool(output.pointer.notice()))
 
 
-def _banner_rule() -> FormattedText:
+def _banner_rule(*, panel: bool = False) -> FormattedText:
     output = get_app().output
+    if panel and isinstance(output, FrameOutput):
+        return FormattedText()
     width = output.get_size().columns
     style = "" if no_color_enabled() else "ansimagenta dim"
     # Position the divider at the bottom of its cell without spending a blank row.
@@ -266,7 +281,9 @@ def _opening_content(text: str) -> FormattedText:
 class InlineRows(HSplit):
     """Reserve just the live controls. Unused rows otherwise enter scrollback on resize."""
 
-    def __init__(self, children: Sequence[AnyContainer], *, pinned: bool = False) -> None:
+    def __init__(
+        self, children: Sequence[AnyContainer], *, pinned: bool = False, panel: bool = False
+    ) -> None:
         """Pinned layouts place flexible space between the transcript and controls."""
         super().__init__(children)
         self.pinned = pinned
@@ -299,7 +316,7 @@ class InlineRows(HSplit):
                 ),
                 ConditionalContainer(
                     Window(
-                        FormattedTextControl(_banner_rule),
+                        FormattedTextControl(lambda: _banner_rule(panel=panel)),
                         height=1,
                         wrap_lines=False,
                         always_hide_cursor=True,
@@ -376,8 +393,21 @@ class InlineRows(HSplit):
         area = WritePosition(pos.xpos, pos.ypos + offset, pos.width, height - offset)
         super().write_to_screen(screen, mouse_handlers, area, parent_style, erase_bg, z_index)
         if isinstance(output, FrameOutput) and output.status:
+            gap = (
+                output.wrapped is None
+                or len(output.wrapped) < output.view_rows
+                or output.history_gap
+            )
+            top = pos.ypos + (_banner_rows() or int(height >= RULE_HEIGHT)) + int(gap)
+            output.pointer.draw(
+                screen, pos.width, top, output.opening if offset and output.opening else ""
+            )
             mouse_handlers.set_mouse_handler_for_range(
-                0, pos.width, 0, max(0, height - PROMPT_ROWS), output.mouse
+                0,
+                pos.width,
+                0,
+                height if output.pointer.start else max(0, height - PROMPT_ROWS),
+                output.mouse,
             )
         if os.environ.get("TERM") == "xterm-kitty":
             _anchor_prompt(screen, pos)
@@ -414,7 +444,9 @@ def choice_height(rows: int, *, approval: bool = False) -> int:
     return max(1, rows - _FOOTER_ROWS)
 
 
-def choice_layout(panel: Window, status: StatusInfo | None, *, approval: bool = False) -> Layout:
+def choice_layout(
+    panel: Window, status: StatusInfo | None, *, approval: bool = False, settings: bool = False
+) -> Layout:
     """Keep choices above the prompt once a chat session exists."""
     if status is None:
         return Layout(InlineRows([panel]))
@@ -448,6 +480,7 @@ def choice_layout(panel: Window, status: StatusInfo | None, *, approval: bool = 
                 ),
             ],
             pinned=True,
+            panel=settings,
         ),
         focused_element=panel,
     )
@@ -469,8 +502,8 @@ class PromptViewport:
 
     def show_reply(self, reply: RenderableType) -> None:
         """Commit once. Kitty reflows full-width padding into otherwise empty rows."""
-        with self.console.rich.capture() as capture:
-            self.console.rich.print(reply, width=min(104, self._width()))
+        with self.console.transcript.capture() as capture:
+            self.console.transcript.print(reply, width=min(104, self._width()))
         with self.console.sync_frame():
             lines = [line.rstrip(" ") for line in capture.get().splitlines()]
             self.console.commit("\n".join(lines) + "\n\n")

@@ -95,7 +95,7 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
     title, summary = tool_badge(call)
     marker = "✓ " if call.ok else "\u00d7 Failed · "
     out = Text()
-    out.append(marker, style="jarvis.ok" if call.ok else "jarvis.err")
+    out.append("Cancelled · " if call.cancelled else marker, style=_marker_style(call))
     summary = redact(summary)
     out.append(sanitize_terminal(title), style="jarvis.tool")
     elapsed = _duration(call.seconds)
@@ -139,8 +139,16 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
     return out
 
 
+def _marker_style(call: CallShown) -> str:
+    if call.cancelled:
+        return "jarvis.muted"
+    return "jarvis.ok" if call.ok else "jarvis.err"
+
+
 def _body(call: CallShown) -> str:
     raw = (call.text or "").strip()
+    if call.cancelled:
+        raw = raw.removeprefix("Command cancelled. ")
     if call.op == "calculate" and calc.UNSOURCED in raw:
         return "The numbers could not be verified against the conversation or tool results."
     return sanitize_terminal(redact(raw))
@@ -172,7 +180,7 @@ def _summary(call: CallShown, body: str) -> str:
 def _step_detail(call: CallShown, content: str) -> Text:
     """Retain bounded, redacted details in memory for /steps, never raw objects."""
     title, summary = tool_badge(call)
-    status = "Done" if call.ok else "Failed"
+    status = "Cancelled" if call.cancelled else "Done" if call.ok else "Failed"
     line = sanitize_terminal(redact(title + " " + summary))[:180]
     detail = Text(f"{status} · {line}", style="jarvis.tool")
     limit = 8192

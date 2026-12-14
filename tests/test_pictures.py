@@ -6,7 +6,8 @@ import io
 import os
 import struct
 import zlib
-from typing import TYPE_CHECKING
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
@@ -23,9 +24,6 @@ from jarvis.pictures import (
     read_file,
     tokens_of,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _encoded(image: Image.Image, fmt: str = "PNG", **options: object) -> bytes:
@@ -293,3 +291,22 @@ def test_a_message_costs_its_words_and_each_picture_by_its_size() -> None:
     }
 
     assert message_cost(shown) == message_cost(words) + 2 * 40 * 23
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        r"\\host.invalid\share\test.png",
+        r"\\?\UNC\host.invalid\share\test.png",
+        "file:////host.invalid/share/test.png",
+        "file:///%5Chost.invalid%5Cshare%5Ctest.png",
+        "//host.invalid/share/test.png",
+    ],
+)
+def test_pasted_network_paths_never_touch_the_filesystem(
+    value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = Mock(return_value=Mock(spec=Path, is_absolute=Mock(return_value=True), suffix=".png"))
+    monkeypatch.setattr("jarvis.pictures.Path", path)
+    assert pasted_path(value, tmp_path) is None
+    path.return_value.is_file.assert_not_called()

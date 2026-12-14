@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- In the CLI, Enter now steers a running request. Choose **Enter while working**
+  in `/config` to queue instead. Ctrl+Enter or Ctrl+X then Ctrl+S interrupts and
+  sends pending messages with your draft. Interrupted commands show as cancelled.
+  When you resume interrupted work with saved actions or checks, Jarvis
+  reminds you to check for changes.
+- Paste images and videos into the CLI with Ctrl+V. Jarvis samples four silent
+  frames per clip with FFmpeg. On Linux and macOS, click web links to open them
+  and drag across text to copy it.
+
 - The CLI can run a follow-up command using earlier command output. Your usual
   shell permissions apply, including session approval and YOLO.
 

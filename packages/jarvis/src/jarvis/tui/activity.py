@@ -98,6 +98,8 @@ class Activity:
         full = "ESC to interrupt"
         hint_text = full if width >= len(full) else short
         meta = " · " + details if preview and len(details) + len(full) + 3 < width else ""
+        if self.followups and self.buffer is not None and self.buffer.text:
+            meta = ""
         parts = FormattedText([*key_parts(fit(hint_text, width)), ("dim", meta)])
         spare = width - get_cwidth(hint_text + meta) - 1
         if self.followups and self.buffer is not None:
@@ -161,33 +163,49 @@ class Activity:
             focused_element=draft if self.buffer is not None else preview,
         )
 
+    def _paste(self, event: KeyPressEvent) -> None:
+        if self.buffer is not None:
+            text = sanitize_terminal(event.data.replace("\r\n", "\n").replace("\r", "\n"))
+            if self.status:
+                self.status.media.paste(
+                    self.buffer,
+                    self.status,
+                    None if event.key_sequence[-1].key == Keys.ControlV else text,
+                    sanitize_terminal,
+                )
+            else:
+                self.buffer.insert_text(text)
+            return
+        key = event.key_sequence[-1].key
+        if key == Keys.BracketedPaste or not isinstance(key, Keys):
+            for char in event.data:
+                if char.isprintable():
+                    self.key(char)
+
     def display(self, output: TextIO, ready: Callable[[], bool]) -> None:
         """Yield the terminal when an approval, completed call or final answer is ready."""
         keys = KeyBindings()
         bind_history(keys)
+        if self.status and self.buffer is not None:
+            self.status.media.bind_backspace(keys)
         if self.followups and self.buffer is not None:
-            self.followups.bind(keys, self.buffer)
+            self.followups.bind(keys, self.buffer, lambda: self.key("\x1b"))
 
         @keys.add("escape", eager=True)
         @keys.add("c-c")
         @keys.add("c-o")
         @keys.add("backspace", filter=Condition(lambda: self.buffer is None))
         def pressed(event: KeyPressEvent) -> None:
-            self.key(event.data)
+            controls = {Keys.Escape: "\x1b", Keys.ControlC: "\x03", Keys.ControlO: "\x0f"}
+            self.key(controls.get(event.key_sequence[-1].key, event.data))
 
+        @keys.add(
+            "c-v", filter=Condition(lambda: self.buffer is not None and self.status is not None)
+        )
         @keys.add(Keys.BracketedPaste)
         @keys.add(Keys.Any, filter=Condition(lambda: self.buffer is None))
         def typed(event: KeyPressEvent) -> None:
-            if self.buffer is not None:
-                self.buffer.insert_text(
-                    sanitize_terminal(event.data.replace("\r\n", "\n").replace("\r", "\n"))
-                )
-                return
-            key = event.key_sequence[-1].key
-            if key == Keys.BracketedPaste or not isinstance(key, Keys):
-                for char in event.data:
-                    if char.isprintable():
-                        self.key(char)
+            self._paste(event)
 
         def check(app: Application[None]) -> None:
             if not app.is_done and ready():
@@ -206,7 +224,18 @@ class Activity:
         )
         configure_escape(app)
         self._app = app
+        self._run(app)
+
+    def _run(self, app: Application[None]) -> None:
+        shared = app.output
+        extended = isinstance(shared, FrameOutput) and self.followups is not None
         try:
+            if extended:
+                shared.write_raw("\x1b[>1u")
+                shared.flush()
             app.run()
         finally:
+            if extended:
+                shared.write_raw("\x1b[<u")
+                shared.flush()
             self._app = None

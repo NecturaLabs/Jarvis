@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from prompt_toolkit.document import Document
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent, KeyProcessor
 
+    from jarvis.pictures import Picture
+
 __all__ = [
     "SLASH_COMMANDS",
     "Composer",
@@ -63,6 +65,7 @@ SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("/status", "Session and connection details"),
     ("/steps", "Inspect results from the last turn"),
     ("/context", "Show context usage and conversation size"),
+    ("/followups", "Set Enter while working (steer or queue)"),
     ("/exit", "Exit Jarvis"),
 )
 
@@ -215,6 +218,8 @@ class _DraftHistory(FileHistory):
 
     @override
     def append_string(self, string: str) -> None:
+        if re.search(r"\[(?:Image|Video) #\d+", string):
+            return
         expanded = self.pastes.expand(string)
         self.temporary = expanded != string
         super().append_string(expanded)
@@ -342,6 +347,7 @@ class Composer:
         self._session.placeholder = self.viewport.placeholder
         self.viewport.attach()
         buf = self._session.default_buffer
+        buf.on_text_changed += self.status.media.discard_removed
         buf.on_text_changed += self._editing
         buf.on_cursor_position_changed += self._slash_choices
 
@@ -369,6 +375,7 @@ class Composer:
         if buf.text:
             buf.reset()
             self.pastes.clear()
+            self.status.media.items.clear()
             self.status.ctrl_c_hint = False
             event.app.invalidate()
             return
@@ -390,7 +397,7 @@ class Composer:
         kb = KeyBindings()
 
         _bind_suggestions(kb)
-        _bind_submission(kb)
+        _bind_submission(kb, self.status, self.pastes)
         bind_history(kb)
 
         @kb.add("escape", "enter")
@@ -407,9 +414,12 @@ class Composer:
             self._interrupt(event)
 
         @kb.add(Keys.BracketedPaste)
+        @kb.add("c-v")
         def _paste(event: KeyPressEvent) -> None:
-            collapsed = self.pastes.collapse(event.data)
-            event.current_buffer.insert_text(collapsed)
+            text = event.data if event.key_sequence[-1].key == Keys.BracketedPaste else None
+            self.status.media.paste(event.current_buffer, self.status, text, self.pastes.collapse)
+
+        self.status.media.bind_backspace(kb)
 
         ptt_key = self.status.ptt_key or "c-g"
         if toggle := self._on_ptt_toggle:
@@ -442,6 +452,7 @@ class Composer:
 
     def prompt(self, *, prefill: str = "") -> str | None:
         """Read one user message (or None on EOF/exit), expanding any collapsed pastes."""
+        self.status.media.submitted = ()
         self.viewport.print_welcome()
         self.status.ctrl_c_hint = False
         self._last_ctrl_c = 0.0
@@ -459,7 +470,14 @@ class Composer:
         self.viewport.commit_input(raw)
         expanded = self.pastes.expand(raw)
         self.pastes.clear()
+        self.status.media.items.clear()
         return expanded
+
+    def take_pictures(self) -> tuple[Picture, ...]:
+        """Transfer submitted images to one typed turn."""
+        media = self.status.media
+        images, media.submitted = media.submitted, ()
+        return images
 
 
 def _bind_suggestions(kb: KeyBindings) -> None:
@@ -495,13 +513,15 @@ def _bind_suggestions(kb: KeyBindings) -> None:
         event.current_buffer.cancel_completion()
 
 
-def _bind_submission(kb: KeyBindings) -> None:
+def _bind_submission(kb: KeyBindings, status: StatusInfo, pastes: PasteStore) -> None:
     @kb.add("enter")
     def _submit(event: KeyPressEvent) -> None:
         buf = event.current_buffer
         if buf.document.text_before_cursor.endswith("\\"):
             buf.delete_before_cursor(1)
             buf.insert_text("\n")
+            return
+        if status.media.submit(event, status, pastes.expand):
             return
         matches = buf.complete_state
         if matches and matches.completions and buf.text.startswith("/") and " " not in buf.text:

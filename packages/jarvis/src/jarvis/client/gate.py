@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
+import math
 import os
 import re
 import runpy
@@ -28,9 +30,12 @@ from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, TextIO
+from urllib.parse import urlsplit
 
 # The preview worker runs without the Jarvis package.
 if __name__ != "__main__":
+    from PIL import Image, ImageGrab
+
     from jarvis import __version__, paths
     from jarvis.client import build_info, checks, project, trust
     from jarvis.client.instructions import reserved
@@ -45,6 +50,7 @@ if __name__ != "__main__":
         inert,
         inert_chars,
     )
+    from jarvis.pictures import MAX_PIXELS
     from jarvis.policy import Origin
     from jarvis.posixutil import flock_exclusive
 
@@ -403,6 +409,7 @@ def _collect_command(
             reason = "Command cancelled." if stop else "Command timed out."
             return Result(
                 reason + " Inspect possible changes before proceeding.",
+                category="cancelled" if stop else "timeout",
                 ok=False,
                 acted=True,
                 uncertain=True,
@@ -810,6 +817,225 @@ def file_operations(
             contained=False,
         ),
     ]
+
+
+CLIP_LIMIT = 64 * 1024 * 1024
+VIDEO_FRAMES = 4
+_CLIP_FORMATS = (
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+    "video/x-matroska",
+    "text/uri-list",
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+)
+
+
+def _read_clipboard(command: list[str], limit: int) -> bytes:
+    with subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as proc:
+        if proc.stdout is None:
+            raise ValueError("Clipboard unavailable.")
+        timer = threading.Timer(2, proc.kill)
+        timer.name = "jarvis-clipboard"
+        timer.daemon = True
+        timer.start()
+        try:
+            data = proc.stdout.read(limit + 1)
+            if len(data) > limit:
+                proc.kill()
+                raise ValueError("Clipboard item too large.")
+            if proc.wait() != 0:
+                raise ValueError("Clipboard unavailable.")
+            return data
+        finally:
+            timer.cancel()
+
+
+def clipboard() -> tuple[str, bytes]:
+    """Read a single supported clipboard type only on an explicit paste.
+
+    Raises:
+        ValueError: no usable clipboard item or the transfer exceeded its limits.
+    """
+    if sys.platform in {"darwin", "win32"}:
+        return _native_clipboard()
+    if os.environ.get("WAYLAND_DISPLAY"):
+        query = ["wl-paste", "--list-types"]
+        read = ["wl-paste", "--no-newline", "--type"]
+    else:
+        read = ["xclip", "-selection", "clipboard", "-out", "-target"]
+        query = [*read, "TARGETS"]
+    offered = _read_clipboard(query, 16384).decode(errors="replace").splitlines()
+    for mime in _CLIP_FORMATS:
+        if mime in offered:
+            return mime, _read_clipboard([*read, mime], CLIP_LIMIT)
+    raise ValueError("No supported media or text on the clipboard.")
+
+
+def _native_clipboard() -> tuple[str, bytes]:
+    try:
+        item = ImageGrab.grabclipboard()
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Clipboard image is too large.") from exc
+    if isinstance(item, list) and len(item) == 1:
+        return "text/uri-list", os.fsencode(item[0])
+    if item is not None and not isinstance(item, list):
+        if item.width * item.height > MAX_PIXELS:
+            raise ValueError("Clipboard image is too large.")
+        stream = io.BytesIO()
+        item.save(stream, format="PNG")
+        return "image/png", stream.getvalue()
+    if sys.platform == "darwin":
+        return "text/plain", _read_clipboard(["pbpaste"], CLIP_LIMIT)
+    raise ValueError("Paste text with your terminal shortcut.")
+
+
+def _check_duration(seconds: float) -> None:
+    if not 0 < seconds < math.inf:
+        raise ValueError("Video duration unavailable.")
+
+
+def video_frames(data: bytes) -> list[bytes]:
+    """Sample four silent frames from a bounded local file descriptor. No external inputs.
+
+    Raises:
+        ValueError: the clip is too large or cannot be decoded locally.
+    """
+    if not 0 < len(data) <= CLIP_LIMIT:
+        raise ValueError("Video must be 1 byte to 64 MiB.")
+    flags = [
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "fd",
+        "-format_whitelist",
+        "mov,matroska,webm",
+        "-max_alloc",
+        "134217728",
+    ]
+    with tempfile.TemporaryFile() as source:
+        source.write(data)
+
+        def read(command: list[str]) -> bytes:
+            source.seek(0)
+            return subprocess.run(
+                command,
+                stdin=source,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=True,
+            ).stdout
+
+        try:
+            seconds = float(
+                read(
+                    [
+                        "ffprobe",
+                        *flags,
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "csv=p=0",
+                        "-i",
+                        "fd:",
+                    ]
+                )
+            )
+            _check_duration(seconds)
+            return [
+                read(
+                    [
+                        "ffmpeg",
+                        "-nostdin",
+                        *flags,
+                        "-threads",
+                        "1",
+                        "-ss",
+                        str(i * seconds / VIDEO_FRAMES),
+                        "-i",
+                        "fd:",
+                        "-map",
+                        "0:V:0",
+                        "-frames:v",
+                        "1",
+                        "-an",
+                        "-sn",
+                        "-dn",
+                        "-vf",
+                        "scale=1024:1024:force_original_aspect_ratio=decrease",
+                        "-c:v",
+                        "png",
+                        "-threads",
+                        "1",
+                        "-f",
+                        "image2pipe",
+                        "pipe:1",
+                    ]
+                )
+                for i in range(VIDEO_FRAMES)
+            ]
+        except FileNotFoundError as exc:
+            raise ValueError("Install FFmpeg and FFprobe to paste video.") from exc
+        except subprocess.SubprocessError, ValueError:
+            raise ValueError("Could not sample this video. Try a shorter MP4 or WebM.") from None
+
+
+def copy_selection(text: str) -> bool:
+    """Copy only the user's selected terminal text with the platform clipboard."""
+    if sys.platform == "darwin":
+        command = ["pbcopy"]
+    elif os.environ.get("WAYLAND_DISPLAY"):
+        command = ["wl-copy", "--type", "text/plain;charset=utf-8"]
+    else:
+        command = ["xclip", "-selection", "clipboard"]
+    try:
+        done = subprocess.run(
+            command,
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def open_web_link(url: str) -> bool:
+    """Open only HTTP(S) destinations from an explicit terminal click."""
+    try:
+        page = urlsplit(url)
+        if (
+            page.scheme not in {"http", "https"}
+            or not page.hostname
+            or page.username is not None
+            or page.port == 0
+        ):
+            return False
+        if not url.isprintable() or any(c.isspace() for c in url) or "\\" in url:
+            return False
+        launcher = "open" if sys.platform == "darwin" else "xdg-open"
+        process = subprocess.Popen(
+            [launcher, url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError, ValueError:
+        return False
+    threading.Thread(target=process.wait, daemon=True, name="jarvis-link").start()
+    return True
 
 
 def managed_cli() -> bool:

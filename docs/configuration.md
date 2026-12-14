@@ -32,6 +32,10 @@ An empty URL selects the release default. Use `jarvis server URL` to override it
 dictation and again to stop. `effort` sets the initial terminal effort selection.
 The gateway maps that level to the active model just as host chat does. The CLI uses
 `[coding] temperature` for sampling. Its default, `"model"`, leaves sampling to Strata.
+Under `[chat]`, `while_working = "steer"` lets Enter guide a running CLI request.
+Use `"queue"` to send the message on the next turn. Change this in `/config` under
+**Enter while working** or with `/followups steer` or `/followups queue`.
+
 Hands-free listening (`--listen` or `/wake on`)
 sends speech bursts, including speech before a match, to the server. With `speak_replies` enabled, typed replies also
 go to the server for synthesis. `--no-voice` disables both input and playback.

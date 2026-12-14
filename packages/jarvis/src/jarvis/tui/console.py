@@ -7,6 +7,7 @@ import os
 import queue
 import re
 import sys
+from functools import cached_property
 from typing import TYPE_CHECKING, Final, TextIO
 
 from rich.console import Console, RenderableType
@@ -95,6 +96,24 @@ class TuiConsole:
             force_terminal=interactive,
         )
 
+    @cached_property
+    def _link_console(self) -> Console:
+        return Console(
+            file=self._file,
+            theme=TUI_THEME,
+            highlight=False,
+            no_color=True,
+            color_system="standard",
+            force_terminal=True,
+        )
+
+    @property
+    def transcript(self) -> Console:
+        """Keep hyperlink metadata while rendering plain interactive output."""
+        if self.frames and self.is_tty and self.rich.color_system is None:
+            return self._link_console
+        return self.rich
+
     def start_screen(self, rows: int) -> None:
         """Scroll the shell into history while retaining its native scrollback."""
         if self.is_tty:
@@ -135,14 +154,16 @@ class TuiConsole:
             if not self.frames:
                 self.rich.print(*renderables)
                 return
-            with self.rich.capture() as capture:
-                self.rich.print(*renderables)
+            with self.transcript.capture() as capture:
+                self.transcript.print(*renderables)
             self.commit(capture.get())
 
     def commit(self, text: str) -> None:
         """Account for hard line endings independently of terminal reflow."""
         frames = self.frames
         if frames and frames.transcript is not None:
+            if self.is_tty and self.rich.color_system is None:
+                text = re.sub(r"\x1b\[[0-9;:]*m", "", text)
             lines = text.splitlines(keepends=True)
             frames.transcript.extend(lines)
             if frames.offset:

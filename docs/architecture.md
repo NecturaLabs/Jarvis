@@ -41,10 +41,10 @@ The uv workspace has two source roots. Paths below are relative to
   `preview_worker.py`. Editors use `acp_io.py` for content, `acp_session.py` for recovery
   and `acp_tools.py` for approvals.
 - `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
-  `viewport.py` and `slash.py`. Turns use `live.py`, `activity.py` and `followups.py`.
-  `frames.py`, `console.py`, `transcript.py`, `tool_output.py` and `diff.py` render output.
-  `monitor.py` samples counters and checks projects through `client/gate.py`.
-  `sessions.py` saves chats and `modes.py` tracks approvals.
+  `viewport.py`, `media.py`, `pointer.py` and `slash.py`. Turns use `live.py`, `activity.py`
+  and `followups.py`. Output uses `frames.py`, `console.py`, `transcript.py`, `tool_output.py`
+  and `diff.py`. `monitor.py` checks projects via `client/gate.py`. `sessions.py` saves chats.
+  `modes.py` tracks approvals.
 - `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
   `ws.py` streams it and `tts.py` plays replies.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and

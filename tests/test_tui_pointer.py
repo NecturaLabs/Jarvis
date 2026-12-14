@@ -1,0 +1,217 @@
+"""Drive the live terminal with mouse events at rendered cell coordinates."""
+
+from __future__ import annotations
+
+import io
+from typing import TYPE_CHECKING
+from unittest.mock import Mock
+
+import pytest
+from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.application.current import set_app
+from prompt_toolkit.data_structures import Point, Size
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import Window
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+
+from jarvis.client import gate
+from jarvis.tui.console import TuiConsole
+from jarvis.tui.footer import StatusInfo
+from jarvis.tui.frames import FrameOutput
+from jarvis.tui.transcript import reply_turn, user_turn
+from jarvis.tui.viewport import choice_layout
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+class View:
+    def __init__(self) -> None:
+        self.size = Size(rows=24, columns=60)
+        self.output = FrameOutput(io.StringIO(), lambda: self.size, term="xterm", enable_cpr=False)
+        self.status = StatusInfo("fixture", title="Notes")
+        self.output.start_chat(self.status)
+        self.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+        self.console.frames = self.output
+        self.layout = choice_layout(Window(height=0), self.status)
+
+    def paint(self) -> list[str]:
+        get_app().render_counter += 1
+        self.screen = Screen()
+        self.handlers = MouseHandlers()
+        height, width = self.size
+        self.layout.container.write_to_screen(
+            self.screen, self.handlers, WritePosition(0, 0, width, height), "", True, None
+        )
+        return [
+            "".join(self.screen.data_buffer[y][x].char for x in range(width)).rstrip()
+            for y in range(height)
+        ]
+
+    def mouse(self, kind: MouseEventType, x: int, y: int) -> None:
+        self.handlers.mouse_handlers[y][x](
+            MouseEvent(Point(x=x, y=y), kind, MouseButton.LEFT, frozenset())
+        )
+
+    def click(self, x: int, y: int) -> None:
+        self.mouse(MouseEventType.MOUSE_DOWN, x, y)
+        self.mouse(MouseEventType.MOUSE_UP, x, y)
+
+
+@pytest.fixture
+def view(monkeypatch: pytest.MonkeyPatch) -> Iterator[View]:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    ui = View()
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](input=pipe, output=ui.output, layout=ui.layout)),
+    ):
+        yield ui
+
+
+def test_click_markdown_and_literal_urls_after_wrap(
+    view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visit = Mock(return_value=True)
+    monkeypatch.setattr(gate, "open_web_link", visit)
+    address = "https://example.org/notes/lesson"
+    view.console.print(
+        reply_turn(f"Read [Documentation]({address}) and {address}.", "", links=True, clock="")
+    )
+    rows = view.paint()
+    y = next(i for i, r in enumerate(rows) if "Documentation" in r)
+    view.click(rows[y].index("Document"), y)
+    visit.assert_called_once_with(address)
+    view.size = Size(rows=24, columns=30)
+    rows = view.paint()
+    y = next(i for i, r in enumerate(rows) if "lesson" in r)
+    view.click(rows[y].index("lesson"), y)
+    assert visit.call_args_list[-1].args == (address,)
+    assert visit.call_count == 2
+
+
+def test_drag_over_link_copies_visible_text_and_shows_count(
+    view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visit, copy = Mock(), Mock(return_value=True)
+    monkeypatch.setattr(gate, "open_web_link", visit)
+    monkeypatch.setattr(gate, "copy_selection", copy)
+    view.console.print(reply_turn("[Guide](https://example.org) notes", "", links=True, clock=""))
+    view.console.commit("next line\n")
+    rows = view.paint()
+    y = next(i for i, r in enumerate(rows) if "Guide" in r)
+    view.mouse(MouseEventType.MOUSE_DOWN, 2, y)
+    view.mouse(MouseEventType.MOUSE_MOVE, 3, y + 1)
+    view.paint()
+    assert "reverse" in view.screen.data_buffer[y][2].style
+    view.mouse(MouseEventType.MOUSE_UP, 3, y + 1)
+    visit.assert_not_called()
+    copy.assert_called_once_with("Guide notes\nnext")
+    rows = view.paint()
+    assert "Copied 16 chars to clipboard" in rows[-5]
+    assert "Notes" in rows[-4]
+    assert "reverse" not in view.screen.data_buffer[y][2].style
+
+
+def test_reverse_drag_and_notice_expiry(view: View, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock()
+    clock.monotonic.return_value = 5
+    monkeypatch.setattr("jarvis.tui.pointer.time", clock)
+    copy = Mock(return_value=True)
+    monkeypatch.setattr(gate, "copy_selection", copy)
+    view.console.commit("abc字\n")
+    rows = view.paint()
+    y = next(i for i, r in enumerate(rows) if "abc" in r)
+    view.mouse(MouseEventType.MOUSE_DOWN, 4, y)
+    view.mouse(MouseEventType.MOUSE_UP, 1, y)
+    copy.assert_called_once_with("bc字")
+    clock.monotonic.return_value = 7.9
+    assert "Copied 3 chars" in view.paint()[-5]
+    clock.monotonic.return_value = 8
+    assert not view.paint()[-5]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///tmp/x",
+        "javascript:alert(1)",
+        "https://user@example.org",
+        "https://example.org:99999",
+        "https://example.org/\n",
+        "https://a\\b",
+    ],
+)
+def test_refuses_non_web_and_ambiguous_links(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = Mock()
+    monkeypatch.setattr("subprocess.Popen", launch)
+    assert not gate.open_web_link(url)
+    launch.assert_not_called()
+
+
+def test_no_divider_when_menu_touches_the_banner(view: View) -> None:
+    view.console.commit("\u276f /config\n")
+    view.size = Size(rows=14, columns=60)
+    view.layout = choice_layout(Window(height=7), view.status, settings=True)
+    rows = view.paint()
+    assert "Working Directory" in rows[2]
+    assert not rows[3]
+
+
+def test_click_keeps_balanced_parentheses(view: View, monkeypatch: pytest.MonkeyPatch) -> None:
+    visit = Mock(return_value=True)
+    monkeypatch.setattr(gate, "open_web_link", visit)
+    url = "https://example.org/wiki/Foo_(bar)"
+    view.console.print(reply_turn(f"See ({url}).", "", links=True, clock=""))
+    rows = view.paint()
+    y = next(i for i, row in enumerate(rows) if "example" in row)
+    view.click(rows[y].index("example"), y)
+    visit.assert_called_once_with(url)
+
+
+def test_small_terminal_shows_copy_above_title(view: View, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "copy_selection", Mock(return_value=True))
+    view.size = Size(rows=8, columns=60)
+    view.console.commit("copy this\n")
+    rows = view.paint()
+    y = next(i for i, row in enumerate(rows) if "copy" in row)
+    view.mouse(MouseEventType.MOUSE_DOWN, 0, y)
+    view.mouse(MouseEventType.MOUSE_UP, 3, y)
+    rows = view.paint()
+    assert "Copied 4 chars" in rows[-5]
+    assert "Notes" in rows[-4]
+
+
+def test_click_never_opens_disguised_address(view: View, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = Mock()
+    monkeypatch.setattr("subprocess.Popen", launch)
+    view.console.print(
+        reply_turn("[https://example.org](http://127.0.0.1:8080/sample)", "", links=True, clock="")
+    )
+    rows = view.paint()
+    y = next(i for i, row in enumerate(rows) if "example" in row)
+    view.click(rows[y].index("example"), y)
+    assert all(call.args[0][-1] == "https://example.org" for call in launch.call_args_list)
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_long_url_retains_its_target_across_rich_wrapping(
+    view: View, monkeypatch: pytest.MonkeyPatch, plain: bool
+) -> None:
+    visit = Mock(return_value=True)
+    monkeypatch.setattr(gate, "open_web_link", visit)
+    if plain:
+        monkeypatch.setenv("NO_COLOR", "1")
+        view.console = TuiConsole(file=io.StringIO(), force_terminal=True)
+        view.console.frames = view.output
+    address = "https://example.org/" + "word-" * 21 + "end"
+    view.console.print(user_turn(address))
+    view.console.print(reply_turn(address, "", links=True, clock=""))
+    rows = view.paint()
+    for i, row in enumerate(rows):
+        if "https" in row or "end" in row:
+            view.click(row.index("https" if "https" in row else "end"), i)
+    assert [c.args[0] for c in visit.call_args_list] == [address] * 4

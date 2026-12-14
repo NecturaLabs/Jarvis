@@ -8,6 +8,7 @@ import threading
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
+import pytest
 from prompt_toolkit.application import create_app_session, get_app
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.formatted_text import fragment_list_to_text
@@ -17,7 +18,7 @@ from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 
-from jarvis import calc
+from jarvis import calc, config
 from jarvis.agent import CallShown, Progress
 from jarvis.client.gate import CommandGate, file_operations, run_local_command
 from jarvis.tui import activity, picker
@@ -34,7 +35,6 @@ from jarvis.tui.transcript import duration, rate_label, reply_turn, user_turn
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from prompt_toolkit.application import Application
     from prompt_toolkit.formatted_text import FormattedText
 
@@ -320,7 +320,7 @@ def test_followups_steer_and_queue_without_running_commands(
         agent = Mock()
 
         def work(_prompt: str, hooks: Hooks) -> str:
-            pipe.send_text("finish later\rcheck now\x13!echo never\r\x0f")
+            pipe.send_text("finish later\x11check now\x13!echo never\r\x0f")
             end = threading.Event()
             for _ in range(100):
                 if runner.expanded_tools:
@@ -543,3 +543,86 @@ def test_first_screen_releases_once_without_reflowing_a_rule() -> None:
     assert not frames.release_opening()
     assert stream.getvalue() == "\nfirst\n\n" + "next\n" * 6
     assert frames.history_rows == 9
+
+
+def test_enter_steers_by_default_and_queue_is_persistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+    status = StatusInfo("project")
+    runner = TurnRunner(
+        TuiConsole(file=io.StringIO(), force_terminal=True), tmp_path, status=status
+    )
+    received = []
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        agent = Mock()
+
+        def work(prompt: str, hooks: Hooks) -> str:
+            expanded = runner.expanded_tools
+            pipe.send_text(prompt + "\r\x0f")
+            for _ in range(100):
+                if runner.expanded_tools != expanded:
+                    break
+                threading.Event().wait(0.01)
+            received.extend(hooks.steer())
+            return "ok"
+
+        agent.handle.side_effect = work
+        runner.run(agent, "now")
+        assert received == ["now"]
+        assert runner.next_message() is None
+        ctx = Mock(status=status, console=runner.console)
+        handle_slash("/followups queue", ctx)
+        assert config.load().chat.while_working == "queue"
+        runner.run(agent, "later")
+        assert received == ["now"]
+        assert runner.next_message() == "later"
+        assert runner.next_message() is None
+
+
+@pytest.mark.parametrize(
+    "chord", ["\x1b[120;5u\x1b[115;5u", "\x18\x13", "\x1b[13;5u", "\x1b[27;5;13~"]
+)
+def test_send_now_interrupts_and_combines_queue_with_draft(
+    chord: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+    runner = TurnRunner(TuiConsole(file=io.StringIO(), force_terminal=True), tmp_path)
+    runner.followups.queued.extend(["first", "second"])
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        agent = Mock()
+
+        def work(_prompt: str, hooks: Hooks) -> str:
+            pipe.send_text("third" + chord)
+            for _ in range(100):
+                if hooks.cancelled():
+                    break
+                threading.Event().wait(0.01)
+            return ""
+
+        agent.handle.side_effect = work
+        turn = runner.run(agent, "go")
+    assert turn.cancelled
+    assert not turn.queued_input
+    assert runner.next_message() == "first\nsecond\nthird"
+    assert runner.next_message() is None
+
+
+def test_interrupted_bash_is_distinct_from_failure() -> None:
+    details = []
+    call = CallShown(
+        "run_command",
+        {"command": "sleep 1"},
+        "test",
+        "Command cancelled. Inspect possible changes before proceeding.",
+        ok=False,
+        cancelled=True,
+    )
+    block = format_tool_block(call, on_detail=details.append)
+    assert "Cancelled · Bash" in block.plain
+    assert "Failed" not in block.plain
+    assert "Inspect possible changes" in block.plain
+    assert details[0].plain.startswith("Cancelled")

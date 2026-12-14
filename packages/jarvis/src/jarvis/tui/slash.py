@@ -61,6 +61,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
         "/rename": _handle_rename,
         "/resume": _handle_resume,
         "/effort": _handle_effort,
+        "/followups": _handle_followups,
         "/spotify": _handle_spotify,
         "/wake": _handle_wake,
     }
@@ -159,9 +160,13 @@ def _show_help(ctx: SlashContext) -> None:
         (ptt, " push-to-talk · "),
         ("!cmd", " shell · "),
         ("ESC", " cancel · "),
+        ("CTRL+V", " paste image or video · "),
         ("CTRL+O", " tool details\nWhile working  "),
-        ("ENTER", " queue · "),
+        ("ENTER", f" {ctx.status.while_working} · "),
         ("CTRL+S", " steer · "),
+        ("CTRL+Q", " queue · "),
+        ("CTRL+ENTER", " or "),
+        ("CTRL+X CTRL+S", " send now · "),
         ("↑", " edit queued"),
     ):
         keys.append(key, style="not dim")
@@ -234,6 +239,24 @@ def _handle_resume(arg: str, ctx: SlashContext) -> None:
         _handle_resume(picked, ctx)
 
 
+def _handle_followups(arg: str, ctx: SlashContext) -> None:
+    choice = arg.lower()
+    if choice not in {"steer", "queue"}:
+        ctx.console.print(
+            Text(
+                f"Enter while working · {ctx.status.while_working}. "
+                "Use /followups steer or /followups queue."
+            )
+        )
+        return
+    saved = config.load()
+    chat = saved.chat.model_copy(update={"while_working": choice})
+    updated = saved.model_copy(update={"chat": chat})
+    config.save(updated, base=saved)
+    ctx.status.while_working = choice
+    ctx.console.print(Text(f"· Enter while working · {choice}", style="jarvis.ok"))
+
+
 def _handle_effort(arg: str, ctx: SlashContext) -> None:
     valid = config.EFFORTS
     choice = arg.lower()
@@ -297,6 +320,7 @@ def _choose_model(ctx: SlashContext) -> bool:
     elif selected and selected in models:
         ctx.runtime.model.select_model(models[selected])
         ctx.status.model = selected
+        ctx.status.vision = models[selected].pictures
         if ctx.status.context_pct is not None:
             usage = ctx.runtime.agent.context_use()
             ctx.status.context_pct = min(100, round(100 * usage.used / max(1, usage.window)))

@@ -50,6 +50,7 @@ from jarvis.client.gate import (
     run_local_command,
     shell_operation,
 )
+from jarvis.client.recovery import Journal
 from jarvis.client.runtime import (
     RuntimeOptions,
     build_tester_runtime,
@@ -2074,3 +2075,44 @@ def test_tool_listing_respects_local_denials(
     names = capsys.readouterr().out.splitlines()
     assert "reddit_search" in names
     assert "reddit_read" not in names
+
+
+def test_resume_interruption_warning_is_short_and_immediate(
+    tmp_path: Path, signed_client: CliContext
+) -> None:
+
+    trust.trust(tmp_path, state_dir=tmp_path)
+    sid = "123456789abc"
+    store = SessionStore(tmp_path / "sessions")
+    store.save_meta(sid, cwd=tmp_path, preview="Saved", turns=0)
+    journal = Journal(tmp_path, tmp_path)
+    journal.bind(sid)
+    for i in range(15):
+        journal.observe(str(i), "shell", "verified", "0", "")
+    journal.interrupted()
+    stream = io.StringIO()
+    console = TuiConsole(file=stream)
+    seen = []
+
+    def prompt(_label: str) -> str:
+        seen.append(stream.getvalue())
+        return "/exit"
+
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                transport=signed_client.transport,
+                console=console,
+                no_voice=True,
+                prompt_fn=prompt,
+                resume_id=sid,
+            )
+        )
+        == 0
+    )
+    assert "Previous turn interrupted" in seen[0]
+    console.flush_warnings()
+    assert "shell unverified" not in stream.getvalue()
+    assert stream.getvalue().count("Previous turn interrupted") == 1

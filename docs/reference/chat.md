@@ -15,7 +15,11 @@ Once Jarvis verifies an update, the build and date give way to a restart message
 with the current and new builds, such as `(b1400 > b1401)`.
 Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
 On Linux and macOS, scrolling up through a long answer pins the first line of its
-question above it. Hold Shift while selecting text in Kitty.
+question above it. On these platforms, click an HTTP or HTTPS link to open it in your browser.
+Drag over text to copy it. With at least six terminal rows, the character count appears
+above the session name for three seconds. Hold Shift in Kitty to use the terminal’s own selection.
+On Linux, clipboard support uses `wl-clipboard` on Wayland or `xclip` on X11.
+
 The input stays between two lines at the bottom of the terminal, even while a reply
 streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
 The status line shows permissions, context usage (CTX) and the readings that fit.
@@ -30,12 +34,16 @@ the launch line into native history. Pipes and one-shot commands keep the shell 
 
 ## While Jarvis replies
 
-Draft the next message as the reply streams. Press Enter to queue it for the next
-turn or Ctrl+S to steer the current one. A steer that arrives after Jarvis starts
-showing its answer goes first in the queue. Up in an empty input takes back the last
-pending steer or queued message for editing. Slash and shell commands stay in the
-draft until the regular prompt returns. The queue lives in this terminal session.
-Esc or Ctrl+C interrupts the current turn. An incomplete reply carries an interruption notice.
+Enter steers the current turn by default. Pick **Enter while working** in
+`/config` to queue the message instead. For text messages, Ctrl+S steers and Ctrl+Q queues regardless of the Enter setting.
+Once the answer starts appearing, new steers go to the front of the queue.
+Press Up in an empty prompt to edit a pending message.
+
+Ctrl+Enter interrupts the turn and sends pending messages and your draft together.
+Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
+Commands and attachments stay in the draft until the regular prompt returns.
+The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
+Check for changes before retrying an interrupted command.
 
 A chevron marks your input and a dot marks the reply. Wrapped text, lists and
 code have a two-space indent. The local time appears once beside the reply statistics.
@@ -47,6 +55,18 @@ Use `jarvis --effort high -p "question"` to choose effort for one request. The c
 uses the gateway’s reported context window and the local `[chat]` settings for history,
 tool results, call counts and time limits. The default idle timeout is zero, so leaving
 the terminal open between requests preserves the conversation.
+
+## Paste an image or video
+
+Press Ctrl+V to paste a screenshot or copied media. You can also paste a single
+absolute file path or local `file://` address. Backspace after a marker removes it.
+Review the markers and press Enter to send to a model that accepts images.
+
+Jarvis reads PNG, JPEG, WebP, GIF and BMP images. For MP4, MOV, M4V, WebM or MKV,
+local FFmpeg and FFprobe with the `fd` protocol sample four frames at quarter intervals.
+The model sees stills and gets no audio. Each message can contain up to six images
+including frames, 20 MiB per source image, 64 MiB of source media in total and
+12 MiB of prepared images. If a clip fails, try a shorter MP4 with a known duration.
 
 ## Jarvis instructions
 

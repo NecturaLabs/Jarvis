@@ -13,6 +13,12 @@ The terminal’s `/steps` view keeps bounded tool results in memory for the last
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 
+In the CLI, dragging across text copies it to the system clipboard. Clicking a web
+link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
+a single local image or video path loads that file into the draft. On submit,
+Jarvis sends re-encoded images or four silent video frames through the gateway.
+The CLI saves attachment labels in the conversation and leaves out the media bytes.
+
 Jarvis runs on your PC and can use Strata on another machine you own. This page lists what Jarvis
 writes to disk, what leaves the PC and how to remove it.
 

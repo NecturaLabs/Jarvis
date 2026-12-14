@@ -70,6 +70,7 @@ class Settings:
             ("Thinking effort", self.status.effort, "/effort"),
             ("Wake listening", self.status.voice_state, "/wake"),
             ("Model", self.status.model, "/model"),
+            ("Enter while working", self.status.while_working, "/followups"),
             ("Spotify", "linked" if self.status.spotify_linked else "status", "/spotify"),
             ("Trusted folders", "view", "/trust"),
             ("Session status", "view", "/status"),
@@ -81,6 +82,9 @@ class Settings:
         if command == "/effort":
             values = [(value, value) for value in config.EFFORTS]
             current = self.status.effort
+        elif command == "/followups":
+            values = [("steer", "Steer this turn"), ("queue", "Queue for the next turn")]
+            current = self.status.while_working
         elif command == "/wake":
             values = [("off", "Off"), ("on", "On")]
             current = "off" if self.status.voice_state == "off" else "on"
@@ -263,7 +267,7 @@ class Settings:
 
         panel = Window(FormattedTextControl(self._view), wrap_lines=False, always_hide_cursor=True)
         app = Application[str | None](
-            layout=choice_layout(panel, self.status),
+            layout=choice_layout(panel, self.status, settings=True),
             mouse_support=isinstance(get_app().output, FrameOutput),
             style=input_style(),
             key_bindings=keys,
