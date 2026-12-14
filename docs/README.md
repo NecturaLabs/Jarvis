@@ -22,6 +22,7 @@ here; `tools/check_docs.py` fails when one is not.
 | When each project practice was last audited | [playbook/practices-audit.md](playbook/practices-audit.md) |
 | What Jarvis does at a lock, suspend, lost microphone or missing model drive | [playbook/session-transitions.md](playbook/session-transitions.md) |
 | Training a wake word, benchmarking it and deploying it | [playbook/wake-training.md](playbook/wake-training.md) |
+| Evaluating Web repairs in disposable workspaces | [playbook/webchat-repairs.md](playbook/webchat-repairs.md) |
 | Probing the web chat's steer, queue and stop on the live service | [playbook/webchat-live-probe.md](playbook/webchat-live-probe.md) |
 | Making and judging a refusal-projection vector for the local model | [playbook/projection-vector.md](playbook/projection-vector.md) |
 | Building, optimizing and benchmarking local cloned BlueTTS voices | [playbook/voice-cloning.md](playbook/voice-cloning.md) |

@@ -47,7 +47,7 @@ from jarvis.agent.usage import AgentUsage
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError
-from jarvis.operations import REMEMBERED_ORIGINS, Heard, inert
+from jarvis.operations import REMEMBERED_ORIGINS, FileReference, Heard, inert
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 
@@ -116,6 +116,23 @@ def _raw_arguments(call: Mapping[str, Any]) -> str:
 
 def _line(name: str, args: str, *, ok: bool) -> str:
     return f"{name} {args}".strip()[:LEDGER_LINE] + ("" if ok else " (failed)")
+
+
+def _heard(row: dict[str, Any]) -> Heard:
+    origin, text = str(row.get("origin", "")), str(row.get("text", ""))
+    entries = row.get("entries")
+    if not isinstance(entries, list) or not isinstance(row.get("prose"), str):
+        return Heard(origin, text, bool(row.get("listing")), (), text)
+    refs: list[FileReference] = []
+    for ref in entries:
+        if (
+            not isinstance(ref, list)
+            or len(ref) != len(FileReference._fields)
+            or not all(isinstance(v, str) for v in ref)
+        ):
+            return Heard(origin, text)
+        refs.append(FileReference(*ref))
+    return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
 
 
 class AgentLongRun(AgentUsage):
@@ -190,7 +207,12 @@ class AgentLongRun(AgentUsage):
             if key not in turn.made:
                 turn.made.add(key)
                 turn.progressed = True
-        turn.ledger.append(_line(name, asked_args(function), ok=result.ok))
+        if self._registry.web_root:
+            # The checkpoint already keeps delivered outside data. Do not turn a call's
+            # argument echoes into new outside instructions on resumption.
+            turn.ledger.append(_line(op.name if op else "unknown", "", ok=result.ok))
+        else:
+            turn.ledger.append(_line(name, asked_args(function), ok=result.ok))
         del turn.ledger[:-LEDGER_KEEP]
         path = kept.get(PATH_ARG)
         if result.ok and op is not None and op.side_effect and isinstance(path, str) and path:
@@ -336,8 +358,11 @@ class AgentLongRun(AgentUsage):
         origin = self._outside_origin(turn)
         if origin:
             body = f'<data origin="{origin}">{inert(body)}</data>'
-        if turn.request is not None and origin:  # what it holds counts as read (ADR 0042)
-            turn.request.saw(origin, "\n".join(parts))
+        if turn.request is not None and origin:
+            # Web keeps the original evidence through compaction. The model summary
+            # and todo text remain outside data. Host bookkeeping is not a new source.
+            outside = [summary, *(str(row.get("content", "")) for row in turn.todo_rows)]
+            turn.request.saw(origin, "\n".join(outside if self._registry.web_root else parts))
         return {"role": "user", "content": f"{COMPACTED_HEAD}\n{body}"}
 
     @staticmethod
@@ -513,8 +538,7 @@ class AgentLongRun(AgentUsage):
 
     # --- checkpoints and resuming ---------------------------------------------------------
 
-    @staticmethod
-    def _provenance(turn: TurnState) -> dict[str, object]:
+    def _provenance(self, turn: TurnState) -> dict[str, object]:
         """Return what the request read and where from, for a new process to hold the same marks.
 
         It holds the outside text the request read (what the owner's own words are compared with,
@@ -525,7 +549,16 @@ class AgentLongRun(AgentUsage):
             "outside": sorted(request.outside) if request else [],
             "first_outside": list(request.first_outside) if request else [],
             "heard": [
-                {"origin": h.origin, "text": h.text, "listing": h.listing}
+                {
+                    "origin": h.origin,
+                    "text": h.text,
+                    "listing": h.listing,
+                    **(
+                        {"entries": [list(ref) for ref in h.entries], "prose": h.prose}
+                        if h.listing and request and not request.printed
+                        else {}
+                    ),
+                }
                 for h in (request.heard_text if request else [])
             ],
             "printed": sorted(request.printed) if request else [],
@@ -533,6 +566,10 @@ class AgentLongRun(AgentUsage):
             "turn_outside": turn.outside,
             "private": turn.private,
         }
+        if self._registry.web_root:
+            held.update(switched=self._switched, tried=turn.tried)
+        if request and request.lost_sources:
+            held["lost_sources"] = sorted(request.lost_sources)
         return copy.deepcopy(held)
 
     def _checkpoint(self, turn: TurnState, hooks: Hooks) -> None:
@@ -578,10 +615,8 @@ class AgentLongRun(AgentUsage):
         request.first_outside.extend(
             o for o in texts("first_outside") if o not in request.first_outside
         )
-        request.heard_text.extend(
-            Heard(str(h.get("origin", "")), str(h.get("text", "")), bool(h.get("listing")))
-            for h in objs(marks.get("heard"))
-        )
+        request.heard_text.extend(_heard(h) for h in objs(marks.get("heard")))
+        request.lost_sources.update(texts("lost_sources"))
         request.printed.update(texts("printed"))
         for tool, calls in obj(marks.get("before")).items():
             request.before.setdefault(tool, []).extend(objs(calls))
@@ -608,6 +643,10 @@ class AgentLongRun(AgentUsage):
                     turn.request.added(words)
                 turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
         self._restore_marks(turn, snapshot.get("provenance"))
+        if self._registry.web_root:
+            marks = obj(snapshot.get("provenance"))
+            self._switched = marks.get("switched") is not False
+            turn.tried = marks.get("tried") is not False
         turn.todo_rows = self._restored_rows(snapshot.get("todos"))
         turn.open_tasks = sum(
             1 for r in turn.todo_rows if r.get("status") != Status.COMPLETED.value

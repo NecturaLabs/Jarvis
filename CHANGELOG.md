@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web can list project files recursively and reuse reads when it switches
+  to Coding. It checks the full path when a file or command names an edit target.
+  Exact edits can match escaped markup without changing literal entities. A
+  preview now reports visible labels, selection and focus. A passing check on
+  another build leaves the original failure open.
+
 - The CLI status line shows used and total RAM and VRAM alongside the percentages.
   The entire reading matches the color of its percentage.
   When an update is ready, the version line shows the current and new builds

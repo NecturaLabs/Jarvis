@@ -393,17 +393,23 @@ def _run_in(command: str, request: Request | None, tmp_fd: int | None) -> Result
         shutil.rmtree(egress_dir, ignore_errors=True)
 
 
+def _exit_category(code: int) -> str:
+    return "ok" if code == 0 else "exit"
+
+
 def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result:
     if process.stdout is None:
         msg = "The command could not open an output pipe."
         raise OperationError(msg)
     output = bytearray()
+    category = "timeout"
     stop = "Command timed out."
     eof = False
     end = time.monotonic() + _limit
     try:
         while time.monotonic() < end:
             if request is not None and request.cancelled():
+                category = "cancelled"
                 stop = "Command stopped."
                 break
             if eof:
@@ -420,6 +426,7 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
                 eof = True
                 continue
             if len(output) > MAX_OUTPUT:
+                category = "cutoff"
                 stop = "Command stopped at the output limit."
                 break
     finally:
@@ -428,4 +435,13 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
         code = process.wait(timeout=2)
     words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
     summary = stop or f"Exit status {code}."
-    return Result(f"{summary}\n{words}", ok=code == 0 and not stop, acted=True, origin=Origin.SHELL)
+    category = category if stop else _exit_category(code)
+    return Result(
+        f"{summary}\n{words}",
+        ok=code == 0 and not stop,
+        acted=True,
+        origin=Origin.SHELL,
+        exit_code=code,
+        category=category,
+        truncated=category == "cutoff",
+    )

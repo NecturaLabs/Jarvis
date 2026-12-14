@@ -2,7 +2,8 @@
 
 import codecs
 import json
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,9 +26,6 @@ from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
 from jarvis_host.webchat import edits, proof
 from jarvis_host.webchat.proof import Proof
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _turn(root: Path, run: str = "a", resume: dict[str, object] | None = None) -> Proof:
@@ -364,3 +362,176 @@ def test_an_early_file_refusal_restricts_commands_until_a_new_request(
         assert not resumed.reconcile
         _invoke(resumed, shell, command="other")
     assert seen == [True, True]
+
+
+def test_file_metadata_stops_at_delivered_rows(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    files = FileOps(turn.edits.boundary, max_chars=1200)
+    for number in range(30):
+        (tmp_path / f"part{number:02}.txt").write_text("first\n<tag>\nlast")
+    listing = files.list_dir({"path": "."})
+    assert 0 < len(listing.entries) < 30
+    assert all(Path(ref.path).name in listing.text for ref in listing.entries)
+    search = files.search_files({"path": ".", "pattern": "<tag>", "context": 1})
+    assert 0 < len(search.entries) < 30
+    assert all(Path(ref.path).name in search.text for ref in search.entries)
+    cut = FileOps(turn.edits.boundary, max_chars=420).search_files(
+        {"path": ".", "pattern": "<tag>", "context": 1}
+    )
+    assert cut.truncated
+    assert cut.prose == "\n".join(
+        line.split(" ", 1)[1] for line in cut.text.splitlines()[1:] if line != "--"
+    )
+    assert "first" in search.prose
+    assert "<tag>" in search.prose
+    assert "last" in search.prose
+    page = files.read_file({"path": "part00.txt"})
+    assert page.prose == "first\n<tag>\nlast"
+    assert page.entries[0].path == str(tmp_path / "part00.txt")
+
+
+def test_different_build_and_input_cannot_clear_a_failure(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    for build, text, ok in [("a", "first", False), ("b", "first", True), ("a", "other", True)]:
+        page = Observation("page", Origin.WEB, build=build * 64)
+        _invoke(turn, _result("browser_preview", page), path="dist")
+        result = Observation("measured", Origin.WEB, build=page.build, check="fits", ok=ok)
+        _invoke(turn, _result("browser_act", result), element=2, expect="fits", text=text)
+        assert any(c.state == "failed" for c in turn.record.checks)
+
+
+def test_check_overflow_remains_unresolved_across_requests(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    with request_scope(foreign=False, words="Run checks."):
+        for number in range(proof.MAX_CHECKS + 1):
+            result = Result("Exit status 1.\nfailed", Origin.SHELL, ok=False)
+            _invoke(turn, _result("run_command", result), command=f"check {number}")
+        for number in range(1, proof.MAX_CHECKS + 1):
+            result = Result("Exit status 0.\n", Origin.SHELL)
+            _invoke(turn, _result("run_command", result), command=f"check {number}")
+    assert "unresolved" in turn.finish("Done.").lower()
+    assert "unresolved" in _turn(tmp_path, "b").guidance().lower()
+
+
+def test_preview_reports_focus_and_selection_without_script_input() -> None:
+    facts = {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 600,
+        "inner": -1,
+        "pageWidth": 390,
+        "pageHeight": 900,
+        "status": 200,
+    }
+    assert compare(facts, {**facts, "inDialog": True, "dialog": True}, "focus_inside")
+    assert compare(facts, {**facts, "focusSelected": True}, "focus_selected")
+    assert not compare(facts, {**facts, "inDialog": False}, "focus_inside")
+    assert not compare(facts, facts, "focus_selected")
+
+
+def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "FILES"
+    with (
+        request_scope(foreign=False, words="Save without running anything."),
+        pytest.raises(OperationRefusedError),
+    ):
+        _invoke(turn, _result("run_command", Result("unexpected")), command="build")
+    assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
+    assert "build" in _turn(tmp_path, "b").guidance()
+
+
+def test_incomplete_start_state_cannot_clear_a_failed_action(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    page = Observation("page", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", page))
+    for ok in (False, True):
+        result = Observation(
+            "measured", Origin.WEB, build=page.build, check="fits", ok=ok, initial=""
+        )
+        _invoke(turn, _result("browser_act", result), action="observe", expect="fits")
+    assert any(c.state == "failed" for c in turn.record.checks)
+
+
+@pytest.mark.parametrize("error", [OSError, PermissionError])
+def test_lost_acknowledgement_after_append_holds_the_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
+) -> None:
+    turn = _turn(tmp_path)
+    target = tmp_path / "entry.txt"
+    target.write_bytes(b"first")
+    ops = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    read, write = ops.get("read_file"), ops.get("write_file")
+    assert read
+    assert write
+    save = edits.workspaces.update_file
+
+    def lose(root: Path, rel: str, data: bytes, *, revision: str) -> None:
+        save(root, rel, data, revision=revision)
+        raise error
+
+    monkeypatch.setattr(edits.workspaces, "update_file", lose)
+    with request_scope(foreign=False, words="Append to entry.txt."):
+        _invoke(turn, read, path="entry.txt")
+        with pytest.raises(UncertainOutcomeError):
+            _invoke(turn, write, path="entry.txt", mode="append", content="!")
+        assert turn.record.pending
+        assert "uncertain" in turn.finish("Done.").lower()
+        assert _turn(tmp_path, resume=turn.snapshot({})).reconcile
+        capture = _result("browser_screenshot", Result("no page"))
+        with pytest.raises(OperationRefusedError):
+            _invoke(turn, capture, private_preview=True)
+        assert turn.record.pending
+        assert _turn(tmp_path, resume=turn.snapshot({})).reconcile
+        with pytest.raises(OperationRefusedError, match="already"):
+            _invoke(turn, write, path="entry.txt", mode="append", content="!")
+    assert target.read_bytes() == b"first!"
+
+
+def test_real_append_receipt_blocks_valid_replay_after_fresh_read(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    target = tmp_path / "entry.txt"
+    target.write_bytes(b"first")
+    ops = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    read, write = ops.get("read_file"), ops.get("write_file")
+    assert read
+    assert write
+    with request_scope(foreign=False, words="Append to entry.txt."):
+        _invoke(turn, read, path="entry.txt")
+        _invoke(turn, write, path="entry.txt", mode="append", content="!")
+        resumed = _turn(tmp_path, resume=turn.snapshot({}))
+        _invoke(resumed, read, path="entry.txt")
+        with pytest.raises(OperationRefusedError, match="already"):
+            _invoke(resumed, write, path="entry.txt", mode="append", content="!")
+    assert target.read_bytes() == b"first!"
+
+
+def test_receipt_save_failure_after_append_cannot_certify_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    file = tmp_path / "entry.txt"
+    file.write_bytes(b"first")
+    ops = Registry(FileOps(turn.edits.boundary, max_chars=2000).operations())
+    read, write = ops.get("read_file"), ops.get("write_file")
+    assert read
+    assert write
+    save = proof.write_atomic
+    failed = False
+
+    def fail_once(path: Path, data: str, mode: int) -> None:
+        nonlocal failed
+        if not failed and file.read_bytes() == b"first!":
+            failed = True
+            raise OSError
+        save(path, data, mode)
+
+    monkeypatch.setattr(proof, "write_atomic", fail_once)
+    with request_scope(foreign=False, words="Append to entry.txt."):
+        _invoke(turn, read, path="entry.txt")
+        with pytest.raises(UncertainOutcomeError):
+            _invoke(turn, write, path="entry.txt", mode="append", content="!")
+        assert turn.record.pending
+        assert _turn(tmp_path, resume=turn.snapshot({})).reconcile
+    assert file.read_bytes() == b"first!"

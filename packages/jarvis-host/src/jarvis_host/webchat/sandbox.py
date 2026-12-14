@@ -22,7 +22,7 @@ from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis_host.webchat.shell import BWRAP, ISOLATED, SYSTEM
-from jarvis_host.webchat.steps import COMPACTING, clean_operation_step
+from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, clean_operation_step
 from jarvis_host.webchat.turn_memory import clean_summary, clean_turn_memory, sent_memory
 from jarvis_host.webchat.turns import TurnRelay, Turns
 from jarvis_host.webchat.usage import Spent, clean_spent
@@ -480,7 +480,50 @@ def clean_stats(raw: object) -> dict[str, object]:
             if type(turns) is int and turns >= 0:
                 entry["turns"] = turns
             clean["context"] = entry
+    _work_stats(clean, raw)
     return clean
+
+
+def _work_stats(clean: dict[str, object], raw: dict[str, object]) -> None:
+    outcomes = raw.get("outcomes")
+    if isinstance(outcomes, dict):
+        counts = {
+            key: value
+            for key in CATEGORIES
+            if type(value := outcomes.get(key)) is int and 0 < value <= 10**9
+        }
+        if counts:
+            clean["outcomes"] = counts
+    intent = raw.get("intent")
+    if isinstance(intent, dict):
+        status, finish = intent.get("status"), intent.get("finish")
+        if (
+            isinstance(status, str)
+            and status
+            in {
+                "read",
+                "command",
+                "files",
+                "change",
+                "cutoff",
+                "invalid",
+                "cancelled",
+                "timeout",
+                "failed",
+            }
+            and isinstance(finish, str)
+            and finish in {"stop", "length", "other", "interrupted"}
+        ):
+            fields = ("calls", "elapsed_ms", "prompt_tokens", "completion_tokens")
+            clean["intent"] = {
+                "status": status,
+                "finish": finish,
+                **{
+                    key: n
+                    for key in fields
+                    if type(n := intent.get(key)) is int and 0 <= n <= 10**9
+                },
+            }
 
 
 def clean_step(raw: object) -> dict[str, object] | None:

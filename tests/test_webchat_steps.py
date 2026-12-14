@@ -552,3 +552,29 @@ def test_preview_addresses_stay_out_of_activity() -> None:
     assert "127.0.0.1" not in str(row)
     assert "46570" not in str(row)
     assert "/jarvis/shared" not in steps.mask("File /jarvis/shared/jarvis/module.py")
+
+
+def test_terminal_codes_follow_the_action_and_keep_existing_details() -> None:
+    ops = OperationSteps()
+    trace = StepTrace()
+    for action in ("a", "b"):
+        start = ops.event({"event": "tool_call", "op": "read_file", "action": action})
+        assert start
+        trace.observe(start)
+    for action, category in [("b", "stale"), ("a", "ok")]:
+        done = ops.event(
+            {"event": "tool_result", "op": "read_file", "action": action, "ok": category == "ok"}
+        )
+        details = ops.call(CallShown("read_file", {}, action, action, ok=category == "ok"))
+        result = ops.event(
+            {"event": "tool_outcome", "op": "read_file", "action": action, "outcome": category}
+        )
+        for event in (done, result, details):
+            clean = clean_step(event)
+            assert clean
+            trace.observe(clean)
+    assert [(r["output"], r.get("category")) for r in read_trace(trace.saved())] == [
+        ("a", "ok"),
+        ("b", "stale"),
+    ]
+    assert clean_step({"kind": "tool_detail", "step_id": 2, "category": "untrusted text"}) is None

@@ -415,3 +415,19 @@ def test_a_check_without_edits_has_a_read_only_workspace(monkeypatch: pytest.Mon
     work = argv.index("/workspace")
     assert argv[work - 1 : work + 2] == ["--ro-bind", "/workspace", "/workspace"]
     assert "--bind-fd" not in argv
+
+
+@pytest.mark.parametrize("category", ["timeout", "cutoff", "cancelled", "exit"])
+def test_command_terminal_classification(monkeypatch: pytest.MonkeyPatch, category: str) -> None:
+    monkeypatch.setattr(shell, "_limit", 0 if category == "timeout" else 5)
+    monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda _fd, n: b"x" * n if category == "cutoff" else b"")
+    monkeypatch.setattr(_Process, "wait", staticmethod(lambda **_kwargs: 7))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
+    with request_scope(foreign=False, cancelled=lambda: category == "cancelled"):
+        result = shell.operation().run({"command": "check", "read_only": True})
+    assert not result.ok
+    assert result.category == category
+    assert result.exit_code == 7
+    assert result.truncated is (category == "cutoff")

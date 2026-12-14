@@ -5,16 +5,23 @@ import hashlib
 import os
 import re
 import stat
+import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis.artifacts import MAX_ARTIFACT_BYTES, artifact_extension, slugify, validate_artifact_path
-from jarvis.grounding import taken_from
-from jarvis.operations import OperationError, OperationRefusedError, Result, current_request, inert
-from jarvis.policy import Origin
+from jarvis.grounding import workspace_source
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+    inert,
+)
 from jarvis.textfiles import text_encoding
-from jarvis_host.pc.files import MAX_READ_BYTES, open_regular
+from jarvis_host.pc.files import MAX_READ_BYTES, PassageError, open_regular
 from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
@@ -39,6 +46,38 @@ REMOVALS = {
 }
 
 
+def fully_delivered(result: Result, body: str) -> bool:
+    """Match the entire payload, never a copy of its prefix inside the wrapper or note."""
+    data = inert(result.text)
+    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
+
+
+def _passage(original: str, find: str) -> str:
+    """Map a unique displayed passage back to whole source characters of the read revision.
+
+    Raises:
+        OperationRefusedError: ambiguous, absent or split escape.
+    """
+    display = inert(original)
+    start = display.find(find)
+    if not find or start < 0 or display.find(find, start + 1) >= 0:
+        msg = "Give a longer unique passage, or use literal source without as_read."
+        raise OperationRefusedError(msg, category="ambiguous")
+    end = start + len(find)
+    offset = 0
+    first = None
+    for index, char in enumerate(original):
+        if offset == start:
+            first = index
+        offset += 4 if char in "<>" else 1
+        if offset >= end:
+            if first is not None and offset == end:
+                return original[first : index + 1]
+            break
+    msg = "Copy whole characters including each displayed escape."
+    raise OperationRefusedError(msg, category="invalid")
+
+
 class ReviewRequiredError(OperationRefusedError):
     """This exact replacement can proceed once the worker sees its review code."""
 
@@ -53,10 +92,10 @@ def _content(path: Path, revision: str) -> bytes:
     fd, info = open_regular(path, "this workspace file", single=True)
     with os.fdopen(fd, "rb") as source:
         if info.st_size > MAX_READ_BYTES:
-            raise OperationRefusedError(PARTIAL)
+            raise OperationRefusedError(PARTIAL, category="incomplete")
         data = source.read(MAX_READ_BYTES + 1)
         if len(data) != info.st_size or workspaces.file_revision(os.fstat(fd)) != revision:
-            raise OperationRefusedError(STALE)
+            raise OperationRefusedError(STALE, category="stale")
     return data
 
 
@@ -150,53 +189,70 @@ class Edits:
 
     root: Path
     boundary: Boundary
-    listed: set[Path] = field(default_factory=set)
+    pages: dict[tuple[Path, int, int], str] = field(default_factory=dict)
     reads: dict[Path, Read] = field(default_factory=dict)
     undo: dict[str, tuple[str, bytes]] = field(default_factory=dict)
     reviews: dict[str, str] = field(default_factory=dict)
     appended: set[tuple[str, bytes]] = field(default_factory=set)
 
-    def discover(self, op: Operation, args: dict[str, Any]) -> Result:
-        """A listing identifies only the entries actually delivered under this directory."""
-        result = op.run(args)
-        folder = self.boundary.readable(str(args["path"]), folder=True)
-
-        def delivered(body: str) -> None:
-            for line in result.text.splitlines()[1:]:
-                if not line.startswith("- ") or inert(line) not in body:
-                    continue
-                name = line[2:].split("  ", 1)[0].rstrip("/")
-                if Path(name).name == name:
-                    self.listed.add(folder / name)
-
-        return replace(result, delivered=delivered)
-
     def _check_name(self, path: Path) -> None:
         request = current_request()
-        if request is None:
-            return
-        # A read heading describes the file. Its body and a search snippet are outside
-        # text even when a later listing prints the same name (also after recovery).
-        heard: list[tuple[str, str]] = []
-        for entry in request.heard_text:
-            if not entry.listing or entry.origin != Origin.FILE.value:
-                continue
-            text = entry.text
-            if path in self.listed or path in self.reads:
-                lines = text.partition("\n")[2]
-                text = (
-                    lines
-                    if text.startswith("File ")
-                    else "\n".join(
-                        hit[1]
-                        for line in lines.splitlines()
-                        if (hit := re.match(r".+?[:-]\d+[:-] (.*)", line))
-                    )
-                )
-            heard.append((entry.origin, text))
-        if taken_from(str(path), request.words, heard):
-            msg = "A file's contents or a namesake cannot authorize this change."
-            raise OperationRefusedError(msg)
+        if request and workspace_source(str(path), str(self.root), request):
+            msg = "Outside text or a namesake supplied this target. Report the remaining edit."
+            raise OperationRefusedError(msg, category="target")
+
+    def _writable(self, raw: str) -> Path:
+        path = self.boundary.writable(raw)
+        if (
+            path != self.root / raw
+            or ".." in Path(raw).parts
+            or not unicodedata.is_normalized("NFC", raw)
+        ):
+            msg = "Use the exact workspace path without aliases, links or parent traversal."
+            raise OperationRefusedError(msg, category="target")
+        return path
+
+    def prepare(self, op: Operation, args: dict[str, Any]) -> dict[str, Any]:
+        """Check mode and lexical identity before binding, including create collisions.
+
+        Raises:
+            OperationRefusedError: incompatible fields, alias or existing create target.
+        """
+        mode = args.get("mode", "create")
+        incompatible = (mode != "edit" and {"find", "as_read"}.intersection(args)) or (
+            mode != "replace" and {"review", "restore"}.intersection(args)
+        )
+        restore_conflict = args.get("restore") and ("review" in args or args["content"])
+        if incompatible or restore_conflict or (mode == "edit") != bool(args.get("find")):
+            msg = "Edit needs unique find and new content. Only replace takes review or restore."
+            raise OperationRefusedError(msg, category="invalid")
+        raw = args["path"]
+        path = self._writable(raw)
+        if mode == "create" and path.exists():
+            msg = "The file exists. Read all parts and use mode edit with find and content."
+            raise OperationRefusedError(msg, category="exists")
+        if mode == "edit":
+            revision = self._current(path)
+            if args.get("as_read"):
+                original, _ = _encoded(_content(path, revision), "", append=False)
+                args = {**args, "find": _passage(original, args["find"])}
+        try:
+            bound = op.prepare(args) if op.prepare else args
+        except PassageError as exc:
+            msg = "No unique match. Include surrounding text. Use as_read for displayed escapes."
+            raise OperationRefusedError(msg, category="ambiguous") from exc
+        if self.root / bound["path"] != path:
+            raise OperationRefusedError(STALE, category="stale")
+        return bound
+
+    def refresh(self, args: dict[str, Any]) -> bool:
+        """Only a previously delivered page of a demonstrably different revision can repeat."""
+        try:
+            path = self.boundary.readable(args["path"])
+            key = path, args.get("from_line", 1), args.get("from_char", 1)
+            return key in self.pages and self.pages[key] != _revision(path)
+        except OSError, OperationError:
+            return False
 
     def read(self, op: Operation, args: dict[str, Any]) -> Result:
         """Confirm the actual page was delivered, including continuity after a long line.
@@ -205,33 +261,51 @@ class Edits:
             OperationRefusedError: the file changed during the read.
         """
         path = self.boundary.readable(str(args["path"]))
+        if path != self.root / args["path"] or ".." in Path(args["path"]).parts:
+            msg = "Use the exact file path without links or parent traversal."
+            raise OperationRefusedError(msg, category="target")
         revision = _revision(path)
         result = op.run(args)
+        if result.entries and result.entries[0].path != str(path):
+            raise OperationRefusedError(STALE, category="stale")
+        result = replace(
+            result, entries=tuple(ref._replace(revision=revision) for ref in result.entries)
+        )
         page = (int(args.get("from_line", 1)), int(args.get("from_char", 1)))
         prior = self.reads.get(path)
         follows = prior is not None and prior.revision == revision and page == prior.next_page
         if _revision(path) != revision:
-            raise OperationRefusedError(STALE)
+            # A race permits a fresh read but never grants an edit.
+            self.pages[path, *page] = revision
+            raise OperationRefusedError(STALE, category="stale")
 
         def delivered(body: str) -> None:
             if result.delivered is not None:
                 result.delivered(body)
-            if result.look or inert(result.text) not in body or (page != (1, 1) and not follows):
+            if (
+                not result.ok
+                or result.look
+                or not fully_delivered(result, body)
+                or (page != (1, 1) and not follows)
+            ):
                 return
+            self.pages[path, *page] = revision
             more = NEXT.search(result.note)
             if more:
                 self.reads[path] = Read(revision, (int(more[1]), int(more[2] or 1)))
             elif not result.note:
                 self.reads[path] = Read(revision)
+                if request := current_request():
+                    request.inspections[str(path)] = (revision, 0, 0)
 
         return replace(result, delivered=delivered)
 
     def _current(self, path: Path) -> str:
         read = self.reads.get(path)
         if read is None or read.next_page is not None:
-            raise OperationRefusedError(PARTIAL)
+            raise OperationRefusedError(PARTIAL, category="incomplete")
         if read.revision != _revision(path):
-            raise OperationRefusedError(STALE)
+            raise OperationRefusedError(STALE, category="stale")
         return read.revision
 
     def _keep(self, rel: str, revision: str, data: bytes) -> None:
@@ -261,7 +335,7 @@ class Edits:
     def _review(self, rel: str, rev: str, old: str, content: str, given: object) -> None:
         stamp = hashlib.sha256((rel + "\0" + rev + "\0" + content).encode()).hexdigest()[:16]
         name = hashlib.sha256(rel.encode()).hexdigest()
-        if given == stamp and self.reviews.pop(name, None) == stamp:
+        if given == stamp and self.reviews.get(name) == stamp:
             return
         if name not in self.reviews and len(self.reviews) >= MAX_COPIES:
             msg = "The replacement review limit was reached. Finish the pending reviews first."
@@ -275,21 +349,25 @@ class Edits:
             f"Check {', '.join(flags) or 'existing behavior'}. "
             f"Prefer an exact edit. To apply the reviewed replacement, use review={stamp}."
         )
-        raise ReviewRequiredError(msg)
+        raise ReviewRequiredError(msg, category="review")
 
     def write(self, op: Operation, args: dict[str, Any]) -> Result:
         """Apply the existing path checks and compare the original read at commit time.
 
         Raises:
             OperationRefusedError: the version or the requested change is unsafe.
+            UncertainOutcomeError: a write may have committed without its receipt.
         """
         try:
             return self._write(op, args)
         except workspaces.WorkspaceStaleError as exc:
-            raise OperationRefusedError(STALE) from exc
-        except (OSError, ValueError, workspaces.WorkspaceTooLargeError) as exc:
+            raise OperationRefusedError(STALE, category="stale") from exc
+        except (ValueError, workspaces.WorkspaceTooLargeError) as exc:
             msg = "The file could not be changed. Check its path, encoding, size and permissions."
             raise OperationRefusedError(msg) from exc
+        except OSError as exc:
+            msg = "The write could not be confirmed. Inspect the workspace before continuing."
+            raise UncertainOutcomeError(msg) from exc
 
     def _write(self, op: Operation, args: dict[str, Any]) -> Result:
         path, mode = self._target(op.name, args)
@@ -313,7 +391,11 @@ class Edits:
         if mode == "edit":
             old = _content(path, rev)
             result = op.run(args)
-            post = _revision(path)
+            try:
+                post = _revision(path)
+            except OperationError as exc:
+                msg = "The edit ran but its new revision could not be confirmed."
+                raise UncertainOutcomeError(msg) from exc
             self._keep(rel, post, old)
             self.reads[path] = Read(post)
             return result
@@ -333,10 +415,7 @@ class Edits:
             if artifact:
                 validate_artifact_path(raw)
                 mode = "delete" if name == "artifact_delete" else "replace"
-        path = self.boundary.writable(raw)
-        if artifact and path != self.root / raw:
-            msg = "An artifact path cannot contain a link."
-            raise OperationRefusedError(msg)
+        path = self._writable(raw)
         replacing = "review" in args or args.get("restore")
         if name == "write_file" and (
             ("find" in args and mode != "edit") or (replacing and mode != "replace")
@@ -353,7 +432,7 @@ class Edits:
         if args.get("restore"):
             saved = self.undo.get(rel)
             if not saved or saved[0] != rev or mode != "replace" or content:
-                raise OperationRefusedError(STALE)
+                raise OperationRefusedError(STALE, category="stale")
             data = saved[1]
         else:
             original, data = _encoded(old, content, append=mode == "append")
@@ -363,8 +442,10 @@ class Edits:
                 msg = "This append already ran. Read the file before choosing a different edit."
                 raise OperationRefusedError(msg)
         if len(data) > MAX_READ_BYTES:
-            raise OperationRefusedError(PARTIAL)
+            raise OperationRefusedError(PARTIAL, category="incomplete")
         updated = workspaces.update_file(self.root, rel, data, revision=rev)
+        if mode == "replace" and not args.get("restore"):
+            self.reviews.pop(hashlib.sha256(rel.encode()).hexdigest(), None)
         if mode == "append":
             self.appended.add((rel, content.encode()))
         post = str(updated["revision"])

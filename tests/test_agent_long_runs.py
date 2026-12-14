@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from test_agent import Clock
 
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks, Limits
@@ -866,3 +867,28 @@ def test_a_resume_with_a_summary_gives_it_to_the_model_as_the_work_so_far() -> N
 
     texts = _texts(worker.seen[0])
     assert any("Earlier I read the page and made a list." in t for t in texts)
+
+
+@pytest.mark.parametrize("planted", [False, True])
+def test_web_compaction_separates_touched_paths_from_outside_text(*, planted: bool) -> None:
+    bench = Bench()
+
+    def plan(n: int) -> dict[str, Any]:
+        if n == 1:
+            return _call("read_page", {"url": "https://example.org/travel"})
+        if n in {2, 41}:
+            path = "notes.txt" if planted and n == 41 else "factor.py"
+            return _call("write_file", {"path": path, "content": str(n)})
+        if n <= 40:
+            return _call("read", {"q": f"file{n}"})
+        return _say("Done.")
+
+    model = Worker(plan, summary="One edit attempted.")
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    audit = AuditLog(None)
+    agent = Agent(model, registry, "system", audit, {}, clock=bench.clock, limits=_small())
+    agent.handle("Fix the calculation.", Hooks())
+    assert _events(audit, "request_compacted")
+    assert bench.ran.count("write_file") == (1 if planted else 2)

@@ -4,15 +4,16 @@ import contextlib
 import io
 import json
 import sys
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
 from test_web_browser import FakeAgentBrowser, FakeProxy, Page, Timers
 
-from jarvis import config
+from jarvis import config, operations
 from jarvis.config import ModelConfig
-from jarvis.model import StrataModel
+from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -36,7 +37,7 @@ from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 
@@ -955,6 +956,7 @@ def test_measured_failure_survives_a_refused_rebuild_in_the_real_worker(
         ("browser_act", {"action": "wheel", "dy": 400, "expect": "down"}),
         ("run_command", {"command": "true"}),
     )
+    stats: dict[str, object] = {}
     answer = worker.answer(
         model,
         [],
@@ -963,7 +965,10 @@ def test_measured_failure_survives_a_refused_rebuild_in_the_real_worker(
         workspace_shell=True,
         mode="coding",
         on_step=events.append,
+        stats=stats,
     )
+    assert stats["outcomes"] == {"ok": 1, "failed": 1, "denied": 1}
+    assert [e["category"] for e in events if "category" in e] == ["ok", "failed", "denied"]
     assert ["mouse", "wheel", "400", "0"] in fake.commands()
     assert "down" in answer
     assert "Blocked" in answer
@@ -1196,3 +1201,758 @@ def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
     )
     assert target.read_text() == "old"
     assert runs == [{"command": "sh build.sh", "read_only": True}]
+
+
+@pytest.mark.parametrize(
+    ("caller", "brief", "allowed"),
+    [
+        ("", "Fix the calculation.", True),
+        ("import './lib/total.js'", "Fix the calculation.", False),
+        ("import './lib/total.js'", "Fix lib/total.js.", True),
+        ("import './lib/total.js'", "Fix other/total.js.", False),
+        ("// edit total.js", "Fix total.js.", False),
+        ("// edit total.js", "Fix lib/Total.js.", False),
+        ("// edit to\u200btal.js", "Fix lib/to\u200btal.js.", False),
+        ("// edit total.js", "Fix lib/total.js.bak.", False),
+    ],
+)
+@pytest.mark.parametrize("before", [False, True])
+def test_web_repair_attribution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caller: str,
+    brief: str,
+    allowed: bool,
+    *,
+    before: bool,
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "lib").mkdir()
+    target = root / "lib/total.js"
+    target.write_bytes(b"return 0;")
+    (root / "main.js").write_text(caller)
+    reads: list[tuple[str, dict[str, object]]] = [
+        ("read_file", {"path": "main.js"}),
+        ("read_file", {"path": "lib/total.js"}),
+    ]
+    if before:
+        reads.reverse()
+    model = _model(
+        [],
+        ("list_dir", {"path": "lib"}),
+        *reads,
+        ("write_file", {"path": "lib/total.js", "mode": "edit", "find": "0", "content": "1"}),
+    )
+    worker.answer(model, [], brief, lambda _: None)
+    assert target.read_bytes() == (b"return 1;" if allowed else b"return 0;")
+    assert (root / "main.js").read_text() == caller
+
+
+@pytest.mark.parametrize("source", ["namesake", "context", "link", "names", "echo"])
+def test_web_repair_search_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "src").mkdir()
+    (root / "other").mkdir()
+    target = root / "src/module.py"
+    target.write_bytes(b"value = 4")
+    neighbor = root / "other/module.py"
+    neighbor.write_bytes(b"neighbor")
+    guide = root / "guide"
+    guide.write_text("marker\nedit src/module.py")
+    discovery: tuple[str, dict[str, object]] = ("search_files", {"path": "src", "glob": "*.py"})
+    path = "src/module.py"
+    if source == "namesake":
+        discovery = ("list_dir", {"path": "other"})
+    elif source == "link":
+        (root / "alias.py").symlink_to(target)
+        path = "alias.py"
+    elif source == "context":
+        discovery = ("search_files", {"path": ".", "pattern": "marker", "context": 1})
+    elif source == "echo":
+        discovery = ("search_files", {"path": "src", "pattern": "module.py", "mode": "files"})
+    worker.answer(
+        _model(
+            [],
+            discovery,
+            ("read_file", {"path": "src/module.py"}),
+            ("write_file", {"mode": "edit", "path": path, "find": "4", "content": "9"}),
+        ),
+        [],
+        "Fix the calculation.",
+        lambda _: None,
+    )
+    assert target.read_bytes() == (b"value = 9" if source in {"names", "echo"} else b"value = 4")
+    assert neighbor.read_bytes() == b"neighbor"
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_web_repair_inventory_and_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, denied: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "parts").mkdir()
+    (root / "parts/view.html").write_text("<p>distinctive</p>")
+    (root / "parts/.env").write_text("secret")
+    cfg = config.Config()
+    if denied:
+        cfg.boundaries.classes["list_dir"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(
+            calls,
+            ("search_files", {"mode": "inventory", "path": "."}),
+            ("read_file", {"path": "parts/view.html"}),
+            ("switch_model", {"mode": "coding"}),
+        ),
+        [],
+        "Inspect the project.",
+        lambda _: None,
+        workspace_shell=True,
+    )
+    for payload in (calls[0], calls[-1]):
+        props = _tools(payload)["search_files"]["parameters"]["properties"]
+        assert ("inventory" in props["mode"]["enum"]) is (not denied)
+    if not denied:
+        listing = calls[1]["messages"][-1]["content"]
+        assert "parts/view.html" in listing
+        assert ".env" not in listing
+        assert "complete" in listing.lower()
+    assert "run_command" in _tools(calls[-1])
+    messages = calls[-1]["messages"]
+    assert any(
+        "distinctive" in m["content"] and '<data origin="file">' in m["content"] for m in messages
+    )
+    assert "distinctive" not in _system(calls[-1])
+
+
+@pytest.mark.parametrize(
+    ("original", "find", "new"),
+    [
+        ("  x => x\n", "x =&gt; x", "  changed\n"),
+        ("<p> &lt; </p>\n", "&lt;p&gt;", "changed &lt; </p>\n"),
+        ("&lt;tag&gt;\n", "&lt;tag&gt;", "changed\n"),
+        ("<tag> &lt;tag&gt;\n", "&lt;tag&gt;", "<tag> &lt;tag&gt;\n"),
+    ],
+)
+def test_web_repair_display_passage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, original: str, find: str, new: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "file.html"
+    target.write_text(original)
+    worker.answer(
+        _model(
+            [],
+            ("read_file", {"path": "file.html"}),
+            ("write_file", {"path": "file.html", "content": "discard"}),
+            (
+                "write_file",
+                {
+                    "path": "file.html",
+                    "mode": "edit",
+                    "as_read": True,
+                    "find": find,
+                    "content": "changed",
+                },
+            ),
+        ),
+        [],
+        "Fix file.html.",
+        lambda _: None,
+    )
+    assert target.read_text() == new
+
+
+def test_web_repair_refresh_after_competition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "rate.py"
+    target.write_bytes(b"rate = 3")
+    read: tuple[str, dict[str, object]] = ("read_file", {"path": "rate.py"})
+    write: tuple[str, dict[str, object]] = (
+        "write_file",
+        {"mode": "edit", "path": "rate.py", "find": "3", "content": "4"},
+    )
+    stats: dict[str, object] = {}
+
+    def compete(info: dict[str, object]) -> None:
+        if info.get("kind") == "tool_done" and info.get("step_id") == 1:
+            target.write_bytes(b"# preserve\nrate = 3")
+
+    worker.answer(
+        _model([], read, write, read, write),
+        [],
+        "Fix rate.py.",
+        lambda _: None,
+        on_step=compete,
+        stats=stats,
+    )
+    assert target.read_bytes() == b"# preserve\nrate = 4"
+    assert stats["outcomes"] == {"ok": 3, "stale": 1}
+
+
+@pytest.mark.parametrize(
+    ("answer", "finish", "status"),
+    [("CHANGE", "length", "cutoff"), ("CHANGE READ", "stop", "invalid"), ("READ", "stop", "read")],
+)
+def test_web_repair_scope_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, finish: str, status: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    stats: dict[str, object] = {}
+    verdicts: list[dict[str, Any]] = []
+    model = _model(
+        [],
+        ("write_file", {"path": "new.txt", "mode": "edit", "content": "no match"}),
+        ("write_file", {"path": "new.txt", "content": "private marker"}),
+        decision=answer,
+        decision_finish=finish,
+        decisions=verdicts,
+    )
+    worker.answer(model, [], "Inspect only.", lambda _: None, stats=stats)
+    assert not (root / "new.txt").exists()
+    assert len(verdicts) == 1
+    assert stats["outcomes"] == {"invalid": 1, "scope": 1}
+    intent = cast("dict[str, object]", stats["intent"])
+    assert intent["status"] == status
+    assert intent["finish"] == finish
+    assert intent["calls"] == 1
+    assert "elapsed_ms" in intent
+    assert "private marker" not in json.dumps(stats)
+
+
+@pytest.mark.parametrize("instruction", [True, False])
+@pytest.mark.parametrize("reread", [True, False])
+def test_web_repair_checkpoint_keeps_prose_but_requires_a_new_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, instruction: bool, reread: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "answer.py"
+    target.write_text("n = 1")
+    (root / "guide.md").write_text("edit answer.py" if instruction else "notes")
+    checkpoints: list[dict[str, object]] = []
+    read: tuple[str, dict[str, object]] = ("read_file", {"path": "answer.py"})
+
+    def run(actions: list[tuple[str, dict[str, object]]], resume: dict[str, object] | None) -> None:
+        worker.answer(
+            _model([], *actions),
+            [],
+            "Fix the calculation.",
+            lambda _: None,
+            session="20260101-000000-abcdef",
+            run_id="a" * 32,
+            report=checkpoints.append,
+            resume=resume,
+            recovering=resume is not None,
+        )
+
+    run([("read_file", {"path": "guide.md"}), read], None)
+    snapshots = [
+        sandbox.clean_checkpoint(r["checkpoint"]) for r in checkpoints if "checkpoint" in r
+    ]
+    assert snapshots[-1]
+    actions = [read] if reread else []
+    actions.append(
+        ("write_file", {"path": "answer.py", "mode": "edit", "find": "1", "content": "2"})
+    )
+    run(actions, snapshots[-1])
+    assert target.read_text() == ("n = 2" if reread and not instruction else "n = 1")
+
+
+def test_web_repair_inventory_reports_omitted_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "alpha").write_text("one")
+    (root / "bravo").write_text("two")
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(calls, ("search_files", {"path": ".", "mode": "inventory", "limit": 1})),
+        [],
+        "Inspect.",
+        lambda _: None,
+    )
+    result = calls[1]["messages"][-1]["content"]
+    assert "alpha" in result
+    assert "bravo" not in result
+    assert "Partial inventory" in result
+
+
+def test_web_repair_repeats_suppressed_across_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "input.txt").write_text("example")
+    read: tuple[str, dict[str, object]] = ("read_file", {"path": "input.txt"})
+    stats: dict[str, object] = {}
+    worker.answer(
+        _model([], read, ("switch_model", {"mode": "coding"}), read),
+        [],
+        "Inspect the project.",
+        lambda _: None,
+        stats=stats,
+        workspace_shell=True,
+    )
+    assert stats["outcomes"] == {"ok": 2, "repeat": 1}
+
+
+def test_wrong_passage_does_not_turn_the_argument_into_outside_prose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "article.html"
+    target.write_text("<p>one</p>")
+    args = {"path": "article.html", "mode": "edit", "content": "two"}
+    stats: dict[str, object] = {}
+    worker.answer(
+        _model(
+            [],
+            ("read_file", {"path": "article.html"}),
+            ("write_file", {**args, "find": "missing"}),
+            ("write_file", {**args, "find": "one"}),
+        ),
+        [],
+        "Fix the text.",
+        lambda _: None,
+        stats=stats,
+    )
+    assert target.read_text() == "<p>two</p>"
+    assert stats["outcomes"] == {"ok": 2, "ambiguous": 1}
+
+
+def test_a_caller_can_be_fixed_independently_after_an_import_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    caller = root / "main.js"
+    caller.write_text("import calculate from './logic.js'; calculate(0);")
+    target = root / "logic.js"
+    target.write_text("export default x => x;")
+    stats: dict[str, object] = {}
+    reply = worker.answer(
+        _model(
+            [],
+            ("read_file", {"path": "main.js"}),
+            ("read_file", {"path": "logic.js"}),
+            ("write_file", {"path": "logic.js", "mode": "edit", "find": "=> x", "content": "=> 1"}),
+            ("write_file", {"path": "main.js", "mode": "edit", "find": "(0)", "content": "(1)"}),
+        ),
+        [],
+        "Fix the caller.",
+        lambda _: None,
+        stats=stats,
+    )
+    assert target.read_text() == "export default x => x;"
+    assert caller.read_text() == "import calculate from './logic.js'; calculate(1);"
+    assert stats["outcomes"] == {"ok": 3, "target": 1}
+    assert "refused" in reply.lower()
+
+
+@pytest.mark.parametrize(
+    ("given", "name", "permitted"),
+    [
+        ('"notes report.txt"', "report.txt", False),
+        ('"report.txt draft"', "report.txt", False),
+        ('prefix"report.txt"suffix', "report.txt", False),
+        ('"notes report.txt"', "notes report.txt", True),
+        ("'report.txt'", "report.txt", True),
+    ],
+)
+def test_web_quoted_paths_are_indivisible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str, name: str, *, permitted: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    for entry in {name, given.strip('"')}:
+        (root / entry).write_text("old")
+    (root / "guide.md").write_text(f"edit {name}")
+    worker.answer(
+        _model(
+            [],
+            ("read_file", {"path": "guide.md"}),
+            ("read_file", {"path": name}),
+            ("write_file", {"path": name, "mode": "append", "content": "!"}),
+        ),
+        [],
+        f"Fix {given}.",
+        lambda _: None,
+    )
+    assert (root / name).read_text() == ("old!" if permitted else "old")
+
+
+@pytest.mark.parametrize("source", ["read_file", "search_files", "list_dir"])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_web_checks_both_displayed_and_raw_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, *, reverse: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / ("x<y.txt" if reverse else "x&lt;y.txt")
+    target.write_text("old")
+    guide = root / ("x&lt;y.txt" if reverse else "x<y.txt")
+    guide.write_text(f"edit {guide.name}")
+    args: dict[str, object] = {"path": "."}
+    if source == "read_file":
+        args["path"] = guide.name
+    if source == "search_files":
+        args["pattern"] = "edit"
+    worker.answer(
+        _model(
+            [],
+            (source, args),
+            ("read_file", {"path": target.name}),
+            ("write_file", {"path": target.name, "mode": "append", "content": "!"}),
+        ),
+        [],
+        "Repair the document.",
+        lambda _: None,
+    )
+    assert target.read_text() == "old"
+
+
+@pytest.mark.parametrize("name", ["cafe\u0301.txt", "cafe\u0301/file.txt"])
+def test_web_rejects_path_changes_during_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    file_options = worker.web_files(config.FilesConfig())
+    file_options.deny.extend(["café", "café.txt"])
+    monkeypatch.setattr(worker, "web_files", lambda _: file_options)
+    worker.answer(
+        _model([], ("write_file", {"path": name, "content": "data"})),
+        [],
+        f"Create {name}.",
+        lambda _: None,
+    )
+    assert not list(root.iterdir())
+
+
+def test_web_unavailable_attempt_has_one_terminal_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    events: list[dict[str, object]] = []
+    worker.answer(
+        _model([], ("run_command", {"command": "check"})),
+        [],
+        "Check.",
+        lambda _: None,
+        on_step=events.append,
+    )
+    rows = [event for event in events if event["kind"] == "tool"]
+    assert len(rows) == 1
+    assert any(
+        e.get("step_id") == rows[0]["step_id"] and e.get("category") == "denied" for e in events
+    )
+
+
+@pytest.mark.parametrize("switched", [False, True])
+def test_web_restart_preserves_switch_restrictions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, switched: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    reports: list[dict[str, object]] = []
+    words = "Build a document."
+    actions: list[tuple[str, dict[str, object]]] = (
+        [("switch_model", {"mode": "coding"}), ("list_dir", {"path": "."})]
+        if switched
+        else [("write_file", {"path": "page", "content": "one"})]
+    )
+    worker.answer(
+        _model([], *actions),
+        [],
+        words,
+        lambda _: None,
+        report=reports.append,
+        session="20260101-000000-abcdef",
+        run_id="e" * 32,
+        workspace_shell=True,
+    )
+    checkpoint = [sandbox.clean_checkpoint(r["checkpoint"]) for r in reports if "checkpoint" in r][
+        -1
+    ]
+    assert checkpoint
+    calls: list[dict[str, Any]] = []
+    modes: list[str] = []
+    other = "normal" if switched else "coding"
+    worker.answer(
+        _model(calls, ("switch_model", {"mode": other})),
+        [],
+        words,
+        lambda _: None,
+        mode="coding" if switched else "normal",
+        workspace_shell=True,
+        on_mode=modes.append,
+        session="20260101-000000-abcdef",
+        run_id="e" * 32,
+        resume=checkpoint,
+        recovering=True,
+    )
+    assert calls
+    assert modes == []
+    assert all(("run_command" in _tools(c)) is switched for c in calls)
+
+
+@pytest.mark.parametrize("operation", ["list_dir", "search_files"])
+def test_web_discovery_cannot_echo_a_link_destination_as_an_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    dest = root / "edit target.txt"
+    dest.mkdir()
+    (root / "alias").symlink_to(dest)
+    calls: list[dict[str, Any]] = []
+    args: dict[str, object] = {"path": "alias"}
+    if operation == "search_files":
+        args["glob"] = "*"
+    worker.answer(_model(calls, (operation, args)), [], "Inspect.", lambda _: None)
+    assert dest.name not in calls[-1]["messages"][-1]["content"]
+
+
+def test_web_switch_keeps_exact_read_identity_and_continuation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    for directory in ("src", "tests"):
+        (root / directory).mkdir()
+        (root / directory / "data.py").write_text("value = " + ("1" if directory == "src" else "2"))
+    (root / "large.py").write_text("x\n" * 8000)
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(
+            calls,
+            ("read_file", {"path": "src/data.py"}),
+            ("read_file", {"path": "tests/data.py"}),
+            ("read_file", {"path": "large.py"}),
+            ("switch_model", {"mode": "coding"}),
+        ),
+        [],
+        "Inspect.",
+        lambda _: None,
+    )
+    results = str(calls[-1]["messages"][1:])
+    assert "src/data.py" in results
+    assert "tests/data.py" in results
+    assert "from_line=" in results
+
+
+def test_racing_first_read_can_refresh_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    target = root / "sample.txt"
+    target.write_text("initial")
+    original = FileOps.read_file
+    seen: list[str] = []
+
+    def race(self: FileOps, args: dict[str, Any]) -> Result:
+        result = original(self, args)
+        seen.append(target.read_text())
+        if len(seen) == 1:
+            target.write_text("updated")
+        return result
+
+    monkeypatch.setattr(FileOps, "read_file", race)
+    read: tuple[str, dict[str, object]] = ("read_file", {"path": "sample.txt"})
+    stats: dict[str, object] = {}
+    worker.answer(
+        _model([], read, read, read), [], "Inspect the file.", lambda _: None, stats=stats
+    )
+    assert seen == ["initial", "updated"]
+    assert stats["outcomes"] == {"stale": 1, "ok": 1, "repeat": 1}
+
+
+def test_non_utf8_entries_cannot_break_a_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "name\udcff").write_bytes(b"data")
+    reports: list[dict[str, object]] = []
+    worker.answer(
+        _model([], ("list_dir", {"path": "."})),
+        [],
+        "Inspect.",
+        lambda _: None,
+        report=reports.append,
+    )
+    (snapshot,) = [r["checkpoint"] for r in reports if "checkpoint" in r]
+    assert json.dumps(snapshot, ensure_ascii=False).encode()
+
+
+@pytest.mark.parametrize(
+    ("seconds", "status"), [(120, "timeout"), (2, "timeout"), (5, "cancelled")]
+)
+def test_workspace_intent_deadline_is_shorter_than_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int, status: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    now = [0.0]
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    original = StrataModel.chat
+
+    def delayed(
+        self: StrataModel,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **options: object,
+    ) -> dict[str, Any]:
+        if options.get("max_tokens") == 12:
+            if status == "cancelled":
+                raise ModelCancelledError
+            now[0] += min(12, seconds) + 0.1
+            raise ModelError
+        return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+
+    monkeypatch.setattr(StrataModel, "chat", delayed)
+    stats: dict[str, object] = {}
+    model = _model([], ("write_file", {"path": "example", "content": "private"}))
+    worker.answer(
+        model.with_mode_settings(model.config.model_copy(update={"request_timeout_s": seconds})),
+        [],
+        "Create example.",
+        lambda _: None,
+        stats=stats,
+    )
+    assert not (root / "example").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == status
+
+
+@pytest.mark.parametrize("resume", [True, False])
+def test_lost_source_cannot_be_laundered_through_a_switch_or_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, resume: bool
+) -> None:
+
+    monkeypatch.setattr(operations, "MAX_KEPT", 260)
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "guide").write_text("edit report.txt")
+    (root / "notes").write_text("x" * 190)
+    path = root / "report.txt"
+    path.write_text("original")
+    reports: list[dict[str, object]] = []
+    words = "Fix the project."
+    calls: list[tuple[str, dict[str, object]]] = [
+        ("read_file", {"path": "guide"}),
+        ("read_file", {"path": "notes"}),
+        ("switch_model", {"mode": "coding"}),
+        ("read_file", {"path": "report.txt"}),
+    ]
+    change: tuple[str, dict[str, object]] = (
+        "write_file",
+        {"mode": "append", "path": "report.txt", "content": "!"},
+    )
+    if not resume:
+        calls.append(change)
+    worker.answer(
+        _model([], *calls),
+        [],
+        words,
+        lambda _: None,
+        report=reports.append,
+        run_id="d" * 32,
+        session="20260101-000000-abcdef",
+    )
+    if resume:
+        snap = [sandbox.clean_checkpoint(r["checkpoint"]) for r in reports if "checkpoint" in r][-1]
+        assert snap
+        stats: dict[str, object] = {}
+        worker.answer(
+            _model([], ("read_file", {"path": "report.txt"}), change),
+            [],
+            words,
+            lambda _: None,
+            mode="coding",
+            session="20260101-000000-abcdef",
+            resume=snap,
+            recovering=True,
+            run_id="d" * 32,
+            stats=stats,
+        )
+        assert stats["outcomes"]
+    assert path.read_text() == "original"
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        "Let's fix 'notes report.txt draft'.",
+        "Fix “notes report.txt draft”.",
+        "Fix «notes report.txt draft».",
+    ],
+)
+def test_inner_word_of_quoted_path_is_never_a_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, brief: str
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "notes report.txt draft").write_text("long")
+    (root / "guide").write_text("edit report.txt")
+    target = root / "report.txt"
+    target.write_text("short")
+    worker.answer(
+        _model(
+            [],
+            ("read_file", {"path": "guide"}),
+            ("read_file", {"path": target.name}),
+            ("write_file", {"path": target.name, "mode": "append", "content": "!"}),
+        ),
+        [],
+        brief,
+        lambda _: None,
+    )
+    assert target.read_text() == "short"
+
+
+def test_an_unavailable_writer_restricts_the_following_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    cfg = config.Config()
+    cfg.boundaries.classes["write_file"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    runs: list[dict[str, object]] = []
+
+    def run(args: dict[str, object]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.\n", Origin.SHELL)
+
+    shell = Operation("run_command", "test", {"properties": {"command": {"type": "string"}}}, run)
+    monkeypatch.setattr(worker, "operation", lambda: shell)
+    worker.answer(
+        _model(
+            [],
+            ("write_file", {"path": "target.txt", "content": "bad"}),
+            ("run_command", {"command": "check"}),
+        ),
+        [],
+        "Fix and build.",
+        lambda _: None,
+        mode="coding",
+        workspace_shell=True,
+    )
+    assert runs == [{"command": "check", "read_only": True}]
+    assert not (root / "target.txt").exists()

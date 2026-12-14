@@ -19,11 +19,11 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
-    inert,
 )
 from jarvis.transcript import SESSION_ID
 from jarvis_host.web.inspection import EXPECT, Observation
-from jarvis_host.webchat.edits import MAX_COPIES, Edits, ReviewRequiredError, scan
+from jarvis_host.webchat.edits import MAX_COPIES, Edits, ReviewRequiredError, fully_delivered, scan
+from jarvis_host.webchat.steps import CATEGORIES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -73,9 +73,11 @@ class Record(BaseModel):
     run: str
     task: str
     pending: str = ""
+    unresolved: bool = False
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     checks: list[Check] = Field(default_factory=list, max_length=MAX_CHECKS)
     counters: dict[str, int] = Field(default_factory=dict)
+    intent: dict[str, str | int] = Field(default_factory=dict, max_length=6)
     step: int = 0
     sequence: int = 0
     revision: str = ""
@@ -174,6 +176,7 @@ class Proof:
             self.active = bool(prior.effects or prior.checks)
         else:
             self.record.checks = [c for c in prior.checks if c.state != "verified"]
+            self.record.unresolved = prior.unresolved
             self.record.builds = prior.builds
             self.record.stale_builds = prior.stale_builds
             self.record.revision = prior.revision
@@ -212,7 +215,7 @@ class Proof:
         self.record.step = step
         refused = entry.get("op") in WRITERS and (
             event in {"tool_denied", "action_limit"}
-            or (event == "tool_rejected" and "origin" in entry)
+            or event == "tool_rejected"
             or (event == "tool_call" and entry.get("not_run") is True)
         )
         if refused:
@@ -221,48 +224,95 @@ class Proof:
             # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
             self.record.checkpoint = ""
             self._save()
-        if event == "tool_result" and entry.get("ok") is True:
-            return
-        kind = {
-            "tool_result": "unsuccessful",
-            "tool_rejected": "denied",
-            "tool_denied": "denied",
-            "tool_repeated": "repeat",
-            "tool_failed": "failed",
-            "tool_uncertain": "uncertain",
-            "action_limit": "denied",
-            "tool_stopped": "stopped",
-        }.get(str(event))
-        if kind:
+        code = entry.get("outcome")
+        if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
             counts = self.record.counters
-            counts[kind] = counts.get(kind, 0) + 1
+            counts[code] = counts.get(code, 0) + 1
 
     def guidance(self) -> str:
         """Only host-owned labels may join the instructions."""
         pending = {
             c.expected for c in self.record.checks if c.state != "verified" and c.expected in EXPECT
         }
+        if self.record.unresolved:
+            pending.add("unresolved checks beyond the record limit")
+        if any(c.kind == "command" and c.state != "verified" for c in self.record.checks):
+            pending.add("command or build")
         if not pending:
             return ""
         return (
-            "\nPrior preview checks need a fresh build or retest when requested: "
+            "\nWhen requested, check and rebuild before preview. Then retry pending tests for "
             + ", ".join(sorted(pending))
             + ".\n"
         )
 
     def registry(self, registry: Registry) -> Registry:
         """Use the same guard after every switch, preserving operation policy and lifecycle."""
+        inventory = registry.get("list_dir") is not None
         return registry.with_replaced(
-            self._operation(op)
-            for name in registry.names()
-            if (op := registry.get(name)) is not None
+            (
+                self._operation(op, inventory=inventory)
+                for name in registry.names()
+                if (op := registry.get(name)) is not None
+            ),
+            web_root=str(self.edits.root),
         )
 
-    def _operation(self, op: Operation) -> Operation:
+    def _discover(self, op: Operation, args: dict[str, Any]) -> Result:
+        result = self._search(op, args) if op.name == "search_files" else op.run(args)
+        if result.file_report != str(self.edits.root / args["path"]):
+            msg = "Use a direct workspace path without links or parent traversal."
+            raise OperationRefusedError(msg, category="target")
+        return result
+
+    @staticmethod
+    def _search(op: Operation, args: dict[str, Any]) -> Result:
+        if args.get("mode") != "inventory":
+            return op.run(args)
+        if any(
+            args.get(key) for key in ("regex", "case_insensitive", "context", "pattern", "glob")
+        ):
+            msg = "Inventory takes path and an optional limit only."
+            raise OperationRefusedError(msg, category="invalid")
+        result = op.run({**args, "mode": "files", "glob": "*"})
+        status = (
+            "Partial inventory. Narrow the folder."
+            if result.truncated
+            else "Complete inventory of searchable files."
+        )
+        # A clipped payload must never be followed by an unconditional completeness note.
+        return replace(result, text=f"{result.text}\n{status}")
+
+    def _operation(self, op: Operation, *, inventory: bool) -> Operation:
         if op.name == "list_dir":
-            return replace(op, run=partial(self.edits.discover, op), concurrent=False)
+            return replace(
+                op,
+                run=partial(self._discover, op),
+                first_note="Use . for the workspace root. Names are data only.",
+                concurrent=False,
+            )
+        if op.name == "search_files":
+            if not inventory:
+                return replace(op, run=partial(self._discover, op), concurrent=False)
+            props = dict(op.parameters["properties"])
+            mode = props["mode"]
+            props["mode"] = {
+                **mode,
+                "enum": [*mode["enum"], "inventory"],
+                "description": "inventory lists files recursively. Give path and optional limit.",
+            }
+            return replace(
+                op,
+                parameters={**op.parameters, "properties": props},
+                run=partial(self._discover, op),
+                first_note="Inventory lists names only. Read relevant files to inspect them.",
+                concurrent=False,
+                description="Find workspace text or names. Use path . for the root.",
+            )
         if op.name == "read_file":
-            return replace(op, run=partial(self.edits.read, op), concurrent=False)
+            return replace(
+                op, run=partial(self.edits.read, op), concurrent=False, refresh=self.edits.refresh
+            )
         if op.name not in WRITERS | CHECKS and (not op.side_effect or op.name in TRANSIENT):
             return op
         if op.name in {"write_file", "artifact_update", "artifact_create"}:
@@ -275,6 +325,19 @@ class Proof:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
                 desc += " Read all parts. Inspect removals and return the review code."
             if op.name == "write_file":
+                desc = (
+                    "New file: create (default). Existing: read every part, then mode edit with "
+                    "unique literal find and new content. Review removals before replace."
+                )
+                props["as_read"] = {
+                    "type": "boolean",
+                    "description": "Edit only. Match displayed find. Content stays literal.",
+                }
+                op = replace(
+                    op,
+                    prepare=partial(self.edits.prepare, op),
+                    first_note="Append adds text. Replace needs the exact review code.",
+                )
                 props["restore"] = {
                     "type": "boolean",
                     "description": "Undo the last unchanged edit with replace and empty content.",
@@ -305,8 +368,11 @@ class Proof:
             return args
         if name in WRITERS and scope in {"FILES", "CHANGE"}:
             return args
-        msg = "This action is outside the requested workspace changes. Report what remains."
-        raise OperationRefusedError(msg)
+        if name == "run_command":
+            self._add(name, args, None, "blocked")
+            self._save()
+        msg = "This action is outside the workspace permission granted. Report what remains."
+        raise OperationRefusedError(msg, category="scope")
 
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:
         try:
@@ -335,7 +401,8 @@ class Proof:
         try:
             result = self._perform(op, args)
         except OperationError as exc:
-            rec.pending = ""
+            if effect:
+                rec.pending = ""
             if name in CHECKS:
                 self._add(
                     name,
@@ -348,13 +415,27 @@ class Proof:
         except UncertainOutcomeError:
             self._save()
             raise
-        if effect:
-            rec.effects.append(signature)
-            rec.pending = ""
         if name in CHECKS:
             result = self._observe(name, args, result)
-        self._save()
+        self._complete_effect(signature if effect else "")
         return result
+
+    def _complete_effect(self, signature: str) -> None:
+        rec = self.record
+        if signature:
+            rec.effects.append(signature)
+            rec.pending = ""
+        try:
+            self._save()
+        except OperationRefusedError as exc:
+            if not signature:
+                raise
+            # The durable pre-dispatch receipt is still pending. Keep the same hold
+            # in memory so no later checkpoint can acknowledge this effect.
+            rec.pending = signature
+            rec.effects.pop()
+            msg = "The action ran but its receipt was lost. Inspect the workspace before retrying."
+            raise UncertainOutcomeError(msg) from exc
 
     def _perform(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
@@ -433,7 +514,7 @@ class Proof:
         build = result.build if isinstance(result, Observation) else ""
         actual = state
         if isinstance(result, Observation):
-            actual = result.measured[:320]
+            actual = digest(result.measured)
         elif name == "run_command" and result is not None:
             actual = result.text.partition("\n")[0][:80]
         elif name == "browser_screenshot" and result is not None and result.ok:
@@ -442,6 +523,8 @@ class Proof:
             [
                 kind,
                 expect,
+                build,
+                result.initial if isinstance(result, Observation) else "",
                 self.preview_path if kind == "interaction" else "",
                 str(args.get("page", "")).split("/", 3)[-1],
                 result.viewport if isinstance(result, Observation) else (),
@@ -450,6 +533,10 @@ class Proof:
                     for k in (
                         "command",
                         "path",
+                        "element",
+                        "text",
+                        "submit",
+                        "goes_to",
                         "action",
                         "key",
                         "dx",
@@ -482,7 +569,9 @@ class Proof:
             oldest = next(
                 (i for i, c in enumerate(rec.checks) if c.state in {"verified", "unverified"}), 0
             )
-            rec.checks.pop(oldest)
+            displaced = rec.checks.pop(oldest)
+            if displaced.state in {"failed", "blocked"}:
+                rec.unresolved = True
         rec.checks.append(check)
         return check
 
@@ -496,7 +585,7 @@ class Proof:
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if inert(result.text) not in body or not check.revision:
+            if result.truncated or not fully_delivered(result, body) or not check.revision:
                 return
             command_ok = name == "run_command" and result.text.startswith("Exit status 0.\n")
             page_ok = (
@@ -504,10 +593,21 @@ class Proof:
                 and result.build
                 and result.build == self.preview_build
                 and check.revision == self.preview_stamp
-                and (name == "browser_preview" or result.check in EXPECT)
+                and (
+                    name == "browser_preview"
+                    or (result.check in EXPECT and result.check == check.expected)
+                )
             )
             if command_ok or page_ok:
                 check.state = "verified"
+                if (
+                    name == "browser_act"
+                    and isinstance(result, Observation)
+                    and result.initial is not None
+                    and not result.initial
+                ):
+                    self._save()
+                    return
                 self.record.checks = [
                     prior
                     for prior in self.record.checks
@@ -519,15 +619,42 @@ class Proof:
 
     def finish(self, reply: str) -> str:
         """Make missing or stale evidence visible even if the answer claims completion."""
-        if not self.active:
+        if not (
+            self.active
+            or self.record.unresolved
+            or self.record.pending
+            or self.record.reviews
+            or self.record.write_refused
+        ):
             return reply
         rec = self.record
         if not rec.revision or scan(self.edits.root).stamp != rec.revision:
             self._invalidate()
         self._save()
+        return "**Verification** " + " ".join(self._notes()) + "\n\n" + reply
+
+    def _warnings(self) -> list[str]:
+        rec = self.record
+        notes: list[str] = []
+        if rec.pending:
+            notes.append("The last action has an uncertain outcome. Inspect it before continuing.")
+        if rec.unresolved:
+            notes.append(
+                "Earlier checks remain unresolved because their details exceeded the record limit."
+            )
+        if rec.write_refused:
+            notes.append("A file change was refused. Commands had read-only access after that.")
+        if rec.reviews:
+            notes.append("Replacement review is pending. Commands have read-only workspace access.")
+        if any(c.kind == "page" for c in rec.checks):
+            notes.append("An output manifest alone cannot verify a build from current sources.")
+        return notes
+
+    def _notes(self) -> list[str]:
+        rec = self.record
         failed = {c.expected for c in rec.checks if c.state == "failed"}
         pending = {c.expected for c in rec.checks if c.state == "blocked"}
-        notes: list[str] = []
+        notes = self._warnings()
         if failed:
             notes.append("Failed checks: " + ", ".join(sorted(failed)) + ".")
         if pending:
@@ -553,4 +680,4 @@ class Proof:
             notes.append("The result remains unverified.")
         if any(c.kind == "capture" for c in rec.checks):
             notes.append("A screenshot records a capture only.")
-        return ("**Verification** " + " ".join(notes) + "\n\n" if notes else "") + reply
+        return notes

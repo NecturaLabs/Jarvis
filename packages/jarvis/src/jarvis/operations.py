@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from jarvis.grounding import MAX_KEPT
+from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
@@ -102,12 +102,18 @@ class OperationError(Exception):
     """
 
     def __init__(
-        self, message: str, *, origin: Origin = Origin.TOOL_STATUS, note: str = ""
+        self,
+        message: str,
+        *,
+        origin: Origin = Origin.TOOL_STATUS,
+        note: str = "",
+        category: str = "",
     ) -> None:
         """Keep the message, the origin of its words and Jarvis's own note."""
         super().__init__(message)
         self.origin = origin
         self.note = note
+        self.category = category
 
 
 class OperationRefusedError(OperationError):
@@ -141,6 +147,7 @@ class FileReference(NamedTuple):
     revision: str
     source: str
     namespace: str = "local"
+    spelling: str = ""
 
 
 class Heard(NamedTuple):
@@ -155,6 +162,24 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+
+    def mentions_path(self, root: str, target: str, relative: str) -> bool:
+        """Keep both representations of outside data, excluding only the target's own label."""
+        text = self.text
+        if self.listing and self.origin == Origin.FILE.value:
+            names = [
+                ref.spelling for ref in self.entries if ref.namespace != root or ref.path != target
+            ]
+            text = "\n".join([self.prose, *names])
+        displayed = inert(text)
+        if displayed != text:
+            text = f"{text}\n{displayed}"
+        folded = plain(text)
+        for spelling in {relative, inert(relative)}:
+            leaf = plain(spelling.rsplit("/", 1)[-1])
+            if (leaf.strip() and leaf in folded) or taken_from(spelling, "", [(self.origin, text)]):
+                return True
+        return False
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -224,6 +249,7 @@ class Request:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
     told: set[str] = field(default_factory=set[str])
+    lost_sources: set[str] = field(default_factory=set, repr=False)
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
     blocked: set[str] = field(default_factory=set, repr=False)
@@ -366,8 +392,12 @@ class Request:
                 Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
             )
             kept = sum(len(heard.text) for heard in self.heard_text)
+            if len(text) > MAX_KEPT:
+                self.lost_sources.add(origin)
             while kept > MAX_KEPT and len(self.heard_text) > 1:
-                kept -= len(self.heard_text.pop(0).text)
+                removed = self.heard_text.pop(0)
+                self.lost_sources.add(removed.origin)
+                kept -= len(removed.text)
         if printed is not None:
             self.printed.update(printed)
 
@@ -563,6 +593,7 @@ class Result:
     uncertain: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+    file_report: str = ""
     change: tuple[str, str] | None = field(default=None, repr=False)
     category: str = ""
     dispatched: bool = False
@@ -573,7 +604,7 @@ class Result:
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""
-        for name in ("text", "spoken", "written", "caption", "note"):
+        for name in ("text", "spoken", "written", "caption", "note", "prose"):
             value = getattr(self, name)
             if (clean := unbroken(value)) != value:
                 object.__setattr__(self, name, clean)
@@ -668,6 +699,7 @@ class Operation:
     # request is not run and the model is pointed to them (`FOUND_ABOVE`); a second time, it runs.
     looks_for: Callable[[dict[str, Any]], str] | None = None
     targets: tuple[str, ...] | None = None
+    refresh: Callable[[dict[str, Any]], bool] | None = None
 
     @property
     def target_args(self) -> tuple[str, ...]:
@@ -898,6 +930,7 @@ class Registry:
         """
         super().__init__()
         self.client = client
+        self.web_root = ""
         self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
@@ -930,20 +963,19 @@ class Registry:
         """Return the same registry without the named operations, which are then not offered."""
         dropped = set(names)
         kept = [op for name, op in self._ops.items() if name not in dropped]
-        return Registry(
-            kept, resets=self._resets, leaves=self._leaves, groups=self._groups, client=self.client
-        )
+        return self._copy(kept)
 
-    def with_replaced(self, operations: Iterable[Operation]) -> Registry:
+    def _copy(self, ops: Iterable[Operation], web_root: str = "") -> Registry:
+        copied = Registry(
+            ops, resets=self._resets, leaves=self._leaves, groups=self._groups, client=self.client
+        )
+        copied.web_root = web_root or self.web_root
+        return copied
+
+    def with_replaced(self, operations: Iterable[Operation], *, web_root: str = "") -> Registry:
         """Replace named operations in place in the offered order, keeping the same resets."""
         changed = {op.name: op for op in operations}
-        return Registry(
-            starmap(changed.get, self._ops.items()),
-            resets=self._resets,
-            leaves=self._leaves,
-            groups=self._groups,
-            client=self.client,
-        )
+        return self._copy(starmap(changed.get, self._ops.items()), web_root)
 
     def tool_schemas(
         self, loaded: Collection[str] | None = None, *, every: bool = False

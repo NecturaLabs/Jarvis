@@ -147,7 +147,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   the web, or at all the pictures of a page, itself.
 - **Web workspace checks.** In Coding mode, Jarvis can build a static page and check its
   scrolling, keyboard focus and layout in an isolated [preview](docs/web-chat.md#profiles-and-tools).
-  It reports which checks failed or still need a fresh build.
+  It reports which checks failed or still need a fresh build. When requesting a repair,
+  name the exact workspace path if you know it. A file mentioned in an import or in
+  another file’s instructions can otherwise remain blocked.
 - **Browser:** through [agent-browser](https://github.com/vercel-labs/agent-browser), which the installer requires, the chat opens
   pages that need a real browser (built by scripts, or used through a search box), reads them and shows you a
   picture of one. It runs headless with its own throwaway profile, reaches only public addresses, and asks
