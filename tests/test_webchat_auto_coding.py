@@ -58,6 +58,8 @@ def _model(
     payloads: list[dict[str, Any]],
     *actions: tuple[str, dict[str, object]],
     decision: str = "CHANGE",
+    decision_finish: str = "stop",
+    decisions: list[dict[str, Any]] | None = None,
 ) -> StrataModel:
     """Return a model that makes `actions` one per reply, then answers "Here is the plan."."""
     calls = list(actions)
@@ -70,9 +72,10 @@ def _model(
         payload = json.loads(request.content)
         if not payload.get("tools") and payload.get("max_tokens") == 12:
             assert len(payload["messages"]) == 2
-            return httpx.Response(
-                200, json={"choices": [{"message": {"content": decision}, "finish_reason": "stop"}]}
-            )
+            if decisions is not None:
+                decisions.append(payload)
+            choice = {"message": {"content": decision}, "finish_reason": decision_finish}
+            return httpx.Response(200, json={"choices": [choice]})
         payloads.append(payload)
         if calls:
             name, args = calls.pop(0)
@@ -1130,3 +1133,26 @@ def test_commands_alone_never_permit_file_creation(
     )
     assert runs == [{"command": "test -f README", "read_only": True}]
     assert not (root / "bad").exists()
+
+
+@pytest.mark.parametrize(("finish", "saved"), [("stop", True), ("length", False)])
+def test_web_scope_uses_greedy_decoding_and_requires_a_complete_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finish: str, saved: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    words = "Create and test a module. Do not save a report."
+    calls: list[dict[str, Any]] = []
+    verdicts: list[dict[str, Any]] = []
+    model = _model(
+        calls,
+        ("write_file", {"path": "unit.py", "content": "pass"}),
+        decisions=verdicts,
+        decision_finish=finish,
+    )
+    worker.answer(model, [], words, lambda _: None, mode="coding")
+    assert (root / "unit.py").exists() is saved
+    (check,) = verdicts
+    assert check["messages"][-1]["content"] == json.dumps({"request": words})
+    assert check["temperature"] == 0
+    assert model.config.temperature != 0

@@ -272,8 +272,9 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 All chats in a profile use the same workspace. A Web agent has to read an existing file
 through the last page before changing it. When the model first proposes a write or
 command, the worker checks the request with the same model, without tools, file contents
-or web results. After you steer the request, the worker checks again before the next
-proposed action. Each check counts toward usage. An unclear answer blocks the action.
+or web results. It uses a temperature of zero for this decision, leaving reply settings
+alone. After you steer the request, the worker checks again before the next proposed
+action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
 When you ask only to run checks, the command sees a read-only workspace and gets its
 own temporary folder. A file-only request cannot start a command.
 

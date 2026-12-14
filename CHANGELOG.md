@@ -10,8 +10,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web has a design guide for new interfaces and redesigns. It checks
   scrolling, focus and layout in a private preview. It keeps reviews in chat,
-  reports blocked checks and refuses stale edits. When an interrupted run might
-  repeat an action, it stops and explains what needs checking.
+  reports blocked checks and refuses stale edits. The check for a requested
+  change uses a fixed sampling setting to reduce false refusals.
+  If a restart might repeat an action, Jarvis stops and explains what needs checking.
 
 - Local edits now check the file again before saving. Jarvis can restore its last
   edit while the file still matches. Use `--read-only` for a review without changes.

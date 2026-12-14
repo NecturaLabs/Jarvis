@@ -567,7 +567,9 @@ def _change_check(model: StrataModel, turns: ModelTurns | None) -> Callable[[Req
                 left = min(12.0, request.time_left())
                 if left <= 0 or request.cancelled():
                     return "READ"
-                reply = model.chat(
+                # Sampling can turn a single label into a truncated explanation.
+                settings = model.config.model_copy(update={"temperature": 0.0})
+                reply = model.with_mode_settings(settings).chat(
                     [
                         {"role": "system", "content": _SCOPE},
                         {
