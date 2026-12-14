@@ -132,6 +132,7 @@ class TurnRunner:
         self.followups = FollowUps()
         self._on_context_pct = on_context_pct
         self._active: _LiveState | None = None
+        self.checkpoint: Callable[[dict[str, object]], None] | None = None
 
     def next_message(self) -> str | None:
         """Return the next submitted follow-up, never a command or unfinished draft."""
@@ -335,6 +336,8 @@ class TurnRunner:
         else:
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
+            if call.change is not None:
+                before, after = call.change
             state.completed.put((call, before, after))
             state.notify()
 
@@ -370,6 +373,7 @@ class TurnRunner:
 
         return Hooks(
             finished=finish,
+            checkpoint=self.checkpoint,
             steer=self.followups.take,
             steering=self.followups.steering,
             steer_cuts_answer=False,

@@ -166,6 +166,20 @@ live, `jarvis forget`, the chat's `/forget all` and the days kept (`privacy.keep
 sandbox's session transcripts, and live reads the sandbox's transcripts back, each marked `(sandbox)`, as
 text from outside (what people heard in PC audio may have steered). The sandbox reads only its own.
 
+### CLI recovery
+
+The client keeps private records in `sessions/recovery/` under its state folder.
+They can contain request text, progress, check results, paths of changed files and
+the previous bytes of files Jarvis edited. The per-session budget is 16 MiB.
+The client removes files older than 24 hours when it next opens a runtime.
+`jarvis archive` omits this folder. `jarvis forget --everything` and
+`jarvis uninstall --yes --purge-state` remove it with the sessions.
+
+Preview measurements, page text, control names, browser errors and console messages can enter
+the conversation and reach the model gateway. The preview sends no screenshots.
+The audit log’s version 1 tool outcomes contain categories, timing and a random
+attempt ID. Other audit events follow the configured text policy.
+
 ## What leaves your PC
 
 In the sandbox, a caller heard in PC audio can make Jarvis search the web, read a page or search Reddit

@@ -92,3 +92,37 @@ The installer and both update modes use the same wheel. The site build records t
 count and UTC date in the wheel and writes the count, version and checksum to
 `cli/latest.json`. Verify the package before deploying the site. The tag workflow only
 checks package isolation. It publishes no CLI files.
+
+## Check a CLI repair
+
+1. Run `uv run python tools/prompt_size.py --client --json` in the checkout.
+   It captures synthetic preferences and the initial and optional schemas separately.
+   These are estimates. For server token counts, use `client_screen` in
+   `tools/router_bench.py` with a loaded model. Keep model, effort, permission mode
+   and context fixed. Use `client_variants` with a frozen capture for prompt-only,
+   tool-only and combined runs. The screen records choices without executing them.
+2. Exercise a new project, a blind review and a guided repair in separate disposable
+   folders, then run the same sequence in one conversation. Include a non-UI repair,
+   an interrupted append and a read-only request. Keep expected outputs outside the
+   project. Record first attempts, interventions, tool denials, regressions, time
+   and token use for at least three runs per condition.
+3. For a rendered check, capture the build exit and digest. Use fresh handles to
+   inspect real inputs, keyboard focus, both scroll axes and reload. Change a single
+   expected behavior and confirm the corresponding assertion fails. Check the
+   original controls, content and artwork again after the repair.
+4. Use `uv run python tools/audit_stats.py PATH/TO/FIXTURE.jsonl --outcomes --json` on a fixture log for
+   terminal attempt counts. The historical call metric excludes ordinary non-OK
+   results. Never infer the reason for a refusal from a count.
+
+### CLI routing sample
+
+A local Ask run used the same model, high reasoning effort, 65,536-token context,
+ten initial tools and synthetic preferences. Each variant ran a review, a repair,
+a UI audit and a code-only request three times. With only the prompt changed, the
+server counted a mean of 1,921 input tokens. With only the schemas changed it
+counted 2,278. With both changes it counted 2,156. All 27 project requests
+started by listing files. None of the nine code-only requests called a tool.
+
+In a separate design exercise, all nine requests loaded the matching web, React
+or Apple section. These numbers measure routing only. A selected guide says
+nothing about the quality of the resulting design or whether the task finished.

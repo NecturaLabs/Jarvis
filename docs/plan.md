@@ -30,6 +30,9 @@ Details of what is built are in [configuration.md](configuration.md) and
 | 7. Polish | Partly built | Built: sentence streaming and voice barge-in ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)); echo cancellation is a documented PipeWire setup for the owner, which broke the PC's sound output when applied on 2026-11-21 and was reverted (#13); follow-up listening (`audio.follow_up_s`, 6 s by default). The Omarchy bar plugin is available (`omarchy-plugin/nectura.jarvis`, #14). |
 | 8. Hardening | Partly built | `install.sh`, `tools/get_models.py`, `jarvisctl update` (with failed-update rollback and an opt-in timer) and `jarvisctl uninstall` (what install and setup recorded; the owner's data only by flag) are built. `jarvisctl doctor`, `status` (with `--json`), `pause`, `resume`, `hush`, `logs`, `unload`, `start`, `stop` and `restart` exist. |
 
+The CLI runs local project operations under its own command and edit approvals.
+It supports [read-only review, exact edits, direct checks and isolated previews](reference/chat.md#local-edits-and-checks).
+Remote changes use the [file revision](testers.md#what-a-tester-can-do).
 Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): lasting facts the owner
 tells Jarvis, asked to keep or said in passing, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no
 embedding model and no second agent.

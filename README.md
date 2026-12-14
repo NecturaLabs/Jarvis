@@ -295,6 +295,7 @@ address first using `jarvis server https://chat.example.com`. See [client setup]
 | `jarvis status` / `doctor` | Show the current connection or check login, gateway and voice detector cache. |
 | `jarvis wake test` | Download and verify the public speech detector without opening the microphone. |
 | `jarvis acp` | Connect an editor to the gateway over standard input and output. |
+| `jarvis --read-only` | Review a project without file changes, shell commands or service actions. See [local edits and checks](docs/reference/chat.md#local-edits-and-checks). |
 | `jarvis spotify login` | Connect the Spotify account shared with your Jarvis Web profile. |
 | `jarvis listen` | Dictate through the gateway. Hands-free listening is opt-in and sends speech bursts to the host. |
 

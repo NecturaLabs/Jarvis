@@ -8,6 +8,8 @@ from jarvis.operations import Operation, Registry, Result
 from jarvis.toolgroups import CORE_NAME, ToolGroup
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis import config
 
 
@@ -35,13 +37,25 @@ def settings(cfg: config.Config, effort: config.Effort) -> config.ChatConfig:
     )
 
 
-def project_registry(ops: list[Operation]) -> Registry:
+def project_registry(
+    ops: list[Operation], *, cleanup: tuple[Callable[[], None], ...] = ()
+) -> Registry:
     """Keep project tools ready while loading optional service schemas on demand."""
     services = {"music": "spotify_", "workspace": "workspace_", "artifacts": "artifact_"}
+    if any(op.name == "read_guide" for op in ops):
+        services["guides"] = "read_guide"
+    if any(op.name == "preview_open" for op in ops):
+        services["preview"] = "preview_"
     load = Operation(
         "use_tools",
         "Load optional tools before calling them: music for Spotify, workspace for remote "
-        "files, artifacts for saved documents. Local project tools are already available.",
+        "files, artifacts for remote documents."
+        + (
+            " Guides cover design, UI checks, repairs and documentation."
+            if "guides" in services
+            else ""
+        )
+        + (" Preview controls an isolated local build." if "preview" in services else ""),
         {
             "type": "object",
             "properties": {
@@ -66,4 +80,6 @@ def project_registry(ops: list[Operation]) -> Registry:
     core = ToolGroup(
         CORE_NAME, "Project tools", tuple(op.name for op in [*ops, load] if op.name not in deferred)
     )
-    return Registry([*ops, load], groups=(core, *groups))
+    return Registry(
+        [*ops, load], groups=(core, *groups), client=True, resets=cleanup, leaves=cleanup
+    )

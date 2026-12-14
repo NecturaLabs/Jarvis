@@ -239,6 +239,14 @@ _FINISHED_LEAD = re.compile(
 )
 
 
+def claims_verification(reply: str) -> bool:
+    """Identify claims of verification in an English action report."""
+    report = report_of(reply)
+    return claims_action(report) and bool(
+        re.search(r"\b(?:verified|tested)\b", report, re.IGNORECASE)
+    )
+
+
 def claims_action(reply: str, *, worked: bool = False) -> bool:
     """Return True when a reply says that something was done.
 

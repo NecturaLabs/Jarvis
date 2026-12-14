@@ -34,12 +34,22 @@ from jarvis.client import creds as creds_mod
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
     Delta,
+    ModelCancelledError,
     ModelError,
     ModelStatus,
     Thinking,
     unbroken_json,
 )
-from jarvis.operations import Operation, OperationError, Result
+from jarvis.operations import (
+    FileReference,
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+    cut_inert,
+    inert,
+)
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -67,6 +77,7 @@ class GatewayError(ModelError):
         super().__init__(message)
         self.code = code
         self.status = status
+        self.retry_after: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,6 +561,26 @@ def _listed_model(name: str, item: dict[str, Any], latency: int) -> ModelStatus:
     )
 
 
+def _cancelled() -> None:
+    request = current_request()
+    if request and request.cancelled():
+        raise ModelCancelledError("Request cancelled.")
+
+
+def _generation_error(response: httpx.Response, now: float) -> GatewayError:
+    code, message = _extract_error(response, now=now)
+    error = GatewayError(message, code=code, status=response.status_code)
+    delay = response.headers.get("Retry-After", "")
+    # 409 is local to gateway admission. An upstream 503 can carry Retry-After too.
+    before_dispatch = response.status_code == HTTPStatus.CONFLICT or (
+        response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+        and response.headers.get("Jarvis-Dispatch") == "not-started"
+    )
+    if code == "busy" and before_dispatch and re.fullmatch(r"[0-9]{1,5}", delay):
+        error.retry_after = int(delay)
+    return error
+
+
 class GatewayModel:
     """`ChatModel` backed by the owner's Jarvis web gateway (`/gateway/v1/`)."""
 
@@ -664,8 +695,7 @@ class GatewayModel:
     ) -> dict[str, Any]:
         """Send one chat completion to `/gateway/v1/chat/completions`.
 
-        Raises:
-            GatewayError: the gateway refused the call (including 429 limits, never retried).
+        The gateway can refuse this request. Quota refusals are final.
         """
         body: dict[str, Any] = {
             "messages": messages,
@@ -690,19 +720,41 @@ class GatewayModel:
         payload = cast("dict[str, Any]", unbroken_json(body))
         base_timeout = self.request_timeout_s + load_s
         timeout = min(base_timeout, timeout_s or base_timeout)
+        return self._generate(payload, timeout, on_delta)
+
+    def _generate(
+        self, payload: dict[str, Any], timeout: float, on_delta: Callable[[Delta], None] | None
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
         cred = self.session.current()
-        for attempt in (1, 2):
+        refreshed = False
+        max_waits, max_delay = 2, 10
+        waits = 0
+        while True:
+            _cancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GatewayError(
+                    "The request deadline passed. Inspect progress before continuing."
+                )
             try:
                 if on_delta is None:
-                    return self._chat_whole(cred, payload, timeout)
-                return self._chat_stream(cred, payload, timeout, on_delta)
+                    return self._chat_whole(cred, payload, remaining)
+                return self._chat_stream(cred, payload, remaining, on_delta)
             except GatewayError as exc:
-                if exc.status == HTTPStatus.UNAUTHORIZED and attempt == 1:
+                if exc.status == HTTPStatus.UNAUTHORIZED and not refreshed:
+                    refreshed = True
                     cred = self.session.refresh_after_401(cred.access_token)
                     continue
-                raise
-        msg = "Gateway authentication failed."
-        raise GatewayError(msg, code="invalid_token", status=HTTPStatus.UNAUTHORIZED)
+                if exc.retry_after is None or waits >= max_waits:
+                    raise
+                waits += 1
+                resume = time.monotonic() + max(exc.retry_after, 0.1 * waits)
+                if resume >= deadline or exc.retry_after > max_delay:
+                    raise
+                while (left := resume - time.monotonic()) > 0:
+                    _cancelled()
+                    time.sleep(min(left, 0.1))
 
     def _chat_whole(
         self, cred: creds_mod.Credentials, payload: dict[str, Any], timeout: float
@@ -720,8 +772,7 @@ class GatewayModel:
             raise GatewayError(msg, code="network") from exc
         self._note_warning(resp)
         if resp.is_error:
-            code, message = _extract_error(resp, now=self._clock())
-            raise GatewayError(message, code=code, status=resp.status_code)
+            raise _generation_error(resp, self._clock())
         try:
             data = resp.json()
             choice = data["choices"][0]
@@ -743,9 +794,9 @@ class GatewayModel:
         self._note_warning(resp)
         if resp.is_error:
             resp.read()
-            code, message = _extract_error(resp, now=self._clock())
-            raise GatewayError(message, code=code, status=resp.status_code)
+            raise _generation_error(resp, self._clock())
         for line in resp.iter_lines():
+            _cancelled()
             if not line.startswith("data:"):
                 continue
             chunk = line.removeprefix("data:").strip()
@@ -792,6 +843,23 @@ class RemoteWorkspaceClient:
     def __init__(self, session: TokenSession) -> None:
         """Create a remote workspace client bound to `session`."""
         self.session = session
+        self.observed: dict[str, tuple[str, bool]] = {}
+        self.budget = 20000
+
+    def _consume(self, path: str, *, deleting: bool = False) -> str:
+        request = current_request()
+        if request and request.remote_reads.get(path, -1) >= request.message:
+            raise GatewayError(
+                "Inspect the remote read in a separate step first.", code="review_read"
+            )
+        revision, conditional = self.observed.pop(path, ("", False))
+        if not revision:
+            raise GatewayError("Read the complete remote file with workspace_read first.")
+        if deleting and not conditional:
+            raise GatewayError(
+                "The server does not advertise conditional deletion. No file deleted."
+            )
+        return revision
 
     def _call(
         self,
@@ -801,11 +869,40 @@ class RemoteWorkspaceClient:
         json_body: object | None = None,
         params: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        resp = self.session.request(method, path, json_body=json_body, params=params, timeout=30.0)
+        try:
+            resp = self.session.request(
+                method, path, json_body=json_body, params=params, timeout=30.0
+            )
+        except GatewayError as exc:
+            if method == "POST":
+                raise UncertainOutcomeError("Check the remote file before continuing.") from exc
+            raise
+        if method == "POST" and resp.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            raise UncertainOutcomeError("The server could not confirm the remote change.")
         if resp.is_error:
             code, message = _extract_error(resp)
             raise GatewayError(message, code=code, status=resp.status_code)
-        return _json_object(resp)
+        if method != "POST" or path.endswith("/rename"):
+            return _json_object(resp)
+        return self._receipt(resp, path, json_body)
+
+    @staticmethod
+    def _receipt(resp: httpx.Response, path: str, json_body: object) -> dict[str, Any]:
+        if isinstance(json_body, dict) and resp.is_success:
+            try:
+                receipt = _json_object(resp)
+            except GatewayError as exc:
+                raise UncertainOutcomeError("Inspect the remote file. Invalid receipt.") from exc
+            if path.endswith("/delete-if-current"):
+                if receipt.get("deleted") == json_body["path"]:
+                    return receipt
+            elif (
+                receipt.get("path") == json_body["path"]
+                and type(receipt.get("size")) is int
+                and receipt["size"] == len(json_body["content"].encode())
+            ):
+                return receipt
+        raise UncertainOutcomeError("Inspect the remote file. No matching receipt.")
 
     def list_dir(self, path: str = "") -> dict[str, Any]:
         """List one directory inside the tester's remote workspace."""
@@ -817,7 +914,10 @@ class RemoteWorkspaceClient:
         return self._call("GET", "/gateway/v1/workspace/file", params={"path": path})
 
     def create_file(self, path: str, content: str, *, overwrite: bool = False) -> dict[str, Any]:
-        """Create a file in the remote workspace."""
+        """Create a file in the remote workspace. Replacement always uses the update route."""
+        if overwrite:
+            return self.update_file(path, content)
+        self.observed.pop(path, None)
         return self._call(
             "POST",
             "/gateway/v1/workspace/create",
@@ -825,10 +925,15 @@ class RemoteWorkspaceClient:
         )
 
     def update_file(self, path: str, content: str, *, revision: str = "") -> dict[str, Any]:
-        """Update an existing file in the remote workspace."""
-        body: dict[str, object] = {"path": path, "content": content}
-        if revision:
-            body["revision"] = revision
+        """Update an existing file in the remote workspace.
+
+        Raises:
+            GatewayError: no matching revision has been observed.
+        """
+        observed = self._consume(path)
+        if revision and revision != observed:
+            raise GatewayError("Revision changed. Read the remote file again.")
+        body: dict[str, object] = {"path": path, "content": content, "revision": observed}
         return self._call("POST", "/gateway/v1/workspace/update", json_body=body)
 
     def rename_file(self, path: str, new_name: str) -> dict[str, Any]:
@@ -842,7 +947,11 @@ class RemoteWorkspaceClient:
 
     def delete_file(self, path: str) -> dict[str, Any]:
         """Delete a file from the remote workspace."""
-        return self._call("POST", "/gateway/v1/workspace/delete", json_body={"path": path})
+        return self._call(
+            "POST",
+            "/gateway/v1/workspace/delete-if-current",
+            json_body={"path": path, "revision": self._consume(path, deleting=True)},
+        )
 
     # --- ArtifactBackend implementation ---
 
@@ -940,34 +1049,96 @@ class RemoteWorkspaceClient:
             f"{e['kind']:4} {e['path']} ({e['size']} B)" for e in entries if isinstance(e, dict)
         ]
         listing = "\n".join(lines) if lines else "Workspace folder is empty."
-        return Result(listing, origin=Origin.FILE)
+        shown = cut_inert(listing, self.budget - 150)
+        partial = bool(data.get("truncated")) or shown != listing
+        entries_seen = tuple(
+            FileReference(str(e["path"]), "", "workspace_list", "remote")
+            for e, line in zip((e for e in entries if isinstance(e, dict)), lines, strict=True)
+            if line in shown.splitlines() and str(e["path"]).isprintable()
+        )
+        return Result(
+            shown,
+            origin=Origin.FILE,
+            entries=entries_seen,
+            truncated=partial,
+            note="Remote listing truncated." if partial else "Remote listing complete.",
+        )
 
     def _op_read(self, args: dict[str, Any]) -> Result:
+        path = str(args["path"])
+        self.observed.pop(path, None)
         try:
-            data = self.read_file(str(args["path"]))
+            data = self.read_file(path)
         except GatewayError as exc:
             return Result(str(exc), ok=False)
         if data.get("binary"):
             return Result(f"{args['path']} is a binary file ({data.get('size', 0)} B).", ok=False)
-        return Result(str(data.get("content") or ""), origin=Origin.FILE)
+        content = str(data.get("content") or "")
+        text = cut_inert(content, self.budget - 200)
+        revision = str(data.get("revision", ""))
+        if not re.fullmatch(r"[0-9a-f]{64}", revision) or data.get("path") != path:
+            revision = ""
+        partial = (
+            data.get("truncated") is not False
+            or text != content
+            or not isinstance(data.get("content"), str)
+        )
+
+        def remember(body: str) -> None:
+            if (
+                not partial
+                and revision
+                and body.startswith(f'<data origin="file">{inert(text)}</data>')
+            ):
+                self.observed[path] = (revision, data.get("conditional_delete") is True)
+                if request := current_request():
+                    request.remote_reads[path] = request.message
+
+        if current_request() is None:
+            remember(f'<data origin="file">{inert(text)}</data>')
+        note = (
+            "Remote revision "
+            + (revision or "unavailable")
+            + ". "
+            + ("Truncated or incomplete. No update." if partial else "Complete.")
+        )
+        return Result(text, origin=Origin.FILE, truncated=partial, note=note, delivered=remember)
 
     def _op_write(self, args: dict[str, Any]) -> Result:
         rel = str(args["path"])
         content = str(args["content"])
-        overwrite = bool(args.get("overwrite", True))
+        overwrite = bool(args.get("overwrite"))
         try:
             data = self.create_file(rel, content, overwrite=overwrite)
         except GatewayError as exc:
-            return Result(str(exc), ok=False)
-        return Result(f"Saved {data.get('path', rel)} ({data.get('size', 0)} B).", acted=True)
+            if exc.status == HTTPStatus.CONFLICT:
+                return Result(
+                    "Remote conflict. Read the file and reconcile changes.",
+                    ok=False,
+                    category="stale",
+                    dispatched=True,
+                )
+            category = "stale" if exc.code == "review_read" else "blocked"
+            return Result(str(exc), ok=False, category=category, dispatched=bool(exc.status))
+        return Result(
+            f"Saved remote {data.get('path', rel)} ({data.get('size', 0)} B).", acted=True
+        )
 
     def _op_delete(self, args: dict[str, Any]) -> Result:
         rel = str(args["path"])
         try:
             self.delete_file(rel)
         except GatewayError as exc:
-            return Result(str(exc), ok=False)
-        return Result(f"Deleted {rel}.", acted=True)
+            if exc.status == HTTPStatus.CONFLICT:
+                return Result(
+                    "Remote conflict. Read the file again before deleting.",
+                    ok=False,
+                    category="stale",
+                    dispatched=True,
+                )
+            category = "stale" if exc.code == "review_read" else "blocked"
+            return Result(str(exc), ok=False, category=category, dispatched=bool(exc.status))
+        return Result(f"Deleted remote {rel}.", acted=True)
 
     def workspace_operations(self) -> list[Operation]:
         """Return typed operations for the tester's own remote workspace files."""
@@ -981,6 +1152,7 @@ class RemoteWorkspaceClient:
                     "additionalProperties": False,
                 },
                 run=self._op_list,
+                audit_text=False,
                 side_effect=False,
                 contained=True,
             ),
@@ -994,12 +1166,19 @@ class RemoteWorkspaceClient:
                     "additionalProperties": False,
                 },
                 run=self._op_read,
+                audit_text=False,
                 side_effect=False,
                 contained=True,
             ),
             Operation(
                 name="workspace_write",
-                description="Create or update a file in your own remote Jarvis workspace.",
+                description=(
+                    "Create a remote file. For updates read the complete file with "
+                    "workspace_read then set overwrite=true."
+                ),
+                hashed=frozenset({"content"}),
+                verbatim=frozenset({"content"}),
+                targets=("path",),
                 parameters={
                     "type": "object",
                     "properties": {
@@ -1011,12 +1190,13 @@ class RemoteWorkspaceClient:
                     "additionalProperties": False,
                 },
                 run=self._op_write,
+                audit_text=False,
                 side_effect=True,
                 contained=True,
             ),
             Operation(
                 name="workspace_delete",
-                description="Delete a file from your own remote Jarvis workspace.",
+                description="Read the complete remote file with workspace_read before deleting it.",
                 parameters={
                     "type": "object",
                     "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
@@ -1024,6 +1204,7 @@ class RemoteWorkspaceClient:
                     "additionalProperties": False,
                 },
                 run=self._op_delete,
+                audit_text=False,
                 side_effect=True,
                 contained=True,
             ),

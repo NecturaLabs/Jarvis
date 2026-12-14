@@ -41,7 +41,14 @@ from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import httpx
-from router_bench import Variant, isolated, offering_everything, settings_for
+from router_bench import (
+    CLIENT_MODES,
+    Variant,
+    client_sample,
+    isolated,
+    offering_everything,
+    settings_for,
+)
 
 from jarvis import config
 from jarvis.memory import tokens
@@ -290,6 +297,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="what this config offers on this machine, not every tool switched on",
     )
+    parser.add_argument(
+        "--client",
+        action="store_true",
+        help="measure initial and optional CLI schemas by permission mode",
+    )
     parser.add_argument("--json", action="store_true", help="print the sizes as JSON")
     return parser
 
@@ -302,6 +314,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, config.ConfigError) as exc:
         print(f"prompt_size: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    if args.client:
+        with tempfile.TemporaryDirectory() as folder:
+            sizes: dict[str, dict[str, object]] = {}
+            for mode in CLIENT_MODES:
+                sample = client_sample(Path(folder) / mode, mode)
+                system = tokens(sample["prompt"])
+                schemas = tokens(json.dumps(sample["tools"]))
+                sizes[mode] = {
+                    "system": system,
+                    "schemas": schemas,
+                    "first_call": system + schemas,
+                    "tools": len(sample["tools"]),
+                    "groups": {g: tokens(json.dumps(rows)) for g, rows in sample["groups"].items()},
+                }
+        print(json.dumps(sizes, indent=None if args.json else 2))
+        return 0
     channels = args.channel or CHANNELS
     found = sizes_for(
         base, [c for c in CHANNELS if c in channels], everything=not args.as_configured

@@ -55,7 +55,7 @@ _PRIVATE = 0o600
 _LINES_LOOKED_AT = 50  # damaged lines skipped at the start of a log to find when it began
 # The fields that hold words (what was said, replied, asked of a tool) rather than names and
 # numbers: `digest_text` keeps them as a length and a SHA-256, and writes the others as they are.
-TEXT_FIELDS = ("text", "heard", "lead", "offer")
+TEXT_FIELDS = ("text", "heard", "lead", "offer", "command")
 ARGS_FIELD = "args"  # the arguments of a tool call: each string in them is words
 
 

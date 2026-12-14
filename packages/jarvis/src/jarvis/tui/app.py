@@ -50,6 +50,7 @@ class TuiOptions:
 
     folder: Path | None = None
     yolo: bool = False
+    read_only: bool = False
     effort: config.Effort | None = None
     continue_last: bool = False
     resume_id: str | None = None
@@ -152,6 +153,8 @@ def _run_session(opts: TuiOptions, console: TuiConsole) -> int:
             yolo=opts.yolo,
             cfg=cfg,
             options=RuntimeOptions(
+                channel="interactive",
+                read_only=opts.read_only,
                 effort=opts.effort,
                 state_dir=opts.state_dir,
                 on_warning=console.warn,
@@ -180,6 +183,8 @@ class _Interactive:
         self.runtime = runtime
         self.folder = runtime.folder
         mode = PermissionMode.YOLO if opts.yolo else PermissionMode.ASK
+        if opts.read_only:
+            mode = PermissionMode.READ_ONLY
         probed, spotify_linked = probe_connections(runtime.model, runtime.spotify)
 
         effort = self.opts.effort or self.cfg.client.effort
@@ -205,6 +210,7 @@ class _Interactive:
         self.ptt_session: PushToTalkSession | None = None
 
         self.runtime.gate.confirm_edit = self._confirm_edit
+        self.runtime.gate.review_edit = self._confirm_edit
         self.runtime.gate.on_output = self._test_output if cfg.chat.project_line else None
         self.slash_ctx = SlashContext(
             runtime=self.runtime,
@@ -243,6 +249,11 @@ class _Interactive:
         if summary is None or summary.cwd != str(self.folder):
             return False
         saved_conv = self.sessions.conversation_path(summary.session_id)
+        try:
+            self.runtime.gate.journal.bind(summary.session_id)
+        except OSError, ValueError, KeyError, TypeError:
+            self.console.warn("Cannot verify recovery data. Open a new session.")
+            return False
         if summary.turns == 0:
             self.runtime.agent.forget()
         elif not saved_conv.is_file() or not self.runtime.agent.resume(saved_conv):
@@ -261,7 +272,10 @@ class _Interactive:
         self.session_id = summary.session_id
         self.turns_count = len(turns)
         self.first_prompt = summary.preview if turns else ""
+        self.runtime.refresh()
         self._show_session(self.runtime.agent.memory)
+        if history := self.runtime.gate.journal.summary():
+            self.console.warn(f"Prior actions and checks. Recheck before continuing. {history}")
         return True
 
     def _show_session(self, memory: Conversation) -> None:
@@ -389,7 +403,10 @@ class _Interactive:
             self.composer.viewport.welcome = True
         self.turns_count = 0
         self.first_prompt = ""
-        return new_session_id()
+        sid = new_session_id()
+        self.runtime.gate.journal.bind(sid)
+        self.runtime.refresh()
+        return sid
 
     def _resume(self, sid: str) -> bool:
         if not self._load_session(sid):
@@ -455,6 +472,7 @@ class _Interactive:
         try:
             self._loop()
         finally:
+            self.runtime.agent.release_operations()
             if monitor:
                 monitor.close()
             if self.wake_client is not None:
@@ -541,6 +559,9 @@ class _Interactive:
             return None
 
     def _shell(self, shell_cmd: str) -> str:
+        if self.opts.read_only or not self.runtime.gate.allowed():
+            self.console.warn("Commands unavailable for this project.")
+            return ""
         if self.runtime.gate.approve(shell_cmd):
             if self.console.is_tty and self.opts.prompt_fn is None:
                 return self.runner.shell(
@@ -573,10 +594,23 @@ class _Interactive:
             title=title,
         )
 
+    def _checkpoint(self, stripped: str) -> None:
+        journal = self.runtime.gate.journal
+        journal.bind(self.session_id)
+        if not self.turns_count:
+            self.first_prompt = stripped
+            journal.on_intent = lambda: self._save_meta(self.status.title)
+        else:
+            journal.on_intent = None
+        journal.checkpoint({"words": stripped})
+        self.runtime.refresh()
+        self.runner.checkpoint = journal.checkpoint
+
     def _turn(self, stripped: str, *, spoken: bool, draft: str = "") -> str:
         generated = not self.status.title
         if generated:
             self.status.title = session_title(stripped)
+        self._checkpoint(stripped)
         previous = self.runtime.agent.memory.turns[-1:]
         self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
         if self.console.is_tty and self.opts.prompt_fn is None and not spoken:
@@ -584,6 +618,8 @@ class _Interactive:
         else:
             self.runner.publish_reply = self.console.print
         turn = self.runner.run(self.runtime.agent, stripped, draft=draft)
+        if turn.cancelled or turn.failed:
+            self.runtime.gate.journal.interrupted()
         prefill = turn.queued_input
         memory = self.runtime.agent.memory
         if not memory.turns or memory.turns[-1:] == previous:
@@ -595,6 +631,8 @@ class _Interactive:
             self.first_prompt = stripped
         memory.save(self.sessions.conversation_path(self.session_id))
         self._save_meta(self.status.title)
+        if not turn.failed and not turn.cancelled:
+            self.runtime.gate.journal.completed()
         if (
             turn.reply.strip()
             and not turn.cancelled

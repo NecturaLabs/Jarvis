@@ -535,7 +535,7 @@ def _delete_checked(parent_fd: int, leaf: str, revision: str, *, recursive: bool
 def delete_file(
     root: Path, rel: str, *, recursive: bool = False, revision: str | None = None
 ) -> dict[str, object]:
-    """Delete a regular file or folder inside `root` without following symlinks."""
+    """Delete an entry without following links. A revision limits deletion to one regular file."""
     parts = _clean_write_parts(root, rel)
     parent_fd = _open_dir(root, parts[:-1])
     try:

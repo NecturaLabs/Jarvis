@@ -11,6 +11,20 @@ call runs or is refused. Work through the steps in order; each has a done condit
 operation are security-sensitive (`AGENTS.md`, Boundaries): they get a security pass and the `jarvis-reviewer`
 agent before merging.
 
+## Client operations
+
+For the standalone CLI, register the operation in `client/runtime.py` and its
+optional group in `client/coding.py`. Keep the names in `cli/commands.py` and
+`tools/audit_stats.py` current. The client has its own approval rules. Keep host
+imports and host skills out of it. State the destination and the safe recovery
+step. Preserve literal payloads, hash sensitive fields and name only real targets.
+
+Test the real registry with a scripted model in Ask, Auto-accept, YOLO, read-only,
+one-shot and editor sessions. Check untrusted folders, early refusals and stale
+revisions. Measure the schemas with `tools/prompt_size.py --client --json`.
+Build with `tools/build_user_wheel.py`, install the wheel in a clean environment
+and run `tools/check_user_package.py --wheel PATH` plus `tests/test_tester_build.py`.
+The remaining host registration steps apply only to host operations.
 ## 1. The operation
 
 - Name the operation in a group of `packages/jarvis/src/jarvis/toolgroups.py` (a test fails for one no group names); the group's
@@ -61,7 +75,7 @@ agent before merging.
   ([ADR 0013](../../../docs/adr/0013-free-speech-no-new-shortcuts.md)). The owner says it in any words, so the
   description must tell the model when to use it; the shortcuts ADR 0004 already has stay as they are.
 
-Every tool's schema is in every request, and published tests find models pick less well as the list grows (#31
+Each loaded schema adds to the request, and published tests find models pick less well as the list grows (#31
 measures it for Jarvis). Before adding one, check whether an argument on an existing operation of the same area
 does the job.
 

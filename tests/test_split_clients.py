@@ -411,6 +411,7 @@ def test_compact_tools_and_diff_limits() -> None:
     assert "first" in render_unified_diff("file", before, after).plain
     assert [m.style for m in PermissionMode] == [
         "jarvis.badge.ask",
+        "jarvis.badge.ask",
         "jarvis.badge.edit",
         "jarvis.badge.yolo",
     ]

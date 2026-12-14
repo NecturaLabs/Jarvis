@@ -9,14 +9,15 @@ from __future__ import annotations
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
 from jarvis import __version__, calc, config, paths
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.artifacts import ArtifactOps
+from jarvis.artifacts import ARTIFACTS_DIR, ArtifactOps, artifact_extension, slugify
 from jarvis.audit import AuditLog
-from jarvis.client import build_info, coding, instructions, research
+from jarvis.client import build_info, checks, coding, instructions, project, research, trust
 from jarvis.client import creds as creds_mod
 from jarvis.client.client import (
     GatewayError,
@@ -34,13 +35,17 @@ from jarvis.client.gate import (
     edit_preview,
     ensure_folder_trusted,
     file_operations,
+    preview_browser,
     report_written_file,
     shell_operation,
     terminal_text,
 )
+from jarvis.client.preview import Previews
+from jarvis.client.recovery import Journal
 from jarvis.client.spotify import GatewaySpotifyClient, spotify_operations
 from jarvis.noaction import no_action_operation
-from jarvis.operations import Operation, Registry, Result
+from jarvis.operations import Operation, OperationError, Registry, Result, current_request, inert
+from jarvis.policy import action_hash
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -83,6 +88,8 @@ class RuntimeOptions:
     transport: Transport | None = None
     effort: config.Effort | None = None
     project_access: bool = True
+    read_only: bool = False
+    channel: str = "one-shot"
 
 
 @dataclass(slots=True)
@@ -98,25 +105,135 @@ class TesterRuntime:
     gate: CommandGate
     audit: AuditLog
     folder: Path
+    options: RuntimeOptions
+
+    def refresh(self) -> None:
+        """Re-evaluate guidance and capabilities when the session or permission mode changes."""
+        journal = self.gate.journal
+        if any(c["status"] == "verified" for c in journal.checks.values()):
+            current = checks.inventory(self.folder).key if self.gate.allowed() else ""
+            if any(
+                c["source"] != current for c in journal.checks.values() if c["status"] == "verified"
+            ):
+                journal.invalidate()
+                journal.save()
+        self.workspace.observed.clear()
+        self.agent.set_system(_prompt(self.folder, self.registry, self.gate, self.options))
+
+
+def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
+    local = bool(registry.get("read_file") and gate.allowed())
+    mode = (
+        "YOLO, no routine confirmations"
+        if gate.yolo
+        else {
+            "editor": "editor, shell denied and exact edits automatic",
+            "one-shot": "one-shot, shell asks and exact edits automatic",
+            "interactive": "Ask, confirm edits and commands"
+            if gate.confirm_edit
+            else "Auto-accept edits, confirm commands",
+        }[opts.channel]
+    )
+    if not local:
+        mode = "No local files, commands or previews"
+    elif opts.read_only:
+        mode = "read-only. No commands, previews or changes"
+    capabilities = [
+        f"Channel: {opts.channel}. Permissions: {mode}.",
+        "Local project access: " + ("available" if local else "unavailable"),
+        "Optional groups: " + ", ".join(g.name for g in registry.groups()) + ".",
+    ]
+    if local:
+        capabilities.append(
+            "Use relative paths. Review replacements. For new UI or redesigns, first call "
+            "use_tools with guides and read_guide frontend_design. Use project_repair for "
+            "repairs, rendered_ui for browser checks and documentation for guides."
+        )
+    if gate.journal.actions or gate.journal.checks:
+        capabilities.append(
+            "Runner history. Recheck current state before acting. " + gate.journal.summary()
+        )
+    if gate.journal.recovering:
+        capabilities.append(
+            "Continuation. Inspect the current files. Do not replay completed or uncertain actions."
+        )
+        if brief := gate.journal.snapshot.get("unfinished"):
+            capabilities.append(
+                "Prior request for context only. Recheck authorization. "
+                "<history>" + inert(str(brief)[:2048]) + "</history>"
+            )
+    return instructions.system_prompt(
+        folder,
+        opts.state_dir,
+        capabilities="\n".join(capabilities),
+        project_access=local,
+        warn=opts.on_warning or (lambda message: print(message, file=opts.stream or sys.stderr)),
+    )
 
 
 def _remote_edit(op: Operation, gate: CommandGate) -> Operation:
+    if op.name.startswith("artifact_"):
+        op = replace(
+            op,
+            description={
+                "artifact_create": "Create a remote document on explicit request.",
+                "artifact_update": "Update a remote document after a complete workspace_read.",
+                "artifact_delete": "Delete a remote document after a complete read.",
+                "artifact_list": "List remote documents.",
+            }[op.name],
+            verbatim=frozenset({"content"}),
+            hashed=frozenset({"content"}),
+            audit_text=False,
+        )
     if not op.side_effect:
         return op
 
     def run(args: dict[str, Any]) -> Result:
-        target = str(args.get("path") or args.get("title") or "")
+        target = str(args.get("path", ""))
+        if op.name == "artifact_create":
+            extension = artifact_extension(args["kind"], args.get("language", ""))
+            target = f"{ARTIFACTS_DIR}/{args['category']}/{slugify(args['title'])}{extension}"
         item, _, verb = op.name.partition("_")
-        action = f"{verb.capitalize()} {item}"
-        if (
-            not gate.yolo
-            and gate.confirm_edit
-            and not gate.confirm_edit(edit_preview(f"{action} {terminal_text(target)}", args))
-        ):
-            return Result("Remote edit refused.", ok=False)
-        return op.run(args)
+        verb = "replace" if args.get("overwrite") else verb
+        action = f"{verb.capitalize()} remote {item}"
+        label = f"{action} {terminal_text(target)}"
+        if "title" in args:
+            label += " " + terminal_text(args["title"])
+        request = current_request()
+        if request and request.blocked.intersection({"write_file", "run_command"}):
+            return Result(
+                "Local action refused. Do not redirect it remotely.", ok=False, category="denied"
+            )
+        if not gate.yolo and gate.confirm_edit and not gate.confirm_edit(edit_preview(label, args)):
+            return Result("Remote edit refused.", ok=False, category="denied")
+        return _record_remote(op, gate, args, target)
 
     return replace(op, run=run)
+
+
+def _record_remote(op: Operation, gate: CommandGate, args: dict[str, Any], target: str) -> Result:
+    gate.journal.begin(op.name, action_hash(op.name, args), path="remote:" + target)
+    try:
+        result = op.run(args)
+    except OperationError as exc:
+        gate.journal.finish("failed")
+        cause = exc.__cause__
+        if isinstance(cause, GatewayError) and cause.status == HTTPStatus.CONFLICT:
+            return Result(
+                "Remote conflict. Read the remote file again.",
+                ok=False,
+                category="stale",
+                dispatched=True,
+            )
+        if isinstance(cause, GatewayError):
+            category = "stale" if cause.code == "review_read" else "blocked"
+            return Result(str(exc), ok=False, category=category, dispatched=bool(cause.status))
+        raise
+    except Exception:
+        gate.journal.finish("uncertain")
+        raise
+    gate.journal.finish("ok" if result.ok else "failed")
+    return result
 
 
 def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client capabilities and command policy
@@ -132,7 +249,11 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     out = sys.stderr if opts.stream is None else opts.stream
     write_cb = opts.on_written or (lambda path, size: report_written_file(path, size, stream=out))
     project: list[Operation] = []
+    previews = Previews(folder, gate)
     if opts.project_access:
+        project.append(instructions.guide_operation(gate.budget))
+        if not opts.read_only and preview_browser(folder):
+            project.extend(previews.operations())
         project.extend(file_operations(folder, on_written=write_cb, gate=gate))
         project.append(shell_operation(folder, gate, timeout_s=timeout_s))
     ops: list[Operation] = [
@@ -144,7 +265,17 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
         *(_remote_edit(op, gate) for op in workspace.workspace_operations()),
         *(_remote_edit(op, gate) for op in ArtifactOps(workspace).operations()),
     ]
-    return coding.project_registry(ops)
+    if opts.read_only:
+        ops = [op for op in ops if not op.side_effect and not op.name.startswith("preview_")]
+    return coding.project_registry(ops, cleanup=(previews.close, workspace.observed.clear))
+
+
+def _access(folder: Path, state_dir: Path | None, *, yolo: bool) -> Callable[[], bool]:
+    bound = project.identity(folder.resolve())
+    return lambda: (
+        project.identity(folder.resolve()) == bound
+        and (yolo or trust.is_trusted(folder, state_dir))
+    )
 
 
 def build_tester_runtime(
@@ -181,6 +312,10 @@ def build_tester_runtime(
     workspace = RemoteWorkspaceClient(session)
     spotify = GatewaySpotifyClient(session)
     gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=out, audit=audit)
+    section = coding.settings(active_cfg, opts.effort or active_cfg.client.effort)
+    gate.allowed = _access(folder, opts.state_dir, yolo=yolo)
+    gate.budget = workspace.budget = section.tool_text_chars
+    gate.journal = Journal(folder.resolve(), opts.state_dir or paths.state_dir())
     registry = _tester_registry(
         folder,
         session,
@@ -190,11 +325,10 @@ def build_tester_runtime(
         timeout_s=int(active_cfg.coding.shell.timeout_s or DEFAULT_TIMEOUT_S),
         opts=opts,
     )
-    section = coding.settings(active_cfg, opts.effort or active_cfg.client.effort)
     agent = Agent(
         model,
         registry,
-        instructions.system_prompt(folder, opts.state_dir),
+        _prompt(folder, registry, gate, opts),
         audit,
         {},
         limits=replace(
@@ -216,6 +350,7 @@ def build_tester_runtime(
         gate=gate,
         audit=audit,
         folder=folder.resolve(),
+        options=opts,
     )
 
 
@@ -245,6 +380,8 @@ def run_tester_ask(
     except GatewayError as exc:
         print(f"jarvis: {exc}", file=out)
         return 1
+    finally:
+        runtime.agent.release_operations()
     print(reply)
     return 0
 

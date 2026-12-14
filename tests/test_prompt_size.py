@@ -193,3 +193,11 @@ def test_web_measurement_uses_each_workers_actual_request(
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
     assert normal["first_call"] <= 10221
     assert coding["first_call"] <= 11850
+
+
+def test_client_size_counts_only_loaded_groups(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--client", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ask"]["tools"] > data["untrusted"]["tools"]
+    assert data["ask"]["groups"]["guides"] > 0
+    assert data["ask"]["first_call"] == data["ask"]["system"] + data["ask"]["schemas"]

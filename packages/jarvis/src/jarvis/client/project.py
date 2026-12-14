@@ -1,0 +1,373 @@
+"""Read and commit a local edit against the exact file the user reviewed."""
+
+from __future__ import annotations
+
+import contextlib
+import difflib
+import os
+import secrets
+import stat
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from jarvis.client.recovery import Journal, digest
+from jarvis.operations import Result, current_request, inert
+from jarvis.policy import action_hash
+from jarvis.posixutil import (
+    O_DIRECTORY,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    fchmod_if_supported,
+    flock_exclusive,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+    from jarvis.client.gate import CommandGate
+
+LIMIT = 256 * 1024
+SCAN = 16 * 1024 * 1024
+STALE = "File or folder changed. Read it again before editing."
+
+
+def identity(path: Path) -> tuple[int, int]:
+    """Return the device and inode without resolving a final link."""
+    info = path.stat(follow_symlinks=False)
+    return info.st_dev, info.st_ino
+
+
+def _chain(root: Path, rel: Path) -> tuple[tuple[int, int], ...]:
+    result = [identity(root)]
+    current = root
+    for part in rel.parent.parts:
+        current /= part
+        if current.is_symlink():
+            raise ValueError(STALE)
+        if not current.exists():
+            break
+        result.append(identity(current))
+    return tuple(result)
+
+
+@contextlib.contextmanager
+def parent(root: Path, rel: Path, *, create: bool = False) -> Generator[int | None]:
+    """Hold each component open while descending, never following a replacement link."""
+    if os.name == "nt":
+        if not create:
+            yield None
+            return
+        # Windows releases this exclusive name on last close, including after a crash.
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_TEMPORARY
+        lock = os.open(root / ".jarvis-write.lock", flags, 0o600)
+        try:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            yield None
+        finally:
+            os.close(lock)
+        return
+    with contextlib.ExitStack() as stack:
+        fd = os.open(root, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        stack.callback(os.close, fd)
+        if create:
+            flock_exclusive(fd, nonblocking=True)
+        for part in rel.parent.parts:
+            if create:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o755, dir_fd=fd)
+            fd = os.open(part, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=fd)
+            stack.callback(os.close, fd)
+        yield fd
+
+
+def revision(info: os.stat_result) -> str:
+    """Track file identity, size, permissions and nanosecond change stamps."""
+    return digest(
+        str(
+            (
+                info.st_dev,
+                info.st_ino,
+                info.st_mode,
+                info.st_size,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+            )
+        ).encode()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Image:
+    """Bytes read from a held handle and the metadata checked on commit."""
+
+    data: bytes
+    revision: str
+    mode: int
+
+
+def image(path: Path, fd: int | None, limit: int = SCAN) -> Image:
+    """Read a bounded single-link text file and detect changes during the read.
+
+    Raises:
+        ValueError: the file cannot be safely read as a complete text preimage.
+    """
+    leaf = path.name if fd is not None else path
+    with os.fdopen(os.open(leaf, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=fd), "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
+            raise ValueError("Choose a single-link regular text file within the size limit.")
+        data = handle.read(limit + 1)
+        if len(data) != before.st_size or revision(os.fstat(handle.fileno())) != revision(before):
+            raise ValueError(STALE)
+        if b"\0" in data:
+            raise ValueError("Binary files are unsupported.")
+        data.decode()
+        return Image(data, revision(before), before.st_mode & 0o777)
+
+
+def _check_display_copy(before: bytes, after: bytes) -> None:
+    """Catch a complete line copied from the displayed read into a replacement.
+
+    Raises:
+        ValueError: a replacement copies escaped markup from the displayed text.
+    """
+    if b"&lt;" not in after and b"&gt;" not in after:
+        return
+    original = Counter(before.decode().splitlines())
+    proposed = Counter(after.decode().splitlines())
+    added = proposed - original
+    if any(inert(line) in added for line in original - proposed):
+        raise ValueError(
+            "A line matches the displayed text with escaped angle brackets. Use literal angle "
+            "brackets in code. To convert them to HTML entities, use an exact edit."
+        )
+
+
+def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
+    mode = args.get("mode", "create")
+    data = str(args["content"]).encode()
+    if mode != "edit" and "find" in args:
+        raise ValueError("Use mode edit with find.")
+    if old is None:
+        if mode in {"create", "write"}:
+            return data
+        raise ValueError("Read an existing file first.")
+    if not old.mode & 0o222:
+        raise ValueError("File is read-only.")
+    if mode == "restore" and not data:
+        return journal.restore(str(args["path"]), old.data)
+    if mode == "write" and str(args.get("reason", "")).strip():
+        _check_display_copy(old.data, data)
+        return data
+    if mode == "append":
+        return old.data + data
+    find = str(args.get("find", "")).encode()
+    if (
+        mode != "edit"
+        or not find
+        or find == old.data
+        or old.data.find(find) < 0
+        or old.data.find(find) != old.data.rfind(find)
+    ):
+        raise ValueError("Use one unique find in edit mode. Replacement needs a reason and review.")
+    return old.data.replace(find, data, 1)
+
+
+def _preview(rel: Path, old: Image | None, data: bytes, reason: str) -> str:
+    before = old.data if old else b""
+    rows = difflib.unified_diff(
+        before.decode().splitlines(keepends=True),
+        data.decode().splitlines(keepends=True),
+        fromfile="before",
+        tofile="after",
+        lineterm="",
+    )
+    return "\n".join(
+        [f"Edit local {str(rel)!r} ({len(data)} bytes) {reason!r}", *(repr(row) for row in rows)]
+    )
+
+
+@dataclass(slots=True)
+class Edit:
+    """A proposed replacement bound to the original parent chain and file."""
+
+    root: Path
+    rel: Path
+    gate: CommandGate
+    before: Image | None
+    chain: tuple[tuple[int, int], ...]
+    data: bytes
+
+    def validate(self) -> None:
+        """Recheck authority and the original directory chain.
+
+        Raises:
+            ValueError: the project changed or permission was withdrawn.
+        """
+        if not self.gate.allowed() or _chain(self.root, self.rel)[: len(self.chain)] != self.chain:
+            raise ValueError(STALE)
+        request = current_request()
+        if request and request.cancelled():
+            raise ValueError("Edit cancelled.")
+
+    def _place(self, path: Path, fd: int | None, name: Path | str, target: Path | str) -> None:
+        self.validate()
+        if self.before:
+            if image(path, fd, LIMIT) != self.before:
+                raise ValueError(STALE)
+            os.replace(name, target, src_dir_fd=fd, dst_dir_fd=fd)
+        else:
+            os.link(name, target, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+
+    def commit(self, args: dict[str, Any]) -> None:
+        """Publish through the held parent after the receipt intent is durable.
+
+        Raises:
+            OSError: the file could not be published.
+            ValueError: the file changed while the proposed bytes were prepared.
+        """
+        self.validate()
+        path = self.root / self.rel
+        journal = self.gate.journal
+        normalized = {**args, "path": self.rel.as_posix()}
+        normalized.pop("reason", None)
+        journal.begin(
+            "write_file",
+            action_hash("write_file", normalized),
+            path=self.rel.as_posix(),
+            before=self.before.data if self.before else None,
+            after=self.data,
+        )
+        try:
+            self._publish(path)
+        except OSError, ValueError:
+            journal.finish("failed")
+            raise
+        journal.finish("ok")
+
+    def _publish(self, path: Path) -> None:
+        with parent(self.root, self.rel, create=True) as fd:
+            self.validate()
+            target = path if fd is None else self.rel.name
+            temp = path.with_name(".jarvis-" + secrets.token_hex(12))
+            name = temp if fd is None else temp.name
+            handle = os.open(
+                name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | O_NOFOLLOW, 0o600, dir_fd=fd
+            )
+            try:
+                with os.fdopen(handle, "wb") as stream:
+                    stream.write(self.data)
+                    fchmod_if_supported(stream.fileno(), self.before.mode if self.before else 0o600)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    written = revision(os.fstat(stream.fileno()))
+                staged = image(temp, fd, LIMIT)
+                if staged.revision != written or staged.data != self.data:
+                    raise ValueError(STALE)
+                self._place(path, fd, name, target)
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=fd)
+
+
+def _check_entry(rel: Path, before: Image | None) -> None:
+    request = current_request()
+    if request:
+        listed = next(
+            (
+                ref
+                for heard in reversed(request.heard_text)
+                for ref in heard.entries
+                if ref.namespace == "local" and ref.path == rel.as_posix()
+            ),
+            None,
+        )
+        if listed and (not before or listed.revision != before.revision):
+            raise ValueError(STALE)
+
+
+def write(
+    root: Path,
+    rel: Path,
+    args: dict[str, Any],
+    gate: CommandGate,
+    notify: Callable[[Path, int], None],
+) -> Result:
+    """Review the complete diff or require a current model-visible read for edits.
+
+    Raises:
+        ValueError: the target changed or the proposed text is unsupported.
+    """
+    path = root / rel
+    request = current_request()
+    if request and rel.as_posix() in request.refused_files:
+        return Result(
+            "Local change refused. Leave this file unchanged.", ok=False, category="denied"
+        )
+    chain = _chain(root, rel)
+    before = None
+    if path.exists():
+        with parent(root, rel) as fd:
+            before = image(path, fd, LIMIT)
+            if not os.access(path, os.W_OK):
+                raise ValueError("File is read-only.")
+    data = _change(before, {**args, "path": rel.as_posix()}, gate.journal)
+    if len(data) > LIMIT or b"\0" in data:
+        raise ValueError("Choose UTF-8 text within the write limit.")
+    if before and before.data == data:
+        return Result("Already matches. No change.", ok=False, category="stale")
+    if refusal := _review(rel, before, args, gate, data):
+        return refusal
+    edit = Edit(root, rel, gate, before, chain, data)
+    edit.commit(args)
+    notify(rel, len(data))
+    return Result(
+        f"Wrote local {rel.as_posix()} ({len(data)} bytes).",
+        acted=True,
+        change=(before.data.decode() if before else "", data.decode()),
+    )
+
+
+def _review(
+    rel: Path, before: Image | None, args: dict[str, Any], gate: CommandGate, data: bytes
+) -> Result | None:
+    request = current_request()
+    seen = request.inspections.get(rel.as_posix()) if request else None
+    if not seen:
+        _check_entry(rel, before)
+    replace = before is not None and args.get("mode") == "write"
+    if (
+        before
+        and seen
+        and (seen[0] != before.revision or (replace and seen[1] != len(before.data)))
+    ):
+        raise ValueError(STALE)
+    review = gate.review_edit or gate.confirm_edit if replace else gate.confirm_edit
+    if replace and not review:
+        if request:
+            request.refused_files.add(rel.as_posix())
+        return Result(
+            "Replacement needs interactive diff review. Use exact edits.",
+            ok=False,
+            category="blocked",
+        )
+    if review and (replace or not gate.yolo):
+        if not review(_preview(rel, before, data, str(args.get("reason", "")))):
+            if request:
+                request.refused_files.add(rel.as_posix())
+            return Result(
+                "Local edit refused. Leave the file unchanged.", ok=False, category="denied"
+            )
+    elif (
+        before
+        and request
+        and (not seen or seen[1] != len(before.data) or request.message <= seen[2])
+    ):
+        return Result(
+            "Read this whole file in the current request before editing.",
+            ok=False,
+            category="stale",
+        )
+    return None
