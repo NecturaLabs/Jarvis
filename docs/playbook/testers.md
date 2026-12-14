@@ -32,8 +32,17 @@ Check a search, a page read, an artifact preview and the result in `/steps`.
 3. Have them open the web chat once, sign in and accept the current terms of use.
 4. Set a tier if different from T1 (default):
    `uv run python -m jarvis.webchat --state-dir <dir> --tier T2 <account>` or use **Whitelist & users > Accounts**.
-5. Point them to **Install CLI & ACP** below the starter prompts for the development build.
-   The login command uses the backend HTTPS origin. For a tagged build, share its release installer.
+5. Point them to **CLI & ACP** in the desktop sidebar. For a separate tagged
+   build, share its release installer.
+
+## Verify the service installer
+
+Build the site with its public `--page` and backend `--api` origins. The site builder uses
+`tools/build_user_wheel.py` to package the client and fills in `scripts/install-client.sh`
+and `scripts/install-client.ps1`. Both download the same wheel and verify its SHA-256
+before installing it. Run `tools/check_user_package.py --wheel <path>` on the wheel
+under `cli/`. Check a fresh sign-in and an update with an existing account. A different
+gateway must leave that sign-in alone.
 
 ## Monitor usage and cache hits
 

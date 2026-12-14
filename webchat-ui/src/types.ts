@@ -37,7 +37,7 @@ export interface RunInfo {
   /** When it began, in Unix seconds. */
   started_at: number;
 }
-export type ActiveView = "chat" | "files" | "artifacts" | "memory" | "voices";
+export type ActiveView = "chat" | "install" | "files" | "artifacts" | "memory" | "voices";
 
 /** How chat times are written: "4:54 PM" or "16:54". */
 export type TimeFormat = "12h" | "24h";

@@ -3687,3 +3687,26 @@ def test_opening_a_quiet_chat_restores_its_transcript(site: tuple[Server, str]) 
     assert status == 200
     assert kept.exists()
     assert not kept.with_name(f"{session}{COLD_SUFFIX}").exists()
+
+
+def test_site_offers_one_installer_for_the_gateway_client(tmp_path: Path) -> None:
+    import zipfile  # ruff: ignore[import-outside-top-level] - inspect a built wheel
+
+    tool = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "webchat_site.py"))
+    page, api = "https://chat.example.com", "https://api.example.com"
+    tool["build"](api, tmp_path, page=page)
+    assert f'name="jarvis-install" content="{page}"' in (tmp_path / "index.html").read_text()
+    (wheel,) = tmp_path.rglob("jarvis-*.whl")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    for ext in ("sh", "ps1"):
+        body = (tmp_path / f"install.{ext}").read_text()
+        assert f"{page}/{wheel.relative_to(tmp_path).as_posix()}#sha256={digest}" in body
+        assert "login --if-needed" in body
+        assert api in body
+    with zipfile.ZipFile(wheel) as archive:
+        assert api.encode() in archive.read("jarvis/client/build_info.py")
+        assert "jarvis/client/acp.py" in archive.namelist()
+        assert not any("jarvis_host" in name for name in archive.namelist())
+    for bad in ("https://example.com';echo", "https://example.com/other", "https://a\nls"):
+        with pytest.raises(ValueError, match="HTTPS origin"):
+            tool["build"](api, tmp_path, page=bad)

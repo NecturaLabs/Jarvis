@@ -1731,3 +1731,17 @@ def test_acp_next_prompt_can_start_as_soon_as_the_reply_arrives(
     params = {"sessionId": json.loads(out.getvalue())["result"]["sessionId"], "prompt": "work"}
     server.handle_message({"id": 2, "method": "session/prompt", "params": params})
     assert json.loads(out.getvalue().splitlines()[-1])["result"]["stopReason"] == "end_turn"
+
+
+def test_installer_login_preserves_existing_credentials(
+    signed_client: CliContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = Mock(side_effect=AssertionError("Unexpected device grant"))
+    monkeypatch.setattr("jarvis.client.cli.start_device_login", start)
+    parser = user_cli.build_parser()
+    saved = creds_mod.load(state_dir=tmp_path)
+    assert saved
+    for gateway, code in [(saved.server, 0), ("https://another.example.com", 2)]:
+        args = parser.parse_args(["login", "--if-needed", "--server", gateway])
+        assert cmd_login(args, ctx=signed_client) == code
+        assert creds_mod.load(state_dir=tmp_path) == saved

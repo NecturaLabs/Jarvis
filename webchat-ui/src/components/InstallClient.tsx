@@ -1,93 +1,99 @@
 import { useState } from "react";
-import { ChevronRight, SquareTerminal } from "lucide-react";
-import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
-import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
-} from "@/components/ui/dialog";
-import { API } from "@/lib/api";
+import { Check, CodeXml, Copy, SquareTerminal } from "lucide-react";
+import { useReplyCopy } from "@/components/ReplyActions";
 
-export const INSTALL = 'uv tool install --python 3.14 "jarvis @ https://github.com/NecturaLabs/Jarvis/archive/refs/heads/dev.zip#subdirectory=packages/jarvis"';
+const SITE = typeof document === "undefined" ? "" :
+  document.querySelector<HTMLMetaElement>('meta[name="jarvis-install"]')?.content ?? "";
 
-// The gateway can be on a different origin. Only put a shell-safe origin on the clipboard.
-export function loginCommand(gateway: string) {
-  const login = "jarvis login";
-  try {
-    const url = new URL(gateway);
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return login;
-    if (!/^[a-z0-9.-]+$/.test(url.hostname) && url.hostname !== "[::1]") return login;
-    return login + " --server " + url.origin;
-  } catch {
-    return login;
-  }
+export function installCommand(origin: string, windows: boolean) {
+  if (!/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin)) return "";
+  return windows ? "irm " + origin + "/install.ps1 | iex" : "curl -fsSL " + origin + "/install.sh | sh";
 }
 
-function Command({ label, text }: { label: string; text: string }) {
-  const { copied, copy, notice } = useReplyCopy(text, label);
-  return (
-    <div>
-      <div className="flex items-start gap-2 rounded-lg border border-border bg-subtle p-1">
-        <code dir="ltr" className="min-w-0 flex-1 select-all py-2 pl-2 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
-          {text}
-        </code>
-        <ReplyActions label={label} copied={copied} onCopy={copy} copyLabel={"Copy " + label} />
-      </div>
-      <span role="status" className={copied ? "sr-only" : "text-xs text-error-text"}>{notice}</span>
-    </div>
+export const hasInstaller = Boolean(installCommand(SITE, false));
+
+export function InstallClient({ origin = SITE }: { origin?: string }) {
+  const [windows, setWindows] = useState(() =>
+    typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
   );
-}
-
-export function InstallSteps({ gateway }: { gateway: string }) {
+  const command = installCommand(origin, windows);
+  if (!command) return null;
   return (
-    <ol className="grid list-decimal gap-5 pl-5 text-sm text-muted-foreground marker:font-semibold marker:text-foreground">
-      <li className="space-y-2 pl-1">
-        <h3 className="font-semibold text-foreground">Install the client</h3>
-        <p>
-          Install <a className="text-foreground underline underline-offset-2" href="https://docs.astral.sh/uv/getting-started/installation/" target="_blank" rel="noreferrer">uv</a>,
-          then run this in your terminal for the development build.
+    <section aria-label="Install CLI & ACP" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="mx-auto w-full max-w-[43rem] px-6 pb-12 pt-[clamp(2.5rem,13dvh,9rem)]">
+        <img src="/mark.svg" width={44} height={44} alt="" className="mb-5" />
+        <h2 className="font-display text-[1.75rem] font-semibold leading-tight tracking-[-0.03em]">
+          Install CLI &amp; ACP
+        </h2>
+        <p className="mt-2 text-[0.9375rem] leading-6 text-muted-foreground">
+          One installation connects your terminal and editor to this Jarvis account.
         </p>
-        <Command label="install command" text={INSTALL} />
-      </li>
-      <li className="space-y-2 pl-1">
-        <h3 className="font-semibold text-foreground">Sign in on this computer</h3>
-        <Command label="login command" text={loginCommand(gateway)} />
-        <p>Open the link and select Allow if the browser code matches your terminal.</p>
-      </li>
-      <li className="space-y-2 pl-1">
-        <h3 className="font-semibold text-foreground">Start a terminal chat</h3>
-        <p>Run this in your project folder. Trust the folder to enable local tools.</p>
-        <Command label="CLI command" text="jarvis" />
-      </li>
-      <li className="space-y-2 pl-1">
-        <h3 className="font-semibold text-foreground">Connect an editor with ACP</h3>
-        <p>Add a local stdio agent with command <code>jarvis</code> and one argument, <code>acp</code>.</p>
-        <Command label="ACP command" text="jarvis acp" />
-      </li>
-    </ol>
+
+        <div className="mt-8 flex items-center justify-between gap-4">
+          <h3 className="text-sm font-semibold">{windows ? "Run in PowerShell" : "Run in your terminal"}</h3>
+          <div role="group" aria-label="Operating system" className="inline-flex gap-0.5 rounded-lg border border-border bg-subtle p-0.5">
+            {["macOS / Linux", "Windows"].map((label, index) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={windows === (index === 1)}
+                onClick={() => setWindows(index === 1)}
+                className="min-h-8 rounded-md px-3 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-elevated aria-pressed:text-foreground aria-pressed:shadow-xs"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <CommandLine key={command} label="install" command={command} />
+        <p className="mt-3 text-[0.8125rem] leading-5 text-muted-foreground">
+          On first sign-in, open the link and approve the code if it matches your terminal.
+        </p>
+        <dl className="mt-9 divide-y divide-border border-t border-border text-sm">
+          <div className="grid grid-cols-[1fr_15rem] items-center gap-4 py-3">
+            <dt className="inline-flex items-center gap-2 font-medium">
+              <SquareTerminal aria-hidden="true" className="size-4 text-muted-foreground" />
+              Terminal
+            </dt>
+            <dd><CommandLine label="CLI" command="jarvis" /></dd>
+          </div>
+          <div className="grid grid-cols-[1fr_15rem] items-center gap-4 py-3">
+            <dt className="inline-flex items-center gap-2 font-medium">
+              <CodeXml aria-hidden="true" className="size-4 text-muted-foreground" />
+              Editor (ACP)
+            </dt>
+            <dd><CommandLine label="ACP" command="jarvis acp" /></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
   );
 }
 
-export function InstallClient() {
-  const [open, setOpen] = useState(false);
+function CommandLine({ command, label }: { command: string; label: "install" | "CLI" | "ACP" }) {
+  const setup = label === "install";
+  const { copied, copy, notice } = useReplyCopy(command, setup ? "Install command" : label + " command");
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        aria-haspopup="dialog"
-        className="mx-auto mt-auto inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+    <>
+      <button
+        type="button"
+        aria-label={"Copy " + label + " command"}
+        onClick={copy}
+        className={
+          "group flex w-full items-center justify-between gap-3 border text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-active " +
+          (setup ? "mt-3 min-h-14 rounded-xl border-border bg-code-bg px-4 py-3" : "min-h-10 rounded-lg border-transparent px-3")
+        }
       >
-        <SquareTerminal className="size-4" aria-hidden="true" />
-        Install CLI &amp; ACP
-        <ChevronRight className="size-3.5" aria-hidden="true" />
-      </DialogTrigger>
-      <DialogContent className="sm:w-[min(36rem,calc(100%-2rem))]">
-        <DialogHeader>
-          <DialogTitle>Install Jarvis</DialogTitle>
-          <DialogDescription>The terminal and your editor share one installation and sign-in.</DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain pr-1">
-          {open && <InstallSteps gateway={API || window.location.origin} />}
-        </div>
-      </DialogContent>
-    </Dialog>
+        <code className="min-w-0 select-text overflow-x-auto whitespace-nowrap font-mono text-[0.84375rem] leading-5 text-foreground" dir="ltr">
+          {command}
+        </code>
+        <span aria-hidden="true" className="inline-flex min-w-18 shrink-0 items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground group-hover:text-foreground">
+          {copied ? <><Check className="size-4 text-ok" />Copied</> : <><Copy className="size-4" />Copy</>}
+        </span>
+      </button>
+      <span role="status" className={copied ? "sr-only" : "text-xs text-error-text"}>
+        {notice && !copied ? "Clipboard unavailable. Select the command to copy it." : notice}
+      </span>
+    </>
   );
 }

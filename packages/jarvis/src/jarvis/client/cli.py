@@ -115,6 +115,14 @@ def cmd_server(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     return 0
 
 
+def _existing_login(current: str, server: str, out: TextIO) -> int:
+    if current != server:
+        print("Already signed in elsewhere. Run jarvis logout to switch.", file=sys.stderr)
+        return 2
+    print("Already signed in.", file=out)
+    return 0
+
+
 def cmd_login(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
     """Sign this computer in to the Jarvis gateway using RFC 8628 device grant."""
     env = ctx or CliContext()
@@ -127,12 +135,14 @@ def cmd_login(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         try:
             raw_server = env.prompt("Jarvis server HTTPS URL: ").strip()
         except EOFError, KeyboardInterrupt:
-            return 2
+            raw_server = ""
     if not raw_server:
         print("jarvis: pass --server <HTTPS URL> or run `jarvis server <HTTPS URL>`.", file=err)
         return 2
     try:
         server = creds_mod.normalize_server_url(raw_server)
+        if getattr(args, "if_needed", False) and (saved := creds_mod.load(state_dir=env.state_dir)):
+            return _existing_login(saved.server, server, out)
         started = start_device_login(server, transport=env.transport)
     except (ValueError, GatewayError) as exc:
         print(f"jarvis: {exc}", file=err)

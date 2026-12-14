@@ -9,9 +9,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - Redirected terminal output stays plain even when the environment forces colour.
-
-- The signed-in home page offers installation commands for the terminal and ACP.
-  Editors can now cancel a running prompt and see which target a tool is using.
+- One command on the desktop **CLI & ACP** page installs both clients from the site
+  and starts sign-in. Copy `jarvis` or `jarvis acp` to launch either client.
+- Editors can now cancel a running prompt and see which target a tool is using.
 - The terminal keeps listening while Usage loads. The command menu stays open
   when you type a full command or delete a letter. Shift+Tab sits beside the mode.
 - User messages and replies have local times. Replies show duration and generation

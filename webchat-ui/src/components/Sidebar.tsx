@@ -10,6 +10,7 @@ import {
   Plus,
   Settings,
   ShieldCheck,
+  SquareTerminal,
   Sun,
   Trash2,
   ListPlus,
@@ -35,6 +36,8 @@ interface SidebarProps {
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
+  installActive?: boolean;
+  onOpenInstall?: () => void;
   onOpenSettings: () => void;
   onOpenConnections: () => void;
   onOpenWhitelist: () => void;
@@ -63,6 +66,8 @@ export function Sidebar({
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
+  installActive,
+  onOpenInstall,
   onOpenSettings,
   onOpenConnections,
   onOpenWhitelist,
@@ -429,6 +434,21 @@ export function Sidebar({
               >
                 <Link2 className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
                 <span className="truncate">Connections</span>
+              </button>
+            ) : null}
+
+            {onOpenInstall ? (
+              <button
+                type="button"
+                aria-current={installActive ? "page" : undefined}
+                onClick={onOpenInstall}
+                className={cn(
+                  "hidden min-h-8.5 w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[0.83rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:flex",
+                  installActive ? "bg-active text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <SquareTerminal className="size-4 shrink-0" aria-hidden="true" />
+                CLI &amp; ACP
               </button>
             ) : null}
 

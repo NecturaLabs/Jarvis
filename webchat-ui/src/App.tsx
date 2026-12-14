@@ -1,4 +1,5 @@
 import * as React from "react";
+import { InstallClient, hasInstaller } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
 import { forgetDeviceCode, pendingDeviceCode } from "@/lib/devices";
@@ -275,6 +276,19 @@ export function App() {
   const [updateDismissed, setUpdateDismissed] = React.useState(false);
 
   const [activeView, setActiveView] = React.useState<ActiveView>("chat");
+  const [showInstaller, setShowInstaller] = React.useState(false);
+  React.useEffect(() => {
+    if (!hasInstaller) return;
+    const desktop = window.matchMedia("(min-width: 1024px) and (not (pointer: coarse))");
+    const sync = () => {
+      setShowInstaller(desktop.matches);
+      if (!desktop.matches) setActiveView((view) => view === "install" ? "chat" : view);
+    };
+    sync();
+    desktop.addEventListener("change", sync);
+    return () => desktop.removeEventListener("change", sync);
+  }, []);
+
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [chats, setChats] = React.useState<ChatListItem[]>([]);
   const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
@@ -640,7 +654,7 @@ export function App() {
     }
   }, []);
 
-  const headerHeading =
+  const headerHeading = activeView === "install" ? "CLI & ACP" :
     activeView === "files"
       ? "Workspace files"
       : activeView === "artifacts"
@@ -675,7 +689,9 @@ export function App() {
     }
 
     let baseTitle: string;
-    if (activeView === "files") {
+    if (activeView === "install") {
+      baseTitle = "CLI & ACP · Jarvis";
+    } else if (activeView === "files") {
       baseTitle = selectedFile?.name
         ? `${selectedFile.name} · Files · Jarvis Chat`
         : "Workspace files · Jarvis Chat";
@@ -3155,6 +3171,8 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
+        installActive={activeView === "install"}
+        onOpenInstall={showInstaller ? () => changeView("install") : undefined}
         onOpenSettings={() => void openSettings()}
         onOpenConnections={() => void openConnections()}
         onOpenWhitelist={() => void openWhitelist()}
@@ -3253,6 +3271,8 @@ export function App() {
             />
           </TimeFormatContext.Provider>
         ) : null}
+
+        {activeView === "install" && showInstaller ? <InstallClient /> : null}
 
         {activeView === "files" ? (
           <FilesView

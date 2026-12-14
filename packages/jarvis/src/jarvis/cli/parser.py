@@ -90,6 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override gateway HTTPS URL (default: configured or built-in server).",
     )
 
+    login.add_argument(
+        "--if-needed", action="store_true", help="Keep an existing sign-in when installing."
+    )
+
     sub.add_parser("logout", help="Revoke this computer's sign-in and clear local tokens.")
 
     server = sub.add_parser("server", help="Show, set, or reset the backend server URL.")

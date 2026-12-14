@@ -5,8 +5,9 @@ its own conversations, persona, voice preference, memories and workspace.
 When several requests open a new profile’s chat database together, one sets it up before
 the others read or save messages. Other profiles can open their databases independently.
 
-On the signed-in home page, **Install CLI & ACP** opens the [client setup steps](testers.md).
-The login command uses the backend origin even when the page is hosted separately.
+On a site built with a public page origin, **CLI & ACP** opens a separate page
+from the desktop sidebar after sign-in. One command [installs both clients](testers.md) and
+starts sign-in with the same gateway as the page.
 
 ## Run it
 
@@ -246,8 +247,10 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 The page can be served by a static host such as Netlify while the backend stays on this PC,
 reached through a tunnel on its own HTTPS name under the same site (for example the page at
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
-working across both names. Build the page with tools/webchat_site.py --api <backend origin>
---out <folder>, deploy the folder, and start the backend with --origin <backend origin> and
+working across both names. Build the page with
+`python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
+Netlify supplies the public page origin automatically. Without a page origin the build
+omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or

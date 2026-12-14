@@ -13,6 +13,9 @@ origin), so it can be served apart from the PC. The output folder holds the page
 import argparse
 import hashlib
 import json
+import os
+import re
+import runpy
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -99,13 +102,39 @@ def _copy_voice_demos(out: Path) -> str:
     return digest.hexdigest()[:8]
 
 
-def build(api: str, out: Path) -> None:
+def _installers(api: str, page: str, out: Path) -> str:
+    """Publish the same client and gateway as the page. Only interpolate HTTPS origins.
+
+    Raises:
+        ValueError: an origin is unsafe in a command or an HTML attribute.
+    """
+    for value in (api, page):
+        if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", value):
+            raise ValueError("Expected a plain HTTPS origin for the client installer.")
+    tools = Path(__file__).resolve().parent
+    builder = runpy.run_path(str(tools / "build_user_wheel.py"))
+    wheel: Path = builder["build_wheel"](out / "cli", server_url=api)
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    release = wheel.parent / digest[:16]
+    release.mkdir(exist_ok=True)
+    for asset in (wheel, wheel.with_suffix(".whl.sha256")):
+        asset.replace(release / asset.name)
+    url = f"{page}/cli/{release.name}/{wheel.name}#sha256={digest}"
+    for ext in ("sh", "ps1"):
+        script = (tools.parent / "scripts" / f"install-client.{ext}").read_text(encoding="utf-8")
+        body = script.replace("@WHEEL@", url).replace("@GATEWAY@", api)
+        (out / f"install.{ext}").write_text(body, encoding="utf-8", newline="\n")
+    return f'<meta name="jarvis-install" content="{page}">'
+
+
+def build(api: str, out: Path, *, page: str = "") -> None:
     """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
+    client = _installers(api, page, out) if page else ""
     hashed: dict[str, str] = {}
     for name in LEAF_ASSETS:
         data = (UI / name).read_bytes()
@@ -135,7 +164,7 @@ def build(api: str, out: Path) -> None:
                 raise SystemExit(msg)
             html = html.replace(
                 marker,
-                f'<meta name="jarvis-api" content="{api}">\n'
+                f'<meta name="jarvis-api" content="{api}">\n  {client}\n'
                 f'  <link rel="preconnect" href="{api}" crossorigin>',
             )
             build_id = hashlib.sha256(
@@ -180,8 +209,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build the browser chat page as a static site.")
     parser.add_argument("--api", type=origin, required=True, help="the backend's HTTPS origin")
     parser.add_argument("--out", type=Path, required=True, help="the folder to write")
+    parser.add_argument(
+        "--page",
+        type=origin,
+        default=os.environ.get("URL") if os.environ.get("NETLIFY") else None,
+        help="Public site origin for the CLI and ACP installers (automatic on Netlify).",
+    )
     args = parser.parse_args()
-    build(args.api, args.out)
+    build(args.api, args.out, page=args.page or "")
     print(f"Wrote the page for {args.api} to {args.out}")
 
 

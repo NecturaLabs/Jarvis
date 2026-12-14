@@ -29,7 +29,10 @@ export const TabsList = React.forwardRef<
     const list = innerRef.current;
     if (!list) return;
     const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
-    if (!active) return;
+    if (!active) {
+      setThumb((prev) => prev.ready ? { ...prev, ready: false } : prev);
+      return;
+    }
     setThumb((prev) => {
       const next = { left: active.offsetLeft, width: active.offsetWidth, ready: true };
       if (prev.ready && prev.left === next.left && prev.width === next.width) return prev;
