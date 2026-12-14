@@ -31,8 +31,9 @@ Open the link in your terminal, check that the browser shows the same code and s
 
 The CLI installed from Jarvis Web checks for a newer build when you open a chat and
 every hour afterward. Run `jarvis update` to install it immediately. Jarvis downloads the
-wheel from Jarvis Web and checks its SHA-256 checksum. When you see “Restart to update”
-or “Restart CLI”, close and reopen Jarvis. Your sign-in and conversations stay in place.
+wheel from Jarvis Web and checks its SHA-256 checksum. When the version line says
+“restart to update” or “restart CLI”, close and reopen Jarvis. Your sign-in and
+conversations stay in place.
 
 If your client lacks automatic updates, run the current installation command from
 **CLI & ACP** on Jarvis Web once. To change gateways,

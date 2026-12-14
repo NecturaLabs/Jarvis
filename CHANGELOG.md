@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI status line shows used and total RAM and VRAM alongside the percentages.
+  When an update is ready, the version line shows the current and new builds
+  and tells you to restart.
+
 - `jarvis acp` accepts `--coding` and uses the CLI’s thinking effort levels.
   Editors receive the final answer once, including code with angle brackets.
   Threads can open when the editor offers a tool bridge. Jarvis leaves it unused.
@@ -35,7 +39,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The CLI installed from Jarvis Web checks for a newer build when you open
   an interactive chat and every hour afterward.
-  A yellow notice beside the version tells you when to restart the CLI.
   Run `jarvis update` to install the same build from Jarvis Web immediately.
   The banner shows the build number, date, model, effort and working directory.
   Scroll with the mouse wheel or Page Up and Page Down while the banner and

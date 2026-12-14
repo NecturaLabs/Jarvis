@@ -1121,7 +1121,9 @@ def test_tiny_kitty_prioritizes_recent_reply_over_banner() -> None:
     assert "Ask" in rows[-1]
 
 
-@pytest.mark.parametrize(("width", "height"), [(28, 14), (40, 18), (80, 24), (208, 45)])
+@pytest.mark.parametrize(
+    ("width", "height"), [(28, 14), (40, 18), (56, 18), (66, 18), (80, 24), (208, 45)]
+)
 def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
     width: int, height: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1132,7 +1134,7 @@ def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
     )
     monkeypatch.setattr(build_info, "BUILD_NUMBER", 1446)
     monkeypatch.setattr(build_info, "BUILD_DATE", "14/12/2026")
-    status = StatusInfo("demo", title="Notes", update="Restart to update")
+    status = StatusInfo("demo", title="Notes", update_target="b1503")
     output.start_chat(status)
     console = TuiConsole(file=io.StringIO())
     console.frames = output
@@ -1153,11 +1155,15 @@ def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
                 "".join(screen.data_buffer[y][x].char for x in range(width)).rstrip()
                 for y in range(height)
             ]
-            assert "Version: b1446" in rows[0]
-            assert "Restart" in rows[0]
-            if width >= 80:
-                assert "Version: b1446 (14/12/2026)  Restart to update" in rows[0]
-            assert "ansiyellow" in screen.data_buffer[0][rows[0].index("Restart")].style
+            assert "14/12/2026" not in rows[0]
+            assert "restart to update" in rows[0]
+            if width >= 56:
+                assert "(b1446 > b1503)" in rows[0]
+            if width >= 66:
+                assert (
+                    "Version: new version available, restart to update (b1446 > b1503)" in rows[0]
+                )
+            assert "ansiyellow" in screen.data_buffer[0][rows[0].index("restart")].style
             for y, label in enumerate(("Version:", "Model:", "Working Directory:")):
                 assert "nodim" in screen.data_buffer[y][rows[y].index(label)].style
             assert "Version:" in rows[0]

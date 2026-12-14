@@ -10,12 +10,16 @@ parallel. It loads the voice detector only when wake listening starts.
 On Linux and macOS, Jarvis pins the banner in terminals with at least 12 rows.
 Windows uses native scrollback and a static banner. Use `jarvis update` to check for updates there.
 Shell and edit approvals appear above the prompt. Esc cancels. For long requests, use Page Down to review the full action before approving.
-The banner lists the release build and date, model, effort and working directory.
-A yellow message beside the version tells you when to restart for an update.
+The banner lists the build and date, model, effort and working directory.
+Once Jarvis verifies an update, the build and date give way to a restart message
+with the current and new builds, such as `(b1400 > b1401)`.
 Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt. Hold Shift while selecting text in Kitty.
 The input stays between two lines at the bottom of the terminal, even while a reply
 streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
 The status line shows permissions, context usage (CTX) and the readings that fit.
+RAM and VRAM show used and total memory in whole gigabytes, such as
+`RAM 12/16 GB (75%)`. Jarvis calculates the percentage before rounding the
+memory sizes. Narrow terminals can show just the percentages.
 Percentages turn yellow at 80% and red at 100%.
 Open `/status` for the full details. Shift+Tab changes permissions.
 Recording and exit hints take priority in narrow terminals. The interactive client scrolls

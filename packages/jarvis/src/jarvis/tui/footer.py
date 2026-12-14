@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from rich.text import Text
 
     from jarvis.config import Effort
+    from jarvis.tui.monitor import Resources
 
 
 _HINT_COLUMNS = 56
@@ -34,7 +35,7 @@ def metric_parts(line: str) -> list[tuple[str, str]]:
     """Keep labels and padding neutral, including on the busy toolbar."""
     parts: list[tuple[str, str]] = []
     start = 0
-    for match in re.finditer(r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(\d+)%", line):
+    for match in re.finditer(r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(?:\d+/\d+ GB \()?(\d+)%", line):
         parts.extend(
             [
                 ("", line[start : match.start(1)]),
@@ -66,7 +67,8 @@ class StatusInfo:
     notice: str = ""
     title: str = ""
     update: str = ""
-    resources: tuple[tuple[str, int], ...] = ()
+    update_target: str = ""
+    resources: Resources = ()
     ci: str = ""
     revision: str = ""
     declarations: int | None = None
@@ -74,11 +76,25 @@ class StatusInfo:
     steps: deque[Text] = field(default_factory=lambda: deque(maxlen=64))
 
     def resource_line(self, room: int) -> str:
-        """Fit complete counter labels, never a partial reading."""
-        parts = [f"{label} {value:>2}%" for label, value in self.resources]
-        while parts and len("   ".join(parts)) > room:
-            parts.pop()
-        return "   ".join(parts)
+        """Keep the percentages visible before spending spare columns on capacities."""
+        parts: list[str] = []
+        expanded: dict[int, str] = {}
+        for label, value in self.resources:
+            percent = value if isinstance(value, int) else value.percent
+            compact = f"{label} {percent:>2}%"
+            width = len(compact) + (1 if parts else 0)
+            if width > room:
+                break
+            room -= width
+            if not isinstance(value, int):
+                expanded[len(parts)] = f"{label} {value.used_gb}/{value.total_gb} GB ({percent}%)"
+            parts.append(compact)
+        for index, reading in expanded.items():
+            extra = len(reading) - len(parts[index])
+            if extra <= room:
+                parts[index] = reading
+                room -= extra
+        return ("   " if room >= 2 * (len(parts) - 1) else " ").join(parts)
 
     def project_details(self) -> list[tuple[str, str]]:
         """Expose full values in Status even when the editor has no room for them."""
@@ -127,10 +143,11 @@ class StatusInfo:
         for item in (tests, context):
             if item and len(item) + 3 <= room:
                 right.append(item)
-                room -= len(item) + 3
-        if metrics := self.resource_line(room - 3):
+                room -= len(item) + 1
+        if metrics := self.resource_line(room - 1):
             right.append(metrics)
-        return left, "   ".join(right)
+            room -= len(metrics) + 1
+        return left, ("   " if room >= 2 * len(right) else " ").join(right)
 
     def _location(self, room: int) -> str:
         location = fit(self.cwd + (f" ({self.branch})" if self.branch else ""), room)

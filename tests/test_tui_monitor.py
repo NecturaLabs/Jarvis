@@ -17,6 +17,7 @@ from jarvis.client import build_info, client, gate, trust
 from jarvis.tui import monitor
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
+from jarvis.tui.viewport import banner_lines
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,6 +41,48 @@ def test_processor_memory_and_largest_gpu(tmp_path: Path) -> None:
     (proc / "stat").write_text("cpu invalid")
     (proc / "meminfo").write_text("MemTotal: 0 kB\n")
     assert dict(sampler.read()) == {"GPU": 17, "VRAM": 25}
+
+
+def test_memory_readings_fit_the_footer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    (tmp_path / "meminfo").write_text(
+        f"MemTotal: {60 * 1024**2} kB\nMemAvailable: {16 * 1024**2} kB\n"
+    )
+    device = tmp_path / "card0" / "device"
+    device.mkdir(parents=True)
+    (device / "mem_info_vram_total").write_text(str(16 * 1024**3))
+    (device / "mem_info_vram_used").write_text(str(13 * 1024**3 + 256 * 1024**2))
+    (device / "gpu_busy_percent").write_text("21")
+    sampler = monitor.Sampler(tmp_path, tmp_path)
+    status = StatusInfo("work", resources=sampler.read())
+    row = status.session_line(100)
+    full = "RAM 44/60 GB (73%)   GPU 21%   VRAM 13/16 GB (83%)"
+    assert fragment_list_to_text(row).endswith(full)
+    assert ("System", full) in status.project_details()
+    assert ("dim", "73%") in row
+    assert ("ansiyellow", "83%") in row
+    compact = "RAM 73%   GPU 21%   VRAM 83%"
+    assert status.resource_line(len(compact)) == compact
+    status.context_pct = 38
+    status.resources = (("CPU", 5), *status.resources)
+    normal = fragment_list_to_text(status.session_line(80))
+    assert "CTX 38% CPU  5% RAM 44/60 GB (73%) GPU 21% VRAM 13/16 GB (83%)" in normal
+    for width in range(12, 110):
+        line = fragment_list_to_text(status.session_line(width))
+        assert get_cwidth(line) <= width
+        assert line.count(" GB") == line.count("%)") == line.count("/")
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert all("ansi" not in part[0] for part in status.session_line(100))
+
+
+def test_impossible_memory_readings_are_omitted(tmp_path: Path) -> None:
+    (tmp_path / "meminfo").write_text("MemTotal: 8388608 kB\nMemAvailable: 8388609 kB\n")
+    device = tmp_path / "card0" / "device"
+    device.mkdir(parents=True)
+    (device / "mem_info_vram_total").write_text(str(8 * 1024**3))
+    (device / "mem_info_vram_used").write_text(str(8 * 1024**3 + 1))
+    assert monitor.Sampler(tmp_path, tmp_path).read() == ()
 
 
 @pytest.mark.parametrize(
@@ -200,21 +243,24 @@ def test_local_result_callback_sees_tail_after_long_output(tmp_path: Path) -> No
     assert monitor.test_summary(observed[0]) == "4 passed"
 
 
+@pytest.mark.parametrize(("build", "target"), [(1503, "b1503"), (0, "0.2.0")])
 def test_update_is_ready_before_exit_and_only_installed_on_exit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: int, target: str
 ) -> None:
+    monkeypatch.setattr(build_info, "BUILD_NUMBER", 1446)
+    monkeypatch.setattr(build_info, "BUILD_DATE", "14/12/2026")
     ready = threading.Event()
     status = StatusInfo("work")
     messages = []
 
     def refresh() -> None:
-        messages.append(status.update)
-        if status.update == "Restart to update":
+        messages.append((banner_lines(status)[0], status.update))
+        if watcher.pending:
             ready.set()
 
     def check(notify: Callable[[str], None]) -> client.CliUpdate:
-        notify("0.2.0")
-        return client.CliUpdate("0.2.0", b"wheel")
+        notify(target)
+        return client.CliUpdate("0.2.0", b"wheel", build)
 
     install = Mock(return_value=True)
     monkeypatch.setattr(gate, "managed_cli", lambda: True)
@@ -224,13 +270,13 @@ def test_update_is_ready_before_exit_and_only_installed_on_exit(
     watcher.start(toolbar=False, project_line=False)
     assert ready.wait(2)
     assert messages == [
-        "Downloading update…",
-        "Restart to update",
+        ("Version: b1446 (14/12/2026)", "Downloading update…"),
+        (f"Version: new version available, restart to update (b1446 > {target})", ""),
     ]
     install.assert_not_called()
     watcher.close()
     assert watcher.apply_update()
-    install.assert_called_once_with(client.CliUpdate("0.2.0", b"wheel"), tmp_path)
+    install.assert_called_once_with(client.CliUpdate("0.2.0", b"wheel", build), tmp_path)
 
 
 def test_install_uses_only_verified_tool_directory(

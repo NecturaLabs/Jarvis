@@ -27,6 +27,7 @@ from prompt_toolkit.layout.screen import Char, WritePosition
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
+from jarvis import __version__
 from jarvis.client import build_info
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.frames import PROMPT_ROWS, FrameOutput
@@ -78,16 +79,28 @@ def input_style() -> Style:
     return _INPUT_STYLE
 
 
-def banner_lines(status: StatusInfo) -> tuple[str, str, str]:
-    """Describe the installed build independently of the current date or project."""
-    build = (
-        f"b{build_info.BUILD_NUMBER} ({build_info.BUILD_DATE})"
-        if build_info.BUILD_NUMBER
-        else "development"
-    )
+def _version_line(target: str, width: int | None) -> str:
+    if not target:
+        if build_info.BUILD_NUMBER:
+            return f"Version: b{build_info.BUILD_NUMBER} ({build_info.BUILD_DATE})"
+        return "Version: development"
+    current = f"b{build_info.BUILD_NUMBER}" if build_info.BUILD_NUMBER else __version__
+    change = f"({current} > {target})"
+    for line in (
+        f"Version: new version available, restart to update {change}",
+        f"Version: restart to update {change}",
+        "Version: restart to update",
+    ):
+        if width is None or len(line) <= width:
+            return line
+    return "Version: restart CLI"
+
+
+def banner_lines(status: StatusInfo, width: int | None = None) -> tuple[str, str, str]:
+    """Show the installed build until a verified download is ready to install."""
     model = status.model.strip() or "Jarvis"
     return (
-        f"Version: {build}",
+        _version_line(status.update_target, width),
         f"Model: {model} ({status.effort.capitalize()} Effort)",
         f"Working Directory: {status.cwd}",
     )
@@ -141,23 +154,25 @@ def _banner_rule() -> FormattedText:
 
 
 def _banner(status: StatusInfo, width: int) -> FormattedText:
-    version, detail, directory = banner_lines(status)
-    mark = ("  ▄███▄  ", " ▐█ ▄ █▌ ", "  ▀█▀█▀  ") if width >= _MARK_COLUMNS else ("", "", "")
+    version, detail, directory = banner_lines(status, width)
+    ready = bool(status.update_target)
+    mark = ("  ▄███▄  ", " ▐█ ▄ █▌ ", "  ▀█▀█▀  ")
+    if width < _MARK_COLUMNS or (ready and len(version) + get_cwidth(mark[0]) > width):
+        mark = ("", "", "")
     room = width - get_cwidth(mark[0])
     notice = status.update
     if notice and len(version) + 2 + len(notice) > room:
         version = version.partition(" (")[0]
-        if notice == "Restart to update" and len(version) + 2 + len(notice) > room:
-            notice = "Restart CLI"
+    warning = "" if no_color_enabled() else "ansiyellow"
     parts = FormattedText()
     for index, line in enumerate((version, detail, directory)):
         label, _, value = line.partition(":")
         parts.append(("class:mark", ("\n" if index else "") + mark[index]))
         parts.append(("nodim", fit(label + ":", room)))
-        parts.append(("class:toolbar.dim", fit(value, room - len(label) - 1)))
+        style = warning if not index and ready else "class:toolbar.dim"
+        parts.append((style, fit(value, room - len(label) - 1)))
         if not index and notice:
-            style = "" if no_color_enabled() else "ansiyellow"
-            parts.append((style, fit("  " + notice, room - get_cwidth(version))))
+            parts.append((warning, fit("  " + notice, room - get_cwidth(version))))
     return parts
 
 

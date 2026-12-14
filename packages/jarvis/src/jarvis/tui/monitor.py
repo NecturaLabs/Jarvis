@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,29 @@ if TYPE_CHECKING:
 
 
 _FULL_PERCENT = 100
+_GIB = 1024**3
+
+
+@dataclass(frozen=True, slots=True)
+class Memory:
+    """Keep only the displayed precision so small changes don't trigger a redraw."""
+
+    used_gb: int
+    total_gb: int
+    percent: int
+
+
+type Resources = tuple[tuple[str, int | Memory], ...]
+
+
+def _memory(used: int, total: int) -> Memory | int | None:
+    if total <= 0 or not 0 <= used <= total:
+        return None
+    percent = round(100 * used / total)
+    total_gb = round(total / _GIB)
+    if not total_gb:
+        return percent
+    return Memory(round(used / _GIB), total_gb, percent)
 
 
 def _number(path: Path) -> int | None:
@@ -56,23 +80,28 @@ class Sampler:
             return None
         return round(100 * (1 - (idle - prior[1]) / (total - prior[0])))
 
-    def _ram(self) -> int | None:
+    def _ram(self) -> Memory | int | None:
         try:
             lines = (self.proc / "meminfo").read_text(encoding="ascii").splitlines()
             fields = {line.split()[0]: int(line.split()[1]) for line in lines}
-            return round(100 * (1 - fields["MemAvailable:"] / fields["MemTotal:"]))
-        except OSError, ValueError, KeyError, IndexError, ZeroDivisionError:
+            total = fields["MemTotal:"]
+            return _memory((total - fields["MemAvailable:"]) * 1024, total * 1024)
+        except OSError, ValueError, KeyError, IndexError:
             return None
 
-    def read(self) -> tuple[tuple[str, int], ...]:
-        """Return display percentages without extrapolating a missing sample."""
+    def read(self) -> Resources:
+        """Return display readings without extrapolating a missing sample."""
         values = {"CPU": self._cpu(), "RAM": self._ram()}
         if self.gpu:
             values["GPU"] = _number(self.gpu / "gpu_busy_percent")
             used = _number(self.gpu / "mem_info_vram_used")
             if used is not None:
-                values["VRAM"] = round(100 * used / self.vram)
-        return tuple((k, v) for k, v in values.items() if v is not None and 0 <= v <= _FULL_PERCENT)
+                values["VRAM"] = _memory(used, self.vram)
+        return tuple(
+            (k, v)
+            for k, v in values.items()
+            if isinstance(v, Memory) or (v is not None and 0 <= v <= _FULL_PERCENT)
+        )
 
 
 def ci_state(raw: str | None) -> str:
@@ -188,7 +217,10 @@ class Monitor:
                 return
             if release:
                 self.pending = release
-                self.status.update = "Restart to update"
+                self.status.update = ""
+                self.status.update_target = (
+                    f"b{release.build}" if release.build else release.version
+                )
                 self.refresh()
                 return
             if self.status.update:
