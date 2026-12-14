@@ -14,7 +14,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   When you resume interrupted work with saved actions or checks, Jarvis
   reminds you to check for changes.
 - Paste images and videos into the CLI with Ctrl+V. Jarvis samples four silent
-  frames per clip with FFmpeg. On Linux and macOS, click web links to open them
+  frames per clip with FFmpeg. Paste the original file, without symlinks. On Linux and macOS, click web links to open them
   and drag across text to copy it. Jarvis shows the address beside a link
   when its label looks like a different website.
 

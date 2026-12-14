@@ -15,6 +15,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from test_tester_cli import FakeGateway
 
+from jarvis import pictures
 from jarvis.client import creds, gate
 from jarvis.client.runtime import RuntimeOptions, build_tester_runtime
 from jarvis.pictures import prepare
@@ -227,3 +228,29 @@ def test_image_reference_in_typed_text_is_preserved(tmp_path: Path) -> None:
     agent.handle.return_value = "ok"
     runner.run(agent, "[Image #7] Compare to [Image #4]", pictures=(prepare(png(), "Image #7"),))
     assert agent.handle.call_args.args[0] == "Compare to [Image #4]"
+
+
+def test_media_open_refuses_a_replaced_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    image = chosen / "one.png"
+    image.write_bytes(png())
+    (other / image.name).write_bytes(png())
+    lookup = pictures.pasted_path
+
+    def swap(text: str, home: Path, *, suffixes: frozenset[str]) -> Path | None:
+        found = lookup(text, home, suffixes=suffixes)
+        assert found == image
+        chosen.rename(tmp_path / "original")
+        chosen.symlink_to(other, target_is_directory=True)
+        return found
+
+    status = StatusInfo("project")
+    monkeypatch.setattr(pictures, "pasted_path", swap)
+    status.media.paste(Buffer(), status, str(image))
+    assert status.notice
+    assert not status.media.items

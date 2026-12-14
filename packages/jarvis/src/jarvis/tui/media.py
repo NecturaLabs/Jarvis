@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.filters import Condition
 
 from jarvis import pictures
-from jarvis.client import gate
+from jarvis.client import gate, project
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -73,7 +73,15 @@ def _read(path: Path) -> bytes:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_BINARY", 0)
     )
-    with os.fdopen(os.open(path, flags), "rb") as source:
+    root = Path(path.anchor)
+    with project.parent(root, path.relative_to(root)) as parent:
+        if parent is None:
+            if any(p.is_junction() or p.is_symlink() for p in (*reversed(path.parents), path)):
+                raise ValueError("The attachment path changed. Paste the original file.")
+            fd = os.open(path, flags)
+        else:
+            fd = os.open(path.name, flags, dir_fd=parent)
+    with os.fdopen(fd, "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("Choose a regular file.")
         return source.read(gate.CLIP_LIMIT + 1)

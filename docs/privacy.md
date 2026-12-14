@@ -15,7 +15,8 @@ saved conversation.
 
 In the CLI, dragging across text copies it to the system clipboard. Clicking a web
 link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
-a single local image or video path loads that file into the draft. On submit,
+a single local image or video path loads that file into the draft. On Linux and
+macOS, Jarvis opens each directory without following links. On submit,
 Jarvis sends re-encoded images or four silent video frames through the gateway.
 The CLI keeps attachment names in the conversation. It excludes media bytes from
 the saved chat and ignores generated labels when checking what you authorized.
