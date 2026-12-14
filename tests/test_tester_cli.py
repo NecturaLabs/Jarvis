@@ -1083,6 +1083,7 @@ def test_print_forwards_effort(
     args = parser.parse_args(["--folder", str(tmp_path), "--effort", effort, "-p", "hello"])
     assert dispatch(args, parser, ctx=ctx) == 0
     assert requests[0]["reasoning_effort"] == effort
+    assert "temperature" not in requests[0]
 
 
 def test_cli_uses_chat_memory_settings_and_gateway_context(
@@ -1355,3 +1356,35 @@ def test_one_shot_respects_trust_and_reports_missing_login(tmp_path: Path) -> No
     trust.trust(tmp_path, state_dir=tmp_path)
     assert run_tester_ask("hello", folder=tmp_path, options=opts) == 2
     assert "jarvis login" in output.getvalue()
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_cli_search_guidance_keeps_follow_up_research_available(tmp_path: Path) -> None:
+    queries: list[str] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        queries.append(json.loads(req.content)["query"])
+        return httpx.Response(200, json={"text": "An old source", "ok": True})
+
+    options = RuntimeOptions(state_dir=tmp_path, transport=httpx.MockTransport(handle))
+    search = build_tester_runtime(tmp_path, options=options).registry.get("web_search")
+    assert search
+    assert "web_read" in search.first_note
+    assert "stale" in search.first_note
+    assert len(search.first_note) <= 200
+    for query in ("release dates", "migration guide"):
+        result = search.run({"query": query})
+        assert result.text == "An old source"
+        assert result.origin == Origin.WEB
+    assert queries == ["release dates", "migration guide"]
+
+
+@pytest.mark.usefixtures("signed_client")
+@pytest.mark.parametrize("temperature", [0.0, 0.65])
+def test_gateway_honors_explicit_coding_temperature(tmp_path: Path, temperature: float) -> None:
+    gateway = FakeGateway()
+    opts = RuntimeOptions(state_dir=tmp_path, transport=gateway.transport())
+    cfg = config.Config(coding=config.CodingConfig(temperature=temperature))
+    runtime = build_tester_runtime(tmp_path, options=opts, cfg=cfg)
+    runtime.agent.handle("hello", Hooks())
+    assert json.loads(gateway.requests[0].content)["temperature"] == temperature

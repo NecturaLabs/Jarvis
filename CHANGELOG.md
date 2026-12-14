@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The gateway now maps CLI effort to the active model’s supported levels, so high selects
+  its strongest setting. The CLI respects the configured coding temperature.
+
+- For a simple web lookup, the CLI now asks the model to report stale results and use
+  relevant links before searching again. Multi-part research can still use several queries.
+  Coding guidance now asks the model to check each term in a formula against small examples.
+
 - The CLI searches and reads public pages through the signed-in gateway. It uses coding
   budgets by default, can edit a unique passage and reads only Jarvis’s own instruction files.
 

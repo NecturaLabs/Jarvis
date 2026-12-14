@@ -272,7 +272,10 @@ class Gateway:
         if not isinstance(messages, list) or not messages:
             return None
         sent = {key: value for key, value in body.items() if key not in {"strata_prefix", "n"}}
-        sent["model"] = self.chat.model.config.model
+        model = self.chat.model
+        sent["model"] = model.config.model
+        if isinstance(effort := sent.get("reasoning_effort"), str):
+            sent["reasoning_effort"] = model.route_effort(effort)
         cap = self.limits.reply_tokens
         for key in ("max_tokens", "max_completion_tokens"):
             asked = sent.get(key)

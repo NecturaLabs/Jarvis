@@ -30,6 +30,8 @@ An empty URL selects the release default. Use `jarvis server URL` to override it
 `jarvis server --reset` to clear the override. The address applies to the next login.
 `ptt_key` takes a prompt_toolkit key name such as `c-g` or `f4`. Press it once to start
 dictation and again to stop. `effort` sets the initial terminal effort selection.
+The gateway maps that level to the active model just as host chat does. The CLI uses
+`[coding] temperature` for sampling. Its default, `"model"`, leaves sampling to Strata.
 Hands-free listening (`--listen` or `/wake on`)
 sends speech bursts, including speech before a match, to the server. With `speak_replies` enabled, typed replies also
 go to the server for synthesis. `--no-voice` disables both input and playback.

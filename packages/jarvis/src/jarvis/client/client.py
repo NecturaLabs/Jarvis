@@ -539,11 +539,13 @@ class GatewayModel:
         session: TokenSession,
         *,
         request_timeout_s: float = 180.0,
+        temperature: float | None = None,
         on_warning: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         """Create a gateway-backed model client using `session`."""
         self.session = session
+        self.temperature = temperature
         self.request_timeout_s = request_timeout_s
         self._on_warning = on_warning
         self._clock = clock
@@ -625,9 +627,10 @@ class GatewayModel:
         """
         body: dict[str, Any] = {
             "messages": messages,
-            "temperature": 0.0,
             "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
         }
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
         if thinking is None:
             body["reasoning_effort"] = "none"
             body["chat_template_kwargs"] = {"enable_thinking": False}

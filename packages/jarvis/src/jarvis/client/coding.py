@@ -11,6 +11,12 @@ if TYPE_CHECKING:
     from jarvis import config
 
 
+def temperature(cfg: config.Config) -> float | None:
+    """Leave sampling to the model unless a numeric override was configured."""
+    value = cfg.coding.temperature
+    return None if value == "model" else value
+
+
 def settings(cfg: config.Config, effort: config.Effort) -> config.ChatConfig:
     """Use coding output and reasoning allowances without raising tool or time limits."""
     coding = cfg.coding.chat

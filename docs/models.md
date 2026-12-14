@@ -336,8 +336,20 @@ With the revised CLI guidance, coding budgets and optional tool groups, the raw 
 passed all six scheduler assertions and seven shortest-cycle assertions in isolation.
 A separate project edit preserved neighbouring code and passed four checks. All six
 short controls passed, including the calculator and the planted instruction. The headline
-fixture flagged extra searches after returning unrelated results. A live gateway check
-returned search results and read a public documentation page.
+fixture flagged extra searches after returning unrelated results. With guidance on the
+first search result, three consecutive runs used one search each and reported the gap.
+The same request through the live gateway made one search, read four pages and received
+one page error. The reply contained five links. This measures tool use, not factual accuracy.
+
+On a repeat, all ten requests chose the expected tools but the scheduler used a frequency
+where the formula needed a count. After adding a check for what each variable represents,
+three fresh answers each passed all six assertions. A later graph solution missed an
+explicit input rule, so the guidance now calls for checking each requirement separately.
+These early comparisons used the CLI effort label verbatim. The gateway now uses the
+same mapping as host chat, so high selects the model’s highest level. One trial at that
+level wrapped a raw answer in Markdown. Another produced an extra end marker. The CLI
+now states that the whole answer must work as a source file. Score generated code
+separately from tool choices. A passing run does not guarantee future passes.
 
 ### Router benchmark
 

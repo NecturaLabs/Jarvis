@@ -52,6 +52,11 @@ def operations(session: TokenSession) -> list[Operation]:
             sends_out=True,
             slow=True,
             concurrent=True,
+            first_note=(
+                "For a simple lookup, the search is complete. Answer now or web_read a "
+                "relevant URL. Report stale or unrelated results. Search again only for "
+                "a different question or deeper research."
+            ),
             hashed=frozenset({"query"}),
             audit_text=False,
         ),

@@ -154,7 +154,11 @@ def build_tester_runtime(
         privacy=active_cfg.privacy,
     )
     session = TokenSession(saved, state_dir=opts.state_dir, transport=opts.transport)
-    model = GatewayModel(session, on_warning=warn_cb)
+    model = GatewayModel(
+        session,
+        on_warning=warn_cb,
+        temperature=coding.temperature(active_cfg),
+    )
     workspace = RemoteWorkspaceClient(session)
     spotify = GatewaySpotifyClient(session)
     gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=out, audit=audit)

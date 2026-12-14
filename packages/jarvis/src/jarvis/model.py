@@ -568,6 +568,11 @@ class StrataModel:
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
 
+    def route_effort(self, level: str) -> str:
+        """Map a Jarvis effort to the current model for both host and gateway calls."""
+        routing = self.efforts if self.efforts_of is None else self.efforts_of()
+        return routing.route(level)
+
     def with_mode_settings(self, cfg: ModelConfig) -> StrataModel:
         """Return a copy of this client with `cfg`'s sampling and request timeout applied."""
         updated = self.config.model_copy(
@@ -866,8 +871,7 @@ class StrataModel:
             body["reasoning_effort"] = "none"
             body["chat_template_kwargs"] = {"enable_thinking": False}
         else:
-            routing = self.efforts if self.efforts_of is None else self.efforts_of()
-            body["reasoning_effort"] = routing.route(thinking.effort)
+            body["reasoning_effort"] = self.route_effort(thinking.effort)
             body["reasoning_budget_tokens"] = thinking.tokens
             body["max_tokens"] += thinking.tokens
         if tools:

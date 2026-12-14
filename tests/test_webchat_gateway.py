@@ -22,6 +22,7 @@ from jarvis.client.client import (
 from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
+from jarvis.efforts import Routing
 from jarvis.model import StrataModel
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_spotify as music
@@ -423,3 +424,20 @@ def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
         assert client.post("/gateway/v1/web/read", json={"result": 1}).status_code == 400
         served.usage().record(served.profile, Spent(prompt=1000))
         assert client.post(search, json={"query": "x"}).status_code == 429
+
+
+def test_gateway_routes_cli_effort_like_host_chat(served: Served) -> None:
+    chat = served.site.chat
+    chat.model = replace(chat.model, efforts=Routing(("low", "high", "xhigh")))
+    gateway = Gateway(served.site.computers(), served.usage(), chat, LIMITS)
+    for effort, expected in (
+        ("none", "none"),
+        ("low", "low"),
+        ("medium", "high"),
+        ("high", "xhigh"),
+    ):
+        body = {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": effort}
+        sent = gateway.prepared(body)
+        assert sent
+        assert sent["reasoning_effort"] == expected
+        assert body["reasoning_effort"] == effort
