@@ -5,12 +5,19 @@ terminal scrollback. For one request use `jarvis -p "question"`. For editor inte
 use `jarvis acp`. The host voice service has a separate conversation and cannot insert
 requests into the terminal.
 
+The prompt sits between two thin rules. The line below shows the project, permission mode,
+effort and available context information. It gives recording and exit hints priority in
+narrow terminals. While Jarvis works, you can type a draft for the next turn. Press Enter
+when the prompt returns to send it.
+
 ## Input and approvals
 
 `tui/app.py` asks whether to trust the folder before it builds the gateway runtime.
 Trust allows local file access. `!command` and model-requested shell commands go through
 the command gate. Approve one command, allow commands for the session or deny the request.
-Shift+Tab cycles through Ask, Auto-accept edits and YOLO. Only YOLO bypasses shell approval.
+In Ask mode, Jarvis asks before writing a local file or changing a remote file or artifact.
+Shift+Tab switches to Auto-accept edits, then YOLO, then back to Ask. Auto-accept edits
+keeps shell approval separate. YOLO allows shell commands too.
 Starting with `--yolo` also skips the folder question.
 
 `tui/composer.py` completes slash commands and project paths after `@`. Enter sends the

@@ -8,7 +8,7 @@ computer and never mix with web chat sessions.
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO
 
@@ -35,8 +35,10 @@ from jarvis.client.gate import (
     file_operations,
     report_written_file,
     shell_operation,
+    terminal_text,
 )
 from jarvis.client.spotify import GatewaySpotifyClient, spotify_operations
+from jarvis.noaction import no_action_operation
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.web.guard import public_client
@@ -47,6 +49,8 @@ if TYPE_CHECKING:
 
 TESTER_SYSTEM_PROMPT: Final = (
     "You are Jarvis, running in CLI mode on the user's computer.\n"
+    "For questions you can answer directly, use no_action with your reply. Only change files, "
+    "save notes or control playback when the user requests it.\n"
     "You can list, read, search, and write files inside the user's trusted project folder, "
     "run shell commands (the user approves each command unless --yolo is set), read public web "
     "pages (`web_read`), control the user's connected Spotify account (`spotify_*`), access the "
@@ -124,6 +128,24 @@ class TesterRuntime:
     folder: Path
 
 
+def _remote_edit(op: Operation, gate: CommandGate) -> Operation:
+    if not op.side_effect:
+        return op
+
+    def run(args: dict[str, Any]) -> Result:
+        target = str(args.get("path") or args.get("title") or "")
+        action = op.name.replace("_", " ").capitalize()
+        if (
+            not gate.yolo
+            and gate.confirm_edit
+            and not gate.confirm_edit(f"{action} {terminal_text(target)}")
+        ):
+            return Result("Remote edit refused.", ok=False)
+        return op.run(args)
+
+    return replace(op, run=run)
+
+
 def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client capabilities and command policy
     folder: Path,
     workspace: RemoteWorkspaceClient,
@@ -136,12 +158,13 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     out = sys.stderr if opts.stream is None else opts.stream
     write_cb = opts.on_written or (lambda path, size: report_written_file(path, size, stream=out))
     ops: list[Operation] = [
+        no_action_operation(),
         *file_operations(folder, on_written=write_cb, gate=gate),
         shell_operation(folder, gate, timeout_s=timeout_s),
         _web_read_operation(opts.reader),
         *spotify_operations(spotify),
-        *workspace.workspace_operations(),
-        *ArtifactOps(workspace).operations(),
+        *(_remote_edit(op, gate) for op in workspace.workspace_operations()),
+        *(_remote_edit(op, gate) for op in ArtifactOps(workspace).operations()),
     ]
     return Registry(ops)
 
@@ -192,6 +215,7 @@ def build_tester_runtime(
         {},
         limits=Limits(
             max_steps=active_cfg.chat.max_steps,
+            require_initial_tool=False,
             reply_tokens=active_cfg.chat.reply_tokens,
         ),
     )

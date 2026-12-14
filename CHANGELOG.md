@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The inline prompt grows with your draft. File reads show a line count, and command
+  approvals show the command with Deny selected. Ask mode covers remote edits too.
+- The gateway client can answer directly without calling a tool first.
 - Run `jarvis` for inline terminal chat or `jarvis -p` for one request. The client uses the
   gateway for model calls, editor sessions, speech and your Jarvis Web Spotify grant.
   Sessions with a custom input function also run without a Windows console.

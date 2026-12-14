@@ -23,6 +23,9 @@ from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
+from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
+from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
+from jarvis.noaction import no_action_operation as no_action_operation  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -60,9 +63,6 @@ from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.askowner import Questions
 from jarvis_host.media import download, watch
-from jarvis_host.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
-from jarvis_host.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
-from jarvis_host.noaction import no_action_operation as no_action_operation  # ruff: ignore[useless-import-alias] - re-export
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing

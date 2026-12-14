@@ -142,6 +142,8 @@ class GatewayAcpServer:
                 )
 
         def _on_call(call: CallShown) -> None:
+            if call.op == "no_action":
+                return
             self._notify(
                 "session/update",
                 {

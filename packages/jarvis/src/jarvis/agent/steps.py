@@ -339,7 +339,11 @@ class AgentSteps(AgentCalls):
                 message = self._model.chat(
                     turn.messages,
                     tools,
-                    require_tool=NO_ACTION if forced else not only_answer and not turn.actions,
+                    require_tool=NO_ACTION
+                    if forced
+                    else (
+                        self._limits.require_initial_tool and not only_answer and not turn.actions
+                    ),
                     timeout_s=max(
                         AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
                         turn.limit_s - (began - turn.started),

@@ -13,13 +13,17 @@ from typing import TYPE_CHECKING, Final, override
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.formatted_text import HTML, FormattedText
+from prompt_toolkit.filters import Always
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 
 from jarvis import paths
-from jarvis.tui.console import sanitize_terminal
+from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.modes import PermissionMode
 
 if TYPE_CHECKING:
@@ -247,42 +251,56 @@ class StatusInfo:
     ptt_key: str = "c-g"
     ctrl_c_hint: bool = False
 
-    def toolbar_text(self) -> FormattedText:
-        """Render the 1-line ANSI-inheriting toolbar."""
-        parts: list[tuple[str, str]] = []
-        loc = f"{self.cwd} ({self.branch})" if self.branch else self.cwd
-        parts.extend(
-            (
-                ("class:toolbar.dim", f" {sanitize_terminal(loc)}"),
-                ("class:toolbar.sep", " · "),
-                ("class:toolbar.main", sanitize_terminal(self.model)),
-                ("class:toolbar.sep", " · "),
-                ("class:toolbar.dim", f"effort:{self.effort}"),
-            )
-        )
-        if self.context_pct is not None:
-            parts.extend(
-                (("class:toolbar.sep", " · "), ("class:toolbar.dim", f"ctx:{self.context_pct}%"))
-            )
-        parts.extend((("class:toolbar.sep", " · "), ("class:toolbar.mode", self.mode.label)))
-        if self.spotify_linked is True:
-            parts.extend((("class:toolbar.sep", " · "), ("class:toolbar.ok", "Spotify")))
-        if self.ptt_recording:
-            parts.extend(
-                (
-                    ("class:toolbar.sep", " · "),
-                    ("class:toolbar.rec", f"● REC ({self.ptt_key} stop)"),
-                )
-            )
-        elif self.voice_state != "off":
-            parts.extend(
-                (("class:toolbar.sep", " · "), ("class:toolbar.rec", f"● MIC:{self.voice_state}"))
-            )
-        if self.ctrl_c_hint:
-            parts.extend(
-                (("class:toolbar.sep", " · "), ("class:toolbar.warn", "Press Ctrl+C again to exit"))
-            )
+    def toolbar_text(self, width: int = 100) -> FormattedText:
+        """Keep active input and permission indicators visible before optional details."""
+        right = self._indicators()
+        available = max(0, width - 2)
+        right = [(style, text) for style, text in right if text]
+        while len(right) > 1 and get_cwidth(" · ".join(t for _, t in right)) > available:
+            right.pop()
+        if get_cwidth(right[0][1]) > available:
+            right[0] = (right[0][0], right[0][1][:available])
+        room = available - get_cwidth(" · ".join(t for _, t in right))
+        location = sanitize_terminal(self.cwd + (f" ({self.branch})" if self.branch else ""))
+        if get_cwidth(location) + 2 > room:
+            location = sanitize_terminal(self.cwd.rsplit("/", 1)[-1])
+        if get_cwidth(location) + 2 > room:
+            location = ""
+        parts = [("class:toolbar.dim", " " + location + " " * (room - get_cwidth(location)))]
+        for index, part in enumerate(right):
+            if index:
+                parts.append(("class:toolbar.dim", " · "))
+            parts.append(part)
         return FormattedText(parts)
+
+    def _indicators(self) -> list[tuple[str, str]]:
+        parts: list[tuple[str, str]] = []
+        if self.ctrl_c_hint:
+            parts.append(("class:toolbar.warn", "Press Ctrl+C again to exit"))
+        if self.ptt_recording:
+            parts.append(("class:toolbar.rec", f"● REC ({self.ptt_key} stop)"))
+        elif self.voice_state != "off":
+            parts.append(("class:toolbar.rec", f"● MIC:{self.voice_state}"))
+        parts.extend([("class:toolbar.mode", self.mode.label), ("class:toolbar.dim", self.effort)])
+        if self.context_pct is not None:
+            parts.append(("class:toolbar.dim", f"ctx:{self.context_pct}%"))
+        if self.spotify_linked:
+            parts.append(("class:toolbar.ok", "Spotify"))
+        return parts
+
+
+_INPUT_STYLE = Style.from_dict(
+    {
+        "bottom-toolbar": "noreverse",
+        "toolbar.dim": "dim",
+        "toolbar.rec": "ansired bold",
+        "toolbar.warn": "ansiyellow",
+        "toolbar.ok": "ansigreen",
+        "toolbar.mode": "ansicyan",
+        "prompt": "bold",
+        "rule": "ansibrightblack",
+    }
+)
 
 
 class Composer:
@@ -320,11 +338,34 @@ class Composer:
             multiline=True,
             key_bindings=self._build_bindings(),
             bottom_toolbar=self._toolbar,
+            style=Style.from_dict({"bottom-toolbar": "noreverse"})
+            if no_color_enabled()
+            else _INPUT_STYLE,
+            reserve_space_for_menu=0,
             prompt_continuation="  ",
         )
 
+        # The terminal reports all remaining rows on its first cursor-position reply.
+        # Grow with the draft itself, leaving extra room only for open completions.
+        window = self._session.app.layout.current_window
+        window.dont_extend_height = Always()
+        window.height = self._input_height
+
+    def _input_height(self) -> Dimension:
+        buffer = self._session.default_buffer
+        matches = buffer.complete_state
+        extra = min(5, len(matches.completions)) if matches else 0
+        return Dimension(min=buffer.document.line_count + extra)
+
     def _toolbar(self) -> FormattedText:
-        return self.status.toolbar_text()
+        width = self._session.app.output.get_size().columns
+        return FormattedText([("class:rule", "─" * width + "\n"), *self.status.toolbar_text(width)])
+
+    def _prompt(self) -> FormattedText:
+        app = self._session.app
+        width = app.output.get_size().columns
+        top = "" if app.is_done else "─" * width + "\n"
+        return FormattedText([("class:rule", top), ("class:prompt", "\u276f ")])
 
     def _interrupt(self, event: KeyPressEvent) -> None:
         buf = event.current_buffer
@@ -404,9 +445,7 @@ class Composer:
         """Read one user message (or None on EOF/exit), expanding any collapsed pastes."""
         self.status.ctrl_c_hint = False
         try:
-            raw = self._session.prompt(
-                HTML("<b><ansicyan>\u276f</ansicyan></b> "), default=prefill, pre_run=self._listen
-            )
+            raw = self._session.prompt(self._prompt, default=prefill, pre_run=self._listen)
         except EOFError:
             return None
         except KeyboardInterrupt:

@@ -413,3 +413,32 @@ def test_compact_tools_and_diff_limits() -> None:
         "jarvis.badge.yolo",
     ]
     assert PermissionMode.YOLO.label == "YOLO"
+
+
+def test_composer_rules_and_footer_respect_terminal_width() -> None:
+    status = StatusInfo("work", branch="main", model="demo-model", effort="high", context_pct=23)
+    wide = "".join(part[1] for part in status.toolbar_text(90))
+    assert "work" in wide
+    assert "main" in wide
+    assert "high" in wide
+    assert "23%" in wide
+    assert "Ask" in wide
+    assert len(wide) <= 90
+    status.ptt_recording = True
+    status.cwd = "long-name" * 20
+    narrow = "".join(part[1] for part in status.toolbar_text(32))
+    assert "REC" in narrow
+    assert len(narrow) <= 32
+    status.ptt_recording = False
+    status.ctrl_c_hint = True
+    assert "exit" in "".join(part[1] for part in status.toolbar_text(28))
+
+
+def test_read_tool_is_summarized_until_expanded() -> None:
+    read = CallShown("read_file", {"path": "notes.md"}, "read", text="one\ntwo\nthree\n")
+    compact = format_tool_block(read).plain
+    assert "Read(notes.md)" in compact
+    assert "└" in compact
+    assert "3 lines" in compact
+    assert "two" not in compact
+    assert "two" in format_tool_block(read, expanded=True).plain

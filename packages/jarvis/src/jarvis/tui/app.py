@@ -120,7 +120,7 @@ def run_tui(options: TuiOptions | None = None) -> int:
                 Choice("n", "Deny", hotkey="n"),
             ],
             default=2,
-            subtitle=message.strip(),
+            subtitle=message,
             console=console,
         )
         return picked or "n"
@@ -136,7 +136,6 @@ def run_tui(options: TuiOptions | None = None) -> int:
                     Text(f"· {sanitize_terminal(w)}", style="jarvis.warn")
                 ),
                 on_written=lambda _p, _s: None,
-                prompt=_gate_prompt,
                 transport=opts.transport,
             ),
         )
@@ -145,7 +144,7 @@ def run_tui(options: TuiOptions | None = None) -> int:
         return 2
 
     app = _Interactive(opts, console, cfg, runtime)
-    runtime.gate.prompt = lambda message: app.runner.ask(lambda: _gate_prompt(message))
+    runtime.gate.confirm_command = lambda message: app.runner.ask(lambda: _gate_prompt(message))
     return app.run()
 
 
@@ -286,12 +285,12 @@ class _Interactive:
             )
             return None
 
-    def _confirm_edit(self, path: str) -> bool:
+    def _confirm_edit(self, action: str) -> bool:
         return (
             self.runner.ask(
                 lambda: (
                     pick_one(
-                        f"Write {path}?",
+                        f"{action}?",
                         [Choice("y", "Allow once", hotkey="y"), Choice("n", "Deny", hotkey="n")],
                         default=1,
                         console=self.console,
@@ -329,28 +328,12 @@ class _Interactive:
         ):
             self._resume(latest[0].session_id)
 
-        # Clean 3-line welcome header directly in native scrollback (zero alt-screen).
-        header = Text()
-        header.append(f"Jarvis {__version__}", style="bold jarvis.accent")
-        header.append(f" · {sanitize_terminal(self.status.cwd)}", style="jarvis.muted")
-        if self.status.branch:
-            header.append(f" ({sanitize_terminal(self.status.branch)})", style="jarvis.muted")
+        header = Text("Jarvis", style="bold")
+        header.append(
+            f" {__version__}  ·  {sanitize_terminal(self.status.model)}  ·  /help",
+            style="dim not bold",
+        )
         self.console.print(header)
-        self.console.print(
-            Text(
-                f"{sanitize_terminal(self.status.model)} · "
-                f"{sanitize_terminal(self.runtime.session.server)} · "
-                f"effort:{self.status.effort} · {self.status.mode.label}",
-                style="jarvis.muted",
-            )
-        )
-        self.console.print(
-            Text(
-                f"Type a message, /help for commands, @file to reference, !cmd for shell, "
-                f"{self.status.ptt_key} for push-to-talk.",
-                style="jarvis.muted",
-            )
-        )
 
     def run(self) -> int:
         self._welcome()

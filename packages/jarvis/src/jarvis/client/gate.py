@@ -110,6 +110,7 @@ class CommandGate:
 
     yolo: bool = False
     allow_all: bool = False
+    confirm_command: Callable[[str], str] | None = None
     confirm_edit: Callable[[str], bool] | None = None
     prompt: Callable[[str], str] = input
     stream: TextIO | None = None
@@ -119,6 +120,13 @@ class CommandGate:
         if self.audit is not None:
             self.audit.record(event, command=command, **extra)
 
+    def _choose(self, shown: str) -> str:
+        if self.confirm_command:
+            return self.confirm_command(shown)
+        out = sys.stderr if self.stream is None else self.stream
+        print(f"\nRun command: {shown}", file=out)
+        return self.prompt("Allow? [y]es once / [a]ll this session / [n]o: ")
+
     def approve(self, command: str) -> bool:
         """Ask the tester whether `command` may run (or auto-approve under `allow_all`/`yolo`)."""
         if self.yolo:
@@ -127,10 +135,9 @@ class CommandGate:
         if self.allow_all:
             self._record("tester_command_allowed", command, mode="session")
             return True
-        out = sys.stderr if self.stream is None else self.stream
-        print(f"\nRun command: {terminal_text(command)}", file=out)
+        shown = terminal_text(command)
         try:
-            choice = self.prompt("Allow? [y]es once / [a]ll this session / [n]o: ").strip().lower()
+            choice = self._choose(shown).strip().lower()
         except EOFError, KeyboardInterrupt:
             choice = "n"
         if choice in {"a", "all"}:
@@ -342,7 +349,7 @@ def file_operations(
             gate is not None
             and not gate.yolo
             and gate.confirm_edit is not None
-            and not gate.confirm_edit(terminal_text(str(args["path"])))
+            and not gate.confirm_edit("Write " + terminal_text(str(args["path"])))
         ):
             return Result("File edit refused.", ok=False)
         return _write_folder_file(root, args, notify)

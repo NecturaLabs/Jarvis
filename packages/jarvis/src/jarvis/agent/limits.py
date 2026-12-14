@@ -88,6 +88,7 @@ class Limits:
     thorough_lookups: int = 0  # look-ups of a thorough request; 0: no cap
     thorough_seconds: float = MAX_SECONDS
     no_progress_calls: int = NO_PROGRESS_CALLS
+    require_initial_tool: bool = True
 
     @property
     def deeper(self) -> int:

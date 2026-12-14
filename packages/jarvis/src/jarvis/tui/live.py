@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Final, Self
 
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.table import Table
 from rich.text import Text
 
 from jarvis.agent import CallShown, Hooks, Progress
@@ -43,6 +44,7 @@ def _tool_badge(call: CallShown) -> tuple[str, str]:
     fields = {
         "read_file": ("Read", "path", ""),
         "write_file": ("Write", "path", ""),
+        "list_files": ("List", "path", "."),
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
@@ -99,15 +101,17 @@ def format_tool_block(
     if not body:
         return out
     lines = body.splitlines()
-    if not expanded and (len(lines) > _COMPACT_LINES or len(body) > _COMPACT_CHARS):
-        preview = "\n".join(f"  {line[:120]}" for line in lines[:_COMPACT_LINES])
-        hidden = max(0, len(lines) - _COMPACT_LINES)
-        out.append(f"\n{preview}", style="jarvis.muted")
-        if hidden:
-            out.append(f"\n  … +{hidden} lines (Ctrl+O to expand)", style="jarvis.muted")
+    if not expanded and call.ok and call.op == "read_file":
+        count = len(lines)
+        out.append(f"\n  └ Read {count} {'line' if count == 1 else 'lines'}", style="jarvis.muted")
     else:
-        for line in lines[: (80 if expanded else _COMPACT_LINES)]:
-            out.append(f"\n  {line}", style="jarvis.muted")
+        limit = 80 if expanded else _COMPACT_LINES
+        for index, line in enumerate(lines[:limit]):
+            prefix = "  └ " if index == 0 else "    "
+            clean = line if expanded or len(line) <= _COMPACT_CHARS else line[:120] + "…"
+            out.append(f"\n{prefix}{clean}", style="jarvis.muted")
+        if len(lines) > limit:
+            out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
     return out
 
 
@@ -158,11 +162,19 @@ class TurnRunner:
         self.expanded_tools = expanded_tools
         self._on_context_pct = on_context_pct
         self._terminal = threading.Lock()
+        self._live: Live | None = None
 
     def ask(self, choose: Callable[[], str]) -> str:
         """Give a worker's inline approval prompt exclusive use of the terminal."""
         with self._terminal:
-            return choose()
+            live = self._live
+            if live is None:
+                return choose()
+            live.stop()
+            try:
+                return choose()
+            finally:
+                live.start()
 
     def run(self, agent: Agent, text: str) -> TurnResult:
         """Execute one turn, streaming progress & committing tools + final Markdown reply."""
@@ -186,6 +198,9 @@ class TurnRunner:
             result.cancelled = True
             thread.join(timeout=3.0)
 
+        finally:
+            self._live = None
+
         with state.lock:
             result.context_pct = state.context_pct
 
@@ -196,7 +211,11 @@ class TurnRunner:
         elif result.cancelled and not result.reply.strip():
             self.console.print(Text("· Cancelled.", style="jarvis.muted"))
         elif result.reply.strip():
-            self.console.print(Markdown(sanitize_terminal(result.reply)))
+            reply = Table.grid(expand=True)
+            reply.add_column(width=2)
+            reply.add_column(ratio=1)
+            reply.add_row(Text("● "), Markdown(sanitize_terminal(result.reply)))
+            self.console.print(reply)
         return result
 
     def _watch(self, state: _LiveState, thread: threading.Thread) -> None:
@@ -212,6 +231,7 @@ class TurnRunner:
         ):
             while thread.is_alive():
                 with self._terminal:
+                    self._live = live
                     self._flush_tools(state.completed, expanded=state.expanded)
                     if watcher is not None:
                         self._keys(state, watcher.poll())
@@ -230,6 +250,8 @@ class TurnRunner:
             elif ch == "\x0f":
                 self.expanded_tools = not self.expanded_tools
                 state.expanded = self.expanded_tools
+            elif ch in {"\x7f", "\b"}:
+                state.result.queued_input = state.result.queued_input[:-1]
             elif ch >= " " and ch != "\x7f":
                 state.result.queued_input += ch
 
@@ -247,6 +269,8 @@ class TurnRunner:
             return None
 
     def _record_call(self, state: _LiveState, call: CallShown) -> None:
+        if call.op == "no_action":
+            return
         if call.text is None:
             if (snapshot := self._snapshot(call)) is not None:
                 state.snapshots[call.digest] = snapshot
@@ -312,27 +336,26 @@ class TurnRunner:
                 format_tool_block(call, expanded=expanded, diff_before=before, diff_after=after)
             )
 
-    @staticmethod
-    def _render_live(state: _LiveState) -> Text:
+    def _render_live(self, state: _LiveState) -> Text:
         elapsed = time.monotonic() - state.started
         spinner = _FRAMES[int(elapsed * 10) % len(_FRAMES)]
         out = Text()
-        out.append(f"{spinner} ", style="jarvis.accent")
-        out.append(f"{state.phase}… ", style="bold")
-        meta = [f"{elapsed:.1f}s"]
-        if state.tokens:
-            meta.append(f"{state.tokens} tok")
-        if state.rate >= 1.0:
-            meta.append(f"{state.rate:.0f} tok/s")
-        meta.append("Esc cancel · Ctrl+O tools")
-        out.append(f"({' · '.join(meta)})", style="jarvis.muted")
         if state.preview:
             tail = sanitize_terminal(state.preview).splitlines()[-6:]
-            out.append("\n" + "\n".join(tail))
-        elif state.thought:
-            one_line = " ".join(sanitize_terminal(state.thought).split())[-100:]
-            if one_line:
-                out.append(f"\n  {one_line}", style="jarvis.muted")
+            out.append("● " + "\n  ".join(tail) + "\n\n")
+        out.append(f"{spinner} {sanitize_terminal(state.phase)}… ", style="jarvis.accent")
+        meta = [f"{elapsed:.0f}s"]
+        if state.tokens:
+            meta.append(f"{state.tokens} tokens")
+        meta.append("Esc to interrupt")
+        if state.expanded:
+            meta.append("expanded")
+        out.append(f"({' · '.join(meta)})", style="jarvis.muted")
+        if self.console.is_tty:
+            rule = "─" * self.console.rich.width
+            out.append(f"\n\n{rule}\n", style="jarvis.rule")
+            out.append("\u276f " + sanitize_terminal(state.result.queued_input))
+            out.append(f"\n{rule}", style="jarvis.rule")
         return out
 
 

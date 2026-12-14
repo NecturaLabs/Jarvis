@@ -702,6 +702,7 @@ def test_conversations_are_separate_and_effort_reaches_the_model(tmp_path: Path)
     run(second, ["y", "new project", "/exit"], resume=True)
     run(first, ["continue here", "/exit"], resume=True)
     assert len(requests) == 4
+    assert requests[0]["tool_choice"] == "auto"
     assert "private detail" not in str(requests[2]["messages"])
     assert "private detail" in str(requests[3]["messages"])
     assert "new project" not in str(requests[3]["messages"])
@@ -852,7 +853,7 @@ def test_interactive_ask_checks_edits_independently_of_shell_approval(
     signed_client: CliContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trust.trust(tmp_path, state_dir=tmp_path)
-    responses = iter(["n", "y"])
+    responses = iter(["n", "y", "n"])
     prompts: list[str] = []
     composer = Mock()
     monkeypatch.setattr("jarvis.tui.app.Composer", composer)
@@ -876,10 +877,16 @@ def test_interactive_ask_checks_edits_independently_of_shell_approval(
         assert not (tmp_path / "sample.txt").exists()
         assert write.run(args).ok
         assert (tmp_path / "sample.txt").read_text() == "updated"
+        create = runtime.registry.get("artifact_create")
+        assert create is not None
+        assert not create.run(
+            {"category": "notes", "title": "Draft", "kind": "markdown", "content": "test"}
+        ).ok
+        assert "Draft" in prompts[-1]
         composer.call_args.kwargs["on_cycle_mode"]()
         assert write.run({"path": "auto.txt", "content": "auto"}).ok
         assert not runtime.gate.yolo
-        assert len(prompts) == 2
+        assert len(prompts) == 3
 
     composer.return_value.prompt.side_effect = check
     assert (
@@ -1006,3 +1013,42 @@ def test_listen_errors_and_signout(
     creds_mod.clear(state_dir=tmp_path)
     assert dispatch(args, parser, ctx=signed_client) == 2
     assert dispatch(parser.parse_args(["spotify"]), parser, ctx=signed_client) == 1
+
+
+def test_approval_picker_names_the_exact_command_and_defaults_to_deny(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    picker = Mock(return_value="n")
+    monkeypatch.setattr("jarvis.tui.app.pick_one", picker)
+    composer = Mock()
+    composer.return_value.prompt.side_effect = ["!echo example", None]
+    monkeypatch.setattr("jarvis.tui.app.Composer", composer)
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                transport=signed_client.transport,
+                console=TuiConsole(file=io.StringIO()),
+            )
+        )
+        == 0
+    )
+    assert picker.call_args.kwargs["subtitle"] == "echo example"
+    assert picker.call_args.args[1][picker.call_args.kwargs["default"]].value == "n"
+
+
+def test_plain_answer_needs_no_external_action(tmp_path: Path, signed_client: CliContext) -> None:
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    )
+    answer = runtime.registry.get("no_action")
+    assert answer
+    assert not answer.side_effect
+    assert answer.contained
+    assert answer.run({"reply": "42"}).spoken == "42"
+    parser = user_cli.build_parser()
+    args = parser.parse_args(["tools"])
+    assert dispatch(args, parser, ctx=signed_client) == 0
+    assert set(args.tools_answer["tools"]) == set(runtime.registry.names()) - {"no_action"}
