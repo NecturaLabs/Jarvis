@@ -42,6 +42,19 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
     return op, summary
 
 
+def activity_label(call: CallShown) -> str:
+    """Name the current action without echoing arguments into the status line."""
+    title, _ = tool_badge(call)
+    return {
+        "Read": "Reading file",
+        "List": "Listing files",
+        "Write": "Writing file",
+        "Search": "Searching files",
+        "Bash": "Running command",
+        "Web": "Reading page",
+    }.get(title, f"Using {title}")
+
+
 SUMMARY_WIDTH = 80
 
 

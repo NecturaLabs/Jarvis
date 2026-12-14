@@ -32,6 +32,7 @@ from jarvis.tui.diff import render_unified_diff
 from jarvis.tui.live import TurnRunner, format_tool_block
 from jarvis.tui.modes import PermissionMode, next_mode
 from jarvis.tui.sessions import SessionStore, new_session_id
+from jarvis.tui.tool_output import activity_label
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.vad import VadBurstGate, VadParams
 from jarvis.voice_client.ws import GatewayWebSocket, build_ws_url
@@ -456,3 +457,24 @@ def test_approval_fallback_shows_literal_command() -> None:
     )
     assert command in output.getvalue()
     assert answer == "n"
+
+
+def test_permission_hint_yields_to_live_indicators() -> None:
+    status = StatusInfo("project", mode=PermissionMode.YOLO, context_pct=50)
+    wide = status.toolbar_text(80)
+    assert ("class:toolbar.rec", "YOLO") in wide
+    assert "Shift+Tab" in "".join(part[1] for part in wide)
+    status.ptt_recording = True
+    narrow = "".join(part[1] for part in status.toolbar_text(32))
+    assert "Shift+Tab" not in narrow
+    assert "REC" in narrow
+    assert "YOLO" in narrow
+    for columns in range(2, 121):
+        line = "".join(part[1] for part in status.toolbar_text(columns))
+        assert len(line) <= columns
+
+
+def test_activity_label_does_not_echo_command_arguments() -> None:
+    assert activity_label(CallShown("read_file", {"path": "notes"}, "digest")) == "Reading file"
+    call = CallShown("run_command", {"command": "echo private"}, "digest")
+    assert activity_label(call) == "Running command"

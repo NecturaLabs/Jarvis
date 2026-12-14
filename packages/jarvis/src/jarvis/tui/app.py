@@ -328,11 +328,10 @@ class _Interactive:
         ):
             self._resume(latest[0].session_id)
 
-        header = Text("Jarvis", style="bold")
-        header.append(
-            f" {__version__}  ·  {sanitize_terminal(self.status.model)}  ·  /help",
-            style="dim not bold",
-        )
+        header = Text("◉ Jarvis", style="bold")
+        model = sanitize_terminal(self.status.model)
+        detail = f"  ·  {model}" if model and model.casefold() != "jarvis" else ""
+        header.append(f" {__version__}{detail}  ·  /help", style="dim not bold")
         self.console.print(header)
 
     def run(self) -> int:

@@ -253,7 +253,7 @@ _INPUT_STYLE = Style.from_dict(
         "toolbar.rec": "ansired bold",
         "toolbar.warn": "ansiyellow",
         "toolbar.ok": "ansigreen",
-        "toolbar.mode": "ansicyan",
+        "toolbar.mode": "bold",
         "prompt": "bold",
         "rule": "ansibrightblack",
     }

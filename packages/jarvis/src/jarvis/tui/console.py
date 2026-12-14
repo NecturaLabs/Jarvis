@@ -29,7 +29,7 @@ TUI_THEME: Final = Theme(
         "jarvis.ok": "green",
         "jarvis.warn": "yellow",
         "jarvis.err": "red",
-        "jarvis.tool": "bold cyan",
+        "jarvis.tool": "bold",
         "jarvis.user": "bold",
         "jarvis.rule": "dim",
         "jarvis.diff.add": "green",

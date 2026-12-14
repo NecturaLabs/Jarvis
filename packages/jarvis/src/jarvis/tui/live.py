@@ -20,7 +20,7 @@ from rich.text import Text
 
 from jarvis.agent import CallShown, Hooks, Progress
 from jarvis.tui.console import TuiConsole, sanitize_terminal
-from jarvis.tui.tool_output import SUMMARY_WIDTH, format_tool_block, tool_badge
+from jarvis.tui.tool_output import SUMMARY_WIDTH, activity_label, format_tool_block, tool_badge
 
 if sys.platform != "win32":
     import termios
@@ -197,8 +197,7 @@ class TurnRunner:
             if (snapshot := self._snapshot(call)) is not None:
                 state.snapshots[call.digest] = snapshot
             with state.lock:
-                title, _ = tool_badge(call)
-                state.phase = f"Running {title}"
+                state.phase = activity_label(call)
         else:
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
@@ -265,8 +264,9 @@ class TurnRunner:
         if state.preview:
             tail = sanitize_terminal(state.preview).splitlines()[-6:]
             out.append("● " + "\n  ".join(tail) + "\n\n")
-        out.append(f"{spinner} {sanitize_terminal(state.phase)}… ", style="jarvis.accent")
-        meta = [f"{elapsed:.0f}s"]
+        out.append(f"{spinner} {sanitize_terminal(state.phase)}… ", style="bold")
+        minutes, seconds = divmod(round(elapsed), 60)
+        meta = [f"{minutes}m {seconds}s" if minutes else f"{seconds}s"]
         if state.tokens:
             meta.append(f"{state.tokens} tokens")
         meta.append("Esc to interrupt")

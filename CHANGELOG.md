@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The prompt shows how to cycle permissions when space allows. Live steps name the
+  action, and approval prompts separate commands from the choices.
 - Plain terminal approvals preserve literal brackets in commands.
 - The inline prompt grows with your draft. File reads show a line count, and command
   approvals show the command with Deny selected. Ask mode covers remote edits too.

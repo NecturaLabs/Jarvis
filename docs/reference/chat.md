@@ -5,10 +5,10 @@ terminal scrollback. For one request use `jarvis -p "question"`. For editor inte
 use `jarvis acp`. The host voice service has a separate conversation and cannot insert
 requests into the terminal.
 
-The prompt sits between two thin rules. The line below shows the project, permission mode,
-effort and available context information. It gives recording and exit hints priority in
-narrow terminals. While Jarvis works, you can type a draft for the next turn. Press Enter
-when the prompt returns to send it.
+The prompt sits between two thin rules. Below it, Jarvis shows the permission mode,
+effort, context usage and project. The Shift+Tab hint appears when there is room.
+Recording and exit hints take priority in narrow terminals. While Jarvis works, you
+can type a draft for the next turn. Press Enter when the prompt returns to send it.
 
 ## Input and approvals
 

@@ -33,20 +33,22 @@ class Choice:
 
 def _render_menu(title: str, subtitle: str, choices: Sequence[Choice], selected: int) -> Text:
     text = Text()
-    text.append(f"? {sanitize_terminal(title)}\n", style="bold")
+    text.append(f"  {sanitize_terminal(title)}\n\n", style="bold")
     if subtitle:
-        text.append(f"  {sanitize_terminal(subtitle)}\n", style="jarvis.muted")
+        for line in sanitize_terminal(subtitle).splitlines():
+            text.append("  │ ", style="jarvis.rule")
+            text.append(f"{line}\n")
     for idx, choice in enumerate(choices):
         active = idx == selected
         pointer = "\u276f " if active else "  "
         key_tag = f"[{choice.hotkey}] " if choice.hotkey else ""
         style = "jarvis.accent bold" if active else ""
-        text.append(pointer, style="jarvis.accent" if active else "jarvis.muted")
+        text.append("  " + pointer, style="jarvis.accent" if active else "jarvis.muted")
         text.append(f"{key_tag}{sanitize_terminal(choice.label)}", style=style)
         if choice.hint:
             text.append(f"  {sanitize_terminal(choice.hint)}", style="jarvis.muted")
         text.append("\n")
-    text.append("  ↑/↓ move · Enter select · Esc cancel", style="jarvis.muted")
+    text.append("\n  ↑/↓ move · Enter select · Esc cancel", style="jarvis.muted")
     return text
 
 
