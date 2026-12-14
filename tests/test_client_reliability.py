@@ -1,6 +1,7 @@
 """Client requests cross the shared gate, including failures before the operation runs."""
 
 import json
+import os
 import sys
 import time
 from argparse import Namespace
@@ -1187,3 +1188,267 @@ def test_undo_normalizes_the_same_file(runtime: ClientRuntime) -> None:
     drive(runtime, READ, EDIT)
     drive(runtime, READ, ("write_file", {"path": "./widget.py", "mode": "restore", "content": ""}))
     assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+
+
+def test_rewrite_cannot_copy_display_escapes_into_source(runtime: ClientRuntime) -> None:
+    path = runtime.folder / "list.jsx"
+    original = "const ids = rows.map(row => row.id)\nconst size = 2\n"
+    path.write_text(original)
+    runtime.gate.confirm_edit = lambda _: True
+    replacement = original.replace("=>", "=&gt;").replace("2", "3")
+    calls = drive(
+        runtime,
+        ("read_file", {"path": path.name}),
+        (
+            "write_file",
+            {"mode": "write", "path": path.name, "content": replacement, "reason": "restructure"},
+        ),
+    )
+    assert path.read_text() == original
+    assert any(c.text and "literal" in c.text and not c.ok for c in calls)
+    drive(
+        runtime,
+        ("read_file", {"path": path.name}),
+        (
+            "write_file",
+            {"mode": "edit", "path": path.name, "find": "size = 2", "content": "size = 3"},
+        ),
+    )
+    assert path.read_text() == original.replace("2", "3")
+
+
+def test_intentional_entities_are_preserved_exactly(runtime: ClientRuntime) -> None:
+    path = runtime.folder / "example.html"
+    original = "<p>&lt;example&gt;</p>\n"
+    path.write_text(original)
+    runtime.gate.confirm_edit = lambda _: True
+    replacement = "<main>&lt;example&gt; &amp; more</main>\n"
+    drive(
+        runtime,
+        ("read_file", {"path": path.name}),
+        (
+            "write_file",
+            {"mode": "write", "path": path.name, "content": replacement, "reason": "show code"},
+        ),
+    )
+    assert path.read_text() == replacement
+
+
+def test_stale_page_and_bad_continuations_report_the_gap(runtime: ClientRuntime) -> None:
+    read = runtime.registry.get("read_file")
+    listing = runtime.registry.get("list_files")
+    assert read
+    assert listing
+    path = {"path": "widget.py"}
+    assert read.run({**path, "from_line": 2}).text == "keep\r\n"
+    for rest in (
+        {"offset": 1, "from_line": 1},
+        {"offset": 99},
+        {"from_line": 99},
+        {"revision": "c" * 64},
+    ):
+        assert not read.run({**path, **rest}).ok
+    assert not listing.run({"revision": "a" * 64}).ok
+    runtime.gate.budget = 192
+    assert not listing.run({}).ok
+
+
+def test_expired_recovery_and_full_budgets(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = runtime.gate.journal
+    journal.checkpoint({"words": "a" * 150000})
+    assert journal.snapshot["partial"]
+    assert len(journal.snapshot["words"]) == 4096
+    journal.completed()
+    journal.begin("write_file", "key", path="item", before=b"before", after=b"after")
+    journal.finish("ok")
+    file = journal.directory / journal.actions[0]["before"]
+    assert journal.restore("item", b"after") == b"before"
+    file.write_bytes(b"wrong")
+    with pytest.raises(ValueError, match="matching preimage"):
+        journal.restore("item", b"after")
+    os.utime(file, (1, 1))
+    Journal(runtime.folder, runtime.folder.parent)
+    assert not file.exists()
+    monkeypatch.setattr("jarvis.client.recovery.MAX_BYTES", 1)
+    with pytest.raises(ValueError, match="limit reached"):
+        journal.begin("write_file", "next", path="item", before=b"after", after=b"next")
+    assert len(journal.actions) == 1
+    monkeypatch.setattr("jarvis.client.recovery.MAX_CHECKS", 1)
+    with pytest.raises(ValueError, match="more checks"):
+        journal.measure(
+            {"requirement": "page", "metric": "x", "expected": 0},
+            {"x": 0},
+            "source",
+            "build",
+            stale=False,
+        )
+    monkeypatch.setattr("jarvis.client.recovery.MAX_STATE", 12)
+    with pytest.raises(ValueError, match="record is full"):
+        journal.save()
+
+
+def test_interrupted_action_with_no_matching_postimage_stays_pending(
+    runtime: ClientRuntime,
+) -> None:
+    journal = runtime.gate.journal
+    registered = Mock()
+    journal.on_intent = registered
+    journal.begin("write_file", "item", path="widget.py", after=b"expected")
+    registered.assert_called_once_with()
+    fresh = Journal(runtime.folder, runtime.folder.parent)
+    fresh.bind(journal.session)
+    assert fresh.actions[0]["status"] == "pending"
+    with pytest.raises(ValueError, match="uncertain action"):
+        fresh.begin("write_file", "another", path="widget.py")
+    fresh.begin("write_file", "unrelated", path="other")
+    fresh.finish("ok")
+    with pytest.raises(ValueError, match="matching preimage"):
+        fresh.restore("missing", b"")
+
+
+@pytest.mark.parametrize("status", [409, 403, 503])
+def test_remote_artifact_conflicts_and_unknown_receipts(
+    runtime: ClientRuntime, status: int
+) -> None:
+    dest = "artifacts/notes/plan.md"
+    runtime.workspace.observed[dest] = ("a" * 64, True)
+    runtime.session.transport = httpx.MockTransport(
+        lambda _: httpx.Response(status, json={"error": {"message": "Unavailable"}})
+    )
+    update = runtime.registry.get("artifact_update")
+    assert update
+    args = {"path": dest, "content": "Plan\n"}
+    if status == 503:
+        with pytest.raises(UncertainOutcomeError):
+            update.run(args)
+        assert runtime.gate.journal.actions[-1]["status"] == "uncertain"
+    else:
+        result = update.run(args)
+        assert not result.ok
+        assert result.dispatched
+        assert result.category == ("stale" if status == 409 else "blocked")
+        assert runtime.gate.journal.actions[-1]["status"] == "failed"
+        runtime.gate.journal.begin("run_command", "other")
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"binary": True},
+        {"truncated": True},
+        {"truncated": None},
+        {"content": "<" * 50000},
+        {"revision": ""},
+        {"path": "different"},
+    ],
+)
+def test_incomplete_workspace_reads_are_not_edit_baselines(
+    runtime: ClientRuntime, override: dict[str, object]
+) -> None:
+    data = {"path": "a", "content": "text", "revision": "a" * 64, "truncated": False, **override}
+    runtime.session.transport = httpx.MockTransport(lambda _: httpx.Response(200, json=data))
+    read = runtime.registry.get("workspace_read")
+    assert read
+    result = read.run({"path": "a"})
+    assert not result.ok or result.truncated or "unavailable" in result.note
+    assert not runtime.workspace.observed
+
+
+def test_old_workspace_supports_updates_but_not_unchecked_deletes(runtime: ClientRuntime) -> None:
+    remote = runtime.workspace
+    remote.observed["doc"] = ("a" * 64, False)
+    with pytest.raises(GatewayError, match="conditional deletion"):
+        remote.delete_file("doc")
+    remote.observed["doc"] = ("a" * 64, False)
+    with pytest.raises(GatewayError, match="Revision changed"):
+        remote.update_file("doc", "new", revision="b" * 64)
+    read = runtime.registry.get("workspace_read")
+    listing = runtime.registry.get("workspace_list")
+    assert read
+    assert listing
+    runtime.session.transport = httpx.MockTransport(
+        lambda _: httpx.Response(404, json={"error": "missing"})
+    )
+    assert not read.run({"path": "doc"}).ok
+    assert not listing.run({}).ok
+
+
+@pytest.mark.parametrize("end", ["", "data: {invalid}\n\n"])
+def test_partial_stream_is_not_retried(runtime: ClientRuntime, end: str) -> None:
+    delta = {"choices": [{"delta": {"content": "partial"}}]}
+    calls = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        return httpx.Response(200, text=": keep alive\n\ndata: " + json.dumps(delta) + "\n\n" + end)
+
+    runtime.session.transport = httpx.MockTransport(handle)
+    delivered = []
+    with pytest.raises(GatewayError):
+        runtime.model.chat([], [], on_delta=delivered.append)
+    assert delivered
+    assert len(calls) == 1
+
+
+def test_busy_deadline_is_final_and_a_command_reports_inventory_gaps(
+    runtime: ClientRuntime,
+) -> None:
+    requests = []
+
+    def busy(req: httpx.Request) -> httpx.Response:
+        requests.append(req.url.path)
+        return httpx.Response(409, headers={"Retry-After": "15"}, json={"error": {"code": "busy"}})
+
+    runtime.session.transport = httpx.MockTransport(busy)
+    with pytest.raises(GatewayError):
+        runtime.model.chat([], [], timeout_s=1)
+    assert len(requests) == 1
+    command = runtime.registry.get("run_command")
+    assert command
+    refused = command.run({"mode": "check", "command": "true"})
+    assert not refused.ok
+    assert "blocked" in runtime.gate.journal.summary()
+    runtime.gate.yolo = True
+    (runtime.folder / "node_modules").mkdir()
+    result = command.run({"mode": "check", "command": "true"})
+    assert result.ok
+    assert "Inventory incomplete" in result.note
+    assert not command.run({"mode": "check", "command": "sh"}).ok
+    assert not command.run({"mode": "check", "command": "missing-fixture-program"}).ok
+
+
+def test_rewrite_detects_one_changed_copy_of_a_repeated_line(runtime: ClientRuntime) -> None:
+    path = runtime.folder / "demo.js"
+    line = "items.map(x => x);\n"
+    path.write_text(line * 2)
+    runtime.gate.confirm_edit = lambda _: True
+    drive(
+        runtime,
+        ("read_file", {"path": path.name}),
+        (
+            "write_file",
+            {
+                "path": path.name,
+                "mode": "write",
+                "content": line + line.replace(">", "&gt;"),
+                "reason": "rewrite",
+            },
+        ),
+    )
+    assert path.read_text() == line * 2
+
+
+def test_exact_edit_can_intentionally_show_markup(runtime: ClientRuntime) -> None:
+    page = runtime.folder / "example.html"
+    page.write_text("Example\n<section>\n")
+    drive(
+        runtime,
+        ("read_file", {"path": page.name}),
+        (
+            "write_file",
+            {"path": page.name, "mode": "edit", "find": "<section>", "content": "&lt;section&gt;"},
+        ),
+    )
+    assert page.read_text() == "Example\n&lt;section&gt;\n"

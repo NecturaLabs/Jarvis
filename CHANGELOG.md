@@ -10,6 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Local edits now check the file again before saving. Jarvis can restore its last
   edit while the file still matches. Use `--read-only` for a review without changes.
+  Whole-file replacements stop if they copy a line with its angle brackets
+  escaped for display. Exact edits preserve intentional HTML entities.
   The CLI has guides for repairs, frontend design, rendered checks and documentation.
   It distinguishes a command’s exit status from an observed browser result.
 - Remote updates and deletions use the revision Jarvis read. When another session

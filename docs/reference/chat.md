@@ -94,10 +94,13 @@ session without `--yolo` has no project guides, local files, commands or preview
 The default write creates a file. For an existing file, Jarvis reads the current
 text or shows a diff for review. An exact edit needs one unique match. Whole-file
 replacement requires an explicit reason and review even in YOLO. Without an
-interactive reviewer, use exact edits. If a file changes during approval, read it
+interactive reviewer, use exact edits. Jarvis checks whole-file replacements for
+lines copied with angle brackets escaped for display. If it finds one, it leaves
+the file unchanged. To convert characters to HTML entities, edit that passage
+directly. If a file changes during approval, read it
 again. Ask Jarvis to undo its last edit to that file within 24 hours, in the same
-session, if the file still matches. Recovery covers existing text files up to 256 KiB. Shell changes have no
-automatic undo.
+session, if the file still matches. Recovery covers existing text files up to
+256 KiB. Shell changes have no automatic undo.
 
 Direct checks run one executable with arguments. An exit code describes that
 process alone. To check a rendered measurement, run the production build as a

@@ -770,9 +770,9 @@ def file_operations(
         ),
         Operation(
             name="write_file",
-            description="Create a new local file. Read existing text first. For edits set "
-            "mode=edit, find=one unique exact passage and content=its replacement. "
-            "Append adds text. Write needs a reason and review. Restore with empty content.",
+            description="Create by default. Read first. Use literal angle brackets in code. "
+            "For mode=edit set find to a unique exact passage and content to its replacement. "
+            "Write needs a reason and review. Restore with empty content.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -987,7 +987,12 @@ def launch_preview(root: Path, folder: Path, build: str) -> subprocess.Popen[byt
     )
 
 
-def _browser_batch(commands: list[list[str]]) -> list[dict[str, Any]]:
+def browser_batch(commands: list[list[str]]) -> list[dict[str, Any]]:
+    """Run one preview interaction and its observations in the same browser session.
+
+    Raises:
+        ValueError: the browser omitted a result or reported a failed interaction.
+    """
     argv = [
         "/agent-browser",
         "--session",
@@ -1028,4 +1033,4 @@ def _browser_batch(commands: list[list[str]]) -> list[dict[str, Any]]:
 
 
 if __name__ == "__main__" and __file__ == "/gate.py":
-    runpy.run_path("/worker.py")["serve"](_browser_batch)
+    runpy.run_path("/worker.py")["serve"](browser_batch)

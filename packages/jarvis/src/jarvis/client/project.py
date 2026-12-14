@@ -7,11 +7,12 @@ import difflib
 import os
 import secrets
 import stat
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis.client.recovery import Journal, digest
-from jarvis.operations import Result, current_request
+from jarvis.operations import Result, current_request, inert
 from jarvis.policy import action_hash
 from jarvis.posixutil import (
     O_DIRECTORY,
@@ -126,6 +127,24 @@ def image(path: Path, fd: int | None, limit: int = SCAN) -> Image:
         return Image(data, revision(before), before.st_mode & 0o777)
 
 
+def _check_display_copy(before: bytes, after: bytes) -> None:
+    """Catch a complete line copied from the displayed read into a replacement.
+
+    Raises:
+        ValueError: a replacement copies escaped markup from the displayed text.
+    """
+    if b"&lt;" not in after and b"&gt;" not in after:
+        return
+    original = Counter(before.decode().splitlines())
+    proposed = Counter(after.decode().splitlines())
+    added = proposed - original
+    if any(inert(line) in added for line in original - proposed):
+        raise ValueError(
+            "A line matches the displayed text with escaped angle brackets. Use literal angle "
+            "brackets in code. To convert them to HTML entities, use an exact edit."
+        )
+
+
 def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
     mode = args.get("mode", "create")
     data = str(args["content"]).encode()
@@ -140,6 +159,7 @@ def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
     if mode == "restore" and not data:
         return journal.restore(str(args["path"]), old.data)
     if mode == "write" and str(args.get("reason", "")).strip():
+        _check_display_copy(old.data, data)
         return data
     if mode == "append":
         return old.data + data

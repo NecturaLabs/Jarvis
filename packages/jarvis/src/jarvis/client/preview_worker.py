@@ -37,7 +37,9 @@ return e.scrollWidth>e.clientWidth+1&&e.clientWidth ||
 }).slice(0,15).map(e=>e.textContent.slice(0,100))}})()"""
 
 
-class _Static(BaseHTTPRequestHandler):
+class PreviewHandler(BaseHTTPRequestHandler):
+    """Serve one immutable build and count missing resources."""
+
     @override
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -124,17 +126,14 @@ def serve(batch: Batch) -> None:
         SystemExit: the mounted bytes differ from the expected build.
     """
     resource.setrlimit(resource.RLIMIT_FSIZE, (64000000, 64000000))
+    root = Path("/build")
     files.update(
-        {
-            "/" + str(p.relative_to("/build")): p.read_bytes()
-            for p in Path("/build").rglob("*")
-            if p.is_file()
-        }
+        {"/" + str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     )
     manifest = {name[1:]: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     if hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest() != sys.argv[1]:
         raise SystemExit(1)
-    with ThreadingHTTPServer(("127.0.0.1", 0), _Static) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), PreviewHandler) as server:
         address = f"127.0.0.1:{server.server_port}"
         os.environ["AGENT_BROWSER_PROXY"] = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True, name="jarvis-preview").start()
