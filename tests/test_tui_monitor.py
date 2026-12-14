@@ -88,8 +88,8 @@ def test_memory_colours_follow_each_percentage(monkeypatch: pytest.MonkeyPatch) 
         ("ansiyellow", "48/60 GB (80%)"),
         ("ansired", "16/16 GB (100%)"),
     ]
-    for label in ("RAM ", "VRAM "):
-        assert any(not style and text.endswith(label) for style, text, *_ in row)
+    for label in ("RAM", "VRAM"):
+        assert any(not style and text.strip() == label for style, text, *_ in row)
 
 
 def test_impossible_memory_readings_are_omitted(tmp_path: Path) -> None:
