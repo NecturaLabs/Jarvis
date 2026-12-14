@@ -26,6 +26,12 @@ arrow-key choices and numbered prompts on a plain stream. Commands appear as lit
 turn, including tool calls and file changes. `tui/console.py` removes terminal controls
 from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
 
+## Tool output
+
+`tui/tool_output.py` formats a supplied tool call, its result and any before and after
+text. It never runs a tool or reads files. The turn runner in `tui/live.py` collects
+snapshots and decides when to print each result.
+
 ## Conversations
 
 `tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
