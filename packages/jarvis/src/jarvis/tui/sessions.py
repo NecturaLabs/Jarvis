@@ -1,0 +1,155 @@
+"""Local session persistence for `jarvis` (`-c/--continue`, `-r/--resume`, `/resume`)."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
+
+from jarvis import files, paths
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_SESSION_ID: Final = re.compile(r"^[a-f0-9]{8,32}$")
+_MAX_PREVIEW: Final = 72
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSummary:
+    """Metadata shown in `/resume` and `-r` session listings."""
+
+    session_id: str
+    cwd: str
+    updated_at: float
+    preview: str
+    turns: int
+
+
+def new_session_id() -> str:
+    """Generate a new 12-hex-char local session identifier."""
+    return uuid.uuid4().hex[:12]
+
+
+class SessionStore:
+    """Store local conversations and their metadata."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        """Create a session store rooted at `root` (defaults to `paths.tui_sessions_dir()`)."""
+        self.root = root if root is not None else paths.tui_sessions_dir()
+
+    def _meta_path(self, session_id: str) -> Path:
+        if not _SESSION_ID.fullmatch(session_id):
+            msg = f"Invalid session id: {session_id!r}"
+            raise ValueError(msg)
+        return self.root / f"{session_id}.json"
+
+    def conversation_path(self, session_id: str) -> Path:
+        """Return the `Conversation` JSON path for `session_id`.
+
+        Raises:
+            ValueError: The session ID is malformed.
+        """
+        if not _SESSION_ID.fullmatch(session_id):
+            msg = f"Invalid session id: {session_id!r}"
+            raise ValueError(msg)
+        return self.root / f"{session_id}.conv.json"
+
+    def save_meta(
+        self,
+        session_id: str,
+        *,
+        cwd: Path,
+        preview: str,
+        turns: int,
+        effort: str = "low",
+    ) -> Path:
+        """Atomically persist session metadata for `session_id`."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        one_line = " ".join(preview.split())
+        trimmed = (
+            one_line[:_MAX_PREVIEW] + ("…" if len(one_line) > _MAX_PREVIEW else "")
+            if one_line
+            else "(empty)"
+        )
+        payload = {
+            "session_id": session_id,
+            "cwd": str(cwd),
+            "updated_at": time.time(),
+            "effort": effort,
+            "preview": trimmed,
+            "turns": turns,
+        }
+        target = self._meta_path(session_id)
+        files.write_atomic(target, json.dumps(payload, indent=2) + "\n", mode=0o600)
+        return target
+
+    def resolve(self, session_id: str) -> SessionSummary | None:
+        """Look up one saved session by full id or unique prefix; return None if not found."""
+        cleaned = session_id.strip().lower()
+        if not re.fullmatch(r"[a-f0-9]{1,32}", cleaned) or not self.root.is_dir():
+            return None
+        if _SESSION_ID.fullmatch(cleaned):
+            direct = self.root / f"{cleaned}.json"
+            if direct.is_file():
+                return _summary_from(direct)
+        matches = [
+            p
+            for p in sorted(self.root.glob(f"{cleaned}*.json"))
+            if not p.name.endswith(".conv.json")
+        ]
+        if len(matches) == 1:
+            return _summary_from(matches[0])
+        return None
+
+    def list_sessions(self, *, limit: int = 20, cwd: Path | None = None) -> list[SessionSummary]:
+        """List saved sessions newest-first, optionally filtered to `cwd`."""
+        if not self.root.is_dir():
+            return []
+        target_cwd = str(cwd.resolve()) if cwd is not None else ""
+        items: list[SessionSummary] = []
+        for path in self.root.glob("*.json"):
+            if path.name.endswith(".conv.json"):
+                continue
+            summary = _summary_from(path)
+            if summary is None:
+                continue
+            if target_cwd and summary.cwd != target_cwd:
+                continue
+            items.append(summary)
+        items.sort(key=lambda s: s.updated_at, reverse=True)
+        return items[:limit]
+
+    def latest(self, *, cwd: Path | None = None) -> SessionSummary | None:
+        """Return the most recent saved session (preferring `cwd` if given)."""
+        if cwd is not None:
+            scoped = self.list_sessions(limit=1, cwd=cwd)
+            if scoped:
+                return scoped[0]
+        any_sessions = self.list_sessions(limit=1)
+        return any_sessions[0] if any_sessions else None
+
+
+def _summary_from(path: Path) -> SessionSummary | None:
+    try:
+        loaded: Any = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    sid = str(loaded.get("session_id") or path.stem)
+    if sid != path.stem or not _SESSION_ID.fullmatch(sid):
+        return None
+    try:
+        return SessionSummary(
+            session_id=sid,
+            cwd=str(loaded.get("cwd") or ""),
+            updated_at=float(loaded.get("updated_at") or path.stat().st_mtime),
+            preview=str(loaded.get("preview") or "(empty)"),
+            turns=int(loaded.get("turns") or 0),
+        )
+    except OSError, ValueError, TypeError, OverflowError:
+        return None

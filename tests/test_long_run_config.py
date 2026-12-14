@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
-from jarvis import app
-from jarvis import modes as mode_state
 from jarvis.agent import Limits
 from jarvis.agent.constants import LONG_RUN_CEILING
 from jarvis.config import AgentConfig, ChatConfig, CodingChatConfig, CodingVoiceConfig, Config
+from jarvis_host import app
+from jarvis_host import modes as mode_state
 
 if TYPE_CHECKING:
     from pathlib import Path

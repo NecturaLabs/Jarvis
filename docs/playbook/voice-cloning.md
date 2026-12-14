@@ -34,7 +34,7 @@ flowchart LR
    - **Stage 2** refines multiplicative per-token gains across all 50 `style_ttl` tokens (suppressing recording-artifact tokens while reinforcing speaker-timbre tokens), top manifold shifts, and a clean 8D `style_dp` cadence subspace.
    - **Objective** balances `CAM++` and `ResNet34` (centroid + per-utterance mean + `min(CAM++, ResNet34)` so neither model can be gamed), `UTMOS` mean and worst-take floor, `DNSMOS` overall clarity, `F0` pitch match, `F0 IQR` intonation expressiveness, `HNR` harmonic clarity, full-band `80 Hz–14 kHz` LTAS spectral match (catching >8 kHz buzz or dullness invisible to 16 kHz judges), and manifold L2 regularization.
    - **Referee isolation**: `ECAPA-TDNN-512` (`ecapa512.onnx`) and held-out recordings never participate in filtering, curation, or fitting; they only decide whether the fitted voice genuinely generalized.
-5. **Inference-time flow and phonology refinements (`src/jarvis/bluetts.py`)**:
+5. **Inference-time flow and phonology refinements (`packages/jarvis-host/src/jarvis_host/bluetts.py`)**:
    - **Rising CFG schedule (`cfg_schedule`, e.g. `[2.0, 3.6]`)**: Lower guidance on noisy early flow steps prevents trajectory distortion; higher guidance on late steps locks in speaker timbre cleanly without oversaturation.
    - **Sway sampling (`sway`, e.g. `-0.2`)**: Concentrates slightly more step resolution early in the ODE trajectory at zero extra latency.
    - **Flow steps (`total_step`, `8` or `10`) and cadence (`speed_scale`, e.g. `{"en": 0.96}`)**: `10` steps with gentle rising CFG gives cleaner worst-take naturalness and zero-error pronunciation at ~160–180 ms/sentence on CPU (~22× real-time); `8` steps runs at ~130 ms/sentence (~28× real-time).

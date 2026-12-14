@@ -21,7 +21,6 @@ from scripted_model import call
 from test_agent import ScriptedModel
 
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -35,8 +34,11 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc import hyprland, processes
-from jarvis.pc.processes import (
+from jarvis.pictures import Picture
+from jarvis.policy import Origin, action_hash
+from jarvis_host.app import no_action_operation
+from jarvis_host.pc import hyprland, processes
+from jarvis_host.pc.processes import (
     MAX_SHOWN,
     PROTECTED_PREFIXES,
     PROTECTED_PROGRAMS,
@@ -48,9 +50,7 @@ from jarvis.pc.processes import (
     WindowsUnreadableError,
     hyprland_windows,
 )
-from jarvis.pc.spawned import CallerSpawns, WindowId
-from jarvis.pictures import Picture
-from jarvis.policy import Origin, action_hash
+from jarvis_host.pc.spawned import CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

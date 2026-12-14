@@ -14,13 +14,11 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock
 
-from jarvis import paths, profileops, profiles
+from jarvis import paths, profiles
 from jarvis.agent import Agent, Hooks
-from jarvis.app import build, no_action_operation, strata_key_file
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.longterm.store import MemoryStore
-from jarvis.notes import NotesStore
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_PRIVATE,
@@ -28,11 +26,14 @@ from jarvis.operations import (
     Registry,
     request_scope,
 )
-from jarvis.persona import PersonaStore
 from jarvis.policy import Origin
-from jarvis.schedule import JobStore
 from jarvis.secretfile import ensure_api_key
 from jarvis.transcript import Transcript
+from jarvis_host import profileops
+from jarvis_host.app import build, no_action_operation, strata_key_file
+from jarvis_host.notes import NotesStore
+from jarvis_host.persona import PersonaStore
+from jarvis_host.schedule import JobStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

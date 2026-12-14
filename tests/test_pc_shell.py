@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import no_action_operation, pc_operations
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ShellConfig
 from jarvis.operations import (
@@ -25,8 +24,10 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc import shell
-from jarvis.pc.shell import (
+from jarvis.policy import OpClass, Origin, effective_class
+from jarvis_host.app import no_action_operation, pc_operations
+from jarvis_host.pc import shell
+from jarvis_host.pc.shell import (
     DESCRIPTION,
     ENV,
     SETPRIV,
@@ -37,7 +38,6 @@ from jarvis.pc.shell import (
     launcher_environment,
     run_in_scope,
 )
-from jarvis.policy import OpClass, Origin, effective_class
 
 HOME = Path("/home/owner")
 ON = ShellConfig(enabled=True, timeout_s=20, memory_max_mib=512, cpu_percent=150, tasks_max=64)

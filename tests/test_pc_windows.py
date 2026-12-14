@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -20,10 +19,11 @@ from jarvis.operations import (
     current_request,
     request_scope,
 )
-from jarvis.pc import windows as windows_module
-from jarvis.pc.spawned import CallerSpawns, WindowId
-from jarvis.pc.windows import Monitor, Win, WindowOps
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
+from jarvis_host.pc import windows as windows_module
+from jarvis_host.pc.spawned import CallerSpawns, WindowId
+from jarvis_host.pc.windows import Monitor, Win, WindowOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -708,7 +708,7 @@ def test_the_agent_acts_on_a_number_from_a_listing_it_read(desktop: FakeDesktop)
 
 
 def test_monitors_hyprland_does_not_describe_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from jarvis.pc import hyprland  # ruff: ignore[import-outside-top-level] - patched here only
+    from jarvis_host.pc import hyprland  # ruff: ignore[import-outside-top-level] - patched here only
 
     monkeypatch.setattr(hyprland, "listing", _answers(None))
     with pytest.raises(OperationError, match="screens"):

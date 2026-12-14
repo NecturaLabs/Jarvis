@@ -6,16 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import __version__, paths, t3push
-from jarvis.about import (
-    HIDDEN,
-    AboutOps,
-    facts,
-    hide_secrets,
-    jarvis_files,
-    persona_line,
-    section_of,
-)
+from jarvis import __version__, paths
 from jarvis.agent import Limits
 from jarvis.config import (
     AcpConfig,
@@ -28,6 +19,16 @@ from jarvis.config import (
 )
 from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
 from jarvis.policy import Origin
+from jarvis_host import t3push
+from jarvis_host.about import (
+    HIDDEN,
+    AboutOps,
+    facts,
+    hide_secrets,
+    jarvis_files,
+    persona_line,
+    section_of,
+)
 
 LIMITS = Limits(tool_text_chars=3000)
 

@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from jarvis.webchat import __main__ as entry
-from jarvis.webchat.auth import AuthStore, Identity
-from jarvis.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat import __main__ as entry
+from jarvis_host.webchat.auth import AuthStore, Identity
+from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
     from pathlib import Path

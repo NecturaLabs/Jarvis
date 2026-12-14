@@ -16,7 +16,6 @@ from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timer
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation, preview_page
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import (
@@ -31,9 +30,10 @@ from jarvis.operations import (
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.web import page as page_module
-from jarvis.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError
-from jarvis.web.browserops import NAMES, BrowserOps, act_summary
-from jarvis.web.ops import Clients, WebOps
+from jarvis_host.app import no_action_operation, preview_page
+from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError
+from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
+from jarvis_host.web.ops import Clients, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

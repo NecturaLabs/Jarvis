@@ -1,6 +1,6 @@
-"""The best passages of a long page for a search (`jarvis.web.passages`, #163)."""
+"""The best passages of a long page for a search (`jarvis_host.web.passages`, #163)."""
 
-from jarvis.web.passages import GAP, best
+from jarvis_host.web.passages import GAP, best
 
 FILLER = [
     f"Paragraph {n} talks about the history of the company and its founders." for n in range(40)

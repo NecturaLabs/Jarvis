@@ -8,7 +8,7 @@ its own conversations, persona, voice preference, memories and workspace.
 For a single-user preview at http://127.0.0.1:8765:
 
 ~~~sh
-uv run python -m jarvis.webchat --local --state-dir /path/to/preview-state
+uv run jarvisctl webchat serve --local --state-dir /path/to/preview-state
 ~~~
 
 For direct HTTPS on loopback, add `--https` and use `https://127.0.0.1:8765`.
@@ -27,7 +27,7 @@ To enable Discord sign-in, save the Discord app's `client_id` and `client_secret
 listener with the original Host header.
 
 ~~~sh
-uv run python -m jarvis.webchat --port 8767 --origin https://chat.example.com \
+uv run jarvisctl webchat serve --port 8767 --origin https://chat.example.com \
   --state-dir /path/to/private-state --discord /path/to/discord.json \
   --workspaces /path/to/large-drive/workspaces --fuse2fs /path/to/fuse2fs
 ~~~
@@ -36,8 +36,8 @@ Approve Discord accounts by user ID and Google accounts by their primary Gmail o
 Workspace email. Use the same state directory as the server.
 
 ~~~sh
-uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow 123456789
-uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow-google tester@example.com
+uv run jarvisctl webchat allow --state-dir /path/to/private-state 123456789
+uv run jarvisctl webchat allow --state-dir /path/to/private-state tester@example.com
 ~~~
 
 Jarvis checks Discord's verified email at sign-in. A Google email approval also admits
@@ -45,7 +45,7 @@ a matching verified Discord account. After the approved Discord account signs in
 verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
-`--revoke DISCORD_ID` or `--revoke-google EMAIL`. Revocation ends affected sessions.
+`jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
 An independent approval can still admit the user again.
 
 New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
@@ -113,9 +113,9 @@ counters or just the five-hour, weekly, upload or download counter, then confirm
 the approved accounts with profiles, including paused accounts. It records a change for each profile
 in one transaction. The weekly reset time, tiers, pauses, linked computers and usage history stay intact.
 
-On the server, `python -m jarvis.webchat --state-dir … --usage` prints every account's tier and use,
+On the server, `jarvisctl webchat usage --state-dir …` prints every account's tier and use,
 and the share of prompt tokens Strata answered from its cache in the last day.
-Replace `--usage` with `--reset-usage ACCOUNT` for a Google email or Discord ID, or `--reset-all-usage`
+Use `jarvisctl webchat reset-usage --state-dir DIR ACCOUNT` for one account or replace `ACCOUNT` with `--all`
 for everyone. Both commands reset all four counters immediately.
 
 ### Computers signed in with `jarvis login`
@@ -144,7 +144,17 @@ key, drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_token
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
-`--tier T0|T1|T2|T3 <account>` sets an account's tier once it has signed in.
+`jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
+
+The same device credentials protect the following routes under `/gateway/v1/`.
+
+- `spotify/status`, `spotify/connect`, `spotify/disconnect` and `spotify/action` use the
+  profile's existing grant. Connect returns a single-use browser link. Disconnect also
+  removes access in Jarvis Web.
+- `wake` returns phrases and detector settings. `vad/model` serves public Silero weights.
+  The `wake-listen` WebSocket accepts speech bursts and switches to dictation after a match.
+  The `listen` WebSocket accepts push-to-talk audio directly. `speech` takes reply text
+  and returns audio in the profile's voice.
 
 ### Artifacts and read-only sharing
 
@@ -239,7 +249,7 @@ header: a green dot while Jarvis is ready, a grey one otherwise.
 Before a profile can chat, it must accept the terms of use at /terms. The terms say what is
 recorded, who may read it, how long it is kept and how to use the service. Acceptance is kept per
 profile with its version in consent.sqlite3 in the state directory. When TERMS_VERSION in
-src/jarvis/webchat/terms.py changes, every profile must accept the new terms. The page and the
+packages/jarvis-host/src/jarvis_host/webchat/terms.py changes, every profile must accept the new terms. The page and the
 version change together.
 
 ## Line, voice and diagnostics
@@ -394,9 +404,14 @@ and does not resume, and a reply that becomes ready waits. If you said something
 The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
 in that browser and off until you turn it on:
 
-- The page waits for the wake words of `audio.wake_words`, with their own thresholds. The browser
-  listens by itself: before a wake word, no sound leaves the device. The models (about 7 MB each) are fetched the
-  first time.
+- With hands-free listening enabled, Silero detects speech locally. **Speech can leave the
+  device before the wake word.** The browser sends bursts including a short lead-in and trailing
+  audio over `/api/wake-listen`. The server discards unmatched bursts in memory and transcribes
+  a match on the same connection. `/api/wake` exposes phrases and availability. Only the public
+  detector is downloadable at `/api/vad/model`. The private wake models stay on the server.
+- The CLI uses its device token on `/gateway/v1/wake-listen`, `/gateway/v1/listen` and
+  `/gateway/v1/speech`. Its Spotify commands use the same profile grant as Jarvis Web.
+
 - After the wake word, two short tones say it was heard. Say the request; it is
   sent when you stop talking. **Cancel** or Esc drops it. If the connection fails meanwhile, the page says so.
 - Its reply is always spoken, also with **Speak replies** off, as is the reply to a message you dictate while the
@@ -574,7 +589,7 @@ keyboard, open the panel with Enter, Space, Up or Down, set the level with the a
 End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the
 panel sits on the message box, as wide as the box; in a short window it leaves out the line on what
 the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
-`chat.thinking` does in `jarvis chat`, and Jarvis may still think harder on a hard request. In coding
+`client.effort` does in the terminal, and Jarvis may still think harder on a hard request. In coding
 mode, the browser's default **Low** never downgrades coding mode below its own configured effort
 (**Medium**), while **Off** stays off and **High** raises it further. Each chat keeps its own effort,
 including one chosen while a reply runs; a new chat starts at **Low**, chosen by measurement (see
@@ -622,7 +637,7 @@ never fetches remote images from Markdown; a Markdown image reference renders as
 instead.
 
 Replies render rich visuals natively in React and SVG with zero raw HTML or inline script
-injection. The browser chat's instructions (`src/jarvis/prompts/chat-web.md`) tell the model which
+injection. The browser chat's instructions (`packages/jarvis/src/jarvis/prompts/chat-web.md`) tell the model which
 blocks the chat draws, and the local preview (`--local`) gets the same instructions:
 
 - **Charts** (`chart` fenced JSON blocks): interactive bar, horizontal bar, line, area, donut, and
@@ -696,7 +711,7 @@ ready.** without moving the page. **Reload** loads it and puts back the message 
 attached images included; the cross dismisses the notice until the next reload.
 
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
-with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
+with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
 speech is available (the speech-to-text model without host paths, the speech server's, with this PC's beneath it as the fallback; and spoken replies as Speech), the PC's processor and graphics card by name with their load, workspace

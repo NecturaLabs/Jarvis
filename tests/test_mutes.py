@@ -1,4 +1,4 @@
-"""The owner's mutes (`jarvis.mutes`): kept across restarts, one input at a time."""
+"""The owner's mutes (`jarvis_host.mutes`): kept across restarts, one input at a time."""
 
 import json
 import logging
@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import mutes
-from jarvis.mutes import MuteError, Mutes, PcMute, Saved
+from jarvis_host import mutes
+from jarvis_host.mutes import MuteError, Mutes, PcMute, Saved
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -147,7 +147,7 @@ def test_a_mute_that_cannot_be_kept_still_holds(caplog: pytest.LogCaptureFixture
     mic = Mic()
     muting = Mutes(mic, PcMute(), keep=broken)
 
-    with caplog.at_level(logging.WARNING, logger="jarvis.mutes"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.mutes"):
         assert muting.set("mic", on=True)
     assert mic.muted
     assert "could not keep the mutes" in caplog.text

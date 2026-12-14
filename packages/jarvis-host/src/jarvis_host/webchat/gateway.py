@@ -1,0 +1,438 @@
+"""The gateway a tester's signed-in computer reaches the model through (ADR 0061).
+
+Only model calls come here: `/gateway/v1/models` and `/gateway/v1/chat/completions` answer the
+same OpenAI-compatible contract Strata does (ADR 0020), for a valid access token alone, never a
+web chat cookie. The account must still be approved, have accepted the terms and not be paused,
+and be under its usage limits. A call waits in the web chat's own line for a model turn, one call
+an account at a time, goes to Strata with the owner's key and no pinned prefix, and is cut off
+when the computer goes away. What a call said is never kept: the usage store keeps who, which
+computer, when and how many tokens. A computer's conversations stay on it; the web chat's stay
+in the web chat (ADR 0061, separate sessions).
+"""
+
+import contextlib
+import json
+import logging
+import math
+import select
+import socket
+import threading
+import time
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from jarvis.model import ModelError, RelayError
+from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
+from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from email.message import Message
+    from io import BufferedIOBase
+
+    from jarvis.config import TestersConfig
+    from jarvis.model import Relayed
+    from jarvis_host.webchat.chat import ChatService
+    from jarvis_host.webchat.device_api import Standing
+    from jarvis_host.webchat.devices import Computer, DeviceStore
+
+LOG = logging.getLogger(__name__)
+MODELS = "/gateway/v1/models"
+COMPLETIONS = "/gateway/v1/chat/completions"
+USAGE = "/gateway/v1/usage"
+GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE})
+MAX_CALL_BODY = 24 * 1024 * 1024  # a conversation with its pictures
+BODY_S = 60.0  # the whole body arrives within this
+WRITE_S = 30.0
+BUSY_RETRY_S = 2
+CHARS_A_TOKEN = 4  # a guess, for a call whose computer left before Strata said what it cost
+# Strata's answers a computer may see as they are: a request it refused (a prompt too long),
+# and the model still loading. Anything else is the owner's server's business.
+_PASSED_ON = frozenset({HTTPStatus.BAD_REQUEST, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, 503})
+STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
+    "revoked": (
+        HTTPStatus.UNAUTHORIZED,
+        "invalid_token",
+        "This account no longer has access. Ask the owner, then run jarvis login.",
+    ),
+    "terms": (
+        HTTPStatus.FORBIDDEN,
+        "terms",
+        "Accept the terms of use in the web chat first, then try again.",
+    ),
+    "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
+}
+_MODEL_KEYS = ("status", "context_length", "vision")
+
+
+def bearer(headers: Message) -> str:
+    """The access token a computer sent (`Authorization: Bearer`), or ""."""
+    values = headers.get_all("Authorization") or []
+    if len(values) == 1 and values[0].startswith("Bearer "):
+        return values[0].removeprefix("Bearer ").strip()
+    return ""
+
+
+@dataclass(frozen=True, slots=True)
+class Exchange:
+    """One HTTP request on its socket: the gateway reads its body and writes its answer."""
+
+    method: str
+    path: str
+    headers: Message
+    body: BufferedIOBase
+    sock: socket.socket
+
+    def gone(self) -> bool:
+        """Whether the computer closed the connection (it sends nothing more while it waits)."""
+        try:
+            readable, _, _ = select.select([self.sock], [], [], 0)
+            return bool(readable) and not self.sock.recv(1, socket.MSG_PEEK)
+        except OSError, ValueError:
+            return True
+
+    def _write(self, data: bytes) -> None:
+        self.sock.settimeout(WRITE_S)
+        self.sock.sendall(data)
+
+    def head(
+        self,
+        status: int,
+        extra: tuple[tuple[str, str], ...] = (),
+        *,
+        length: int | None = None,
+        kind: str = "application/json",
+    ) -> None:
+        """Send the status line and headers: a known length, or chunks to follow."""
+        lines = [
+            f"HTTP/1.1 {status} {HTTPStatus(status).phrase}",
+            f"Content-Type: {kind}",
+            "Cache-Control: no-store",
+            "X-Content-Type-Options: nosniff",
+            "Connection: close",
+            f"Content-Length: {length}" if length is not None else "Transfer-Encoding: chunked",
+            *(f"{name}: {value}" for name, value in extra),
+        ]
+        self._write(("\r\n".join(lines) + "\r\n\r\n").encode())
+
+    def answer(self, status: int, data: object, extra: tuple[tuple[str, str], ...] = ()) -> None:
+        """Send a whole JSON answer."""
+        payload = json.dumps(data).encode()
+        self.head(status, extra, length=len(payload))
+        self._write(payload)
+
+    def write(self, data: bytes) -> None:
+        """Send part of an answer whose length was given."""
+        self._write(data)
+
+    def chunk(self, data: bytes) -> None:
+        """Send one piece of a streamed answer."""
+        if data:
+            self._write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+
+    def end(self) -> None:
+        """End a streamed answer."""
+        self._write(b"0\r\n\r\n")
+
+    def read_json(self) -> dict[str, Any]:
+        """Read a JSON object body of at most `MAX_CALL_BODY` bytes.
+
+        Raises:
+            ValueError: there is no such body.
+        """
+        lengths = self.headers.get_all("Content-Length") or []
+        if (
+            len(lengths) != 1
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get_content_type() != "application/json"
+            or not lengths[0].isdigit()
+            or not 0 < int(lengths[0]) <= MAX_CALL_BODY
+        ):
+            raise ValueError
+        self.sock.settimeout(BODY_S)
+        data = self.body.read(int(lengths[0]))
+        body = json.loads(data)
+        if not isinstance(body, dict):
+            raise ValueError  # ruff: ignore[type-check-without-type-error] - one refusal for any bad body
+        return body
+
+
+def error(message: str, kind: str, **more: object) -> dict[str, object]:
+    """An OpenAI-shaped error answer."""
+    return {"error": {"message": message, "type": kind, **more}}
+
+
+def _counted_guess(body: dict[str, Any], pieces: int) -> Spent:
+    """What a call cost when its computer left before Strata said: the body's size, the pieces."""
+    size = len(json.dumps(body.get("messages", [])))
+    return Spent(prompt=math.ceil(size / CHARS_A_TOKEN), completion=pieces)
+
+
+@dataclass(frozen=True, slots=True)
+class Gateway:
+    """Who may call, how much, and through which line and model."""
+
+    devices: DeviceStore
+    usage: UsageStore
+    chat: ChatService
+    limits: TestersConfig
+    clock: Callable[[], float] = time.time
+
+    def serve(self, exchange: Exchange, standing: Callable[[str], Standing]) -> None:
+        """Answer one gateway request on its socket; a computer that left is let go quietly."""
+        with contextlib.suppress(OSError):
+            self._serve(exchange, standing)
+
+    def _serve(self, exchange: Exchange, standing: Callable[[str], Standing]) -> None:
+        wanted = {MODELS: "GET", USAGE: "GET", COMPLETIONS: "POST"}.get(exchange.path)
+        if wanted != exchange.method:
+            exchange.answer(HTTPStatus.NOT_FOUND, error("No such route.", "not_found"))
+            return
+        computer = self.devices.check(bearer(exchange.headers))
+        if computer is None:
+            exchange.answer(
+                HTTPStatus.UNAUTHORIZED,
+                error("Sign in again with jarvis login.", "invalid_token"),
+                (("WWW-Authenticate", 'Bearer error="invalid_token"'),),
+            )
+            return
+        state = standing(computer.profile)
+        if state != "ok":
+            if state == "revoked":
+                self.devices.revoke(computer.id)
+            status, kind, words = STANDING_REFUSALS[state]
+            exchange.answer(status, error(words, kind))
+            return
+        used = self.usage.usage(computer.profile)
+        if exchange.path == USAGE:
+            exchange.answer(HTTPStatus.OK, {**used.entry(), "warn_at": self.limits.warn_at})
+        elif exchange.path == MODELS:
+            self._models(exchange)
+        elif refused := self._refusal(used):
+            exchange.answer(*refused)
+        else:
+            self._complete(exchange, computer, used)
+
+    def _refusal(
+        self, used: Usage
+    ) -> tuple[int, dict[str, object], tuple[tuple[str, str], ...]] | None:
+        blocking = used.blocking()
+        if blocking is None:
+            return None
+        window, resets = blocking
+        now = self.clock()
+        words = used.refusal(now, clock_time=False)
+        wait = str(max(1, math.ceil(resets - now)))
+        body = error(words, "usage_limit", window=window, resets_at=resets)
+        return HTTPStatus.TOO_MANY_REQUESTS, body, (("Retry-After", wait),)
+
+    def _models(self, exchange: Exchange) -> None:
+        """List the served model as Strata does, without what only the owner's server needs."""
+        model = self.chat.model
+        try:
+            with model.relay("GET", "/models") as answer:
+                listed = None if answer.failed else json.loads(answer.content()).get("data", [])
+        except ModelError, ValueError, AttributeError, OSError:
+            listed = None
+        if listed is None:
+            exchange.answer(
+                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
+            )
+            return
+        data = []
+        if isinstance(listed, list) and listed and isinstance(listed[0], dict):
+            first = listed[0]
+            data = [
+                {
+                    "id": model.config.model,
+                    "object": "model",
+                    **{key: first[key] for key in _MODEL_KEYS if key in first},
+                }
+            ]
+        exchange.answer(HTTPStatus.OK, {"object": "list", "data": data})
+
+    def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
+        """The call as it goes to Strata: the owner's model, no pinned prefix, a capped reply.
+
+        None when it is no chat completion at all.
+        """
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return None
+        sent = {key: value for key, value in body.items() if key not in {"strata_prefix", "n"}}
+        sent["model"] = self.chat.model.config.model
+        cap = self.limits.reply_tokens
+        for key in ("max_tokens", "max_completion_tokens"):
+            asked = sent.get(key)
+            if type(asked) is int and 0 < asked < cap:
+                continue
+            if key == "max_tokens" or key in sent:
+                sent[key] = cap
+        if sent.get("stream") is True:
+            sent["stream_options"] = {"include_usage": True}
+        else:
+            sent.pop("stream_options", None)
+        return sent
+
+    def _complete(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
+        try:
+            body = self.prepared(exchange.read_json())
+        except ValueError, TimeoutError:
+            body = None
+        if body is None:
+            exchange.answer(
+                HTTPStatus.BAD_REQUEST, error("Send a chat completion.", "invalid_request")
+            )
+            return
+        line_key = f"{computer.profile}:cli"
+        if self.chat.holds(line_key):
+            exchange.answer(
+                HTTPStatus.CONFLICT,
+                error("Another call from this account is still running.", "busy"),
+                (("Retry-After", str(BUSY_RETRY_S)),),
+            )
+            return
+        extra = (
+            (("X-Jarvis-Usage-Warning", warning),)
+            if (warning := used.warning(self.limits.warn_at))
+            else ()
+        )
+        stop = threading.Event()
+
+        def count(spent: Spent) -> None:  # before the answer ends, so no call outruns its count
+            self.usage.record(computer.profile, spent, device=computer.id, channel="cli")
+
+        try:
+            with self.chat.claim(line_key, uuid4().hex, stop, lambda _place: exchange.gone()):
+                self._forward(exchange, body, extra, count)
+        except ChatBusyError, ChatDrainingError:
+            exchange.answer(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                error("The server is busy. Try again shortly.", "busy"),
+                (("Retry-After", str(BUSY_RETRY_S)),),
+            )
+            return
+        except ChatStoppedError:  # the computer left while it waited: nothing was sent on
+            return
+
+    def _forward(
+        self,
+        exchange: Exchange,
+        body: dict[str, Any],
+        extra: tuple[tuple[str, str], ...],
+        count: Callable[[Spent], None],
+    ) -> None:
+        """Send the call to Strata and its answer back, counting what it cost as it ends."""
+        model = self.chat.model
+        try:
+            streamed = body.get("stream") is True
+            with model.relay("POST", "/chat/completions", body, stream=streamed) as answer:
+                if streamed:
+                    self._relay_stream(exchange, body, answer, extra, count)
+                    return
+                content = answer.content()
+        except ModelError, OSError:
+            LOG.warning("a gateway call could not reach the model server")
+            exchange.answer(
+                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
+            )
+            return
+        if not self._passed(exchange, answer):
+            return
+        try:
+            usage = json.loads(content).get("usage")
+        except ValueError, AttributeError:
+            usage = None
+        count(Spent.from_usage(usage) if usage is not None else _counted_guess(body, 0))
+        exchange.head(answer.status, extra, length=len(content))
+        exchange.write(content)
+
+    @staticmethod
+    def _passed(exchange: Exchange, answer: Relayed) -> bool:
+        """Answer for Strata when it refused; return whether the answer is a success to relay."""
+        if not answer.failed:
+            return True
+        content = answer.content()
+        if answer.status in _PASSED_ON:
+            retry = answer.header("Retry-After")
+            extra = (("Retry-After", retry),) if retry.isdigit() else ()
+            exchange.head(answer.status, extra, length=len(content))
+            exchange.write(content)
+        else:
+            LOG.warning("the model server answered a gateway call with %s", answer.status)
+            exchange.answer(
+                HTTPStatus.BAD_GATEWAY, error("The model server could not answer.", "upstream")
+            )
+        return False
+
+    def _relay_stream(
+        self,
+        exchange: Exchange,
+        body: dict[str, Any],
+        answer: Relayed,
+        extra: tuple[tuple[str, str], ...],
+        count: Callable[[Spent], None],
+    ) -> None:
+        """Pass the streamed answer on as it comes; leaving it closes Strata's stream too.
+
+        Its cost is counted as Strata reports it, before that line goes on; when Strata never
+        reports it (the computer left, the stream broke), a guess is counted instead.
+        """
+        if not self._passed(exchange, answer):
+            return
+        exchange.head(answer.status, extra, kind="text/event-stream")
+        noted: list[Spent] = []
+        pieces = [0]
+        try:
+            _pass_on(exchange, answer, _Tally(count, noted, pieces))
+            if not noted:
+                count(_counted_guess(body, pieces[0]))
+                noted.append(Spent())
+            exchange.end()
+        except OSError:  # the computer left: closing the stream stops the reply on Strata's side
+            LOG.info("a computer left during its gateway call")
+        except RelayError:
+            LOG.warning("the model server's stream broke during a gateway call")
+        if not noted:
+            count(_counted_guess(body, pieces[0]))
+
+
+@dataclass(frozen=True, slots=True)
+class _Tally:
+    """What a streamed call has cost so far: its count, once Strata reports it, and its pieces."""
+
+    count: Callable[[Spent], None]
+    noted: list[Spent]
+    pieces: list[int]
+
+
+def _pass_on(exchange: Exchange, answer: Relayed, tally: _Tally) -> None:
+    """Send each line of Strata's stream on, counting its cost before the line that reports it."""
+    for line in answer.lines():
+        usage, piece = _event(line)
+        tally.pieces[0] += piece
+        if usage is not None and not tally.noted:
+            tally.count(usage)
+            tally.noted.append(usage)
+        exchange.chunk(line.encode() + b"\n")
+
+
+def _event(line: str) -> tuple[Spent | None, int]:
+    """Read one server-sent line: its usage, if it carries one, and whether it is a piece."""
+    if not line.startswith("data:"):
+        return None, 0
+    data = line.removeprefix("data:").strip()
+    if data == "[DONE]":
+        return None, 0
+    try:
+        event = json.loads(data)
+    except ValueError:
+        return None, 0
+    if not isinstance(event, dict):
+        return None, 0
+    usage = event.get("usage")
+    return (Spent.from_usage(usage) if isinstance(usage, dict) else None), int(
+        bool(event.get("choices"))
+    )

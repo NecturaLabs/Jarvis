@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from jarvis.audio import clean
-from jarvis.audio.clean import CLEAN_RATE, CLEANER_MODEL, Cleaner, for_hearing, resampled
+from jarvis_host.audio import clean
+from jarvis_host.audio.clean import CLEAN_RATE, CLEANER_MODEL, Cleaner, for_hearing, resampled
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -6,20 +6,21 @@ import json
 import os
 import stat
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
+from jarvis import cli as user_cli
+from jarvis import paths
 from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
-from jarvis.chat import commands as chat_commands
-from jarvis.cli import entry, parser
-from jarvis.model import Delta, Thinking
-from jarvis.policy import Origin
-from jarvis.tester import build_info, trust
-from jarvis.tester import creds as creds_mod
-from jarvis.tester.cli import CliContext, cmd_login, cmd_logout, cmd_trust, cmd_usage
-from jarvis.tester.client import (
+from jarvis.cli.commands import dispatch
+from jarvis.client import build_info, trust
+from jarvis.client import creds as creds_mod
+from jarvis.client.acp import GatewayAcpServer
+from jarvis.client.cli import CliContext, cmd_login, cmd_logout, cmd_server, cmd_trust, cmd_usage
+from jarvis.client.client import (
     WARNING_HEADER,
     GatewayError,
     GatewayModel,
@@ -32,7 +33,7 @@ from jarvis.tester.client import (
     poll_device_token,
     start_device_login,
 )
-from jarvis.tester.gate import (
+from jarvis.client.gate import (
     YOLO_WARNING,
     CommandGate,
     TrustPrompt,
@@ -42,9 +43,18 @@ from jarvis.tester.gate import (
     run_local_command,
     shell_operation,
 )
-from jarvis.tester.runtime import RuntimeOptions, build_tester_runtime, run_tester_ask
+from jarvis.client.runtime import RuntimeOptions, build_tester_runtime, run_tester_ask
+from jarvis.client.spotify import spotify_operations
+from jarvis.model import Delta, Thinking
+from jarvis.policy import Origin
+from jarvis.tui.app import TuiOptions, run_tui
+from jarvis.tui.composer import SLASH_COMMANDS
+from jarvis.tui.console import TuiConsole
+from jarvis.tui.sessions import SessionStore
+from jarvis.voice_client import VoiceClientError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -394,9 +404,7 @@ def test_gateway_usage_and_remote_workspace_artifacts(tmp_path: Path) -> None:
     assert art_ops["artifact_delete"].run({"path": "artifacts/research/study.md"}).ok
 
 
-def test_cli_commands_and_tester_parser_filtering(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_commands_and_tester_parser_filtering(tmp_path: Path) -> None:
     state = tmp_path / "state"
     project = tmp_path / "proj"
     project.mkdir()
@@ -435,23 +443,23 @@ def test_cli_commands_and_tester_parser_filtering(
     assert {"list_files", "read_file", "search_files", "write_file", "run_command", "web_read"} <= (
         tool_names
     )
-    assert {"artifact_create", "workspace_list"} <= tool_names
-    assert not any(n.startswith(("spotify_", "pc_")) for n in tool_names)
+    assert {"artifact_create", "workspace_list", "spotify_play"} <= tool_names
+    assert not any(n.startswith("pc_") for n in tool_names)
 
     out_args = argparse.Namespace()
     assert cmd_logout(out_args, ctx=ctx) == 0
     assert out_args.logout_answer["signed_out"] is True
 
-    assert chat_commands.find("/usage") is not None
+    assert any(name == "/usage" for name, _ in SLASH_COMMANDS)
 
-    monkeypatch.setattr(build_info, "TESTER_BUILD", True)
-    tester_help = parser.build_parser().format_help()
-    assert "login" in tester_help
-    assert "usage" in tester_help
-    assert "spotify-login" not in tester_help
-    assert "speech-test" not in tester_help
-    assert "login" in entry.INTERACTIVE
-    assert {"logout", "trust", "usage"} <= set(entry.AGENT_FIELDS)
+    user_help = user_cli.build_parser().format_help()
+    assert "login" in user_help
+    assert "usage" in user_help
+    assert "server" in user_help
+    assert "spotify" in user_help
+    assert "spotify-login" not in user_help
+    assert "speech-test" not in user_help
+    assert "pc-audio" not in user_help
 
 
 def test_command_and_listings_keep_outside_provenance(tmp_path: Path) -> None:
@@ -485,3 +493,516 @@ def test_terminal_control_characters_cannot_hide_command_or_path(
     trust.trust(tmp_path / "text\x1b[2K")
     assert cmd_trust(argparse.Namespace()) == 0
     assert "\x1b" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_login_uses_server_without_prompting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, configured: bool
+) -> None:
+    gateway = FakeGateway()
+    gateway.polls = 1
+    ctx = CliContext(
+        state_dir=tmp_path,
+        config_file=tmp_path / "config.toml",
+        transport=gateway.transport(),
+        sleep=lambda _: None,
+        prompt=lambda _: pytest.fail("unexpected URL prompt"),
+    )
+    monkeypatch.setattr(build_info, "DEFAULT_SERVER_URL", "https://example.com")
+    parser = user_cli.build_parser()
+    if configured:
+        assert (
+            cmd_server(parser.parse_args(["server", "https://custom.example.com/"]), ctx=ctx) == 0
+        )
+    expected = "https://custom.example.com" if configured else "https://example.com"
+    assert cmd_login(parser.parse_args(["login"]), ctx=ctx) == 0
+    saved = creds_mod.load(state_dir=tmp_path)
+    assert saved
+    assert saved.server == expected
+    assert cmd_server(parser.parse_args(["server", "--reset"]), ctx=ctx) == 0
+    status = parser.parse_args(["server"])
+    assert cmd_server(status, ctx=ctx) == 0
+    assert status.server_answer["source"] == "default"
+    assert status.server_answer["server"] == "https://example.com"
+
+
+@pytest.fixture
+def signed_client(tmp_path: Path) -> CliContext:
+    creds_mod.save(
+        creds_mod.Credentials("https://example.com", "acc-2", "ref-2", 9e9), state_dir=tmp_path
+    )
+    return CliContext(
+        state_dir=tmp_path,
+        transport=FakeGateway().transport(),
+        prompt=lambda _: pytest.fail("unexpected prompt"),
+    )
+
+
+def test_inline_session_and_slash_commands(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    output = io.StringIO()
+    lines = iter(
+        [
+            "y",
+            "",
+            "/help",
+            "/status",
+            "/usage",
+            "/model",
+            "/wake on",
+            "/wake off",
+            "/trust",
+            "/effort bad",
+            "/effort high",
+            "/spotify",
+            "/bogus",
+            "!echo forbidden",
+            "n",
+            "test message",
+            "/clear",
+            "/resume",
+            "1",
+            "/quit",
+        ]
+    )
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=signed_client.transport,
+        console=TuiConsole(file=output),
+        prompt_fn=lambda _: next(lines),
+        no_voice=True,
+    )
+    assert run_tui(opts) == 0
+    shown = output.getvalue()
+    for expected in [
+        "demo-model",
+        "/resume",
+        "Voice is disabled",
+        "Command refused",
+        "Effort set to high",
+        "Unknown command",
+        "Resumed session",
+    ]:
+        assert expected in shown
+    assert "\x1b" not in shown
+    latest = SessionStore(tmp_path / "sessions").latest(cwd=tmp_path)
+    assert latest
+    assert latest.turns == 1
+    assert latest.preview == "test message"
+
+
+def test_editor_session_streams_gateway_reply(tmp_path: Path, signed_client: CliContext) -> None:
+    out = io.StringIO()
+    server = GatewayAcpServer(stdout=out, state_dir=tmp_path, transport=signed_client.transport)
+    server.handle_message({"id": 1, "method": "session/new", "params": {"cwd": str(tmp_path)}})
+    sid = json.loads(out.getvalue())["result"]["sessionId"]
+    for i, (target, prompt) in enumerate(
+        [("missing", "test"), (sid, []), (sid, [{"type": "text", "text": "hello"}])], 2
+    ):
+        server.handle_message(
+            {"id": i, "method": "session/prompt", "params": {"sessionId": target, "prompt": prompt}}
+        )
+    _, unknown, empty, *updates, done = map(json.loads, out.getvalue().splitlines())
+    assert unknown["error"]["code"] == empty["error"]["code"] == -32602
+    assert done == {"id": 4, "jsonrpc": "2.0", "result": {"stopReason": "end_turn"}}
+    assert all(u["params"]["sessionId"] == sid for u in updates)
+    assert "".join(u["params"]["update"]["content"]["text"] for u in updates) == "Hello stream"
+
+
+def test_signed_client_commands(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parser = user_cli.build_parser()
+    trust.trust(tmp_path, state_dir=tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("from pipe"))
+    for argv, key, value in [
+        (["status"], "model", "demo-model"),
+        (["model"], "read_only", True),
+        (["--folder", str(tmp_path), "-p"], "server", "https://example.com"),
+    ]:
+        args = parser.parse_args(argv)
+        assert dispatch(args, parser, ctx=signed_client) == 0
+        assert getattr(args, f"{args.command or 'print'}_answer")[key] == value
+
+
+@pytest.mark.parametrize(
+    ("command", "key", "code"),
+    [
+        ("server", "source", 0),
+        ("status", "signed_in", 0),
+        ("model", "signed_in", 1),
+        ("doctor", "checks", 1),
+        ("tools", "tools", 0),
+        ("wake", "available", 1),
+        ("login", "error", 2),
+        ("acp", "error", 2),
+        ("listen", "error", 2),
+        ("update", "instruction", 0),
+        ("uninstall", "purged", 0),
+    ],
+)
+def test_client_agent_envelope(
+    command: str, key: str, code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert user_cli.main([command, "--agent"]) == code
+    captured = capsys.readouterr()
+    assert not captured.err
+    (line,) = captured.out.splitlines()
+    data = json.loads(line)
+    assert data["command"] == command
+    assert data["exit"] == code
+    assert data["ok"] is (code == 0)
+    assert key in data
+
+
+@pytest.mark.parametrize("word", ["chat", "ask"])
+def test_removed_commands_are_valid_prompt_text(
+    word: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert user_cli.main(["--agent", "--yolo", "-p", word]) == 2
+    response = json.loads(capsys.readouterr().out)
+    assert response["command"] == "print"
+    assert "login" in response["error"]
+    assert user_cli.main([word]) == 2
+    assert "Tip:" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_conversations_are_separate_and_effort_reaches_the_model(tmp_path: Path) -> None:
+    requests: list[dict[str, object]] = []
+    gateway = FakeGateway()
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/completions"):
+            requests.append(json.loads(req.content))
+        return gateway.transport().handle_request(req)
+
+    def run(folder: Path, commands: list[str], *, resume: bool = False) -> None:
+        commands_in = iter(commands)
+        opts = TuiOptions(
+            folder=folder,
+            state_dir=tmp_path,
+            continue_last=resume,
+            effort="medium",
+            transport=httpx.MockTransport(handle),
+            console=TuiConsole(file=io.StringIO()),
+            prompt_fn=lambda _: next(commands_in),
+        )
+        assert run_tui(opts) == 0
+
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    run(first, ["y", "private detail", "/effort high", "another request", "/exit"])
+    run(second, ["y", "new project", "/exit"], resume=True)
+    run(first, ["continue here", "/exit"], resume=True)
+    assert len(requests) == 4
+    assert "private detail" not in str(requests[2]["messages"])
+    assert "private detail" in str(requests[3]["messages"])
+    assert "new project" not in str(requests[3]["messages"])
+    assert [r["reasoning_effort"] for r in requests] == ["medium", "high", "medium", "medium"]
+
+
+@pytest.mark.usefixtures("signed_client")
+def test_gateway_spotify_actions_and_cli(tmp_path: Path) -> None:
+    sent: list[tuple[str, object]] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        action = req.url.path.rsplit("/", 1)[-1]
+        sent.append((action, json.loads(req.content) if req.content else None))
+        return httpx.Response(
+            200,
+            json={
+                "status": {"configured": True, "linked": True},
+                "connect": {"url": "https://example.com/spotify/cli", "expires_in": 300},
+                "disconnect": {"linked": False},
+                "action": {"ok": True, "text": "Paused", "origin": Origin.SPOTIFY.value},
+            }[action],
+        )
+
+    ctx = CliContext(state_dir=tmp_path, transport=httpx.MockTransport(handle))
+    parser = user_cli.build_parser()
+    for action, key, value in [
+        ("status", "linked", True),
+        ("login", "expires_in", 300),
+        ("logout", "disconnected", True),
+    ]:
+        args = parser.parse_args(["spotify", action])
+        assert dispatch(args, parser, ctx=ctx) == 0
+        assert args.spotify_answer[key] == value
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=ctx.transport)
+    )
+    ops = {op.name: op for op in spotify_operations(runtime.spotify)}
+    result = ops["spotify_pause"].run({})
+    assert result.origin == Origin.SPOTIFY
+    assert result.text == "Paused"
+    assert sent == [
+        ("status", None),
+        ("connect", {}),
+        ("disconnect", {}),
+        ("action", {"op": "spotify_pause", "args": {}}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "args", [["server", "http://remote.example"], ["server", "https://example.com", "--reset"]]
+)
+def test_bad_server_setting_preserves_config(args: list[str], tmp_path: Path) -> None:
+    target = tmp_path / "config.toml"
+    target.write_bytes(b'[client]\nserver_url="https://test.example"\n')
+    original = target.read_bytes()
+    assert (
+        cmd_server(user_cli.build_parser().parse_args(args), ctx=CliContext(config_file=target))
+        == 2
+    )
+    assert target.read_bytes() == original
+
+
+def test_listen_and_wake_commands(
+    signed_client: CliContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = user_cli.build_parser()
+    trust.trust(tmp_path, state_dir=tmp_path)
+    client = Mock()
+    client.return_value.running = False
+    speaker = Mock()
+    monkeypatch.setattr("jarvis.cli.commands.WakeClient", client)
+    monkeypatch.setattr("jarvis.cli.commands.speak_text", speaker)
+
+    def heard() -> None:
+        callbacks = client.call_args.args[1]
+        callbacks.on_wake("hello")
+        callbacks.on_final("test message")
+        callbacks.on_error("interrupted")
+
+    client.return_value.start.side_effect = heard
+    for options in [["--no-speak"], []]:
+        args = parser.parse_args(["--folder", str(tmp_path), "listen", *options])
+        assert dispatch(args, parser, ctx=signed_client) == 0
+        captured = capsys.readouterr()
+        assert "Jarvis: ok" in captured.out
+        assert "interrupted" in captured.err
+        assert speaker.call_count == int(not options)
+    assert client.return_value.stop.call_count == 2
+    monkeypatch.setattr(
+        "jarvis.cli.commands.fetch_wake_info", lambda _: {"available": True, "phrases": ["hello"]}
+    )
+    monkeypatch.setattr("jarvis.cli.commands.ensure_vad_model", lambda _: tmp_path)
+    for action in ["status", "test"]:
+        args = parser.parse_args(["wake", action])
+        assert dispatch(args, parser, ctx=signed_client) == 0
+        assert args.wake_answer["available"]
+        assert args.wake_answer.get("vad_verified", False) == (action == "test")
+
+
+def test_inline_voice_and_mode_controls(
+    signed_client: CliContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    wake = Mock()
+    ptt = Mock()
+    composer = Mock()
+    speaker = Mock()
+    monkeypatch.setattr("jarvis.tui.app.WakeClient", wake)
+    monkeypatch.setattr("jarvis.tui.app.PushToTalkSession", ptt)
+    monkeypatch.setattr("jarvis.tui.app.Composer", composer)
+    monkeypatch.setattr("jarvis.tui.app.speak_text", speaker)
+    ptt.return_value.finish.return_value = "dictated"
+    wake.return_value.start.side_effect = lambda: wake.call_args.args[1].on_final("spoken")
+    commands = iter(["/wake on", "/wake", "/wake off", "!echo approved", None])
+
+    def prompt(*, prefill: str) -> str | None:
+        assert not prefill
+        line = next(commands)
+        if line == "!echo approved":
+            controls = composer.call_args.kwargs
+            assert controls["on_ptt_toggle"]() is None
+            assert controls["on_ptt_toggle"]() == "dictated"
+            composer.call_args.args[1].mode = controls["on_cycle_mode"]()
+            composer.call_args.args[1].mode = controls["on_cycle_mode"]()
+        return line
+
+    composer.return_value.prompt.side_effect = prompt
+    output = io.StringIO()
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=signed_client.transport,
+        listen=True,
+        console=TuiConsole(file=output),
+    )
+    assert run_tui(opts) == 0
+    wake.return_value.stop.assert_called_once()
+    speaker.assert_called_once()
+    assert speaker.call_args.args[1] == "Hello stream"
+    assert "already active" in output.getvalue()
+    assert "approved" in output.getvalue()
+
+
+def test_interactive_ask_checks_edits_independently_of_shell_approval(
+    signed_client: CliContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    responses = iter(["n", "y"])
+    prompts: list[str] = []
+    composer = Mock()
+    monkeypatch.setattr("jarvis.tui.app.Composer", composer)
+    runtime = build_tester_runtime(
+        tmp_path, options=RuntimeOptions(state_dir=tmp_path, transport=signed_client.transport)
+    )
+    monkeypatch.setattr("jarvis.tui.app.build_tester_runtime", Mock(return_value=runtime))
+
+    def choose(title: str, *_args: object, **_kwargs: object) -> str:
+        prompts.append(title)
+        return next(responses)
+
+    monkeypatch.setattr("jarvis.tui.app.pick_one", choose)
+
+    def check(*, prefill: str) -> None:
+        assert not prefill
+        write = runtime.registry.get("write_file")
+        assert write is not None
+        args = {"path": "sample.txt", "content": "updated"}
+        assert not write.run(args).ok
+        assert not (tmp_path / "sample.txt").exists()
+        assert write.run(args).ok
+        assert (tmp_path / "sample.txt").read_text() == "updated"
+        composer.call_args.kwargs["on_cycle_mode"]()
+        assert write.run({"path": "auto.txt", "content": "auto"}).ok
+        assert not runtime.gate.yolo
+        assert len(prompts) == 2
+
+    composer.return_value.prompt.side_effect = check
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                state_dir=tmp_path,
+                transport=signed_client.transport,
+                console=TuiConsole(file=io.StringIO()),
+            )
+        )
+        == 0
+    )
+
+
+def test_inline_profile_commands_and_resume(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    trust.trust(tmp_path)
+    spotify = Mock()
+    spotify.status.side_effect = [
+        Mock(configured=True, linked=True),
+        Mock(configured=False, linked=False),
+        Mock(configured=True, linked=False),
+        Mock(configured=True, linked=True),
+    ]
+    spotify.connect.return_value = ("https://example.com/connect", 300)
+    monkeypatch.setattr("jarvis.client.runtime.GatewaySpotifyClient", Mock(return_value=spotify))
+    out = io.StringIO()
+    store = SessionStore(tmp_path / "sessions")
+
+    def inputs() -> Iterator[str]:
+        yield from [
+            "/resume",
+            "/resume missing",
+            "/trust",
+            "/effort",
+            "high",
+            "/spotify",
+            "/spotify status",
+            "/spotify status",
+            "/spotify login",
+            "/spotify logout",
+            "/spotify wrong",
+            "first turn",
+        ]
+        saved = store.latest(cwd=tmp_path)
+        assert saved is not None
+        yield "/clear"
+        yield f"/resume {saved.session_id}"
+        yield "second turn"
+        raise EOFError
+
+    lines = inputs()
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=signed_client.transport,
+        prompt_fn=lambda _: next(lines),
+        console=TuiConsole(file=out),
+    )
+    assert run_tui(opts) == 0
+    [session] = store.list_sessions(cwd=tmp_path)
+    assert session.turns == 2
+    assert session.preview == "first turn"
+    spotify.disconnect.assert_called_once()
+    for line in [
+        "No saved sessions",
+        "not found",
+        "Resumed session",
+        "not configured",
+        "Spotify not connected",
+        "Spotify connected",
+        "example.com/connect",
+        "Spotify disconnected",
+        "Usage: /spotify",
+    ]:
+        assert line in out.getvalue()
+
+
+def test_cli_session_cleanup_and_stdio(
+    tmp_path: Path,
+    signed_client: CliContext,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = user_cli.build_parser()
+
+    def run(*argv: str) -> int:
+        return dispatch(parser.parse_args(argv), parser, ctx=signed_client)
+
+    assert run("memory", "list") == 0
+    sid = SessionStore().save_meta("0123456789ab", cwd=tmp_path, preview="draft", turns=1)
+    assert run("archive", str(tmp_path / "saved.zip")) == 0
+    assert run("forget") == 2
+    assert sid.is_file()
+    assert run("forget", "--everything") == 0
+    assert not paths.tui_sessions_dir().exists()
+    assert creds_mod.load(state_dir=tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"id":1,"method":"initialize"}\n'))
+    capsys.readouterr()
+    assert run("acp") == 0
+    assert json.loads(capsys.readouterr().out)["id"] == 1
+    assert run("-p") == 2
+
+
+def test_listen_errors_and_signout(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parser = user_cli.build_parser()
+    trust.trust(tmp_path, state_dir=tmp_path)
+    args = parser.parse_args(["--folder", str(tmp_path), "listen"])
+    client = Mock()
+    client.return_value.start.side_effect = VoiceClientError("unavailable")
+    monkeypatch.setattr("jarvis.cli.commands.WakeClient", client)
+    assert dispatch(args, parser, ctx=signed_client) == 1
+    monkeypatch.setattr(
+        "jarvis.cli.commands.fetch_wake_info", Mock(side_effect=VoiceClientError("offline"))
+    )
+    check = parser.parse_args(["wake"])
+    assert dispatch(check, parser, ctx=signed_client) == 1
+    assert check.wake_answer["error"] == "offline"
+    creds_mod.clear(state_dir=tmp_path)
+    assert dispatch(args, parser, ctx=signed_client) == 2
+    assert dispatch(parser.parse_args(["spotify"]), parser, ctx=signed_client) == 1

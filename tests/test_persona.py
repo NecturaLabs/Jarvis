@@ -17,9 +17,9 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.persona import MAX_STYLE, NAME, PersonaStore, style_note
-from jarvis.personaprompt import voice_note
 from jarvis.policy import Origin
+from jarvis_host.persona import MAX_STYLE, NAME, PersonaStore, style_note
+from jarvis_host.personaprompt import voice_note
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -9,10 +9,10 @@ from PIL import Image
 from test_pc_windows import FakeDesktop, make_window, seen
 
 from jarvis.operations import OperationError, request_scope
-from jarvis.pc.screenshot import CaptureError, ScreenshotOps, save_folder
-from jarvis.pc.windows import Monitor, WindowOps
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
+from jarvis_host.pc.screenshot import CaptureError, ScreenshotOps, save_folder
+from jarvis_host.pc.windows import Monitor, WindowOps
 
 COLOURS = {"a1": (255, 0, 0), "a2": (0, 255, 0), "b1": (0, 0, 255)}
 NOW = datetime(2026, 11, 26, 15, 30, 5, tzinfo=UTC)
@@ -370,7 +370,7 @@ def test_a_tool_failure_names_no_tool_and_no_error_text() -> None:
     import subprocess  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
     from unittest import mock  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
 
-    from jarvis.pc.screenshot import grim as run_grim  # ruff: ignore[import-outside-top-level] - the real reader
+    from jarvis_host.pc.screenshot import grim as run_grim  # ruff: ignore[import-outside-top-level] - the real reader
 
     done = subprocess.CompletedProcess([], 1, b"", b"compositor doesn't support screencopy\n")
     with mock.patch("subprocess.run", return_value=done), pytest.raises(CaptureError) as caught:

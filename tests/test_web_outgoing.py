@@ -1,8 +1,8 @@
-"""What a search query may carry off this PC (`jarvis.web.outgoing`, #162)."""
+"""What a search query may carry off this PC (`jarvis_host.web.outgoing`, #162)."""
 
 import pytest
 
-from jarvis.web.outgoing import refusal
+from jarvis_host.web.outgoing import refusal
 
 # Shaped like an API key but invented; built in two parts so secret scanners don't take it for one.
 FAKE_KEY = "sk-" + "proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"

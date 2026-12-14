@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, override
 import numpy as np
 import pytest
 
-from jarvis.audio import (
+from jarvis_host.audio import (
     FRAME,
     LEAD_KEEP_S,
     TAIL_KEEP_S,
@@ -20,7 +20,7 @@ from jarvis.audio import (
     to_16k,
     trim_silence,
 )
-from jarvis.cli import WAKE_NAME
+from jarvis_host.cli import WAKE_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Callable

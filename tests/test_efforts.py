@@ -8,10 +8,11 @@ import pytest
 from strata_fixture import engine_run_config
 
 from jarvis import efforts
-from jarvis.cli import doctor
 from jarvis.config import EFFORTS, Config, ModelConfig, StrataConfig
 from jarvis.efforts import CLASSIC, Routing
 from jarvis.model import StrataModel, Thinking
+from jarvis_host import services as host_services
+from jarvis_host.cli import doctor
 
 # A template that checks the effort against its own words, as Qwen4's does.
 FOUR_WORDS = (
@@ -85,24 +86,24 @@ def test_a_word_that_is_not_a_thinking_effort_is_sent_as_it_is() -> None:
 
 
 def test_the_routing_comes_from_the_run_configs_template(tmp_path: Path) -> None:
-    assert efforts.routing_of(_config(tmp_path, FOUR_WORDS)) == QWEN4_LIKE
+    assert host_services.routing_of(_config(tmp_path, FOUR_WORDS)) == QWEN4_LIKE
 
 
 def test_a_template_in_the_tokenizer_config_is_read_too(tmp_path: Path) -> None:
-    assert efforts.routing_of(_config(tmp_path, FOUR_WORDS, json_file=True)) == QWEN4_LIKE
+    assert host_services.routing_of(_config(tmp_path, FOUR_WORDS, json_file=True)) == QWEN4_LIKE
 
 
 def test_a_model_whose_template_names_no_efforts_gets_jarviss_words(tmp_path: Path) -> None:
-    assert efforts.routing_of(_config(tmp_path, "{{ messages }}")) == CLASSIC
-    assert efforts.routing_of(_config(tmp_path / "bare")) == CLASSIC  # no template file
+    assert host_services.routing_of(_config(tmp_path, "{{ messages }}")) == CLASSIC
+    assert host_services.routing_of(_config(tmp_path / "bare")) == CLASSIC  # no template file
 
 
 def test_without_a_usable_run_config_jarviss_words_are_sent(tmp_path: Path) -> None:
-    assert efforts.routing_of(Config()) == CLASSIC  # run_config unset
+    assert host_services.routing_of(Config()) == CLASSIC  # run_config unset
     remote = StrataConfig(mode="remote", url="https://10.0.0.2:8080")
-    assert efforts.routing_of(Config(strata=remote)) == CLASSIC
+    assert host_services.routing_of(Config(strata=remote)) == CLASSIC
     missing = Config(strata=StrataConfig(run_config=tmp_path / "gone.json"))
-    assert efforts.routing_of(missing) == CLASSIC
+    assert host_services.routing_of(missing) == CLASSIC
 
 
 def test_a_remote_mode_config_naming_a_run_config_here_reads_it(tmp_path: Path) -> None:
@@ -112,15 +113,15 @@ def test_a_remote_mode_config_naming_a_run_config_here_reads_it(tmp_path: Path) 
         update={"strata": cfg.strata.model_copy(update={"mode": "remote", "remote_pictures": True})}
     )
 
-    assert efforts.routing_of(worker) == QWEN4_LIKE
+    assert host_services.routing_of(worker) == QWEN4_LIKE
 
 
 def test_a_changed_template_is_read_again(tmp_path: Path) -> None:
     cfg = _config(tmp_path, FOUR_WORDS)
-    assert efforts.routing_of(cfg) == QWEN4_LIKE
+    assert host_services.routing_of(cfg) == QWEN4_LIKE
     next(tmp_path.rglob("chat_template.jinja")).write_text("{{ messages }} more", encoding="utf-8")
 
-    assert efforts.routing_of(cfg) == CLASSIC
+    assert host_services.routing_of(cfg) == CLASSIC
 
 
 def _sent_effort(client: StrataModel, thinking: Thinking | None) -> tuple[str, dict[str, object]]:

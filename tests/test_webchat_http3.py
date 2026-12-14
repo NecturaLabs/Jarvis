@@ -18,11 +18,11 @@ from aioquic.quic.configuration import QuicConfiguration
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.images import MAX_IMAGE_BYTES
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.terms import TERMS_VERSION
-from jarvis.webchat.transport import (
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.images import MAX_IMAGE_BYTES
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.transport import (
     MAX_PENDING_H2_BYTES,
     MAX_RESPONSE_HEAD,
     H2Session,

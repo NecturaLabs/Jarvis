@@ -10,38 +10,37 @@ import pytest
 from strata_fixture import engine_run_config, install_engine, touch
 from test_web_ops import Net
 
-from jarvis import cli, config, modes, operations, paths, services
+from jarvis import config, operations, paths
 from jarvis.agent import Agent, Hooks, Limits, Setup
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.model import TODAY
+from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
+from jarvis.pictures import Picture
+from jarvis.policy import Origin
+from jarvis.secretfile import write_private
+from jarvis.transcript import Transcript
+from jarvis.web.page import PageReader
+from jarvis_host import cli, modes, services
+from jarvis_host import paths as host_paths
+from jarvis_host.app import (
     AgentModes,
     build,
     channel_limits,
     channel_registry,
     mode_model,
     no_action_operation,
-    offered_registry,
     switch_operation,
     system_prompt,
     unknown_overrides,
 )
-from jarvis.audit import AuditLog
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import frontends as cli_frontends
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import main
-from jarvis.cli import shared as cli_shared
-from jarvis.cli import status as cli_status
-from jarvis.cli import units as cli_units
-from jarvis.config import Config
-from jarvis.model import TODAY
-from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
-from jarvis.pictures import Picture
-from jarvis.policy import Origin
-from jarvis.router import use_tools_operation
-from jarvis.secretfile import write_private
-from jarvis.transcript import Transcript
-from jarvis.web.page import PageReader
-from jarvis.web.searxng import Searxng
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import main
+from jarvis_host.cli import status as cli_status
+from jarvis_host.cli import units as cli_units
+from jarvis_host.router import use_tools_operation
+from jarvis_host.web.searxng import Searxng
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -580,7 +579,8 @@ def test_the_prompt_gains_its_coding_part_and_the_owners_own_in_coding_mode() ->
 
 @pytest.fixture
 def installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
-    """A config with a model of coding mode's own, set up as `jarvis setup` leaves it."""
+    """A config with a model of coding mode's own, set up as `jarvisctl setup` leaves it."""
+    host_paths.activate()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
@@ -780,37 +780,6 @@ def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
     assert _coding_checks(Config()) == []
 
 
-def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> None:
-    config.save(Config.model_validate({"coding": {"context": 32768, "chat": {"max_steps": 9}}}))
-
-    cli_shared.set_shared("coding.voice.auto", True)
-    cli_shared.set_shared("coding.chat.auto", False)
-    cli_shared.set_shared("coding.back_after_s", 600.0)
-
-    coding = config.load().coding
-    assert (coding.voice.auto, coding.chat.auto, coding.back_after_s) == (True, False, 600.0)
-    assert (coding.context, coding.chat.max_steps) == (32768, 9)  # the rest of each section stays
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["setting"], e["was"], e["to"], e["source"]) for e in events] == [
-        ("coding.voice.auto", False, True, "chat"),
-        ("coding.chat.auto", True, False, "chat"),
-        ("coding.back_after_s", 1800.0, 600.0, "chat"),
-    ]
-    shown = {s.key: s for s in cli_shared.shared_settings()}
-    assert shown["coding.voice.auto"].value is True
-    assert shown["coding.voice.auto"].risky  # asked about before it is turned on
-    assert {shown[key].section for key in shown if key.startswith("coding.")} == {"Mode"}
-
-
-def test_a_coding_setting_takes_only_the_values_the_chat_offers() -> None:
-    config.save(Config())
-
-    with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_shared.set_shared("coding.back_after_s", 5.0)
-    with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_shared.set_shared("coding.context", 1024)
-
-
 def _followed(made: list[str]) -> AgentModes:
     def make(mode: modes.Mode, chat: config.ChatConfig | None) -> Setup:
         made.append(mode)
@@ -841,46 +810,6 @@ def test_a_mode_change_keeps_what_the_chat_set_since_it_started() -> None:
     assert after.system_prompt != before.system_prompt
     coding = modes.effective(Config(chat=chat), "coding")
     assert followed.setup("coding").limits == channel_limits(coding, "chat")  # its own on top
-
-
-def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
-    config.save(Config())
-    made: list[str] = []
-    followed = _followed(made)
-    followed.setup("normal")
-    chat = config.ChatConfig(thinking="high", thinking_max="high")
-
-    cli_frontends._save_chat_settings(chat, followed)  # the chat's hook
-
-    assert followed.setup("normal").limits == channel_limits(Config(chat=chat), "chat")
-    assert config.load().chat.thinking == "high"
-
-
-@pytest.mark.usefixtures("stopped_server")
-def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config) -> None:
-    chat = installed.chat.model_copy(update={"response_format": "verbose"})
-    usual = cli_frontends._chat_prompt(chat)  # the chat's hook
-    assert main(["model", "coding"]) == 0
-
-    coding = cli_frontends._chat_prompt(chat)  # the chat's hook
-
-    assert "You are in coding mode" not in usual
-    assert "You are in coding mode" in coding
-    served = modes.effective(installed.model_copy(update={"chat": chat}), "coding")
-    tools = offered_registry(served, [], "chat", coding=True, via="chat", can_switch=True)
-    assert coding == system_prompt(served, "chat", coding=True, registry=tools)
-
-
-@pytest.mark.usefixtures("stopped_server")
-def test_the_chat_prompt_has_the_toolbox_when_routed(installed: Config) -> None:
-    chat = installed.chat.model_copy(update={"tools": "routed"})
-
-    prompt = cli_frontends._chat_prompt(chat)  # the chat's hook
-
-    served = modes.effective(installed.model_copy(update={"chat": chat}), "normal")
-    tools = offered_registry(served, [], "chat", coding=False, via="chat", can_switch=True)
-    assert "Your toolbox" in prompt
-    assert prompt == system_prompt(served, "chat", registry=tools)
 
 
 def _routed_modes(ran: list[str]) -> tuple[Registry, Registry]:
@@ -1078,7 +1007,7 @@ def test_a_summary_and_a_prompt_read_ahead_are_marked_as_being_answered() -> Non
 def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     installed: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis.app.voice_busy", lambda: False)
+    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
     built = build(cfg, via="chat", units=_Unit())
@@ -1153,9 +1082,9 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
     def which(_name: str) -> str:
         return "/usr/bin/agent-browser"
 
-    monkeypatch.setattr("jarvis.app.voice_busy", lambda: False)
-    monkeypatch.setattr("jarvis.app.shutil.which", which)
-    monkeypatch.setattr("jarvis.app.browser.Browser", Session)
+    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
+    monkeypatch.setattr("jarvis_host.app.browser.Browser", Session)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
     built = build(cfg, via="chat", units=_Unit())
@@ -1174,7 +1103,7 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     # result" after the switch reads it, and forgetting in either mode forgets it in both.
     net = Net()
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
-    monkeypatch.setattr("jarvis.app.voice_busy", lambda: False)
+    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
 
     def search(url: str) -> Searxng:
         return Searxng(url, client)
@@ -1182,8 +1111,8 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     def pages(**_kw: object) -> PageReader:
         return PageReader(client)
 
-    monkeypatch.setattr("jarvis.app.Searxng", search)
-    monkeypatch.setattr("jarvis.app.PageReader", pages)
+    monkeypatch.setattr("jarvis_host.app.Searxng", search)
+    monkeypatch.setattr("jarvis_host.app.PageReader", pages)
 
     built = build(installed, via="chat", units=_Unit())
     assert built.modes is not None

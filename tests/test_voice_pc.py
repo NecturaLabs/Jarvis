@@ -8,17 +8,17 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import voice
-from jarvis.audio import FRAME, Detection
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
-from jarvis.echo import PcEcho
-from jarvis.mutes import PcMute
-from jarvis.pc.hearing import PcHearing
 from jarvis.policy import Origin
-from jarvis.voice import FRAME_S, PcListener, VoiceLoop
-from jarvis.voice import request as voice_request
-from jarvis.wakeclips import WakeClips
+from jarvis_host import voice
+from jarvis_host.audio import FRAME, Detection
+from jarvis_host.echo import PcEcho
+from jarvis_host.mutes import PcMute
+from jarvis_host.pc.hearing import PcHearing
+from jarvis_host.voice import FRAME_S, PcListener, VoiceLoop
+from jarvis_host.voice import request as voice_request
+from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Sequence

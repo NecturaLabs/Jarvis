@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING, Any, cast, override
 import numpy as np
 import pytest
 
-from jarvis.cloning import fit as fitting
-from jarvis.cloning import recordings
-from jarvis.cloning.fit import Mark, Trial, directions, pick, search, split
-from jarvis.cloning.judges import Quality, best_first, best_first_curated
-from jarvis.cloning.recordings import Clip, find, from_library, of_one_speaker, ready, spoken
-from jarvis.cloning.say import Booth, wrong_words
-from jarvis.cloning.voice import (
+from jarvis_host.cloning import fit as fitting
+from jarvis_host.cloning import recordings
+from jarvis_host.cloning.fit import Mark, Trial, directions, pick, search, split
+from jarvis_host.cloning.judges import Quality, best_first, best_first_curated
+from jarvis_host.cloning.recordings import Clip, find, from_library, of_one_speaker, ready, spoken
+from jarvis_host.cloning.say import Booth, wrong_words
+from jarvis_host.cloning.voice import (
     RATE,
     Style,
     average,
@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.cloning.judges import Judges
-    from jarvis.cloning.voice import Encoder
+    from jarvis_host.cloning.judges import Judges
+    from jarvis_host.cloning.voice import Encoder
 
 
 def _tone(seconds: float, rate: int = 16000, hz: float = 500, peak: float = 0.3) -> np.ndarray:

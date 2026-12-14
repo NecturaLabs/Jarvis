@@ -12,13 +12,13 @@ from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
-from jarvis.webchat.__main__ import print_usage
-from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.devices import DeviceStore, Tokens
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.terms import TERMS_VERSION
-from jarvis.webchat.usage import PAUSED, Spent, UsageStore
+from jarvis_host.webchat.__main__ import print_usage
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.devices import DeviceStore, Tokens
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.usage import PAUSED, Spent, UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator

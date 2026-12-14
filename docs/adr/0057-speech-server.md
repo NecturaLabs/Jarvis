@@ -94,5 +94,5 @@ Voxtype on this PC keeps turbo as the fallback.
 - [ADR 0005](0005-local-only.md): still no hosted backend; "this PC" becomes "the owner's own machines" for
   speech-to-text
 - [ADR 0020](0020-model-on-another-machine.md): the model on another machine, with the same rule on addresses
-- `src/jarvis/audio/speechserver.py`, `src/jarvis/audio/cardroom.py`, `deploy/speech/jarvis-speech.service`,
+- `packages/jarvis-host/src/jarvis_host/audio/speechserver.py`, `packages/jarvis-host/src/jarvis_host/audio/cardroom.py`, `deploy/speech/jarvis-speech.service`,
   [speech-server.md](../speech-server.md), `AGENTS.md`

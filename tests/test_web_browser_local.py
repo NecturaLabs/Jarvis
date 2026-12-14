@@ -26,10 +26,10 @@ import pytest
 from waiting import settle
 
 from jarvis.config import FilesConfig
-from jarvis.pc.files import Boundary
-from jarvis.web.browser import Browser, BrowserError
-from jarvis.web.preview import FolderServer
-from jarvis.web.proxy import EgressProxy
+from jarvis_host.pc.files import Boundary
+from jarvis_host.web.browser import Browser, BrowserError
+from jarvis_host.web.preview import FolderServer
+from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

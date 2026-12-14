@@ -1,0 +1,154 @@
+"""Web profile preferences and a private Spotify authorization for each account."""
+
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from jarvis import config
+from jarvis_host import voices
+from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce, save_callback
+from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
+
+MAX_NAME = config.MAX_PERSONA_NAME
+MAX_PERSONALITY = config.MAX_PERSONALITY
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from jarvis.config import BlueTtsConfig, PocketTtsConfig
+    from jarvis_host.webchat.auth import AuthStore
+
+
+def settings_path(root: Path) -> Path:
+    """Find a web profile's own Jarvis settings."""
+    return root / "config" / "jarvis" / "config.toml"
+
+
+def spotify_path(root: Path) -> Path:
+    """Find a web profile's Spotify grant, below its isolated state root."""
+    return root / "state" / "jarvis" / "spotify-token.json"
+
+
+def preferences(
+    root: Path,
+    *,
+    bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
+) -> dict[str, object]:
+    """Return just the visible profile settings and catalogue."""
+    cfg = config.load(settings_path(root))
+    return {
+        "name": cfg.persona.name,
+        "personality": cfg.persona.personality,
+        "voice": cfg.audio.voice,
+        "fallback_voice": cfg.audio.fallback_voice,
+        "voices": [
+            _voice_choice(voice) for voice in voices.catalogue(bluetts=bluetts, pockettts=pockettts)
+        ],
+    }
+
+
+def _voice_choice(voice: voices.Voice) -> dict[str, str]:
+    """Return a voice as the settings list shows it: its name, engine, group and timbre."""
+    about = voice.about.strip().rstrip(".")
+    engine = voice.prefix.rstrip(":") or "custom"
+    languages = "Hebrew & English" if voice.prefix == voices.BLUETTS else "English"
+    return {
+        "id": voice.setting,
+        "name": voice.name,
+        "engine": engine,
+        "gender": voice.gender,
+        "accent": voice.accent,
+        "languages": languages,
+        "group": f"{voice.accent} {voice.gender}" if voice.accent else "Custom voices",
+        "about": f"{about[:1].upper()}{about[1:]}." if about else "",
+        "grade": voice.grade,
+    }
+
+
+def change(
+    root: Path,
+    body: dict[str, object],
+    *,
+    bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
+) -> None:
+    """Save only personality, primary voice and fallback voice without touching other settings.
+
+    Raises:
+        ValueError: a requested preference is invalid.
+    """
+    file = settings_path(root)
+    saved = config.load(file)
+    known = {item.setting for item in voices.catalogue(bluetts=bluetts, pockettts=pockettts)}
+    personality = body.get("personality", saved.persona.personality)
+    voice = body.get("voice", saved.audio.voice)
+    fallback_voice = body.get("fallback_voice", saved.audio.fallback_voice)
+    if not isinstance(personality, str) or len(personality) > MAX_PERSONALITY:
+        msg = "Invalid personality."
+        raise ValueError(msg)
+    if not isinstance(voice, str) or voice not in known:
+        msg = "Invalid voice."
+        raise ValueError(msg)
+    if not isinstance(fallback_voice, str) or (fallback_voice and fallback_voice not in known):
+        msg = "Invalid fallback voice."
+        raise ValueError(msg)
+    persona = config.PersonaConfig.model_validate(
+        {
+            **saved.persona.model_dump(),
+            "personality": personality.strip(),
+        }
+    )
+    audio = saved.audio.model_copy(update={"voice": voice, "fallback_voice": fallback_voice})
+    config.save(saved.model_copy(update={"persona": persona, "audio": audio}), file, base=saved)
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyLink:
+    """Bind an OAuth exchange to the same authenticated browser session and profile."""
+
+    client_id: str
+    store: AuthStore
+
+    def begin(self, root: Path, callback: str, session: str) -> tuple[str, str]:
+        """Build the Spotify consent URL for this profile."""
+        state = secrets.token_urlsafe(32)
+        verifier, challenge = make_pkce()
+        key = hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
+        self.store.begin(state, f"{key}:{verifier}")
+        return authorize_callback(self.client_id, callback, challenge, state), state
+
+    def finish(  # ruff: ignore[too-many-parameters] - bind a verified callback to the profile
+        self, root: Path, callback: str, session: str, *, browser: str, state: str, code: str
+    ) -> None:
+        """Consume the callback once and save its access grant only to this profile.
+
+        Raises:
+            AuthError: the callback is invalid or belongs to another session.
+        """
+        if (
+            not code
+            or len(code) > MAX_OAUTH_CODE
+            or not TOKEN.fullmatch(state)
+            or not hmac.compare_digest(state, browser)
+        ):
+            raise AuthError
+        packed = self.store.take(state)
+        if not packed:
+            raise AuthError
+        key, _, verifier = packed.partition(":")
+        if not verifier or not hmac.compare_digest(
+            key, hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
+        ):
+            raise AuthError
+        save_callback(self.client_id, spotify_path(root), callback, code, verifier)
+
+    def linked(self, root: Path) -> bool:
+        """Say whether the profile has a grant without reading anyone else's token."""
+        return TokenStore(self.client_id, spotify_path(root)).has_login()
+
+    def disconnect(self, root: Path) -> None:
+        """Erase only this profile's stored Spotify grant."""
+        TokenStore(self.client_id, spotify_path(root)).forget()

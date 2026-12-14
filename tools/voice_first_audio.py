@@ -39,19 +39,19 @@ import numpy as np
 
 from jarvis import config
 from jarvis.agent import Agent
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
     from numpy.typing import NDArray
 
-    from jarvis.audio import Speaker
     from jarvis.model import Thinking
+    from jarvis_host.audio import Speaker
 
 type Kind = Literal["short", "long", "tool"]
 
@@ -254,8 +254,8 @@ def player_command(log: Path) -> Callable[[int], list[str]]:
 
 def make_speaker(cfg: config.Config, log: Path) -> Speaker:
     """Return the configured base voice and optional LiveKit guard on the stand-in player."""
-    from jarvis.audio import OwnVoiceCheck, Speaker, make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime and the voice only when measuring
-    from jarvis.cli.run import livekit_wake  # ruff: ignore[import-outside-top-level] - the service's own wake model, only when measuring
+    from jarvis_host.audio import OwnVoiceCheck, Speaker, make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime and the voice only when measuring
+    from jarvis_host.cli.run import livekit_wake  # ruff: ignore[import-outside-top-level] - the service's own wake model, only when measuring
 
     synthesize = make_synthesizer(
         cfg.data_dir,
@@ -289,7 +289,7 @@ def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-
     Raises:
         ValueError: Spoken acknowledgements were requested but could not be prepared.
     """
-    from jarvis.voice import Acknowledgements, VoiceLoop  # ruff: ignore[import-outside-top-level] - loads the audio stack only when measuring
+    from jarvis_host.voice import Acknowledgements, VoiceLoop  # ruff: ignore[import-outside-top-level] - loads the audio stack only when measuring
 
     audio = cfg.audio.model_copy(
         update={

@@ -8,9 +8,9 @@ import pytest
 from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
 from router_bench import Variant, isolated, offering_everything, settings_for
 
-from jarvis import app
 from jarvis.config import Config
 from jarvis.memory import tokens
+from jarvis_host import app
 
 # What the voice's first call may carry: the system prompt and every tool's schema, in estimated
 # tokens (`jarvis.memory.tokens`) with every optional tool on, as `tools/prompt_size.py` prints it.

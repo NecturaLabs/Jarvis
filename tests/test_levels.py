@@ -1,4 +1,4 @@
-"""The sound levels of one captured request (`jarvis.levels`)."""
+"""The sound levels of one captured request (`jarvis_host.levels`)."""
 
 import math
 import re
@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pytest
 
-from jarvis.levels import FULL_SCALE, levels
+from jarvis_host.levels import FULL_SCALE, levels
 
 RATE = 16000
 

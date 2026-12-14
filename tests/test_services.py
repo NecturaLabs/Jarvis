@@ -11,10 +11,11 @@ import pytest
 from pydantic import ValidationError
 from strata_fixture import engine_run_config, inkling_run_config, install_engine
 
-from jarvis import modes, paths, services
-from jarvis.cli.common import pinned_bytes
+from jarvis import paths
 from jarvis.config import AudioConfig, Config, ConfigError, StrataConfig
 from jarvis.pictures import PICTURE_TOKENS
+from jarvis_host import modes, services
+from jarvis_host.cli.common import pinned_bytes
 
 
 @pytest.fixture
@@ -149,7 +150,7 @@ def test_the_exec_line_quotes_a_program_path_with_a_space(
     program = tmp_path / "my apps" / "venv" / "bin" / "python"
     monkeypatch.setattr(sys, "executable", str(program))
 
-    assert f'ExecStart="{program.parent}/jarvis" run' in _lines(services.jarvis_unit())
+    assert f'ExecStart="{program.parent}/jarvisctl" run' in _lines(services.jarvis_unit())
 
 
 @pytest.mark.parametrize(

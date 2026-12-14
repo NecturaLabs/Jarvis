@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:JARVIS_RELEASE_REPO) { $env:JARVIS_RELEASE_REPO } else { "NecturaLabs/Jarvis" }
-$WheelUrl = $env:JARVIS_TESTER_WHEEL_URL
+$WheelUrl = if ($env:JARVIS_WHEEL_URL) { $env:JARVIS_WHEEL_URL } else { $env:JARVIS_TESTER_WHEEL_URL }
 
 function Ensure-Uv {
   if (Get-Command uv -ErrorAction SilentlyContinue) {
@@ -27,23 +27,23 @@ function Resolve-WheelUrl {
   }
   $headers = @{ Accept = "application/vnd.github+json" }
   $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
-  $asset = $release.assets | Where-Object { $_.name -match '^jarvis_tester-.*\.whl$' } | Select-Object -First 1
+  $asset = $release.assets | Where-Object { $_.name -match '^jarvis-.*\.whl$' } | Select-Object -First 1
   if (-not $asset) {
-    throw "Could not find a jarvis_tester wheel in the latest release of $Repo."
+    throw "Could not find a jarvis wheel in the latest release of $Repo."
   }
   return $asset.browser_download_url
 }
 
 Ensure-Uv
 $wheel = Resolve-WheelUrl
-Write-Host "Installing Jarvis tester CLI from $wheel..."
+Write-Host "Installing Jarvis CLI from $wheel..."
 & uv tool install --python 3.14 --force $wheel
 if ($LASTEXITCODE -ne 0) {
   throw "uv tool install failed with exit code $LASTEXITCODE"
 }
 
 Write-Host ""
-Write-Host "Jarvis tester CLI installed."
+Write-Host "Jarvis CLI installed."
 Write-Host "Next steps:"
 Write-Host "  jarvis login"
 Write-Host "  jarvis"

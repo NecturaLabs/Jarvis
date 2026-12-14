@@ -13,12 +13,12 @@ import pytest
 from jarvis.agent import Hooks
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis.webchat import worker
-from jarvis.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
-from jarvis.webchat.sandbox import WORKER_MARGIN_S, Limits, WorkerEvents, read_reply
-from jarvis.webchat.store import Chats
-from jarvis.webchat.turns import GO, HOLD_MAX_S, TurnHeldTooLongError, TurnRelay
-from jarvis.webchat.workspaces import WorkspaceError
+from jarvis_host.webchat import worker
+from jarvis_host.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
+from jarvis_host.webchat.sandbox import WORKER_MARGIN_S, Limits, WorkerEvents, read_reply
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.turns import GO, HOLD_MAX_S, TurnHeldTooLongError, TurnRelay
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

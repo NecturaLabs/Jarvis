@@ -14,7 +14,7 @@ compares a run with the recorded baseline.
 
 Run it, on the whole request set, for any change that can move what the model does with a request:
 
-- the prompts (`src/jarvis/prompts/`) or a skill's text;
+- the prompts (`packages/jarvis/src/jarvis/prompts/`) or a skill's text;
 - a tool's name, description, parameters or result wording, a merge or split of tools, `toolgroups.py`, what a
   channel is offered;
 - the model, its quantisation, its thinking effort or its context size.

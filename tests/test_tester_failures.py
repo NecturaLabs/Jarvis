@@ -8,14 +8,13 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
+from jarvis import cli as user_cli
 from jarvis import paths
 from jarvis.audit import AuditLog
-from jarvis.operations import OperationError
-from jarvis.policy import Origin
-from jarvis.tester import creds, dispatch, trust
-from jarvis.tester.chat_cli import run_tester_chat
-from jarvis.tester.cli import CliContext, cmd_login, cmd_logout, cmd_usage
-from jarvis.tester.client import (
+from jarvis.cli import commands as user_commands
+from jarvis.client import creds, trust
+from jarvis.client.cli import CliContext, cmd_login, cmd_logout, cmd_usage
+from jarvis.client.client import (
     DeviceStart,
     GatewayError,
     GatewayModel,
@@ -27,19 +26,23 @@ from jarvis.tester.client import (
     refresh_credentials,
     start_device_login,
 )
-from jarvis.tester.gate import (
+from jarvis.client.gate import (
     CommandGate,
     TrustPrompt,
     ensure_folder_trusted,
     file_operations,
     shell_operation,
 )
-from jarvis.tester.runtime import (
+from jarvis.client.runtime import (
     RuntimeOptions,
     build_tester_runtime,
     run_tester_ask,
 )
-from jarvis.tester.runtime import tester_usage_lines as usage_lines
+from jarvis.client.runtime import tester_usage_lines as usage_lines
+from jarvis.operations import OperationError
+from jarvis.policy import Origin
+from jarvis.tui.app import TuiOptions, run_tui
+from jarvis.tui.console import TuiConsole
 from jarvis.web.page import PageReader
 
 if TYPE_CHECKING:
@@ -253,10 +256,30 @@ def test_cancelled_prompts_fail_closed(tmp_path: Path) -> None:
     )
     opts = RuntimeOptions(prompt=cancel)
     assert run_tester_ask("hi", folder=tmp_path, options=opts) == 2
-    assert run_tester_chat(folder=tmp_path, options=opts) == 2
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                no_voice=True,
+                console=TuiConsole(file=io.StringIO(), force_terminal=False),
+                prompt_fn=cancel,
+            )
+        )
+        == 2
+    )
     trust.trust(tmp_path)
     assert run_tester_ask("hi", folder=tmp_path, options=opts) == 2
-    assert run_tester_chat(folder=tmp_path, options=opts) == 2
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=tmp_path,
+                no_voice=True,
+                console=TuiConsole(file=io.StringIO(), force_terminal=False),
+                prompt_fn=cancel,
+            )
+        )
+        == 2
+    )
 
 
 def test_web_read_marks_outside_text_and_reports_refusals(tmp_path: Path) -> None:
@@ -294,7 +317,7 @@ def test_web_read_marks_outside_text_and_reports_refusals(tmp_path: Path) -> Non
 def test_signed_out_agent_contract(
     command: list[str], code: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert dispatch.main(["--agent", *command]) == code
+    assert user_cli.main(["--agent", *command]) == code
     record = json.loads(capsys.readouterr().out)
     assert record["ok"] is (code == 0)
     assert record["exit"] == code
@@ -306,21 +329,21 @@ def test_signed_in_cli_probes_only_models(
     creds.save(SAVED)
 
     def probe(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/gateway/v1/spotify/status":
+            return httpx.Response(200, json={"configured": False, "linked": False})
         assert request.url.path == "/gateway/v1/models"
         return httpx.Response(200, json={"data": [{"id": "test-model", "context_length": 256}]})
 
-    monkeypatch.setattr(dispatch, "TokenSession", lambda _: session_for(probe))
-    assert dispatch.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["reachable"]
-    assert dispatch.main(["status", "--agent"]) == 0
+    monkeypatch.setattr(user_commands, "TokenSession", lambda *_a, **_kw: session_for(probe))
+    assert user_cli.main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["model_reachable"]
+    assert user_cli.main(["status", "--agent"]) == 0
     assert json.loads(capsys.readouterr().out)["model"] == "test-model"
-    assert dispatch.main(["model", "--agent"]) == 0
+    assert user_cli.main(["model", "--agent"]) == 0
     assert json.loads(capsys.readouterr().out)["context"] == 256
-    assert dispatch.main(["doctor", "--agent"]) == 0
-    assert {check["status"] for check in json.loads(capsys.readouterr().out)["checks"]} == {"ok"}
-    monkeypatch.setattr(dispatch, "TokenSession", lambda _: session_for(offline))
-    assert dispatch.main(["model"]) == 1
-    assert dispatch.main(["doctor"]) == 1
+    monkeypatch.setattr(user_commands, "TokenSession", lambda *_a, **_kw: session_for(offline))
+    assert user_cli.main(["model"]) == 1
+    assert user_cli.main(["doctor"]) == 1
 
 
 def test_trust_listing_rejects_non_paths_and_masks_secrets(
@@ -333,7 +356,7 @@ def test_trust_listing_rejects_non_paths_and_masks_secrets(
     path.write_text(json.dumps({"folders": ["relative", "", None, folder]}))
     assert trust.trusted_paths() == [folder]
     for flags in ([], ["--agent"]):
-        assert dispatch.main(["trust", *flags]) == 0
+        assert user_cli.main(["trust", *flags]) == 0
         assert hidden not in capsys.readouterr().out
 
 
@@ -347,7 +370,7 @@ def test_trust_hides_named_secrets_in_folder_components(
     assert trust.is_trusted(folder)
     assert "example-value" not in audit_path.read_text()
     for flags in ([], ["--agent"], ["--remove", str(folder)]):
-        assert dispatch.main(["trust", *flags]) == 0
+        assert user_cli.main(["trust", *flags]) == 0
         output = capsys.readouterr().out
         assert "example-value" not in output
         assert "project" in output

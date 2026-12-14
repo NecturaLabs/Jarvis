@@ -20,30 +20,31 @@ from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
-from jarvis import announce, modes, statusbell, voice
+from jarvis import statusbell
 from jarvis.agent import MODEL_MISSING, STOPPED, Steer
 from jarvis.agent import Agent as RealAgent
-from jarvis.app import no_action_operation
-from jarvis.audio import FRAME, AudioError, PausableMic
-from jarvis.audio import stt as audio_stt
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
-from jarvis.mutes import PcMute
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
-from jarvis.pc.hearing import PcHearing
 from jarvis.policy import Origin
-from jarvis.schedule import LATE_S, Due, Job, Outcome
-from jarvis.session import Session
 from jarvis.shortcuts import Reach
-from jarvis.sing import soulx
-from jarvis.sing.handover import SongQueue
-from jarvis.sing.ops import SingOps
-from jarvis.sing.psola import PsolaSinger
-from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
-from jarvis.voice import capture as voice_capture
-from jarvis.voice import speech as voice_speech
+from jarvis_host import announce, modes, voice
+from jarvis_host.app import no_action_operation
+from jarvis_host.audio import FRAME, AudioError, PausableMic
+from jarvis_host.audio import stt as audio_stt
+from jarvis_host.mutes import PcMute
+from jarvis_host.pc.hearing import PcHearing
+from jarvis_host.schedule import LATE_S, Due, Job, Outcome
+from jarvis_host.session import Session
+from jarvis_host.sing import soulx
+from jarvis_host.sing.handover import SongQueue
+from jarvis_host.sing.ops import SingOps
+from jarvis_host.sing.psola import PsolaSinger
+from jarvis_host.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
+from jarvis_host.voice import capture as voice_capture
+from jarvis_host.voice import speech as voice_speech
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Iterable, Iterator, Sequence
@@ -714,7 +715,7 @@ def test_pc_audio_keeps_the_request_after_the_last_syllable_of_the_wake_phrase(
 def test_a_pc_wake_followed_by_a_click_logs_why_it_was_dropped(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(logging.INFO, logger="jarvis_host.voice")
     agent = Agent()
     pc = PcAudio(SILENCE, WAKE, SPEECH, *[SILENCE] * 20)
     mic = Mic(Idle(pc.ended.is_set), *[SILENCE] * 3)
@@ -813,7 +814,7 @@ def test_a_listen_running_when_the_pc_stream_ends_keeps_what_it_heard() -> None:
 def test_a_pc_capture_cut_short_by_a_pause_logs_why_it_was_dropped(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(logging.INFO, logger="jarvis_host.voice")
     paused = threading.Event()
     agent = Agent()
     pc = PcAudio(WAKE, SPEECH, SPEECH, paused.set, *[SILENCE] * 5)
@@ -849,7 +850,7 @@ def test_a_pc_request_queued_as_jarvis_pauses_is_dropped_with_a_log_line(
     caplog: pytest.LogCaptureFixture, muted: bool, why: str
 ) -> None:
     # Muted: PC audio's switch drops it as a pause does, and leaves the microphone alone.
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(logging.INFO, logger="jarvis_host.voice")
     agent = Agent()
     holder: list[VoiceLoop] = []
     mute = PcMute()
@@ -1100,7 +1101,7 @@ def test_no_reply_is_spoken_once_jarvis_is_stopping() -> None:
 def test_the_sound_levels_of_each_request_are_logged_as_numbers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
+    caplog.set_level(logging.DEBUG, logger="jarvis_host.voice")
     agent = Agent()
 
     _run(_loop(agent, Mic(*REQUEST), Speaker()))
@@ -1119,7 +1120,7 @@ def test_the_sound_levels_of_each_request_are_logged_as_numbers(
 def test_the_timing_of_each_request_is_logged_for_debugging_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
+    caplog.set_level(logging.DEBUG, logger="jarvis_host.voice")
 
     _run(_loop(Agent(), Mic(*REQUEST), Speaker()))
 
@@ -1705,7 +1706,7 @@ def test_a_wake_score_that_fell_short_over_jarvis_s_speech_is_logged_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(
-        logging.DEBUG, logger="jarvis.voice"
+        logging.DEBUG, logger="jarvis_host.voice"
     )  # a measurement: INFO leaves it out (#126)
     speaker = Playing(play_s=0.05)
     wake = BargeWake(miss="yo_jarvis score 0.42 (threshold 0.50)")
@@ -2130,7 +2131,7 @@ def test_a_reply_ended_by_a_request_of_its_own_only_shares_what_started_playing(
 def test_how_long_hearing_over_held_speech_took_is_logged_for_debugging_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
+    caplog.set_level(logging.DEBUG, logger="jarvis_host.voice")
     requests = iter(("tell me a story", "never mind"))
     speaker = Playing()
     speaker.on_hush = speaker.release.set
@@ -3735,7 +3736,7 @@ def test_no_window_opens_while_the_status_is_unknown() -> None:
 def test_a_wake_word_ignored_at_the_lock_screen_is_taken_after_the_unlock(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(logging.INFO, logger="jarvis_host.voice")
     agent = Agent()
     speaker = Speaker()
     locked = [True]
@@ -4320,7 +4321,7 @@ def test_a_jobs_file_that_cannot_be_read_is_logged_once_and_listening_goes_on(
         msg = "permission denied"
         raise OSError(msg)
 
-    with caplog.at_level(logging.ERROR, logger="jarvis.voice"):
+    with caplog.at_level(logging.ERROR, logger="jarvis_host.voice"):
         _run(_loop(agent, Mic(*[SILENCE] * 3, *REQUEST), Speaker(), due=broken))
 
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]

@@ -58,27 +58,28 @@ from unittest import mock
 
 from first_audio import percentile
 
-from jarvis import app, config, efforts, paths, replyguard
+from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
-from jarvis.osskills import OsSkill
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
 from jarvis.policy import Origin
-from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.secretfile import read_api_key
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis.voices import SET_VOICE, VoiceControl
-from jarvis.web import browser
+from jarvis_host import app, services
+from jarvis_host.osskills import OsSkill
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.schedule import JobStore, ScheduleOps
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import SET_VOICE, VoiceControl
+from jarvis_host.web import browser
 
 if TYPE_CHECKING:
     import httpx
@@ -1735,7 +1736,7 @@ def main(
         routing = (
             efforts.routing_in(args.tokenizer)
             if args.tokenizer is not None
-            else efforts.routing_of(base)
+            else services.routing_of(base)
         )
         model = replace(model, efforts=routing)
     model = with_temperature(model, base.model.temperature, base.model.thinking_temperature)

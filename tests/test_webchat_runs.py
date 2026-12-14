@@ -12,17 +12,17 @@ import pytest
 from jarvis.agent.constants import STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.webchat import runs
-from jarvis.webchat.chat import (
+from jarvis_host.webchat import runs
+from jarvis_host.webchat.chat import (
     ChatDrainingError,
     ChatElsewhereError,
     ChatService,
     ChatStoppedError,
 )
-from jarvis.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.store import Chats
-from jarvis.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping

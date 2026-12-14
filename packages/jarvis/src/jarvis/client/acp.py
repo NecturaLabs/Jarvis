@@ -1,0 +1,215 @@
+"""Gateway-backed ACP (Agent Client Protocol) JSON-RPC stdio server for `jarvis acp` (ADR 0062).
+
+Allows any cross-platform `jarvis` user to connect editors (T3 Code, Zed, etc.) to Jarvis via
+their signed-in gateway account without any host-only dependencies or local Strata server.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, TextIO
+
+from jarvis import __version__, config
+from jarvis.agent import CallShown, Hooks
+from jarvis.client.client import GatewayError, Transport
+from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
+
+if TYPE_CHECKING:
+    from jarvis.client.runtime import TesterRuntime
+
+PROTOCOL_VERSION: Final = 1
+
+
+@dataclass(slots=True)
+class GatewayAcpServer:
+    """Minimal JSON-RPC 2.0 ACP server over stdio backed by `jarvis.client.runtime`."""
+
+    stdin: TextIO = field(default_factory=lambda: sys.stdin)
+    stdout: TextIO = field(default_factory=lambda: sys.stdout)
+    state_dir: Path | None = None
+    transport: Transport | None = None
+    yolo: bool = False
+    _write_lock: threading.Lock = field(default_factory=threading.Lock)
+    _sessions: dict[str, TesterRuntime] = field(default_factory=dict)
+    _active_cancel: dict[str, threading.Event] = field(default_factory=dict)
+
+    def _send(self, payload: dict[str, Any]) -> None:
+        line = json.dumps(payload, separators=(",", ":")) + "\n"
+        with self._write_lock:
+            self.stdout.write(line)
+            self.stdout.flush()
+
+    def _reply(self, req_id: object, result: dict[str, Any]) -> None:
+        self._send({"jsonrpc": "2.0", "id": req_id, "result": result})
+
+    def _error(self, req_id: object, code: int, message: str) -> None:
+        self._send({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
+
+    def _notify(self, method: str, params: dict[str, Any]) -> None:
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def handle_message(self, msg: dict[str, Any]) -> None:
+        """Dispatch one incoming JSON-RPC 2.0 ACP request or notification."""
+        method = str(msg.get("method") or "")
+        req_id = msg.get("id")
+        params = msg.get("params")
+        data = params if isinstance(params, dict) else {}
+
+        if method == "initialize":
+            self._reply(
+                req_id,
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "agentInfo": {"name": "jarvis", "version": __version__},
+                    "agentCapabilities": {"loadSession": False},
+                },
+            )
+            return
+
+        if method == "session/new":
+            self._session_new(req_id, data)
+            return
+
+        if method == "session/prompt":
+            self._session_prompt(req_id, data)
+            return
+
+        if method == "session/cancel":
+            sid = str(data.get("sessionId") or "")
+            if (ev := self._active_cancel.get(sid)) is not None:
+                ev.set()
+            if req_id is not None:
+                self._reply(req_id, {"cancelled": True})
+            return
+
+        if req_id is not None:
+            self._error(req_id, -32601, f"Method not found: {method}")
+
+    def _session_new(self, req_id: object, params: dict[str, Any]) -> None:
+        raw_cwd = str(params.get("cwd") or "").strip()
+        folder = Path(raw_cwd).expanduser().resolve() if raw_cwd else Path.cwd().resolve()
+        try:
+            runtime = build_tester_runtime(
+                folder,
+                yolo=self.yolo,
+                cfg=config.load(),
+                options=RuntimeOptions(
+                    state_dir=self.state_dir,
+                    prompt=lambda _msg: "n",  # non-interactive ACP denies unapproved shell
+                    transport=self.transport,
+                ),
+            )
+        except (TesterNotSignedInError, GatewayError) as exc:
+            self._error(req_id, -32001, str(exc))
+            return
+        sid = f"jarvis-{uuid.uuid4().hex[:12]}"
+        self._sessions[sid] = runtime
+        self._reply(req_id, {"sessionId": sid})
+
+    def _session_prompt(self, req_id: object, params: dict[str, Any]) -> None:
+        sid = str(params.get("sessionId") or "")
+        runtime = self._sessions.get(sid)
+        if runtime is None:
+            self._error(req_id, -32602, f"Unknown sessionId: {sid}")
+            return
+        prompt_text = _extract_prompt_text(params.get("prompt"))
+        if not prompt_text:
+            self._error(req_id, -32602, "Empty prompt.")
+            return
+
+        cancel = threading.Event()
+        self._active_cancel[sid] = cancel
+        sent_len = [0]
+
+        def _on_preview(full: str) -> None:
+            delta = full[sent_len[0] :]
+            if delta:
+                sent_len[0] = len(full)
+                self._notify(
+                    "session/update",
+                    {
+                        "sessionId": sid,
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": delta},
+                        },
+                    },
+                )
+
+        def _on_call(call: CallShown) -> None:
+            self._notify(
+                "session/update",
+                {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call" if call.text is None else "tool_call_update",
+                        "toolCallId": call.digest,
+                        "title": call.op,
+                        "status": "in_progress"
+                        if call.text is None
+                        else ("completed" if call.ok else "failed"),
+                    },
+                },
+            )
+
+        try:
+            reply = runtime.agent.handle(
+                prompt_text,
+                Hooks(cancelled=cancel.is_set, preview=_on_preview, call_shown=_on_call),
+            )
+        except GatewayError as exc:
+            self._error(req_id, -32002, str(exc))
+            return
+        finally:
+            self._active_cancel.pop(sid, None)
+
+        if reply and sent_len[0] == 0:
+            self._notify(
+                "session/update",
+                {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": reply},
+                    },
+                },
+            )
+        stop_reason = "cancelled" if cancel.is_set() else "end_turn"
+        self._reply(req_id, {"stopReason": stop_reason})
+
+    def serve_forever(self) -> int:
+        """Read newline-delimited JSON-RPC messages from stdin until EOF."""
+        for raw in self.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+            except ValueError:
+                self._error(None, -32700, "Parse error")
+                continue
+            if not isinstance(parsed, dict):
+                self._error(None, -32600, "Invalid request")
+                continue
+            self.handle_message(parsed)
+        return 0
+
+
+def _extract_prompt_text(raw: object) -> str:
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, list):
+        parts: list[str] = [
+            item["text"]
+            for item in raw
+            if isinstance(item, dict)
+            and item.get("type") == "text"
+            and isinstance(item.get("text"), str)
+        ]
+        return "\n".join(parts).strip()
+    return ""

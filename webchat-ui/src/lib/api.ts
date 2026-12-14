@@ -1,9 +1,13 @@
 import { BusyChatError, isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 
 export const API =
-  document.querySelector<HTMLMetaElement>('meta[name="jarvis-api"]')?.content || "";
+  (typeof document !== "undefined"
+    ? document.querySelector<HTMLMetaElement>('meta[name="jarvis-api"]')?.content
+    : "") || "";
 export const PAGE_BUILD =
-  document.querySelector<HTMLMetaElement>('meta[name="jarvis-build"]')?.content || "";
+  (typeof document !== "undefined"
+    ? document.querySelector<HTMLMetaElement>('meta[name="jarvis-build"]')?.content
+    : "") || "";
 
 export const NBSP = "\u00a0";
 export const MAX_RECORDING_S = 300;

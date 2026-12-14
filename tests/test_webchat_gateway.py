@@ -4,16 +4,14 @@ import json
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from email.message import Message
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 
 from jarvis import config
-from jarvis.config import ModelConfig
-from jarvis.config_testers import TierLimits
-from jarvis.model import StrataModel
-from jarvis.tester.client import (
+from jarvis.client.client import (
     GatewayError,
     GatewayModel,
     TokenSession,
@@ -21,18 +19,25 @@ from jarvis.tester.client import (
     format_usage_lines,
     get_usage,
 )
-from jarvis.tester.creds import Credentials
-from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.devices import DeviceStore, Tokens
-from jarvis.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.terms import TERMS_VERSION
-from jarvis.webchat.usage import Spent, UsageStore
+from jarvis.client.creds import Credentials
+from jarvis.config import ModelConfig
+from jarvis.config_testers import TierLimits
+from jarvis.model import StrataModel
+from jarvis_host.webchat import gateway_spotify as music
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.devices import DeviceStore, Tokens
+from jarvis_host.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
+from jarvis_host.webchat.profile import SpotifyLink, spotify_path
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+    from jarvis_host.webchat.workspace_api import Answer
 
 ACCOUNT = "1300"
 TESTER = Identity(ACCOUNT, "Tester", email="tester@example.com")
@@ -297,3 +302,79 @@ def test_cli_renders_server_usage_resets_and_rate_limit_code(served: Served) -> 
         GatewayModel(session).chat([{"role": "user", "content": "hello"}], [])
     assert exc.value.code == "usage_limit"
     assert not served.strata.sent
+
+
+def test_voice_and_music_require_a_device_and_handle_unconfigured_services(served: Served) -> None:
+    with served.cli("") as anon, served.cli() as client:
+        for route in ("wake", "vad/model", "listen", "wake-listen", "spotify/status"):
+            path = f"/gateway/v1/{route}"
+            assert anon.get(path).status_code == 401
+            response = client.get(path)
+            if route == "spotify/status":
+                assert response.json() == {"configured": False, "linked": False}
+            else:
+                assert response.status_code == 404
+        for route in ("speech", "spotify/action", "spotify/connect", "spotify/disconnect"):
+            path = f"/gateway/v1/{route}"
+            assert anon.post(path, json={}).status_code == 401
+            assert client.post(path, json={}).status_code == (404 if route == "speech" else 503)
+    assert not served.strata.sent
+
+
+def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = SpotifyLink("demo", served.store)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+
+    def post(route: str, body: bytes = b"{}") -> Answer:
+        return gateway.serve_post(headers, route, lambda _: body, lambda _: "ok")
+
+    def status() -> dict[str, object] | None:
+        return gateway.serve_get(headers, music.STATUS_ROUTE, lambda _: "ok").body
+
+    assert status() == {"configured": True, "linked": False}
+    for invalid in (b"{", b"[]", b"{}"):
+        assert post(music.ACTION_ROUTE, invalid).status == 400
+    assert post(music.ACTION_ROUTE, b'{"op":"spotify_pause"}').status == 428
+    result = post(music.CONNECT_ROUTE)
+    assert result.body
+    ticket = str(result.body["url"]).split("?ticket=")[1]
+    callback = f"{served.origin}/spotify/callback"
+    started = music.start_cli_oauth(link, ticket, callback)
+    assert started
+    url, state = started
+    assert state in url
+    assert music.start_cli_oauth(link, ticket, callback) is None
+    saved: list[Path] = []
+
+    def save(_client: str, path: Path, _callback: str, _code: str, _verifier: str) -> None:
+        saved.append(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture", encoding="utf-8")
+
+    monkeypatch.setattr(music, "save_callback", save)
+
+    def finish(browser: str) -> bool:
+        return music.finish_cli_oauth(
+            link,
+            served.site.root,
+            callback=callback,
+            browser_state=browser,
+            state=state,
+            code="example",
+        )
+
+    assert not finish("wrong")
+    assert not saved
+    assert finish(state)
+    assert not finish(state)
+    assert saved == [spotify_path(served.site.root / "profiles" / served.profile)]
+    assert status() == {"configured": True, "linked": True}
+    assert post(music.ACTION_ROUTE, b'{"op":"unknown"}').status == 400
+    assert post(music.ACTION_ROUTE, b'{"op":"spotify_pause","args":{"bad":1}}').status == 400
+    assert post(music.DISCONNECT_ROUTE).status == 200
+    assert not saved[0].exists()
+    assert status() == {"configured": True, "linked": False}

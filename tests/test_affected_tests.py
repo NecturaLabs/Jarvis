@@ -30,16 +30,18 @@ def _select(root: Path, files: dict[str, str], *changes: str) -> tuple[list[str]
 
 
 def test_selects_direct_importers_and_changed_tests(tmp_path: Path) -> None:
-    module = "src/jarvis/pc/watch.py"
+    module = "packages/jarvis-host/src/jarvis_host/pc/watch.py"
     changed_test = "tests/test_changed.py"
     files = {
         module: "",
         changed_test: "",
-        "tests/test_import.py": "import os, jarvis.pc.watch as watcher\n",
-        "tests/test_from_module.py": "from jarvis.pc.watch import ScreenWatch\n",
-        "tests/test_from_package.py": "from jarvis.pc import (\n    watch as watcher,\n)\n",
-        "tests/test_nested.py": "def test_local_import():\n    from jarvis.pc import watch\n",
-        "tests/test_unrelated.py": "import jarvis.pc.watchdog\n# import jarvis.pc.watch\n",
+        "tests/test_import.py": "import os, jarvis_host.pc.watch as watcher\n",
+        "tests/test_from_module.py": "from jarvis_host.pc.watch import ScreenWatch\n",
+        "tests/test_from_package.py": "from jarvis_host.pc import (\n    watch as watcher,\n)\n",
+        "tests/test_nested.py": "def test_local_import():\n    from jarvis_host.pc import watch\n",
+        "tests/test_unrelated.py": (
+            "import jarvis_host.pc.watchdog\n# import jarvis_host.pc.watch\n"
+        ),
     }
 
     selected, stderr = _select(tmp_path, files, module, changed_test, module)
@@ -95,7 +97,7 @@ def test_selects_tests_that_import_nested_helpers(tmp_path: Path) -> None:
 
 
 def test_selects_tests_that_mention_packaged_data(tmp_path: Path) -> None:
-    prompt = "src/jarvis/prompts/core.md"
+    prompt = "packages/jarvis/src/jarvis/prompts/core.md"
     files = {
         prompt: "",
         "tests/test_filename.py": 'name = "prompts/core.md"\n',
@@ -116,7 +118,7 @@ def test_ignores_docs_and_missing_files(tmp_path: Path) -> None:
     files["tests/test_gone.py"] = "import jarvis.gone\n"
 
     selected, stderr = _select(
-        tmp_path, files, *changes, "src/jarvis/gone.py", "tests/test_lost.py"
+        tmp_path, files, *changes, "packages/jarvis/src/jarvis/gone.py", "tests/test_lost.py"
     )
 
     assert selected == []
@@ -141,16 +143,20 @@ def test_a_packaged_file_selects_the_tests_of_the_modules_that_load_its_folder(
 ) -> None:
     """Regression: a changed prompt selected no test, the pinned prompt digests included."""
     files = {
-        "src/jarvis/prompts/core.md": "Be brief.\n",
-        "src/jarvis/app.py": 'prompts = files("jarvis").joinpath("prompts")\n',
-        "src/jarvis/skills.py": 'folder = files("jarvis").joinpath("prompts/skills")\n',
-        "src/jarvis/unrelated.py": 'name = "promptsy"\n',
-        "tests/test_router.py": "from jarvis.app import build\n",
-        "tests/test_skills.py": "import jarvis.skills\n",
+        "packages/jarvis/src/jarvis/prompts/core.md": "Be brief.\n",
+        "packages/jarvis-host/src/jarvis_host/app.py": (
+            'prompts = files("jarvis").joinpath("prompts")\n'
+        ),
+        "packages/jarvis-host/src/jarvis_host/skills.py": (
+            'folder = files("jarvis").joinpath("prompts/skills")\n'
+        ),
+        "packages/jarvis/src/jarvis/unrelated.py": 'name = "promptsy"\n',
+        "tests/test_router.py": "from jarvis_host.app import build\n",
+        "tests/test_skills.py": "import jarvis_host.skills\n",
         "tests/test_unrelated.py": "import jarvis.unrelated\n",
     }
 
-    selected, _ = _select(tmp_path, files, "src/jarvis/prompts/core.md")
+    selected, _ = _select(tmp_path, files, "packages/jarvis/src/jarvis/prompts/core.md")
 
     assert selected == ["tests/test_router.py", "tests/test_skills.py"]
 
@@ -166,7 +172,8 @@ CONTRACT = [
 
 
 @pytest.mark.parametrize(
-    "change", ["src/jarvis/new_tool.py", "docs/architecture.md", "tools/new_check.py"]
+    "change",
+    ["packages/jarvis/src/jarvis/new_tool.py", "docs/architecture.md", "tools/new_check.py"],
 )
 def test_every_selection_carries_the_contract_tests(tmp_path: Path, change: str) -> None:
     # Regression: a new module passed every selected test and failed CI's product-rule and docs
@@ -183,7 +190,9 @@ def test_every_selection_carries_the_contract_tests(tmp_path: Path, change: str)
 
 def test_a_missing_contract_test_is_left_out(tmp_path: Path) -> None:
     selected, _ = _select(
-        tmp_path, {"src/jarvis/a.py": "", "tests/test_policy.py": ""}, "src/jarvis/a.py"
+        tmp_path,
+        {"packages/jarvis/src/jarvis/a.py": "", "tests/test_policy.py": ""},
+        "packages/jarvis/src/jarvis/a.py",
     )
 
     assert selected == ["tests/test_policy.py"]
@@ -192,43 +201,45 @@ def test_a_missing_contract_test_is_left_out(tmp_path: Path) -> None:
 def test_a_change_two_imports_away_selects_the_test(tmp_path: Path) -> None:
     """Regression: a test of the code that uses a changed module was not run, and failed in CI."""
     files = {
-        "src/jarvis/ramguard.py": "",
-        "src/jarvis/pc/__init__.py": "",
-        "src/jarvis/pc/watch.py": "from jarvis import ramguard\n",
-        "src/jarvis/app.py": "from jarvis.pc.watch import ScreenWatch\n",
-        "src/jarvis/cli.py": "def run():\n    from . import app\n",
-        "src/jarvis/standalone.py": "import json\n",
-        "tests/test_cli.py": "import jarvis.cli\n",
+        "packages/jarvis-host/src/jarvis_host/ramguard.py": "",
+        "packages/jarvis-host/src/jarvis_host/pc/__init__.py": "",
+        "packages/jarvis-host/src/jarvis_host/pc/watch.py": "from jarvis_host import ramguard\n",
+        "packages/jarvis-host/src/jarvis_host/app.py": (
+            "from jarvis_host.pc.watch import ScreenWatch\n"
+        ),
+        "packages/jarvis-host/src/jarvis_host/cli.py": "def run():\n    from . import app\n",
+        "packages/jarvis/src/jarvis/standalone.py": "import json\n",
+        "tests/test_cli.py": "import jarvis_host.cli\n",
         "tests/test_standalone.py": "import jarvis.standalone\n",
     }
 
-    selected, _ = _select(tmp_path, files, "src/jarvis/ramguard.py")
+    selected, _ = _select(tmp_path, files, "packages/jarvis-host/src/jarvis_host/ramguard.py")
 
     assert selected == ["tests/test_cli.py"]
 
 
 def test_a_changed_package_file_selects_what_imports_any_module_in_it(tmp_path: Path) -> None:
     files = {
-        "src/jarvis/pc/__init__.py": "",
-        "src/jarvis/pc/watch.py": "",
-        "src/jarvis/other.py": "",
-        "tests/test_watch.py": "import jarvis.pc.watch\n",
+        "packages/jarvis-host/src/jarvis_host/pc/__init__.py": "",
+        "packages/jarvis-host/src/jarvis_host/pc/watch.py": "",
+        "packages/jarvis/src/jarvis/other.py": "",
+        "tests/test_watch.py": "import jarvis_host.pc.watch\n",
         "tests/test_other.py": "import jarvis.other\n",
     }
 
-    selected, _ = _select(tmp_path, files, "src/jarvis/pc/__init__.py")
+    selected, _ = _select(tmp_path, files, "packages/jarvis-host/src/jarvis_host/pc/__init__.py")
 
     assert selected == ["tests/test_watch.py"]
 
 
 def test_an_import_cycle_ends(tmp_path: Path) -> None:
     files = {
-        "src/jarvis/a.py": "import jarvis.b\n",
-        "src/jarvis/b.py": "import jarvis.a\n",
+        "packages/jarvis/src/jarvis/a.py": "import jarvis.b\n",
+        "packages/jarvis/src/jarvis/b.py": "import jarvis.a\n",
         "tests/test_a.py": "import jarvis.a\n",
     }
 
-    selected, _ = _select(tmp_path, files, "src/jarvis/b.py")
+    selected, _ = _select(tmp_path, files, "packages/jarvis/src/jarvis/b.py")
 
     assert selected == ["tests/test_a.py"]
 
@@ -237,13 +248,13 @@ def test_a_changed_source_file_selects_the_tests_of_the_helpers_that_import_it(
     tmp_path: Path,
 ) -> None:
     files = {
-        "src/jarvis/strata.py": "",
+        "packages/jarvis/src/jarvis/strata.py": "",
         "tests/strata_fixture.py": "from jarvis import strata\n",
         "tests/test_server.py": "from strata_fixture import Fake\n",
         "tests/test_other.py": "import os\n",
     }
 
-    selected, _ = _select(tmp_path, files, "src/jarvis/strata.py")
+    selected, _ = _select(tmp_path, files, "packages/jarvis/src/jarvis/strata.py")
 
     assert selected == ["tests/test_server.py"]
 
@@ -327,13 +338,13 @@ def test_a_changed_hook_selects_the_tests_that_name_it(tmp_path: Path) -> None:
 def test_null_output_ends_each_name_with_nul_and_keeps_the_count_on_stderr(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "src/jarvis").mkdir(parents=True)
-    (tmp_path / "src/jarvis/a.py").write_text("", encoding="utf-8")
+    (tmp_path / "packages/jarvis/src/jarvis").mkdir(parents=True)
+    (tmp_path / "packages/jarvis/src/jarvis/a.py").write_text("", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/test_a.py").write_text("import jarvis.a\n", encoding="utf-8")
 
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--null", "src/jarvis/a.py"],
+        [sys.executable, str(SCRIPT), "--null", "packages/jarvis/src/jarvis/a.py"],
         cwd=tmp_path,
         capture_output=True,
         text=True,

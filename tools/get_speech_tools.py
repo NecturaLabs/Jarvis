@@ -19,9 +19,9 @@ import httpx
 from get_singer import TIMEOUT_S, Download, DownloadError, fetch
 
 from jarvis import config
-from jarvis.audio.clean import CLEANER_MODEL
-from jarvis.cloning.judges import JUDGES, NATURAL
-from jarvis.cloning.voice import ENCODER
+from jarvis_host.audio.clean import CLEANER_MODEL
+from jarvis_host.cloning.judges import JUDGES, NATURAL
+from jarvis_host.cloning.voice import ENCODER
 
 EXPORT = Path(__file__).with_name("export_speech_models.py")
 HUB = "https://huggingface.co/"

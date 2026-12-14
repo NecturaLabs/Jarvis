@@ -10,11 +10,9 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis import app, cli, config, osskills, paths, pluginheads, plugins, pluginsync, skills
+from jarvis import config, paths
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
-from jarvis.cli import entry as cli_entry
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
 from jarvis.operations import (
     ArgumentError,
@@ -26,9 +24,12 @@ from jarvis.operations import (
     inert_chars,
     validate_args,
 )
-from jarvis.pc.files import FileRefusalError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis.update import UpdateError
+from jarvis_host import app, cli, osskills, pluginheads, plugins, pluginsync, skills
+from jarvis_host.app import no_action_operation
+from jarvis_host.cli import entry as cli_entry
+from jarvis_host.pc.files import FileRefusalError
+from jarvis_host.update import UpdateError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -1284,7 +1285,7 @@ def test_the_agent_format_lists_the_marketplaces(
 def test_update_apply_updates_plugins_first_and_a_check_does_not(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis import update  # ruff: ignore[import-outside-top-level] - this test's one use
+    from jarvis_host import update  # ruff: ignore[import-outside-top-level] - this test's one use
 
     order: list[str] = []
 
@@ -2907,3 +2908,6 @@ def test_a_plugin_repository_never_downloaded_is_held_whether_or_not_the_run_upd
     clock.days = WAIT
     (_, far) = run_sync(git, data, update=False, clock=clock, enabled=BOTH, cooldown_days=WAIT)
     assert (far.action, far.after) == ("downloaded", D)
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

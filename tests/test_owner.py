@@ -20,8 +20,8 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.owner import OwnerDetails, owner_note
 from jarvis.policy import Origin
+from jarvis_host.owner import OwnerDetails, owner_note
 
 if TYPE_CHECKING:
     from pathlib import Path

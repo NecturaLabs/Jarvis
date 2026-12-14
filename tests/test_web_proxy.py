@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from waiting import settle, wait_until
 
-from jarvis.web import proxy as proxy_module
-from jarvis.web.proxy import EgressProxy
+from jarvis_host.web import proxy as proxy_module
+from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

@@ -14,7 +14,12 @@ from test_agent import Clock, Counter
 
 from jarvis import paths, profiles
 from jarvis.agent import Agent, Hooks
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.operations import Operation, Registry
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+from jarvis_host.app import (
     channel_limits,
     channel_registry,
     files_boundary,
@@ -22,12 +27,7 @@ from jarvis.app import (
     strata_key_file,
     system_prompt,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import Config
-from jarvis.operations import Operation, Registry
-from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
-from jarvis.skills import values_for
+from jarvis_host.skills import values_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -8,9 +8,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_pc_windows import FakeDesktop
 
-from jarvis import skills
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.memory import tokens
+from jarvis.operations import Operation, Registry, Result, validate_args
+from jarvis.policy import Origin
+from jarvis.shortcuts import Reach, Shortcut
+from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, declared, group_name
+from jarvis_host import skills
+from jarvis_host.app import (
     ALWAYS_OFFERED,
     channel_limits,
     channel_registry,
@@ -19,32 +26,25 @@ from jarvis.app import (
     system_prompt,
     unknown_overrides,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import Config
-from jarvis.memory import tokens
-from jarvis.operations import Operation, Registry, Result, validate_args
-from jarvis.osskills import OsSkill
-from jarvis.pc.hearing import PcAudioAuthority
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
-from jarvis.policy import Origin
-from jarvis.recording import OutputRecorder
-from jarvis.router import toolbox_section, use_tools_operation
-from jarvis.shortcuts import Reach, Shortcut
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
-from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, declared, group_name
-from jarvis.voices import SET_VOICE, VoiceControl
+from jarvis_host.osskills import OsSkill
+from jarvis_host.pc.hearing import PcAudioAuthority
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.recording import OutputRecorder
+from jarvis_host.router import toolbox_section, use_tools_operation
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import SET_VOICE, VoiceControl
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
     from jarvis.agent import TurnState
-    from jarvis.app import Channel
     from jarvis.config import ToolMode
+    from jarvis_host.app import Channel
 
 HOOKS = Hooks()
 
@@ -77,10 +77,10 @@ def _registry(
     def which(_name: str) -> str:
         return "/usr/bin/agent-browser"
 
-    monkeypatch.setattr("jarvis.app.shutil.which", which)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
     # Omarchy's skills are offered only where they are installed: one, whatever this machine has.
     guide = OsSkill("example", "An example skill.", ("SKILL.md",))
-    monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: (guide,))
+    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: (guide,))
     config = _full_config()
     mode: ToolMode = "routed" if routed else "all"
     watch = None
@@ -219,9 +219,9 @@ def _no_skills(*, extra: tuple[object, ...] = ()) -> tuple[()]:
 def _bare_prompt(
     monkeypatch: pytest.MonkeyPatch, channel: Channel, registry: Registry | None
 ) -> str:
-    monkeypatch.setattr("jarvis.app.skills.available", _no_skills)
-    monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: ())
-    monkeypatch.setattr("jarvis.app.__version__", "0")
+    monkeypatch.setattr("jarvis_host.app.skills.available", _no_skills)
+    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.app.__version__", "0")
     return system_prompt(Config(), channel, registry=registry)
 
 
@@ -828,7 +828,7 @@ def test_words_the_owner_steers_in_keep_the_loaded_groups() -> None:
 def test_a_group_switched_off_is_not_in_the_toolbox_or_the_choices(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("jarvis.app.shutil.which", _no_program)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", _no_program)
     config = Config()
     config = config.model_copy(
         update={
@@ -858,7 +858,7 @@ def test_a_group_switched_off_is_not_in_the_toolbox_or_the_choices(
 def test_a_tool_coding_mode_switches_off_is_not_in_its_toolbox(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("jarvis.app.shutil.which", _no_program)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", _no_program)
     config = Config()
     config = config.model_copy(
         update={

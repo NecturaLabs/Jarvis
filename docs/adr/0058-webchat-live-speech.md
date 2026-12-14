@@ -1,6 +1,6 @@
 # ADR: The web chat hears speech while it is said, and its wake word runs in the browser
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) (2026-12-13): private wake weights stay server-side behind browser Silero VAD gating
 **Date:** 2026-12-10
 **Amends:** [ADR 0046](0046-browser-chat-profiles.md)
 

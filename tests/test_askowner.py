@@ -8,17 +8,6 @@ import pytest
 from scripted_model import Clock, ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import channel_limits, channel_registry, offered_registry
-from jarvis.askowner import (
-    MAX_HEADER,
-    NAME,
-    Choice,
-    Outcome,
-    Question,
-    Questions,
-    answer_text,
-    operation,
-)
 from jarvis.audit import AuditLog
 from jarvis.config import ChatConfig, Config
 from jarvis.memory import NOTED
@@ -33,8 +22,19 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
+from jarvis_host.app import channel_limits, channel_registry, offered_registry
+from jarvis_host.askowner import (
+    MAX_HEADER,
+    NAME,
+    Choice,
+    Outcome,
+    Question,
+    Questions,
+    answer_text,
+    operation,
+)
+from jarvis_host.pc.ownerrequest import refuse_unless_owner
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -540,7 +540,7 @@ def _agent(
     limits: Limits | None = None,
     overrides: dict[str, str] | None = None,
 ) -> tuple[Agent, AuditLog]:
-    from jarvis.app import no_action_operation  # ruff: ignore[import-outside-top-level] - only here
+    from jarvis_host.app import no_action_operation  # ruff: ignore[import-outside-top-level] - only here
 
     audit = AuditLog(None)
     registry = Registry([operation(questions), *(extra or []), no_action_operation()])
@@ -740,7 +740,7 @@ def test_a_request_begun_by_a_note_is_the_owners_own_only_when_they_picked(
 def test_the_gates_of_operations_that_act_for_the_owner_refuse_a_request_that_went_on_alone() -> (
     None
 ):
-    from jarvis.pc.windows import WindowOps  # ruff: ignore[import-outside-top-level] - only here
+    from jarvis_host.pc.windows import WindowOps  # ruff: ignore[import-outside-top-level] - only here
 
     with (
         request_scope(foreign=False, noted="timed_out"),

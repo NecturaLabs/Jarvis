@@ -13,8 +13,8 @@ import voice_library
 from voice_library import main
 
 from jarvis import paths
-from jarvis.audio import FRAME, RATE, Detection, write_wav
-from jarvis.voicelibrary import Recording, VoiceLibrary
+from jarvis_host.audio import FRAME, RATE, Detection, write_wav
+from jarvis_host.voicelibrary import Recording, VoiceLibrary
 
 if TYPE_CHECKING:
     from pathlib import Path

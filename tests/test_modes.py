@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, cast, override
 import pytest
 from strata_fixture import engine_run_config, install_engine, touch
 
-from jarvis import modes, paths, posixutil, services
+from jarvis import paths, posixutil
 from jarvis.config import CodingConfig, Config, StrataConfig
+from jarvis_host import modes, services
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

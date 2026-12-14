@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import config, config_migrate, languages, paths
-from jarvis.cli import main
-from jarvis.cli import shared as cli_shared
-from jarvis.cli import units as cli_units
+from jarvis import config, config_migrate, paths
+from jarvis_host import languages
+from jarvis_host import paths as host_paths
+from jarvis_host.cli import main
+from jarvis_host.cli import units as cli_units
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -21,6 +22,7 @@ QWEN = "/models/stt/Qwen3-ASR-1.7B-Q8_0.gguf"
 @pytest.fixture
 def voice_service(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Stand in for systemd: the voice service runs, and a restart of it is recorded."""
+    host_paths.activate()
     restarts: list[str] = []
 
     def state(_unit: str) -> str:
@@ -229,29 +231,6 @@ def test_a_piper_voice_speaks_english_only() -> None:
 
     assert languages.spoken(audio) == {"en": "English"}
     assert languages.spoken_code("es", audio) is None
-
-
-def test_the_chat_shows_and_sets_the_languages_heard_with_the_same_check() -> None:
-    _engine(model="small", heard=("en", "fr"))
-
-    shown = {s.key: s for s in cli_shared.shared_settings()}["audio.transcribe_languages"]
-    cli_shared.set_shared("audio.transcribe_languages", "en, de, DE")
-
-    assert shown.value == "en, fr"
-    assert shown.section == "Listening"
-    assert "Speaks: en, es, fr, hi, it, ja, pt-br, zh." in shown.about
-    assert _heard() == ["en", "de"]
-    row = paths.audit_file().read_text(encoding="utf-8").splitlines()[-1]
-    assert json.loads(row)["to"] == "en, de"
-
-
-def test_the_chat_refuses_a_language_the_engine_cannot_hear() -> None:
-    _engine(model="small.en")
-
-    with pytest.raises(config.ConfigError, match="English-only"):
-        cli_shared.set_shared("audio.transcribe_languages", "en, es")
-
-    assert _heard() == ["en"]
 
 
 def test_a_gguf_file_named_otherwise_is_known_by_its_architecture(tmp_path: Path) -> None:

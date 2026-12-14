@@ -53,13 +53,6 @@ from jarvis.agent import (
     claims_action,
     own_words,
 )
-from jarvis.app import (
-    Forgetter,
-    channel_limits,
-    no_action_operation,
-    quiet_operation,
-    think_operation,
-)
 from jarvis.audit import AuditLog
 from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
@@ -91,16 +84,23 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
-from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.shortcuts import Reach, Shortcut
-from jarvis.sing.ops import SingOps
 from jarvis.speechlang import STATUS_LINES
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.transcript import Transcript
+from jarvis_host.app import (
+    Forgetter,
+    channel_limits,
+    no_action_operation,
+    quiet_operation,
+    think_operation,
+)
+from jarvis_host.pc.files import Boundary, FileOps
+from jarvis_host.sing.ops import SingOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -108,8 +108,8 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Self
 
-    from jarvis.sing.budget import Budget
-    from jarvis.sing.score import Score
+    from jarvis_host.sing.budget import Budget
+    from jarvis_host.sing.score import Score
 
 
 def _call(name: str, args: dict[str, Any] | None = None, call_id: str = "c1") -> dict[str, Any]:

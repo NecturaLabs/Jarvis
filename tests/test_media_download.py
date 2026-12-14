@@ -1,4 +1,5 @@
-"""Downloading a video or its sound from an address the owner gave (`jarvis.media.download`)."""
+"""Downloading a video or its sound from an address the owner gave
+(`jarvis_host.media.download`)."""
 
 import json
 import os
@@ -12,10 +13,10 @@ from typing import Any, override
 import pytest
 
 from jarvis import paths
-from jarvis.media import download
-from jarvis.media.download import BRIDGE_PORT, Bridge, Downloads
 from jarvis.operations import OperationError, OperationRefusedError, Result, request_scope
-from jarvis.pc.shell import Ran
+from jarvis_host.media import download
+from jarvis_host.media.download import BRIDGE_PORT, Bridge, Downloads
+from jarvis_host.pc.shell import Ran
 
 URL = "https://video.example/watch?v=abc123"
 OWNER: dict[str, Any] = {"words": f"download this {URL}"}

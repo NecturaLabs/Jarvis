@@ -6,9 +6,9 @@ import struct
 import pytest
 from waiting import wait_until
 
-from jarvis import control
 from jarvis.operations import Lyric, OperationError, Sound
-from jarvis.sing import handover
+from jarvis_host import control
+from jarvis_host.sing import handover
 
 RATE = 24000
 SECONDS = 1.0

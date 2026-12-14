@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis import config, paths, profiles
-from jarvis.app import strata_key_file
 from jarvis.secretfile import ensure_api_key
+from jarvis_host.app import strata_key_file
 
 if TYPE_CHECKING:
     from pathlib import Path

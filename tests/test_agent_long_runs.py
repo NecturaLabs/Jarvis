@@ -20,7 +20,6 @@ from jarvis.agent.constants import (
     COMPACTED_HEAD,
     NO_PROGRESS_REMINDER,
 )
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.memory import STEERED
 from jarvis.model import ModelCancelledError, ModelError
@@ -36,6 +35,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

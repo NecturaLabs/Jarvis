@@ -55,10 +55,10 @@ from first_audio import percentile
 from router_bench import CaseError, Channel, Report, UnavailableError, Variant
 
 from jarvis import config, replyguard
-from jarvis.activity import VOICE_VIA
 from jarvis.jsonutil import obj
 from jarvis.sentences import split_sentences
 from jarvis.toolgroups import CORE, GROUPS
+from jarvis_host.activity import VOICE_VIA
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence

@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
 
-from jarvis import app, skills
-from jarvis.app import files_boundary
 from jarvis.config import DESKTOP_SETTINGS, Config, FilesConfig, StrataConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
-from jarvis.pc import stats
+from jarvis_host import app, skills
+from jarvis_host.app import files_boundary
+from jarvis_host.pc import stats
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -174,8 +174,8 @@ def test_the_prompt_and_read_skill_include_the_owners_skills_by_default(
 def test_the_system_prompt_lists_the_owners_skill(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis.app import system_prompt  # ruff: ignore[import-outside-top-level] - the app wiring, not the module
     from jarvis.config import Config  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.app import system_prompt  # ruff: ignore[import-outside-top-level] - the app wiring, not the module
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     folder = tmp_path / "jarvis" / "skills"
@@ -257,9 +257,9 @@ def test_the_owners_skills_add_a_bounded_amount_to_the_prompt(mine: Path) -> Non
 def test_no_file_operation_reaches_jarvis_config_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis.app import files_boundary  # ruff: ignore[import-outside-top-level]
     from jarvis.config import Config, FilesConfig  # ruff: ignore[import-outside-top-level]
-    from jarvis.pc.files import FileRefusalError  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.app import files_boundary  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.pc.files import FileRefusalError  # ruff: ignore[import-outside-top-level]
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     (tmp_path / ".config" / "jarvis" / "skills").mkdir(parents=True)

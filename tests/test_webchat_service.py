@@ -25,16 +25,16 @@ from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
-from jarvis.webchat import workspaces
-from jarvis.webchat.auth import GoogleAuth
-from jarvis.webchat.chat import (
+from jarvis_host.webchat import workspaces
+from jarvis_host.webchat.auth import GoogleAuth
+from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatService,
     ChatStoppedError,
     state_folder,
     transcript_folder,
 )
-from jarvis.webchat.images import (
+from jarvis_host.webchat.images import (
     UPLOAD_WINDOW_S,
     UPLOADS_PER_WINDOW,
     ImageRateError,
@@ -42,18 +42,18 @@ from jarvis.webchat.images import (
     WebImages,
     uploads_folder,
 )
-from jarvis.webchat.memories import memory_store, notes_store
-from jarvis.webchat.server import Handler, Server, Site
-from jarvis.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
-from jarvis.webchat.store import Chats
-from jarvis.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.memories import memory_store, notes_store
+from jarvis_host.webchat.server import Handler, Server, Site
+from jarvis_host.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from jarvis.webchat.runs import Run
-    from jarvis.webchat.sandbox import Sandbox
-    from jarvis.webchat.web_state import WebTurn
+    from jarvis_host.webchat.runs import Run
+    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.web_state import WebTurn
 
 
 def _model(states: list[str] | None = None) -> StrataModel:
@@ -637,7 +637,7 @@ def _files_the_page_loads(css: str, js: str) -> set[str]:
 
 
 def test_backend_serves_every_file_the_page_loads() -> None:
-    from jarvis.webchat import server  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import server  # ruff: ignore[import-outside-top-level]
 
     ui = server.ASSET_DIR
     named = _files_the_page_loads(
@@ -699,7 +699,7 @@ def test_static_site_script_runs_stdlib_only(tmp_path: Path) -> None:
 
 
 def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
-    from jarvis.webchat.auth import read_cookie  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import read_cookie  # ruff: ignore[import-outside-top-level]
 
     token = "A" * 43
     header = f"cf_clearance=odd:val; __Host-jarvis-chat={token}"
@@ -710,12 +710,12 @@ def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
 
 @pytest.fixture
 def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]:
-    from jarvis.webchat.auth import (  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import (  # ruff: ignore[import-outside-top-level]
         AuthStore,
         DiscordAuth,
         Identity,
     )
-    from jarvis.webchat.profile import SpotifyLink  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.profile import SpotifyLink  # ruff: ignore[import-outside-top-level]
 
     store = AuthStore(tmp_path / "access.sqlite3")
     alice = Identity("1111", "Alice", email="alice@example.com")
@@ -758,7 +758,7 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
 def test_rendered_image_bytes_are_only_served_to_a_consented_owner_of_the_chat(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     server, origin, ids = discord_site
     chats = Chats(server.site.root / "profiles" / ids["alice_profile"] / "chat.sqlite3")
@@ -816,7 +816,7 @@ def test_reply_image_lookup_ignores_non_blob_storage(tmp_path: Path) -> None:
 def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     _, origin, ids = discord_site
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
@@ -842,7 +842,7 @@ def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
 def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     audiences: list[bool] = []
 
@@ -931,7 +931,7 @@ def test_new_browser_sessions_expire_after_fourteen_days(
     google_site: tuple[Server, str, dict[str, str], dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
 
     server, origin, _, claims = google_site
     auth = server.site.auth
@@ -1089,7 +1089,7 @@ def test_logout_cancels_only_its_own_session_request(
 ) -> None:
     import hashlib  # ruff: ignore[import-outside-top-level]
 
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     server, origin, ids = discord_site
     service = server.site.chat
@@ -1134,7 +1134,7 @@ def test_logout_cancels_only_its_own_session_request(
 def test_me_init_bundles_status_chats_and_active_only_when_admitted(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     server, origin, ids = discord_site
     alice_cookie = {"Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
@@ -1242,7 +1242,7 @@ def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
 
 
 def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> None:
-    from jarvis.webchat.sandbox import clean_stats  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.sandbox import clean_stats  # ruff: ignore[import-outside-top-level]
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
@@ -1502,7 +1502,7 @@ def _png_bytes() -> bytes:
 
 
 def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> None:
-    from jarvis.webchat.images import (  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.images import (  # ruff: ignore[import-outside-top-level]
         MAX_PENDING_IMAGES,
         uploads_folder,
     )
@@ -1766,13 +1766,13 @@ def test_uploads_wait_outside_the_profile_within_a_byte_budget(
     first = images.store_pending(root, _png_bytes())
     size = next(uploads_folder(root).iterdir()).stat().st_size
     assert not uploads_folder(root).is_relative_to(root)
-    monkeypatch.setattr("jarvis.webchat.images.MAX_PENDING_BYTES", size * 2)
+    monkeypatch.setattr("jarvis_host.webchat.images.MAX_PENDING_BYTES", size * 2)
     images.store_pending(root, _png_bytes())
     images.store_pending(root, _png_bytes())
     left = {path.stem for path in uploads_folder(root).iterdir()}
     assert len(left) == 2
     assert first["image"] not in left  # the oldest made room
-    monkeypatch.setattr("jarvis.webchat.images.MAX_PENDING_BYTES", size - 1)
+    monkeypatch.setattr("jarvis_host.webchat.images.MAX_PENDING_BYTES", size - 1)
     with pytest.raises(ImageUploadError, match="too large"):
         images.store_pending(root, _png_bytes())
 
@@ -2027,7 +2027,7 @@ def test_a_large_download_reaches_a_slow_reader_whole(
 
 
 def test_a_large_upload_gets_time_for_its_size() -> None:
-    from jarvis.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
 
     small = Handler.upload_deadline(1000)
     large = Handler.upload_deadline(MAX_IMAGE_BYTES)
@@ -2055,7 +2055,7 @@ def test_an_expired_upload_is_swept_from_every_profile_and_cannot_be_sent(tmp_pa
 
 
 def test_sweeping_at_start_drops_expired_uploads(tmp_path: Path) -> None:
-    from jarvis.webchat.images import sweep  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.images import sweep  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profiles" / "p"
     WebImages().store_pending(root, _png_bytes())
@@ -2411,7 +2411,7 @@ def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
 
 
 def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
-    from jarvis.webchat.profile import preferences  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.profile import preferences  # ruff: ignore[import-outside-top-level]
 
     listed = cast("list[dict[str, str]]", preferences(tmp_path / "p")["voices"])
     found = {voice["id"]: voice for voice in listed}
@@ -2538,7 +2538,7 @@ def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> N
 
 
 def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: Path) -> None:
-    from jarvis.webchat.workspaces import MAX_EDIT_BYTES  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.workspaces import MAX_EDIT_BYTES  # ruff: ignore[import-outside-top-level]
 
     server, origin = _workspace_fixture(tmp_path)
     root = tmp_path / "ws"
@@ -2669,7 +2669,7 @@ def test_workspace_rename_keeps_original_if_removing_old_entry_fails(
 def test_workspace_rename_is_bound_to_the_authenticated_profile(
     discord_site: tuple[Server, str, dict[str, str]], tmp_path: Path
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     server, origin, ids = discord_site
     roots = {ids["alice_profile"]: tmp_path / "alice", ids["bob_profile"]: tmp_path / "bob"}
@@ -2717,7 +2717,7 @@ def test_workspace_rename_is_bound_to_the_authenticated_profile(
 def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
 
     server, origin, ids = discord_site
     assert server.site.auth_store is not None
@@ -2841,7 +2841,7 @@ def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
 def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
     tmp_path: Path,
 ) -> None:
-    from jarvis.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profile"
     root.mkdir()
@@ -3024,7 +3024,7 @@ def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(
 
 
 def test_worker_events_sanitizes_and_relays_step_events() -> None:
-    from jarvis.webchat.sandbox import WorkerEvents, clean_step  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.sandbox import WorkerEvents, clean_step  # ruff: ignore[import-outside-top-level]
 
     assert clean_step({"kind": "invalid", "label": "Hi"}) is None
     assert clean_step({"kind": "tool", "label": "   "}) is None
@@ -3069,7 +3069,7 @@ def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profile"
     root.mkdir()
@@ -3113,7 +3113,7 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     import numpy as np  # ruff: ignore[import-outside-top-level]
 
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.speech import (  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import (  # ruff: ignore[import-outside-top-level]
         SpeechError,
         StreamSpeaker,
     )
@@ -3187,7 +3187,7 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     import numpy as np  # ruff: ignore[import-outside-top-level]
 
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.speech import (  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import (  # ruff: ignore[import-outside-top-level]
         SpeechError,
         StreamSpeaker,
     )
@@ -3246,7 +3246,7 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     mixed_speech.keep_reply(root, session, "hi", b"")
 
     from jarvis.model import ModelStatus  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.store import Chats  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.store import Chats  # ruff: ignore[import-outside-top-level]
 
     class _EmptyModel:
         @staticmethod
@@ -3271,7 +3271,7 @@ def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(tmp_path: Pat
 
     import numpy as np  # ruff: ignore[import-outside-top-level]
 
-    from jarvis.webchat.speech import SpeechError  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import SpeechError  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profile"
     root.mkdir()
@@ -3308,8 +3308,8 @@ def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(tmp_path: Pat
     with pytest.raises(SpeechError):
         _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
 
-    from jarvis import voices  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.profile import change  # ruff: ignore[import-outside-top-level]
+    from jarvis_host import voices  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.profile import change  # ruff: ignore[import-outside-top-level]
 
     change(root, {"name": "Jarvis", "personality": "", "voice": voices.BLUETTS_VOICES[0].setting})
     wav_b, pcm_b, rate_b = _EngineSpeech(cfg, pcm_chunk).say_piece(root, "Hello world.")
@@ -3353,7 +3353,7 @@ def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Pat
 def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> None:
     from typing import Any  # ruff: ignore[import-outside-top-level]
 
-    from jarvis.webchat.sandbox import WorkerEvents  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.sandbox import WorkerEvents  # ruff: ignore[import-outside-top-level]
 
     class _StepSandbox:
         @staticmethod
@@ -3419,7 +3419,7 @@ def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> N
 
 def test_worker_step_hooks_emit_tool_and_progress_events() -> None:
     from jarvis.agent import CallShown, Progress  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import build_hooks  # ruff: ignore[import-outside-top-level]
 
     steps: list[dict[str, object]] = []
     hooks = build_hooks(lambda _t: None, None, steps.append)
@@ -3536,7 +3536,7 @@ def test_playing_a_reply_still_being_spoken_waits_for_it_instead_of_speaking_it_
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     release = threading.Event()
     speech = _KeptSpeech(Config(), release)
@@ -3625,7 +3625,7 @@ def test_playing_a_reply_still_being_spoken_starts_with_what_is_spoken_already(
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     speech = _GatedSpeech(Config())
     root = tmp_path / "profile"

@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.agent.hooks import CallShown, Progress
-from jarvis.webchat import steps
-from jarvis.webchat.sandbox import WorkerEvents, clean_step
-from jarvis.webchat.steps import MAX_STEPS, OperationSteps, StepTrace, read_trace
-from jarvis.webchat.store import Chats
+from jarvis_host.webchat import steps
+from jarvis_host.webchat.sandbox import WorkerEvents, clean_step
+from jarvis_host.webchat.steps import MAX_STEPS, OperationSteps, StepTrace, read_trace
+from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -363,7 +363,7 @@ def test_the_service_own_values_are_read_but_never_the_workspace() -> None:
 
 def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
     from jarvis.agent.constants import MAINTENANCE, MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
 
     for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
         assert web_reply(reply) == MAINTENANCE

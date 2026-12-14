@@ -7,7 +7,7 @@
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](#licence)
 
 A local, always-on AI assistant for Omarchy. Say "Hey Jarvis" and it runs your PC, music, files and reminders,
-looks things up, and works with you in a chat window or as a coding agent. It hears you through Omarchy's local
+looks things up, and works with you in your terminal or as a coding agent. It hears you through Omarchy's local
 dictation (Voxtype), reasons with a local model served by [Strata](https://github.com/niko1221/strata), acts
 within the boundaries you set and answers by voice. It runs on your PC and is free to use: no hosted model, no
 paid API.
@@ -17,11 +17,11 @@ Jarvis is pre-1.0 software; see [Status](#status).
 ## What it does today
 
 - **Wake word:** local LiveKit wake word models listen on your microphone: "Hey Jarvis", plus any phrase you
-  trained yourself, each turned on or off with `jarvis wake --words`. Your own Azure
-  custom keyword model can listen instead, still on the PC with no network (`jarvis wake azure`; setup in
+  trained yourself, each turned on or off with `jarvisctl wake --words`. Your own Azure
+  custom keyword model can listen instead, still on the PC with no network (`jarvisctl wake azure`; setup in
   [Azure wake word](docs/configuration.md#azure-wake-word)). Silero VAD finds the end of your request.
 - **Sandbox:** a second environment with its own config, memory and persona, for letting other people try
-  Jarvis; switch with `jarvis profile` or by asking ([configuration](docs/configuration.md#the-sandbox-profile)).
+  Jarvis; switch with `jarvisctl profile` or by asking ([configuration](docs/configuration.md#the-sandbox-profile)).
 - **Speech to text:** Voxtype, run with Jarvis's own settings file. Your own Voxtype configuration is never
   edited. A Whisper server on another machine of yours can do it instead, which leaves this PC's graphics card
   to the model ([speech server](docs/speech-server.md)).
@@ -47,7 +47,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
   or forget one and it changes exactly the line it found. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
   kept twice, and a request heard in PC audio can neither read nor change it
-  ([ADR 0040](docs/adr/0040-long-term-memory.md)). `jarvis memory` lists, searches, corrects and forgets
+  ([ADR 0040](docs/adr/0040-long-term-memory.md)). `jarvisctl memory` lists, searches, corrects and forgets
   them at your terminal.
 - **Voice:** Kokoro by default (`kokoro:af_heart`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
@@ -62,10 +62,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   per part. Jarvis can play parts in order for a longer song, or repeat one part when asked
   (up to five minutes). It sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local
-  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)). In the chat window it sings
-  too while the voice service runs: the service plays the song, so the wake word and `jarvis hush` stop it, and the chat shows the words.
+  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)).
 - **Recording:** ask Jarvis by voice to record its own output, then ask it to stop. It saves the
-  speech and singing sent to playback to a private WAV under `~/.local/state/jarvis/recordings/`.
+  speech and singing sent to playback to a private WAV under `~/.local/state/jarvis-host/recordings/`.
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump
   within a song or restart it; move playback to another device; set or change the volume; shuffle; repeat; queue
   songs; like or unlike the current song, or add it to one of your playlists (only with
@@ -100,24 +99,18 @@ Jarvis is pre-1.0 software; see [Status](#status).
   screenshot of the screen, a workspace or one window is saved where Omarchy keeps screenshots and
   copied to the clipboard, and Jarvis looks at it too when its model can see pictures. A workspace or window that is
   not on screen is captured without switching to it (`grim` needed). Ask it to tell you when
-  something shows up in a window or on the screen, and while `jarvis run` is up it checks now and
+  something shows up in a window or on the screen, and while `jarvisctl run` is up it checks now and
   then (every 20 seconds by default, for two hours by default, two watches at most) and says so;
   only a changed picture goes to the model. Ask it to watch a window for a freeze and it can
   say when the picture seems frozen and when it moves again. A freeze-only watch uses no model
   calls ([ADR 0021](docs/adr/0021-screen-watch.md)). It can also watch a program
   you name and say when it exits (closed, crashed or killed), is stopped, or is stuck waiting on a disk
   or device at three checks in a row over at least 30 seconds, and when it runs again; that reads only `/proc`, with no picture and no model.
-- **Chat todo list and questions:** in the chat window, Jarvis keeps a todo list for work of several steps
-  above the input (Ctrl+T folds it) and puts a choice to you as a picker, with the option it would pick marked
-  `(Recommended)`, when it needs your decision. It carries on with what does not depend on the answer, and with no
-  answer in five minutes (`chat.ask_timeout_s`) goes on with its own pick. An answer is a decision, never
-  permission: Jarvis asks nothing before an action ([configuration](docs/configuration.md#the-todo-list-and-questions-in-the-chat),
-  [ADR 0026](docs/adr/0026-ask-the-owner-never-consent.md)).
-- **Your own skills:** put instructions for a task of yours in `~/.config/jarvis/skills/<name>.md`, opening
+- **Your own skills:** put instructions for a task of yours in `~/.config/jarvis-host/skills/<name>.md`, opening
   with a `---` block holding a `description:` line, and Jarvis reads them when a request needs them. They
   guide what it does and never let it do more than it otherwise could.
 - **Skill plugins:** skills from marketplaces in the Claude Code format, enabled by name and kept at their
-  newest commit once it has waited a week (`jarvis plugins`, [configuration](docs/configuration.md#plugins-skills-from-plugin-marketplaces)).
+  newest commit once it has waited a week (`jarvisctl plugins`, [configuration](docs/configuration.md#plugins-skills-from-plugin-marketplaces)).
   Only a plugin's skills are used: its hooks, commands, agents and MCP servers never run. Nothing is
   downloaded until you enable a plugin. The configuration page shows how to put
   [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, by Dietrich Gebert) in every chat request.
@@ -196,17 +189,17 @@ curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh |
 ```
 
 The installer checks the required commands and prints how to install any that are missing. It clones
-the `dev` branch, syncs the locked Python environment, and runs `jarvis setup`,
+the `main` branch by default, syncs the locked Python environment, and runs `jarvisctl setup`,
 `uv run tools/get_models.py`, has agent-browser download its Chrome when it has none (`agent-browser
-install`, into your home folder), and checks the installation with `jarvis doctor`. The tool downloads and
+install`, into your home folder), and checks the installation with `jarvisctl doctor`. The tool downloads and
 checks the SHA-256 of the default wake word, Silero VAD and Kokoro files (about 347 MiB combined). It puts the
-`jarvis` command in `~/.local/bin`, on Omarchy's search path, unless a file of that name is already there;
-then use the checkout's `.venv/bin/jarvis` wherever this page says `jarvis`.
+`jarvisctl` command in `~/.local/bin`, on Omarchy's search path, unless a file of that name is already there;
+then use the checkout's `.venv/bin/jarvisctl` for the host commands.
 
-The default checkout is `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/checkout`. Set
+The default checkout is `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis-host/checkout`. Set
 `JARVIS_INSTALL_DIR` or pass `--install-dir PATH` to choose another disk or use a clean existing checkout
 of the same repository and branch. New installs put Jarvis's model assets beside it in
-`${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/models`. Use `--data-dir PATH` to change that location.
+`${XDG_STATE_HOME:-$HOME/.local/state}/jarvis-host/models`. Use `--data-dir PATH` to change that location.
 A re-run keeps saved settings unless you pass new ones, checks for updates on the checkout's branch, and keeps model
 files already present.
 
@@ -228,36 +221,36 @@ variables. If Strata's model is set to use all available VRAM (`--expert-cache a
 `--enable` starts both services now and with future desktop sessions. Without it, start them later with:
 
 ```sh
-jarvis setup --enable
-jarvis doctor --wait
+jarvisctl setup --enable
+jarvisctl doctor --wait
 ```
 
-Say “Hey Jarvis” and ask a question. Use `jarvis status` to see whether it is listening
-and `jarvis logs` if it does not respond. The first model load may take a while.
+Say “Hey Jarvis” and ask a question. Use `jarvisctl status` to see whether it is listening
+and `jarvisctl logs` if it does not respond. The first model load may take a while.
 [Configuration](docs/configuration.md#keeping-the-model-in-ram) covers the optional memory lock and
 [session transitions](docs/playbook/session-transitions.md) covers sleep and microphone changes.
 
 Spotify is optional. To connect it, use a Spotify Premium account and your own developer app.
-Run `jarvis setup --spotify-client-id ID`, then `jarvis spotify-login` and follow
-the printed redirect URI instructions. Run `jarvis restart` to pick it up in the running
+Run `jarvisctl setup --spotify-client-id ID`, then `jarvisctl spotify-login` and follow
+the printed redirect URI instructions. Run `jarvisctl restart` to pick it up in the running
 voice service. Other media players use `playerctl` (`sudo pacman -S playerctl` if wanted).
 
 ### Update
 
-Run `jarvis update` for a preview and `jarvis update --apply` to
+Run `jarvisctl update` for a preview and `jarvisctl update --apply` to
 install the update. The updater refuses local edits and divergent branches, defers while Jarvis is
 handling a request, and restores the previous checkout if its checks or service restart fail.
 Automatic daily updates are off by default. Turn them on or off with
-`jarvis update --auto on|off`. See [update settings](docs/configuration.md#update).
+`jarvisctl update --auto on|off`. See [update settings](docs/configuration.md#update).
 
 ### Uninstall
 
 ```sh
-jarvis uninstall
+jarvisctl uninstall
 ```
 
 It lists what it stops and removes and what it keeps, then asks you to type `yes`. It stops and disables
-Jarvis's user units and removes them, the Python environment the installer made and the `jarvis` command
+Jarvis's user units and removes them, the Python environment the installer made and the `jarvisctl` command
 link. Your config, your data (memory, transcripts, the audit log, keys) and the model and voice files stay
 unless you add `--remove-config`, `--remove-data` or `--remove-models`. The source checkout, the workspace,
 Strata and its model and Voxtype's settings are never touched; delete the checkout yourself afterwards.
@@ -266,11 +259,11 @@ Running it again changes nothing. See [uninstall](docs/configuration.md#uninstal
 ### Model on another machine
 
 Jarvis runs everything on one PC by default. To move model inference to a machine you own, install
-Strata and prepare its model there. With `jarvis` on both machines and SSH access to the backend,
+Strata and prepare its model there. With `jarvisctl` on both machines and SSH access to the backend,
 run this on the backend, substituting your run-config path and SSH destination:
 
 ```sh
-jarvis setup --backend --run-config /path/to/strata-model.json --ssh-target model-box --enable
+jarvisctl setup --backend --run-config /path/to/strata-model.json --ssh-target model-box --enable
 ```
 
 Run the printed command on the client. It opens an encrypted tunnel, copies the key over SSH and
@@ -279,50 +272,71 @@ starts the voice service. The client still needs its audio files and Spotify set
 
 ## Everyday commands
 
-These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what is running and follows the log.
+Use `jarvis` on Linux, macOS or Windows to open a terminal conversation. Sign in with
+`jarvis login` and approve the device code in your browser. With a source build, set the
+address first using `jarvis server https://chat.example.com`. See [client setup](docs/testers.md).
 
-| Command | What it does |
+| Client command | What it does |
 |---|---|
-| `jarvis setup` | Write the config, the Strata profile and the user units (`--enable` also starts them). |
-| `jarvis uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); `--remove-config`, `--remove-data` and `--remove-models` also remove those ([uninstall](docs/configuration.md#uninstall)). |
-| `jarvis update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
-| `jarvis spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
-| `jarvis start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
-| `jarvis status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. |
-| `jarvis pause` / `resume` | Let go of the microphone and free the model, until `resume` opens the microphone and loads the model again (or the voice service restarts). |
-| `jarvis hush` | Stop Jarvis speaking now. |
-| `jarvis unload` | Free the model's memory now, for example before a game. |
-| `jarvis model` | Show the mode (normal or coding), each mode's model and whether it is loaded; `jarvis model coding` and `jarvis model normal` switch ([configuration](docs/configuration.md#coding-coding-mode)). |
-| `jarvis doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. It warns when a local Strata is out of date. |
-| `jarvis logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files kept for 3 days instead, by `--since`, `--level` and `--request`. |
-| `jarvis help` | List the commands by group, each with what it does (the same as `jarvis --help`); `jarvis <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
-| `jarvis ask <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
-| `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live; a reply shows from the model's first words, typed out or in pieces (`chat.reply_text`). Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. One window opens at a time. |
+| `jarvis` | Start an inline conversation. Type `/help` for commands and Shift+Tab to change permissions. |
+| `jarvis -p "question"` | Send one request through the gateway. Use `producer \| jarvis -p` to read stdin. |
 | `jarvis login` / `logout` | Sign this computer in to a Jarvis web chat gateway using the device grant (`--server URL`), or sign out and revoke the computer's token ([testers](docs/testers.md)). |
 | `jarvis trust` | List folders trusted for tester mode, or forget one with `--remove FOLDER`. |
 | `jarvis usage` | Show the signed-in account's tier, five-hour and weekly token usage, and hourly transfer limits with local reset times. |
-| `jarvis acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
-| `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
-| `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
-| `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
-| `jarvis language [list\|add\|remove CODE]` | List the languages Jarvis hears, each checked against the speech model, and the ones it speaks; `add` and `remove` change the ones it hears, refusing one the model cannot hear ([languages](docs/configuration.md#languages-heard-and-spoken)). |
-| `jarvis tools [NAME on\|off]` | List tools and their settings, or switch one on or off. |
-| `jarvis speed [RATE]` | Show or set speaking speed (0.5 to 3.0; 1.0 is normal). |
-| `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry, or a blend such as `'bf_emma*0.6+af_nicole*0.4'`. |
-| `jarvis profile [live\|sandbox]` | Show the profile Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-profile)). |
-| `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
-| `jarvis say TEXT --wav FILE [--timings FILE]` | Speak text into a WAV file in a Kokoro voice or blend, with each word's and sentence's time in a JSON file, for narration and captions made elsewhere. Plays nothing. |
-| `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
-| `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
-| `jarvis memory [list\|search WORDS\|forget ID...\|correct ID TEXT]` | List the newest facts in long-term memory (`--all` for every one), search them, forget some after a question (`--yes` skips it) or put new words in place of one. `--unused DAYS` lists what was not used for that long. |
-| `jarvis forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, long-term memory, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
 | `jarvis --version` | Print the version. |
+| `jarvis server [URL]` | Show or save the address for login. Use `--reset` for the release default. |
+| `jarvis status` / `doctor` | Show the current connection or check login, gateway and voice detector cache. |
+| `jarvis wake test` | Download and verify the public speech detector without opening the microphone. |
+| `jarvis acp` | Connect an editor to the gateway over standard input and output. |
+| `jarvis spotify login` | Connect the Spotify account shared with your Jarvis Web profile. |
+| `jarvis listen` | Dictate through the gateway. Hands-free listening is opt-in and sends speech bursts to the host. |
+
+### Host commands
+
+On an existing Omarchy installation, preview `jarvisctl migrate-paths --dry-run` before running
+`jarvisctl migrate-paths`. It copies missing entries into `jarvis-host/` and keeps the originals.
+
+These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows what is running and follows the log.
+
+| Command | What it does |
+|---|---|
+| `jarvisctl webchat` | [Serve Jarvis Web and manage accounts](docs/web-chat.md). |
+| `jarvisctl migrate-paths` | Copy missing host settings, state and cache. Preview with `--dry-run`. |
+| `jarvisctl setup` | Write the config, the Strata profile and the user units (`--enable` also starts them). |
+| `jarvisctl uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); `--remove-config`, `--remove-data` and `--remove-models` also remove those ([uninstall](docs/configuration.md#uninstall)). |
+| `jarvisctl update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
+| `jarvisctl spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
+| `jarvisctl start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
+| `jarvisctl status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. |
+| `jarvisctl pause` / `resume` | Let go of the microphone and free the model, until `resume` opens the microphone and loads the model again (or the voice service restarts). |
+| `jarvisctl hush` | Stop Jarvis speaking now. |
+| `jarvisctl unload` | Free the model's memory now, for example before a game. |
+| `jarvisctl model` | Show the mode (normal or coding), each mode's model and whether it is loaded; `jarvisctl model coding` and `jarvisctl model normal` switch ([configuration](docs/configuration.md#coding-coding-mode)). |
+| `jarvisctl doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. It warns when a local Strata is out of date. |
+| `jarvisctl logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files kept for 3 days instead, by `--since`, `--level` and `--request`. |
+| `jarvisctl help` | List the commands by group, each with what it does (the same as `jarvisctl --help`); `jarvisctl <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
+| `jarvisctl -p <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
+| `jarvisctl acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
+| `jarvisctl wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
+| `jarvisctl plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
+| `jarvisctl pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
+| `jarvisctl language [list\|add\|remove CODE]` | List the languages Jarvis hears, each checked against the speech model, and the ones it speaks; `add` and `remove` change the ones it hears, refusing one the model cannot hear ([languages](docs/configuration.md#languages-heard-and-spoken)). |
+| `jarvisctl tools [NAME on\|off]` | List tools and their settings, or switch one on or off. |
+| `jarvisctl speed [RATE]` | Show or set speaking speed (0.5 to 3.0; 1.0 is normal). |
+| `jarvisctl voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry, or a blend such as `'bf_emma*0.6+af_nicole*0.4'`. |
+| `jarvisctl profile [live\|sandbox]` | Show the profile Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-profile)). |
+| `jarvisctl run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
+| `jarvisctl say TEXT --wav FILE [--timings FILE]` | Speak text into a WAV file in a Kokoro voice or blend, with each word's and sentence's time in a JSON file, for narration and captions made elsewhere. Plays nothing. |
+| `jarvisctl speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
+| `jarvisctl archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
+| `jarvisctl memory [list\|search WORDS\|forget ID...\|correct ID TEXT]` | List the newest facts in long-term memory (`--all` for every one), search them, forget some after a question (`--yes` skips it) or put new words in place of one. `--unused DAYS` lists what was not used for that long. |
+| `jarvisctl forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, long-term memory, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
 
 ### Using Jarvis in T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) takes any [Agent Client Protocol](https://agentclientprotocol.com)
 agent. In T3 Code open Settings, Providers, Add provider, Show more, Local ACP command. Set the executable
-to the path of `jarvis` (`which jarvis`; `jarvis doctor` prints it when T3 Code is set up on this PC), add
+to the path of `jarvisctl` (`which jarvisctl`; `jarvisctl doctor` prints it when T3 Code is set up on this PC), add
 one argument, `acp`, and give it a name. T3 Code then lists Jarvis's two modes as its models, each titled
 with its model's short name (led by the mode when both names are the same): the normal mode for everyday
 requests and coding mode for programming work (the coding prompt, tools and limits). Pick one per thread, with
@@ -332,7 +346,7 @@ local Strata setup uses the same switch as `/model coding` on its first request 
 `strata.coding_run_config` resolves to a separate run config. With a shared run config it keeps the voice
 service's mode and uses the normal context limit. The argument `--coding` makes coding mode the first choice.
 
-- Each thread is a chat conversation of its own with the same agent `jarvis chat` talks to and the model
+- Each thread is a chat conversation of its own with the host agent and the model
   Strata already serves. Jarvis answers in text; nothing is spoken, and the voice service keeps speaking
   only for what you say aloud.
 - Attach pictures (PNG, JPEG, GIF or WebP, up to 20 MB, four a request) and Jarvis reads them as in the chat.
@@ -347,7 +361,7 @@ service's mode and uses the normal context limit. The argument `--coding` makes 
   when it arrives during one). A pushed announcement also waits for the reply if T3 Code delivers
   it while the session is busy.
 
-For a script or an AI agent, add `--agent` (or `--agent-format`) to any command, or set `JARVIS_AGENT_FORMAT=1`:
+For scripts, add `--agent` to a noninteractive command, or set `JARVIS_AGENT_FORMAT=1`:
 the answer is then one line of JSON with `command`, `ok` and `exit`, plus the command's own keys or its output
 lines. Colour appears only on a terminal, and never with `NO_COLOR` set. The `jarvis-cli` skill lists the keys.
 
@@ -363,7 +377,7 @@ lines. Colour appears only on a terminal, and never with `NO_COLOR` set. The `ja
 - [docs/adr/](docs/adr/README.md): decisions
 - [docs/playbook/](docs/playbook/): how to work on the project, and its traps
 - [SECURITY.md](SECURITY.md): scope and how to report a vulnerability
-- [ACCESSIBILITY.md](ACCESSIBILITY.md): voice, the chat window and keyboard-only use
+- [ACCESSIBILITY.md](ACCESSIBILITY.md): voice, terminal chat and keyboard-only use
 
 ## Status
 
@@ -401,7 +415,8 @@ refresh an existing copy of the hooks.
 ## Project layout
 
 ```text
-src/jarvis/          the package: voice loop, agent, policy, operations, CLI (map: docs/architecture.md)
+packages/jarvis/src/jarvis             client, terminal, agent and shared policy
+packages/jarvis-host/src/jarvis_host   voice service, PC tools, gateway and host CLI
   spotify/           the Spotify login, Web API client and operations
   prompts/           the system prompt
 tests/               pytest; tests/conftest.py keeps every test off the network, audio and your home folder

@@ -1,0 +1,111 @@
+"""Entry point for the cross-platform `jarvis` user CLI (ADR 0062)."""
+
+from __future__ import annotations
+
+import io
+import sys
+from typing import TYPE_CHECKING
+
+from jarvis import cliout, paths
+from jarvis.cli.commands import dispatch
+from jarvis.cli.parser import REMOVED_CHAT_TIP, build_parser
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+_AGENT_REFUSED: frozenset[str | None] = frozenset({None, "login", "listen", "acp"})
+
+
+def _agent_payload(command: str, args: object) -> dict[str, object]:
+    for attr in (
+        f"{command}_answer",
+        "print_answer",
+        "status_answer",
+        "server_answer",
+        "spotify_answer",
+        "usage_answer",
+        "logout_answer",
+        "trust_answer",
+        "model_answer",
+        "tools_answer",
+        "wake_answer",
+        "memory_answer",
+        "archive_answer",
+        "forget_answer",
+        "doctor_answer",
+        "update_answer",
+        "uninstall_answer",
+    ):
+        value = getattr(args, attr, None)
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the cross-platform `jarvis` user CLI; returns process exit code."""
+    paths.select_app(paths.USER_APP)
+    raw = list(sys.argv[1:] if argv is None else argv)
+
+    # Helpful migration tip for users typing the removed `jarvis chat` or `jarvis ask`.
+    first = next((arg for arg in raw if arg != "--agent"), None)
+    if first in {"chat", "ask"}:
+        print(REMOVED_CHAT_TIP, file=sys.stderr)
+        return 2
+
+    parser = build_parser()
+    # Allow `--agent` either before or after the subcommand for ergonomic scripting.
+    agent_flag = "--agent" in raw
+    cleaned = [arg for arg in raw if arg != "--agent"]
+    agent_mode = cliout.agent_mode(asked=agent_flag)
+
+    if agent_mode:
+        out_p, err_p = io.StringIO(), io.StringIO()
+        try:
+            with cliout.captured(out_p, err_p):
+                args = parser.parse_args(cleaned)
+        except SystemExit as exc:
+            code = int(exc.code) if isinstance(exc.code, int) else 2
+            payload: dict[str, object] = {
+                "command": cleaned[0] if cleaned else "jarvis",
+                "ok": code == 0,
+                "exit": code,
+            }
+            if out_p.getvalue().strip():
+                payload["output"] = out_p.getvalue().strip()
+            if err_p.getvalue().strip():
+                payload["error"] = err_p.getvalue().strip()
+            cliout.emit(payload)
+            return code
+    else:
+        args = parser.parse_args(cleaned)
+
+    if agent_mode and args.command in _AGENT_REFUSED and args.print_prompt is None:
+        name = args.command or "jarvis"
+        cliout.emit(
+            {
+                "command": name,
+                "ok": False,
+                "exit": 2,
+                "error": f"`{name}` is interactive and does not support --agent.",
+            }
+        )
+        return 2
+
+    if not agent_mode:
+        return dispatch(args, parser)
+
+    out, err = io.StringIO(), io.StringIO()
+    with cliout.captured(out, err):
+        code = dispatch(args, parser)
+    cmd_name = args.command or ("print" if args.print_prompt is not None else "jarvis")
+    payload = _agent_payload(cmd_name, args)
+    if not payload and out.getvalue().strip():
+        payload = {"output": out.getvalue().strip()}
+    if err.getvalue().strip() and "error" not in payload:
+        payload["error"] = err.getvalue().strip()
+    cliout.emit({"command": cmd_name, "ok": code == 0, "exit": code, **payload})
+    return code
+
+
+__all__ = ["build_parser", "main"]

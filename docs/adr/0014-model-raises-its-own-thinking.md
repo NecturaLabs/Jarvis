@@ -50,7 +50,7 @@ owner asked to change.
 
 ## Related
 
-- `src/jarvis/agent/` (`Limits.raised`, `Agent._think_harder`), `src/jarvis/app.py` (`think_operation`),
-  `src/jarvis/config.py` (`thinking_max`, `thinking_raised_tokens`), `src/jarvis/operations.py`
+- `packages/jarvis/src/jarvis/agent/` (`Limits.raised`, `Agent._think_harder`), `packages/jarvis-host/src/jarvis_host/app.py` (`think_operation`),
+  `packages/jarvis/src/jarvis/config.py` (`thinking_max`, `thinking_raised_tokens`), `packages/jarvis/src/jarvis/operations.py`
   (`Result.effort`)
 - [docs/configuration.md](../configuration.md), [docs/models.md](../models.md#thinking)

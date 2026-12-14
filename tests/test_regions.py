@@ -1,10 +1,10 @@
-"""States, provinces and territories said as places (`jarvis.web.regions`)."""
+"""States, provinces and territories said as places (`jarvis_host.web.regions`)."""
 
 import zoneinfo
 
 import pytest
 
-from jarvis.web import regions
+from jarvis_host.web import regions
 
 
 @pytest.mark.parametrize(

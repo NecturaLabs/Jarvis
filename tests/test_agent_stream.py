@@ -11,7 +11,6 @@ import pytest
 from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
 from jarvis import agent as agent_module
-from jarvis import app
 from jarvis.agent import (
     CALL_AS_TEXT,
     MAX_STREAMED_CHARS,
@@ -24,7 +23,6 @@ from jarvis.agent import (
 )
 from jarvis.agent.claims import streamed_words
 from jarvis.agent.constants import LOOPED
-from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import (
@@ -44,6 +42,8 @@ from jarvis.sentences import (
     split_sentences,
 )
 from jarvis.shortcuts import Reach, Shortcut
+from jarvis_host import app
+from jarvis_host.app import no_action_operation, quiet_operation
 
 
 @dataclass

@@ -45,7 +45,7 @@ Operating Jarvis's tester gateway, limits, workspace sharing and tester releases
 ## Check the tester package
 
 Run the three **Tester CLI** jobs before publishing. Each installs the wheel into a fresh Python 3.14
-environment and checks it with `tools/check_tester_build.py`. Running the checks in the owner environment
+environment and checks it with `tools/check_user_package.py`. Running the checks in the owner environment
 alone can hide missing distribution metadata or dependencies. The wheel tests need both `pytest` and
 `pytest-timeout` at the versions pinned in `pyproject.toml`.
 
@@ -56,5 +56,5 @@ alone can hide missing distribution metadata or dependencies. The wheel tests ne
    without `--server`.
 2. Push a version tag `v*` (or trigger `.github/workflows/release.yml` via `workflow_dispatch`).
 3. The workflow builds `jarvis_tester-<version>-py3-none-any.whl`, runs
-   `tools/check_tester_build.py` to confirm zero owner modules or heavy dependencies leaked, and
+   `tools/check_user_package.py` to confirm zero owner modules or heavy dependencies leaked, and
    attaches the wheel, `.sha256`, `install-tester.sh` and `install-tester.ps1` to the release.

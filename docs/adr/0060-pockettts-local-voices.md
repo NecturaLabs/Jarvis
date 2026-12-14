@@ -45,21 +45,21 @@ transfer directly from audio on CPU with zero VRAM and zero new Python dependenc
 
 What changes:
 
-- `src/jarvis/pockettts.py` implements `PocketTTS`, `_UnigramTokenizer`, `save_voice_npz` and
+- `packages/jarvis-host/src/jarvis_host/pockettts.py` implements `PocketTTS`, `_UnigramTokenizer`, `save_voice_npz` and
   `load_voice_npz`. Mixed precision (`flow_lm_main_int8.onnx` + FP32 `flow_lm_flow.onnx` and
   `mimi_decoder.onnx`) is the default; `temperature=0.50` and `lsd_steps=6` are the defaults; voice
   prompts are prefilled once into the Flow-LM KV cache on load.
-- `src/jarvis/config.py` adds `[audio.pockettts.voices.<name>]` (`PocketTtsVoiceConfig`,
+- `packages/jarvis/src/jarvis/config.py` adds `[audio.pockettts.voices.<name>]` (`PocketTtsVoiceConfig`,
   `PocketTtsConfig`) pointing at an absolute `.npz` voice file with optional `about`, `gender`,
   `accent`, `gain_db`, `temperature`, `lsd_steps` and `precision`.
-- `pockettts:<name>` is wired through `src/jarvis/voices.py`, `src/jarvis/audio/speaker.py`,
-  `src/jarvis/voicefallback.py` (English only; Hebrew falls back to gender-matched BlueTTS or the
+- `pockettts:<name>` is wired through `packages/jarvis-host/src/jarvis_host/voices.py`, `packages/jarvis-host/src/jarvis_host/audio/speaker.py`,
+  `packages/jarvis-host/src/jarvis_host/voicefallback.py` (English only; Hebrew falls back to gender-matched BlueTTS or the
   configured fallback voice), the CLI (`doctor`, `voice`, `run`, `--agent`), and the web chat
   (catalogue, profile selection, synthesis and live `/api/voice-preview`).
-- `src/jarvis/models.py` pins the five ONNX files' sizes, sha256 digests and CC-BY-4.0 licence so
+- `packages/jarvis-host/src/jarvis_host/models.py` pins the five ONNX files' sizes, sha256 digests and CC-BY-4.0 licence so
   `jarvis doctor` verifies them; `tools/get_speech_tools.py --only pockettts` fetches all eight
   pinned bundle files (`213 MB` total, including `mimi_encoder.onnx`).
-- `src/jarvis/cloning/pocket.py` and `tools/voice_clone.py --engine pockettts` encode clean
+- `packages/jarvis-host/src/jarvis_host/cloning/pocket.py` and `tools/voice_clone.py --engine pockettts` encode clean
   recordings into compact `float16` `.npz` files (mode `0600`) under `<data_dir>/voices/cloned/`.
 
 What stays as it was and what Jarvis will not do:
@@ -88,8 +88,8 @@ What stays as it was and what Jarvis will not do:
 - [ADR 0005](0005-local-only.md): local, free execution with no hosted API
 - [ADR 0006](0006-gpl-licence.md): licence compatibility with GPL-3.0-or-later
 - [ADR 0059](0059-clean-speech-and-clone-voices.md): maintainer-only voice cloning and custom local voices
-- `src/jarvis/pockettts.py`, `src/jarvis/cloning/pocket.py`, `src/jarvis/config.py`,
-  `src/jarvis/models.py`, `src/jarvis/voices.py`, `src/jarvis/voicefallback.py`,
-  `src/jarvis/audio/speaker.py`, `src/jarvis/webchat/`, `tools/voice_clone.py`,
+- `packages/jarvis-host/src/jarvis_host/pockettts.py`, `packages/jarvis-host/src/jarvis_host/cloning/pocket.py`, `packages/jarvis/src/jarvis/config.py`,
+  `packages/jarvis-host/src/jarvis_host/models.py`, `packages/jarvis-host/src/jarvis_host/voices.py`, `packages/jarvis-host/src/jarvis_host/voicefallback.py`,
+  `packages/jarvis-host/src/jarvis_host/audio/speaker.py`, `packages/jarvis-host/src/jarvis_host/webchat/`, `tools/voice_clone.py`,
   `tools/get_speech_tools.py`, [models.md](../models.md#pocket-tts-pocketttsname),
   [configuration.md](../configuration.md#custom-pocket-tts-voices)

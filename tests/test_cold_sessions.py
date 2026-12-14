@@ -17,8 +17,8 @@ from jarvis.transcript import (
     session_of,
     sessions,
 )
-from jarvis.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions, restore_recording
-from jarvis.webchat.speech import wav_bytes
+from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions, restore_recording
+from jarvis_host.webchat.speech import wav_bytes
 
 if TYPE_CHECKING:
     from collections.abc import Callable

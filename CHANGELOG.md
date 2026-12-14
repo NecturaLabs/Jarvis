@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Run `jarvis` for inline terminal chat or `jarvis -p` for one request. The client uses the
+  gateway for model calls, editor sessions, speech and your Jarvis Web Spotify grant.
+- Set the login address with `jarvis server URL` or restore the release default with
+  `jarvis server --reset`. Login still requires device approval in the browser.
+- Use `jarvisctl` for Omarchy services, direct Strata requests and web administration.
+  `jarvisctl migrate-paths` copies existing host settings into the new host folders.
+- Hands-free listening in the browser and terminal sends speech bursts to the server
+  for wake detection. Private wake models stay on the host.
 - Model facilitation, thinking budgets, context use, and Jarvis Web parity:
   - Thinking budgets now scale cleanly across efforts (`low` at `thinking_tokens`, `medium` halfway, `high` at
     `thinking_raised_tokens`), raising chat defaults (`1024` / `4096`) and coding chat high (`8192`) so

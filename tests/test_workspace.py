@@ -9,13 +9,8 @@ import pytest
 from test_agent import Clock, Counter, ScriptedModel
 
 from jarvis import paths
-from jarvis.about import facts
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import files_boundary, no_action_operation, system_prompt
 from jarvis.audit import AuditLog
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import frontends as cli_frontends
-from jarvis.cli import setup as cli_setup
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
 from jarvis.operations import (
     Operation,
@@ -23,11 +18,15 @@ from jarvis.operations import (
     Registry,
     request_scope,
 )
-from jarvis.pc import files as files_module
-from jarvis.pc.files import Boundary, FileOps, FileRefusalError
-from jarvis.pc.shell import ShellOps
-from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import Origin
+from jarvis_host.about import facts
+from jarvis_host.app import files_boundary, no_action_operation, system_prompt
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.pc import files as files_module
+from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
+from jarvis_host.pc.shell import ShellOps
+from jarvis_host.pc.workspace import workspace_path, workspace_problem
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -410,16 +409,6 @@ def test_a_shell_command_starts_in_the_workspace_with_home_unchanged(home: Path)
     assert f"HOME={home}" in argv
     plain = ShellOps(ShellConfig(enabled=True), home, max_chars=1000).command_line("pwd", "u")
     assert f"--working-directory={home}" in plain
-
-
-def test_the_chat_exports_into_the_workspace_else_where_it_did_before(home: Path) -> None:
-    cfg = Config()
-
-    assert (
-        cli_frontends._export_folder(cfg) == home / "Documents" / "Jarvis"
-    )  # the chat's own folder choice
-    (home / "Documents" / "Jarvis").chmod(0o777)
-    assert cli_frontends._export_folder(cfg) == home / "Documents"  # same
 
 
 # --- review fixes: floor, bound verdict, re-judging, hidden names, links ---

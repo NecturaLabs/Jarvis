@@ -11,8 +11,11 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import announce, config, control
-from jarvis.cli import parser
+import pytest
+
+from jarvis import config
+from jarvis_host import announce, control
+from jarvis_host.cli import parser
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,9 +65,9 @@ def test_the_plugin_offers_the_speeds_jarvis_takes() -> None:
 
 
 def test_the_plugin_follows_the_socket_jarvis_serves() -> None:
-    assert '"/jarvis/control.sock"' in PANEL
+    assert '"/jarvis-host/control.sock"' in PANEL
     assert control.socket_path().relative_to(control.socket_path().parent.parent) == Path(
-        "jarvis/control.sock"
+        "jarvis-host/control.sock"
     )
     assert 'command: "subscribe", status: true' in MODEL
     assert control.SUBSCRIBE == "subscribe"
@@ -110,7 +113,7 @@ def test_the_panel_can_turn_on_listening_to_pc_audio_without_restarting() -> Non
 
 def test_the_panel_runs_the_quick_checks_every_minute_out_of_the_way() -> None:
     # The owner, 2026-12-10: the checks run every minute in the background.
-    command = 'command: ["nice", "-n", "19", "jarvis", "--agent", "doctor", "--quick"]'
+    command = 'command: ["nice", "-n", "19", "jarvisctl", "--agent", "doctor", "--quick"]'
     assert command in PANEL
     timer = re.search(r"Timer \{([^}]*)onTriggered: root\.checkQuietly\(\)", PANEL)
     assert timer
@@ -121,3 +124,6 @@ def test_the_panel_runs_the_quick_checks_every_minute_out_of_the_way() -> None:
     assert "checking: true" not in quiet  # the last result stays on show
     assert "read !== null" in quiet  # also when a check is ended before it answers
     assert parser.build_parser().parse_args(["doctor", "--quick"]).quick
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

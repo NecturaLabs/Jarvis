@@ -14,10 +14,10 @@ from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.limits import Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence

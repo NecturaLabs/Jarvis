@@ -19,9 +19,10 @@ import pytest
 from waiting import wait_until
 
 from jarvis.operations import request_scope
-from jarvis.web import browser as browser_module
 from jarvis.web import page as page_module
-from jarvis.web.browser import (
+from jarvis.web.page import NoTextError, PageError
+from jarvis_host.web import browser as browser_module
+from jarvis_host.web.browser import (
     ALLOWED_ACTIONS,
     CHROME_ARGS,
     Browser,
@@ -33,7 +34,6 @@ from jarvis.web.browser import (
     Runner,
     UncertainActionError,
 )
-from jarvis.web.page import NoTextError, PageError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -837,7 +837,7 @@ def test_a_failure_jarvis_cannot_name_is_logged_for_the_owner(
     made, _, _ = _browser(tmp_path, fake)
 
     with (
-        caplog.at_level(logging.WARNING, logger="jarvis.web.browser"),
+        caplog.at_level(logging.WARNING, logger="jarvis_host.web.browser"),
         pytest.raises(BrowserError) as failed,
     ):
         made.open("https://site.example/")

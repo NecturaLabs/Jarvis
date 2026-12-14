@@ -16,10 +16,10 @@ import pytest
 from test_agent import Clock, Counter
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta, Thinking
 from jarvis.operations import Registry
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable

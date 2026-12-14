@@ -12,14 +12,14 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis.webchat import run_control
-from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
-from jarvis.webchat.chat import ChatDrainingError, ChatService
-from jarvis.webchat.queue import MAX_QUEUED, Queued, Queues, queue_file
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.steering import MAX_STEERS
-from jarvis.webchat.store import Chats
-from jarvis.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat import run_control
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat.chat import ChatDrainingError, ChatService
+from jarvis_host.webchat.queue import MAX_QUEUED, Queued, Queues, queue_file
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.steering import MAX_STEERS
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping

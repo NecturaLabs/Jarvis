@@ -55,4 +55,4 @@ refusal the owner asked to lose. A setting would keep code nobody uses.
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md) and [ADR 0043](0043-sandbox-environment.md): each named the
   refusal in passing
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): the echo check itself is unchanged
-- `src/jarvis/voice/request.py`, `src/jarvis/voice/steer.py`, `src/jarvis/agent/gate.py`, `docs/configuration.md`
+- `packages/jarvis-host/src/jarvis_host/voice/request.py`, `packages/jarvis-host/src/jarvis_host/voice/steer.py`, `packages/jarvis/src/jarvis/agent/gate.py`, `docs/configuration.md`

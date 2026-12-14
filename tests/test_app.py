@@ -10,11 +10,42 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
 
-from jarvis import __version__, control, modes, osskills, paths
-from jarvis import app as app_module
-from jarvis.activity import VOICE_VIA
+from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import (
+    CHAT_MEMORY_FLOOR,
+    AudioConfig,
+    BoundariesConfig,
+    ChatConfig,
+    CodingConfig,
+    Config,
+    FilesConfig,
+    ModelConfig,
+    PersonaConfig,
+    PrivacyConfig,
+    SpotifyConfig,
+    StrataConfig,
+)
+from jarvis.longterm.store import MemoryStore
+from jarvis.model import StrataModel
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Registry,
+    Result,
+    UncertainOutcomeError,
+    request_scope,
+    validate_args,
+)
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+from jarvis.sentences import MAX_SPOKEN_CHARS
+from jarvis.transcript import Transcript
+from jarvis_host import app as app_module
+from jarvis_host import control, modes, osskills
+from jarvis_host.activity import VOICE_VIA
+from jarvis_host.app import (
     MAX_HINT_CHARS,
     MAX_REPEATS,
     PAGE_HEADROOM,
@@ -41,46 +72,16 @@ from jarvis.app import (
     voice_service_running,
     write_part_chars,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import (
-    CHAT_MEMORY_FLOOR,
-    AudioConfig,
-    BoundariesConfig,
-    ChatConfig,
-    CodingConfig,
-    Config,
-    FilesConfig,
-    ModelConfig,
-    PersonaConfig,
-    PrivacyConfig,
-    SpotifyConfig,
-    StrataConfig,
-)
-from jarvis.longterm.store import MemoryStore
-from jarvis.model import StrataModel
-from jarvis.notes import NotesStore
-from jarvis.operations import (
-    Operation,
-    OperationError,
-    Registry,
-    Result,
-    UncertainOutcomeError,
-    request_scope,
-    validate_args,
-)
-from jarvis.pc.hearing import Listening, PcHearing
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
-from jarvis.persona import PersonaStore
-from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
-from jarvis.sentences import MAX_SPOKEN_CHARS
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
-from jarvis.transcript import Transcript
-from jarvis.voices import VoiceControl
+from jarvis_host.notes import NotesStore
+from jarvis_host.pc.hearing import Listening, PcHearing
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.persona import PersonaStore
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import VoiceControl
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -164,8 +165,8 @@ def test_the_default_context_holds_the_whole_remembered_conversation(
     # and the headless browser's tools, which the chat offers wherever agent-browser is installed.
     _full_catalog(tmp_path / "skills")
     _browser_installed(monkeypatch, installed=True)
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     full = osskills.catalog()
     assert sum(skill.catalog_chars() for skill in full) > osskills.MAX_CATALOG_CHARS * 0.8
     config = Config()
@@ -196,8 +197,8 @@ def test_the_chat_memory_gives_way_when_thinking_needs_more_room(
     # full Omarchy catalog and the headless browser's tools.
     _full_catalog(tmp_path / "skills")
     _browser_installed(monkeypatch, installed=True)
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     budgets: list[int] = []
     for cap in (Config().chat.thinking_raised_tokens, Config().chat.thinking_raised_tokens + 4096):
         config = Config()
@@ -636,8 +637,8 @@ def test_both_channels_offer_omarchy_skills_when_they_are_installed(
     (root / "omarchy" / "SKILL.md").write_text(
         "---\nname: omarchy\ndescription: Change the desktop.\n---\n# Omarchy\n", encoding="utf-8"
     )
-    monkeypatch.setattr("jarvis.osskills.ROOT", root)
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
 
     for channel in ("voice", "chat"):
@@ -677,8 +678,8 @@ def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_on
 ) -> None:
     root = tmp_path / "skills"
     _guides(root)
-    monkeypatch.setattr("jarvis.osskills.ROOT", root)
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
 
     registry = channel_registry(config, [], channel_limits(config, channel), channel, coding=coding)
@@ -749,7 +750,7 @@ def test_read_skill_gives_the_files_skill_with_the_owners_folders_and_the_channe
 def test_no_omarchy_skill_operation_without_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "absent")
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "absent")
     config = Config()
 
     registry = channel_registry(config, [], channel_limits(config, "voice"), "voice")
@@ -762,7 +763,7 @@ def test_an_os_skill_override_is_known_even_without_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A PC without Omarchy's guides must still start with `os_skill` set in the config."""
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "absent")
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "absent")
     config = Config(boundaries=BoundariesConfig(classes={"os_skill": "deny"}))
 
     assert unknown_overrides(config, []) == []
@@ -908,7 +909,7 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
 def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis import audio  # ruff: ignore[import-outside-top-level] - as app.py loads it
+    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - as app.py loads it
 
     def timed_out(_args: object) -> str:
         msg = "the media players did not answer in time"
@@ -1456,7 +1457,7 @@ def _browser_installed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> N
     def which(_name: str) -> str | None:
         return program
 
-    monkeypatch.setattr("jarvis.app.shutil.which", which)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
 
 
 def test_the_chat_offers_the_browser_and_the_voice_does_not_by_default(
@@ -1514,8 +1515,8 @@ def test_the_default_context_holds_the_remembered_conversation_with_the_browser(
     # As above, with agent-browser installed: the chat offers its tools by default.
     _browser_installed(monkeypatch, installed=True)
     _full_catalog(tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
     spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), config.spotify)
     limits = channel_limits(config, channel)
@@ -1540,7 +1541,7 @@ def test_forgetting_the_conversation_closes_the_chat_browser(
     def close(_self: object) -> None:
         closed.append(True)
 
-    monkeypatch.setattr("jarvis.web.browser.Browser.close", close)
+    monkeypatch.setattr("jarvis_host.web.browser.Browser.close", close)
     config = Config()
     chat = channel_registry(config, [], channel_limits(config, "chat"), "chat")
 
@@ -1588,7 +1589,7 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
 
 
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    from jarvis.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
 
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.
@@ -1727,7 +1728,7 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # `artifact_update`, `artifact_list`, `artifact_delete`), measured 33,277; voice unchanged.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
-    monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const OUT_DIR = path.resolve(__dirname, "../src/jarvis/webchat/ui");
+const OUT_DIR = path.resolve(__dirname, "../packages/jarvis-host/src/jarvis_host/webchat/ui");
 const API_PROXY = process.env.JARVIS_API_PROXY || "http://127.0.0.1:8765";
 
 function normalizeOutputPlugin(): Plugin {

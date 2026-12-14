@@ -13,15 +13,15 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
-from jarvis.webchat.artifact_store import (
+from jarvis_host.webchat.artifact_store import (
     VIEWER_COOKIE,
     ArtifactStore,
     ViewerIdentity,
     can_view,
     normalize_target,
 )
-from jarvis.webchat.artifact_view import render_markdown_html
-from jarvis.webchat.auth import (
+from jarvis_host.webchat.artifact_view import render_markdown_html
+from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
     AuthError,
     AuthStore,
@@ -29,12 +29,12 @@ from jarvis.webchat.auth import (
     GoogleAuth,
     Identity,
 )
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.sandbox import Sandbox
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.terms import TERMS_VERSION
-from jarvis.webchat.usage import UsageStore
-from jarvis.webchat.workspaces import Workspaces
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.sandbox import Sandbox
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.usage import UsageStore
+from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Generator

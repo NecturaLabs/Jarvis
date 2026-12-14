@@ -11,7 +11,6 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -22,6 +21,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -262,7 +262,7 @@ def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Review: the voice and the chat read, changed and wrote the file with no lock.
-    monkeypatch.setattr("jarvis.notes.LOCK_WAIT_S", 0.05)
+    monkeypatch.setattr("jarvis_host.notes.LOCK_WAIT_S", 0.05)
     store = NotesStore(tmp_path / "notes.json")
     fd = os.open(tmp_path / "notes.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:

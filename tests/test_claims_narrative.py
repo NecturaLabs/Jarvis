@@ -11,9 +11,9 @@ import pytest
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import UNDONE, Agent, Hooks, claimed_deeds, claims_action
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Registry
+from jarvis_host.app import no_action_operation
 
 CHECKERS = (
     "Checkers descends from the ancient game of Alquerque, known across Egypt, the Middle East and "

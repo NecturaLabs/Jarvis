@@ -15,12 +15,12 @@ import httpx
 import pytest
 
 from jarvis.config import ModelConfig
-from jarvis.media import watch
 from jarvis.model import StrataModel
-from jarvis.webchat import worker as worker_module
-from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
-from jarvis.webchat.chat import ChatBusyError, ChatService
-from jarvis.webchat.store import Chats
+from jarvis_host.media import watch
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
+from jarvis_host.webchat.chat import ChatBusyError, ChatService
+from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -272,7 +272,7 @@ def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) 
 
 
 def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     payloads: list[dict[str, object]] = []
 
@@ -309,7 +309,7 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis.webchat import profile  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import profile  # ruff: ignore[import-outside-top-level]
 
     store = AuthStore(tmp_path / "access.sqlite3")
     link = profile.SpotifyLink("fixture", store)
@@ -337,7 +337,7 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
 
 
 def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() -> None:
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     payloads: list[dict[str, object]] = []
 
@@ -366,8 +366,8 @@ def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() 
 
 def test_web_file_guide_names_only_the_workspace() -> None:
     from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis.skills import values_for  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.skills import values_for  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
 
     owner = cfg_mod.Config()
     web = owner.model_copy(update={"files": web_files(owner.files)})
@@ -380,10 +380,10 @@ def test_web_file_guide_names_only_the_workspace() -> None:
 def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis import app as app_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis.web.browser import Browser  # ruff: ignore[import-outside-top-level]
-    from jarvis.web.ops import Found  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+    from jarvis_host import app as app_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.web.browser import Browser  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.web.ops import Found  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     fake_ab = tmp_path / "agent-browser"
     fake_ab.write_text("binary")
@@ -437,7 +437,7 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
 def test_worker_prompt_and_tool_surface_are_container_scoped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
 
     ws = tmp_path / "workspace"
     ws.mkdir(mode=0o700)
@@ -490,7 +490,7 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
 def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from jarvis.webchat import worker  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import worker  # ruff: ignore[import-outside-top-level]
 
     used: list[StrataModel] = []
 

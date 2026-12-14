@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 from jarvis.operations import Lyric, Sound
-from jarvis.sing import handover
-from jarvis.sing.handover import SongQueue, SongRefusedError
+from jarvis_host.sing import handover
+from jarvis_host.sing.handover import SongQueue, SongRefusedError
 
 PCM = b"\x01\x00\x02\x00" * 6000  # 12000 samples: half a second at 24 kHz
 SONG = Sound(PCM, 24000, (Lyric(0.0, 0.25, "la"), Lyric(0.25, 0.5, "la")), 1)

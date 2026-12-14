@@ -6,11 +6,11 @@
 ## Context and problem statement
 
 Until now the web chat's Activity showed one fixed label per operation (such as "Reading a web
-page"), a file name or web host at most, and the outcome. `src/jarvis/webchat/steps.py` built
+page"), a file name or web host at most, and the outcome. `packages/jarvis-host/src/jarvis_host/webchat/steps.py` built
 these rows from the audit log, which keeps some arguments (a command, written file content) only
 as digests and never keeps a result's text. The docs said Activity "does not show raw commands or
 tool output" and that Thinking "does not show the model's private reasoning"
-(`docs/web-chat.md`, 2026-12-07). `Thinking` in `src/jarvis/model.py` said the thinking is "never
+(`docs/web-chat.md`, 2026-12-07). `Thinking` in `packages/jarvis/src/jarvis/model.py` said the thinking is "never
 spoken or shown".
 
 On 2026-12-07 the owner found the steps not detailed enough. They asked for them to look like a
@@ -37,11 +37,11 @@ Chosen option: 1, because the audit log's job is a private, bounded record on th
 (`redact`, digests of `hashed` arguments, a 300-character cut), and putting whole results into it
 would change that for every front end; and fixed wording cannot show what a call actually did.
 
-- `Hooks.call_shown` (`src/jarvis/agent/hooks.py`) is told each call as it is decided, before its
+- `Hooks.call_shown` (`packages/jarvis/src/jarvis/agent/hooks.py`) is told each call as it is decided, before its
   `tool_call` audit event, and again once it ran, with its result text and whether it worked
   (`CallShown`). `Hooks.thought` is told each answer's thinking. Both are None by default: the
   voice, the desktop chat and `jarvis acp` do not set them, and the audit log is unchanged.
-- `OperationSteps` (`src/jarvis/webchat/steps.py`) numbers the calls and thoughts and gives each
+- `OperationSteps` (`packages/jarvis-host/src/jarvis_host/webchat/steps.py`) numbers the calls and thoughts and gives each
   call a short name ("Search", "Fetch", "Bash"…), the argument it is about, every argument, a
   result line, the result text and the seconds it took. Every string passes `redact` and is cut:
   the call line at 240 characters, the arguments at 4,000, a result at 12,000 and a thought at
@@ -58,7 +58,7 @@ would change that for every front end; and fixed wording cannot show what a call
 Jarvis still does not show the audit log, another profile's steps, or anything of the owner's
 own PC: the web chat's tools see only the profile's workspace. What would tell someone how the
 service is set up is masked in every step, in the worker and again on the server
-(`mask` in `src/jarvis/webchat/steps.py`): token-shaped secrets, home folders and the account name
+(`mask` in `packages/jarvis-host/src/jarvis_host/webchat/steps.py`): token-shaped secrets, home folders and the account name
 in them, Jarvis's own sandbox mounts (`/profile`, `/jarvis/...`), this machine's state, config and
 data folders and its model server's key, the search and model servers' addresses, and private,
 link-local and tailnet addresses. The workspace and the public internet stay as they are. When the
@@ -77,5 +77,5 @@ voice's reasons, which name the machine ("Is its drive mounted?").
 
 - [ADR 0046](0046-browser-chat-profiles.md): the profiles and sandbox the steps come from
 - [ADR 0048](0048-webchat-transport-and-egress.md): the web chat's transport
-- `src/jarvis/agent/hooks.py`, `src/jarvis/agent/gate.py`, `src/jarvis/webchat/steps.py`,
-  `src/jarvis/webchat/sandbox.py`, `src/jarvis/webchat/worker.py`, `docs/web-chat.md`
+- `packages/jarvis/src/jarvis/agent/hooks.py`, `packages/jarvis/src/jarvis/agent/gate.py`, `packages/jarvis-host/src/jarvis_host/webchat/steps.py`,
+  `packages/jarvis-host/src/jarvis_host/webchat/sandbox.py`, `packages/jarvis-host/src/jarvis_host/webchat/worker.py`, `docs/web-chat.md`

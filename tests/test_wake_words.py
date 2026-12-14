@@ -7,11 +7,12 @@ import numpy as np
 import pydantic
 import pytest
 
-from jarvis import audio, cli, config
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import main
-from jarvis.cli import run as cli_run
-from jarvis.cli import settings as cli_settings
+from jarvis import config
+from jarvis_host import audio, cli
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import main
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,9 +38,9 @@ class _LiveKit:
 
 
 def _cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **audio: object) -> config.Config:
-    import jarvis.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
+    import jarvis_host.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
 
-    monkeypatch.setattr(jarvis.audio, "WakeWord", _LiveKit)
+    monkeypatch.setattr(jarvis_host.audio, "WakeWord", _LiveKit)
     cfg = config.Config(data_dir=tmp_path)
     return cfg.model_copy(update={"audio": cfg.audio.model_copy(update=audio)})
 
@@ -332,7 +333,7 @@ def test_the_doctor_fails_when_no_wake_word_that_is_on_has_a_file() -> None:
 def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import jarvis.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
+    import jarvis_host.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
 
     detectors: list[config.Config] = []
     checks: list[object] = []
@@ -363,9 +364,9 @@ def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
         return own_wake
 
     monkeypatch.setattr(cli_run, "livekit_wake", livekit_wake)
-    monkeypatch.setattr(jarvis.audio, "OwnVoiceCheck", own_voice_check)
-    monkeypatch.setattr(jarvis.audio, "make_synthesizer", synthesizer)
-    monkeypatch.setattr(jarvis.audio, "Speaker", speaker)
+    monkeypatch.setattr(jarvis_host.audio, "OwnVoiceCheck", own_voice_check)
+    monkeypatch.setattr(jarvis_host.audio, "make_synthesizer", synthesizer)
+    monkeypatch.setattr(jarvis_host.audio, "Speaker", speaker)
     cfg = _cfg(monkeypatch, tmp_path, wake_words=["yo_jarvis"], barge_in=True)
 
     cli_run._speaker(cfg)  # builds the barge-in check
@@ -517,3 +518,6 @@ def test_the_load_check_names_a_missing_file_and_a_file_that_is_not_a_model(
     assert set(errors) == {junk, missing}
     assert "not found" in errors[missing]
     assert "not a valid ONNX model" in errors[junk]
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

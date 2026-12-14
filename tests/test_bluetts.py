@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from jarvis import bluetts, config, voicefallback, voices
-from jarvis.audio import BLUETTS_PREFIX, voice_files
-from jarvis.webchat.profile import change, preferences
-from jarvis.webchat.speech import Speech, SpeechError
+from jarvis import config
+from jarvis_host import bluetts, voicefallback, voices
+from jarvis_host.audio import BLUETTS_PREFIX, voice_files
+from jarvis_host.webchat.profile import change, preferences
+from jarvis_host.webchat.speech import Speech, SpeechError
 
 if TYPE_CHECKING:
     from collections.abc import Callable

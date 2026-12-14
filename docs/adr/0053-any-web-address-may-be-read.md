@@ -58,5 +58,5 @@ through `media_download`'s sandbox and proxy.
 - [ADR 0007](0007-outside-services-for-answers.md), [ADR 0016](0016-headless-browser.md): the rule this
   removes
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md): side effects steered by outside text stay refused
-- `src/jarvis/web/ops.py` (`WebOps.admit`, `reddit_read`), `src/jarvis/web/browserops.py`,
-  `src/jarvis/web/seeing.py`, `src/jarvis/pc/apps.py`, `src/jarvis/webchat/web_state.py`
+- `packages/jarvis-host/src/jarvis_host/web/ops.py` (`WebOps.admit`, `reddit_read`), `packages/jarvis-host/src/jarvis_host/web/browserops.py`,
+  `packages/jarvis-host/src/jarvis_host/web/seeing.py`, `packages/jarvis-host/src/jarvis_host/pc/apps.py`, `packages/jarvis-host/src/jarvis_host/webchat/web_state.py`

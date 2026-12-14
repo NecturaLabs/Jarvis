@@ -21,8 +21,8 @@ import numpy as np
 import pytest
 from waiting import settle, wait_until
 
-from jarvis import audio as audio_module
-from jarvis.audio import (
+from jarvis_host import audio as audio_module
+from jarvis_host.audio import (
     FRAME,
     VAD_CHUNK,
     VAD_CONTEXT,
@@ -61,12 +61,12 @@ from jarvis.audio import (
     voxtype_command,
     voxtype_settings,
 )
-from jarvis.audio import apps as audio_apps
-from jarvis.audio import graph as audio_graph
-from jarvis.audio import mic as audio_mic
-from jarvis.audio import stt as audio_stt
-from jarvis.audio import vad as audio_vad
-from jarvis.audio import warm as audio_warm
+from jarvis_host.audio import apps as audio_apps
+from jarvis_host.audio import graph as audio_graph
+from jarvis_host.audio import mic as audio_mic
+from jarvis_host.audio import stt as audio_stt
+from jarvis_host.audio import vad as audio_vad
+from jarvis_host.audio import warm as audio_warm
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -287,8 +287,8 @@ def test_named_pc_audio_never_records_jarvis_own_player(monkeypatch: pytest.Monk
 
     jarvis = _stream(1, "pw-play", "pw-play", pid=7)
     other = _stream(2, "pw-play", "pw-play", pid=50)
-    monkeypatch.setattr("jarvis.audio.graph._ours", ours)
-    monkeypatch.setattr("jarvis.audio.graph.pw_dump", lambda: [jarvis, other])
+    monkeypatch.setattr("jarvis_host.audio.graph._ours", ours)
+    monkeypatch.setattr("jarvis_host.audio.graph.pw_dump", lambda: [jarvis, other])
 
     assert app_stream_serials(["pw-play"]) == ["2"]
 
@@ -1310,7 +1310,7 @@ def test_an_unreadable_gguf_checkpoint_is_logged(
     model = tmp_path / "bad.gguf"
     model.write_bytes(b"not a gguf file")
 
-    with caplog.at_level(logging.WARNING, logger="jarvis.audio"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.audio"):
         settings = tomllib.loads(
             voxtype_settings(8, short_window=True, engine="gguf", model=str(model))
         )
@@ -1427,7 +1427,7 @@ def test_an_english_piper_voice_says_a_lone_capital_a_as_the_letter(
 def test_a_kokoro_voice_is_given_the_phoneme_map_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, phoneme_map: bool
 ) -> None:
-    from jarvis import kokoro
+    from jarvis_host import kokoro
 
     made: list[dict[str, object]] = []
 
@@ -2381,7 +2381,8 @@ def test_a_file_already_in_memory_is_not_read_again(
 def test_a_python_without_the_no_wait_flag_still_imports_the_audio_module() -> None:
     """CI's Python once lacked `os.RWF_NOWAIT`; the value is the kernel's, the same everywhere."""
     probe = (
-        "import os; vars(os).pop('RWF_NOWAIT', None); import jarvis.audio as a; print(a.RWF_NOWAIT)"
+        "import os; vars(os).pop('RWF_NOWAIT', "
+        "None); import jarvis_host.audio as a; print(a.RWF_NOWAIT)"
     )
     done = subprocess.run(
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=60, check=False
@@ -2485,7 +2486,7 @@ def test_the_warmer_reads_its_file_on_a_thread_of_its_own_one_read_at_a_time(
 
     now = [0.0]
     warmer = FileWarmer(Path("/models/speech.gguf"), slow, clock=lambda: now[0])
-    with caplog.at_level(logging.INFO, logger="jarvis.audio"):
+    with caplog.at_level(logging.INFO, logger="jarvis_host.audio"):
         first = warmer.start()
         assert first is not None
         assert reading.wait(10)
@@ -2544,7 +2545,7 @@ def test_the_warmer_says_nothing_when_the_file_was_in_memory_and_reads_on_after_
         return outcome
 
     warmer = FileWarmer(Path("/models/speech.gguf"), read)
-    with caplog.at_level(logging.INFO, logger="jarvis.audio"):
+    with caplog.at_level(logging.INFO, logger="jarvis_host.audio"):
         for _ in range(3):
             thread = warmer.start()
             assert thread is not None
@@ -3013,7 +3014,7 @@ def test_a_file_that_cannot_be_locked_is_unmapped_and_named_with_the_limit(
     model.write_bytes(b"\x01" * 100)
     libc = _RefusingLibc()
 
-    with caplog.at_level(logging.WARNING, logger="jarvis.audio"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.audio"):
         pinned = audio_module.pin_into_memory(model, libc)
 
     assert pinned is None

@@ -9,13 +9,13 @@ from scripted_model import Clock, ScriptedModel, call, say
 from test_agent import Counter
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import RECALL_NOTE, MemoryOps, Recalled
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable

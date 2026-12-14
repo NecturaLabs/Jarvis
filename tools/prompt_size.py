@@ -3,7 +3,7 @@
 
 Every request starts with the same text: the system prompt and the schema of each tool offered.
 The model reads it all again whenever its cache misses (5 to 8 s cold, `docs/models.md`), so its
-size is a cost to hold down. This builds the prompt and the tools the way `jarvis.app` does for
+size is a cost to hold down. This builds the prompt and the tools the way `jarvis_host.app` does for
 each channel, from a config, without starting Jarvis, the audio, a model or a server, and prints:
 
 - the system prompt as sent, and its parts: `core.md`, the channel's own prompt and the skill
@@ -40,16 +40,17 @@ from typing import TYPE_CHECKING
 
 from router_bench import Variant, isolated, offering_everything, settings_for
 
-from jarvis import app, config, osskills, plugins, skills
+from jarvis import config
 from jarvis.memory import tokens
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
 from jarvis.toolgroups import CORE_NAME
-from jarvis.voices import VoiceControl
+from jarvis_host import app, osskills, plugins, skills
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import VoiceControl
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

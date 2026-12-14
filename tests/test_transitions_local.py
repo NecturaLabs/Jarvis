@@ -10,11 +10,12 @@ import json
 
 import pytest
 
-from jarvis import cli, config, control, services
-from jarvis.app import strata_model
-from jarvis.audio import MIC_STALL_S, AudioError, Microphone, lock_state
+from jarvis import config
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import read_api_key
+from jarvis_host import cli, control, services
+from jarvis_host.app import strata_model
+from jarvis_host.audio import MIC_STALL_S, AudioError, Microphone, lock_state
 
 pytestmark = pytest.mark.local
 

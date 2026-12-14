@@ -11,18 +11,18 @@ import pytest
 from PIL import Image
 
 from jarvis.config import ModelConfig
-from jarvis.media import watch
 from jarvis.model import ModelError, StrataModel
 from jarvis.pictures import Picture
-from jarvis.web.ops import Found
 from jarvis.web.page import Page, PageReader
-from jarvis.web.searxng import Hit, ImageHit, Searched, Searxng
-from jarvis.webchat import sandbox, worker
-from jarvis.webchat import worker as worker_module
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.store import Chats
-from jarvis.webchat.web_state import WebTurn, snapshot_web_state
-from jarvis.webchat.workspaces import WorkspaceError
+from jarvis_host.media import watch
+from jarvis_host.web.ops import Found
+from jarvis_host.web.searxng import Hit, ImageHit, Searched, Searxng
+from jarvis_host.webchat import sandbox, worker
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.web_state import WebTurn, snapshot_web_state
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

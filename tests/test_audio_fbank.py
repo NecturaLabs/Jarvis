@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from jarvis.audio.fbank import fbank
+from jarvis_host.audio.fbank import fbank
 
 T = np.arange(1600) / 16000
 TONES = (0.3 * np.sin(2 * np.pi * 440 * T) + 0.1 * np.sin(2 * np.pi * 3000 * T)).astype(np.float32)

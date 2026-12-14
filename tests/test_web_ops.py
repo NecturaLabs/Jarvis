@@ -14,10 +14,8 @@ import httpx
 import pytest
 from PIL import Image
 
-from jarvis import app as app_module
 from jarvis import wording
 from jarvis.agent import Agent, Hooks
-from jarvis.app import PAGE_HEADROOM, no_action_operation, web_operations
 from jarvis.audit import AuditLog
 from jarvis.config import ClockConfig, Config, OwnerConfig, ResearchConfig, WeatherConfig
 from jarvis.operations import (
@@ -33,12 +31,16 @@ from jarvis.operations import (
 from jarvis.pictures import MAX_SIDE, PictureCache
 from jarvis.policy import Origin
 from jarvis.shortcuts import match
-from jarvis.web import forecast
-from jarvis.web import ops as web_ops
-from jarvis.web.arctic import ArcticShift, RedditBusyError
-from jarvis.web.forecast import utc_offset
-from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
-from jarvis.web.ops import (
+from jarvis.web.page import NoTextError, PageError, PageReader
+from jarvis.web.page import Page as PageRead
+from jarvis_host import app as app_module
+from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_operations
+from jarvis_host.web import forecast
+from jarvis_host.web import ops as web_ops
+from jarvis_host.web.arctic import ArcticShift, RedditBusyError
+from jarvis_host.web.forecast import utc_offset
+from jarvis_host.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
+from jarvis_host.web.ops import (
     MAX_RESULTS,
     NO_HOME,
     PAGE_KEPT_S,
@@ -49,10 +51,8 @@ from jarvis.web.ops import (
     spoken_date,
     spoken_time,
 )
-from jarvis.web.page import NoTextError, PageError, PageReader
-from jarvis.web.page import Page as PageRead
-from jarvis.web.searxng import Searxng
-from jarvis.web.seeing import MANY_PICTURES_SIDE, MAX_SEEN_PICTURES
+from jarvis_host.web.searxng import Searxng
+from jarvis_host.web.seeing import MANY_PICTURES_SIDE, MAX_SEEN_PICTURES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2980,8 +2980,8 @@ def test_the_channel_reads_in_the_browser_only_where_the_browser_is_offered(
         browsed.append(url)
         raise NoTextError("the browser found no text on it either")
 
-    monkeypatch.setattr("jarvis.app.shutil.which", which)
-    monkeypatch.setattr("jarvis.app.browser.PageBrowser.read", browse)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
+    monkeypatch.setattr("jarvis_host.app.browser.PageBrowser.read", browse)
     net = Net()
     net.results = _snippets("app.example", "b.example")
     net.bodies["app.example"] = SCRIPT_PAGE

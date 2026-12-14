@@ -1,10 +1,9 @@
 import * as React from "react";
 import { API } from "@/lib/api";
 import { HandsFree, type HandsFreeState } from "@/lib/handsFree";
-import { ListenSocket, type Heard } from "@/lib/listenSocket";
+import type { Heard } from "@/lib/listenSocket";
 import { openMic } from "@/lib/micStream";
-import { openDetector } from "@/lib/wakeDetector";
-import { wakeWords } from "@/lib/wakeFiles";
+import { openWakeListen } from "@/lib/wakeDetector";
 
 /** What the page shows of hands-free listening, over what `HandsFree` is doing. */
 export type HandsFreeView =
@@ -63,10 +62,15 @@ function keepAwake(): () => void {
 
 /**
  * Listen for the wake word while `on`, in one tab of the browser: the one last turned to.
- * `onWoken` is told when it is heard, `onAsked` what was said after it and `onLost` that it could
- * not be heard.
+ * Local Silero VAD gates speech bursts to `/api/wake-listen`; private wake models stay on the host.
  */
-export function useHandsFree({ on, held, onWoken, onAsked, onLost }: {
+export function useHandsFree({
+  on,
+  held,
+  onWoken,
+  onAsked,
+  onLost,
+}: {
   on: boolean;
   held: boolean;
   onWoken: () => void;
@@ -94,12 +98,11 @@ export function useHandsFree({ on, held, onWoken, onAsked, onLost }: {
       const listening = new HandsFree(
         {
           microphone: openMic,
-          detector: async (onWake, onFail, onShare) => {
-            const words = await wakeWords();
-            setPhrases(words.map((word) => word.phrase));
-            return openDetector(words, onWake, onFail, onShare);
-          },
-          request: (onWords) => new ListenSocket(API, onWords, true),
+          session: (callbacks) =>
+            openWakeListen(API, {
+              ...callbacks,
+              onPhrases: setPhrases,
+            }),
         },
         {
           state: setView,

@@ -6,8 +6,8 @@ from typing import override
 
 import pytest
 
-from jarvis import announce
-from jarvis.announce import Announcement, Hub
+from jarvis_host import announce
+from jarvis_host.announce import Announcement, Hub
 
 
 def test_a_published_line_is_numbered_timed_and_kept() -> None:

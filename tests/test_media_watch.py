@@ -1,4 +1,5 @@
-"""Watching a video: a transcript, frames and facts, all made on the PC (`jarvis.media.watch`)."""
+"""Watching a video: a transcript, frames and facts, all made on the PC
+(`jarvis_host.media.watch`)."""
 
 import fcntl
 import io
@@ -13,8 +14,18 @@ import pytest
 from PIL import Image
 
 from jarvis import paths
-from jarvis.media import watch
-from jarvis.media.watch import (
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
+    Result,
+    request_scope,
+    validate_args,
+)
+from jarvis.policy import Origin
+from jarvis_host.media import watch
+from jarvis_host.media.watch import (
     FRAMES,
     MAX_FRAMES,
     MAX_WATCH_S,
@@ -29,17 +40,7 @@ from jarvis.media.watch import (
     pieces,
     window,
 )
-from jarvis.operations import (
-    Operation,
-    OperationError,
-    OperationRefusedError,
-    OperationStoppedError,
-    Result,
-    request_scope,
-    validate_args,
-)
-from jarvis.pc.shell import Ran
-from jarvis.policy import Origin
+from jarvis_host.pc.shell import Ran
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

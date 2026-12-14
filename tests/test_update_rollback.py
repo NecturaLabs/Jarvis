@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import cli, config, paths, services, update
+from jarvis import config, paths
+from jarvis_host import cli, services, update
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -521,3 +522,6 @@ def test_a_rollback_that_fails_to_sync_and_to_start_reports_both_failures(
     error = _audit_error()
     assert "uv sync --locked failed" in error
     assert "systemd could not start" in error
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.webchat import sandbox, usrview
+from jarvis_host.webchat import sandbox, usrview
 
 
 def _usr(tmp_path: Path) -> tuple[Path, Path]:

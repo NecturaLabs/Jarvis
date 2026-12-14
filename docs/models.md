@@ -2,7 +2,7 @@
 
 What Jarvis loads, where each file goes, what it costs in time and what licence it carries. `jarvis doctor`
 points here when a file is missing. Licences are taken from package metadata, from the licence field Jarvis
-pins beside each model's sha256 (`src/jarvis/models.py`), or from a file shipped in the wheel; where nothing
+pins beside each model's sha256 (`packages/jarvis-host/src/jarvis_host/models.py`), or from a file shipped in the wheel; where nothing
 was checked it says so.
 
 ## The model
@@ -135,7 +135,7 @@ thinking and Strata's KV cache prefix stay intact, and drops it when the turn en
 
 The owner picks from these four words for every model; what goes to the model is its own (#158). The client
 reads the model's thinking efforts from the chat template in the tokenizer folder the run config names (a
-template that checks the effort against a list of words, `src/jarvis/efforts.py`) and sends `low`, `medium` and
+template that checks the effort against a list of words, `packages/jarvis/src/jarvis/efforts.py`) and sends `low`, `medium` and
 `high` as its least, middle and most: Qwen4-35B-A3B's template names `low`, `high` and `xhigh`, so they go out
 as those three, where Strata's own map would send both `medium` and `high` as `high` and never `xhigh`. With
 another number of efforts they spread from the least to the most. A template that names none (Qwen3.8's), no
@@ -1120,7 +1120,7 @@ the sentences before and after it can.
 
 ### Kokoro (default, `kokoro:<name>`)
 
-- Kokoro-82M on ONNX Runtime, 24 kHz output. Jarvis's own `src/jarvis/kokoro.py` runs it; the default voice is
+- Kokoro-82M on ONNX Runtime, 24 kHz output. Jarvis's own `packages/jarvis-host/src/jarvis_host/kokoro.py` runs it; the default voice is
   `bm_george` (a name starting with `b` uses British English phonemes, otherwise American).
 - Files, under `<data_dir>/voices/kokoro/`: `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx
   `model-files-v1.1` release. `uv run tools/get_models.py` fetches them and verifies their size and SHA-256.
@@ -1135,7 +1135,7 @@ the sentences before and after it can.
   no voice file is added for them, and the speaking voice keeps its own style (an RVC voice converts it after).
   `set_persona`'s `language` picks Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese or Mandarin
   for Latin text; Han characters are read as Mandarin (Japanese with kana or when chosen), kana as Japanese and
-  Devanagari as Hindi whatever is chosen, never as English espeak's "Chinese letter" (`src/jarvis/speechlang.py`).
+  Devanagari as Hindi whatever is chosen, never as English espeak's "Chinese letter" (`packages/jarvis/src/jarvis/speechlang.py`).
   espeak's Mandarin tone digits become Kokoro's tone arrows, and Japanese kanji are written in kana first with
   pykakasi, as espeak reads only kana. The accent is the voice's own; how natural each language sounds is not
   yet heard.
@@ -1155,9 +1155,9 @@ the sentences before and after it can.
 ### BlueTTS v3 (`bluetts:<name>`)
 
 - BlueTTS v3 (`notmax123/BlueV3-onnx`) on ONNX Runtime, 44.1 kHz output, for Hebrew and multilingual
-  speech (`src/jarvis/bluetts.py`). Runs directly on `onnxruntime` and `numpy` with no `blue-onnx`
+  speech (`packages/jarvis-host/src/jarvis_host/bluetts.py`). Runs directly on `onnxruntime` and `numpy` with no `blue-onnx`
   dependency. Hebrew text is phonemized lazily on first Hebrew utterance with RenikudPlus
-  (`notmax123/RenikudPlus`, `model_int8.onnx`, 312 MB) via the vendored MIT `src/jarvis/vendor/renikud_onnx.py`;
+  (`notmax123/RenikudPlus`, `model_int8.onnx`, 312 MB) via the vendored MIT `packages/jarvis-host/src/jarvis_host/vendor/renikud_onnx.py`;
   English, Spanish, German and Italian use `piper-tts`'s `espeak-ng`, including inline Latin runs
   inside Hebrew sentences.
 - Files under `<data_dir>/voices/bluetts/`: `duration_predictor_style.onnx` (1.5 MB),
@@ -1165,7 +1165,7 @@ the sentences before and after it can.
   is placed alongside it, `BlueTTS` automatically prefers it), `vocoder.onnx` (101 MB),
   `stats.npz`, `uncond.npz`, `vocab.json`, `tts.json`, `renikud_int8.onnx` (312 MB), and voice JSONs
   under `voices/<name>.json` (0.29 MB each). `jarvis doctor` verifies the five ONNX files against the
-  sha256 pins in `src/jarvis/models.py`.
+  sha256 pins in `packages/jarvis-host/src/jarvis_host/models.py`.
 - Licences (checked 2026-12-06 against `notmax123/BlueV3-onnx/LICENSES.md` and `notmax123/RenikudPlus`):
   MIT for `duration_predictor_style.onnx`, `text_encoder.onnx`, `vector_estimator.int8.onnx` and
   `renikud_onnx.py`; **BigScience OpenRAIL-M** for `vocoder.onnx` (fine-tuned from
@@ -1175,7 +1175,7 @@ the sentences before and after it can.
   non-spinning, over the six lines of `tools/voice_loudness.py`, 22–25 s of speech): cold load 0.48 s
   (0.25 s TTS + 0.23 s RenikudPlus), English 647–688 ms (**32.5–34.3× real-time**, vs Kokoro
   `af_heart` 1,691 ms / 14.2×), Hebrew including G2P 906–952 ms (**26.0–27.4× real-time**). Voices
-  carry per-voice `gain_db` (-5.5 to -9.2 dB) in `src/jarvis/voices.py` to match Kokoro's -22.04 dBFS
+  carry per-voice `gain_db` (-5.5 to -9.2 dB) in `packages/jarvis-host/src/jarvis_host/voices.py` to match Kokoro's -22.04 dBFS
   level. On 2026-12-13, fixing English RP IPA normalization (diphthong guard on happy-vowel `ɪ → i`,
   `ɐ → ə`, splitting English `-ts` affricates) and adding 6 ms raised-cosine chunk fades lifted a
   cloned British voice on 6 unseen sentences to **4.274 UTMOS** (min `4.17`), `8.08 dB` HNR, at
@@ -1185,7 +1185,7 @@ the sentences before and after it can.
 
 - Kyutai Pocket TTS (`english_2026-04`, 100M Flow-LM + Mimi 24 kHz codec, exported to ONNX in
   `KevinAHM/pocket-tts-onnx`, pinned at `58a6d00cf13d239b6748cb0769f35c580a8f606c`) for smooth,
-  zero-shot English cloned voices on CPU (`src/jarvis/pockettts.py`,
+  zero-shot English cloned voices on CPU (`packages/jarvis-host/src/jarvis_host/pockettts.py`,
   [ADR 0060](adr/0060-pockettts-local-voices.md)). Runs directly on `onnxruntime`, `numpy` and
   Python's standard library (pure-Python SentencePiece Unigram Viterbi tokenizer, zero PyTorch or
   `sentencepiece` native dependency). Speaks English only; Hebrew and other languages fall back
@@ -1196,7 +1196,7 @@ the sentences before and after it can.
   `bundle.json` (24 KB), `bos_before_voice.npy` (4 KB), `tokenizer.model` (59 KB),
   `text_conditioner.onnx` (16 MB), `flow_lm_main_int8.onnx` (76 MB), `flow_lm_flow.onnx` (39 MB),
   `mimi_decoder.onnx` (41 MB), and `mimi_encoder.onnx` (40 MB, used only during cloning).
-  `jarvis doctor` verifies the five ONNX files against `src/jarvis/models.py`. Local cloned voices
+  `jarvis doctor` verifies the five ONNX files against `packages/jarvis-host/src/jarvis_host/models.py`. Local cloned voices
   live as compact `float16` `.npz` files (about 0.3 MB each) registered under
   `[audio.pockettts.voices.<name>]`.
 - Licence (checked 2026-12-13 against `KevinAHM/pocket-tts-onnx/onnx/LICENSE`): **CC-BY-4.0** for
@@ -1334,7 +1334,7 @@ note against the note asked for, each song's length against the score's, and the
   its size and sha256, and keeps only those files; Jarvis never downloads anything when it sings. A file already there
   with the right sha256 is not downloaded again, so the script can be run again to repair an install. The runner's
   files are unpacked to a new folder and checked against the 23 pinned files of the bundle (`SOULX_RUNNER` in
-  `src/jarvis/models.py`, each read from the archive) before they replace the old folder. Before every song,
+  `packages/jarvis-host/src/jarvis_host/models.py`, each read from the archive) before they replace the old folder. Before every song,
   and in `jarvis doctor`, the bundle is checked again (regular files, no links, each size and sha256, the runner
   executable) and the model's size; a bundle that fails sings with the speaking voice. `jarvis doctor` also
   hashes the model.
@@ -1411,7 +1411,7 @@ pin. Run it again to continue an interrupted download, or check the installed fi
   0.5, and 0.083 for the bare `jarvis` at 0.85. These are synthetic voices and recorded media, not your room: the playbook's desk
   test comes before a default changes.
 - **Azure wake word (optional, `audio.wake_engine = "azure"`):** your own Azure custom keyword `.table`
-  model, heard by `src/jarvis/azure_wake_helper.py` (MIT) with Microsoft's Speech SDK
+  model, heard by `packages/jarvis-host/src/jarvis_host/azure_wake_helper.py` (MIT) with Microsoft's Speech SDK
   (`azure-cognitiveservices-speech` 1.53.1, Microsoft Software License Terms: closed source, not
   GPL-compatible, telemetry). The SDK is not a Jarvis dependency: it lives in its own environment, and the
   helper runs in a separate process with no network ([ADR 0010](adr/0010-azure-keyword-wake-word.md)).
@@ -1457,19 +1457,20 @@ alone never scored above 0.052. The full table and the choice are in
 | pillow (checks and shrinks pictures for the model) | 13.0.0 | MIT-CMU |
 | piper-tts | 1.9.0 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
+| prompt-toolkit (inline composer, autocomplete, history, keybindings in `jarvis`) | 3.0.53 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
-| pykakasi (Japanese kanji as kana, for speaking Japanese) | 2.3.0 | GPL-3.0-or-later |
-| textual (the `jarvis chat` window) | 8.2.8 | MIT |
-| textual-image (pictures in the chat window) | 0.14.4 | LGPL-3.0-or-later |
-| tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.2 | MIT |
-| trafilatura (the main text of a web page) | 2.3.1 | Apache-2.0 |
-| wsproto (WebSocket framing for the web chat's live speech; needs h11, already in the lock) | 1.3.2 | MIT |
+| pykakasi (Japanese kanji as kana, for speaking Japanese; host only) | 2.3.0 | GPL-3.0-or-later |
+| rich (inline Markdown, diffs, and live rendering in `jarvis`) | 15.0.0 | MIT |
+| sounddevice (cross-platform microphone capture and playback in `jarvis`) | 0.5.6 | MIT |
+| tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.3 | MIT |
+| trafilatura (the main text of a web page) | 2.4.0 | Apache-2.0 |
+| wsproto (WebSocket framing for live speech and wake-listen; needs h11, already in the lock) | 1.3.2 | MIT |
 
-What textual pulls in: rich 15.0.0, markdown-it-py 4.3.0, mdit-py-plugins 0.7.0, mdurl 0.1.2 and platformdirs
-4.14.8, all MIT (package metadata; the three markdown packages give it as a licence classifier).
+What prompt-toolkit pulls in: wcwidth 0.9.6 (MIT). Its LICENSE in dist-info is the three-clause BSD text.
 
-textual-image needs only pillow and rich, both above. It is LGPL-3.0-or-later, which a GPL-3.0-or-later
-program may use. Version 0.14.2 (2026-10-20) is pinned because 0.14.3 and 0.14.4 were under two weeks old.
+What rich pulls in: markdown-it-py 4.3.0 (MIT), mdurl 0.1.2 (MIT), and pygments 2.21.0 (BSD-2-Clause).
+
+What sounddevice pulls in: cffi 2.1.1 (MIT) and pycparser 3.12 (BSD-3-Clause). It uses PortAudio when available on the machine and degrades cleanly when absent.
 
 pykakasi pulls in jaconv 0.5.0 (MIT, read from its LICENSE; its metadata names none) and deprecated 3.0.1 (MIT)
 with wrapt 2.5.2 (BSD-2-Clause). It is imported only when Jarvis first speaks Japanese.

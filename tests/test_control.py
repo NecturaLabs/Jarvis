@@ -17,16 +17,17 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import announce, cli, control, statusbell, voice
-from jarvis.audio import FRAME, AudioError, MicPausedError, PausableMic
+from jarvis import statusbell
 from jarvis.audit import AuditLog
-from jarvis.cli import status as cli_status
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
-from jarvis.mutes import Mutes, PcMute, Saved
 from jarvis.operations import Lyric, OperationError, OperationStoppedError, Sound
-from jarvis.sing import handover
-from jarvis.sing.handover import SongQueue
+from jarvis_host import announce, cli, control, voice
+from jarvis_host.audio import FRAME, AudioError, MicPausedError, PausableMic
+from jarvis_host.cli import status as cli_status
+from jarvis_host.mutes import Mutes, PcMute, Saved
+from jarvis_host.sing import handover
+from jarvis_host.sing.handover import SongQueue
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -64,7 +65,10 @@ def test_the_public_state_is_one_of_the_bars_states(
 
 
 def test_the_socket_lives_in_the_users_runtime_folder() -> None:
-    assert control.socket_path() == Path(os.environ["XDG_RUNTIME_DIR"]) / "jarvis" / "control.sock"
+    assert (
+        control.socket_path()
+        == Path(os.environ["XDG_RUNTIME_DIR"]) / "jarvis-host" / "control.sock"
+    )
 
 
 @pytest.fixture
@@ -1813,7 +1817,8 @@ class Audit:
 
 
 @pytest.fixture
-def singing() -> Iterator[tuple[control.Controls, SongQueue, Audit, Mic]]:
+def singing(host_namespace: None) -> Iterator[tuple[control.Controls, SongQueue, Audit, Mic]]:
+    del host_namespace
     songs, audit, mic = SongQueue(), Audit(), Mic()
     controls = control.Controls(Loop(), mic, Model(), audit, songs=songs)
     server = control.ControlServer(controls, audit=audit, songs=controls.play_song)
@@ -2056,3 +2061,6 @@ def test_the_count_of_stops_is_none_without_a_service_or_a_queue() -> None:
 
 def test_play_song_is_one_of_the_commands() -> None:
     assert control.PLAY_SONG in control.COMMANDS
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

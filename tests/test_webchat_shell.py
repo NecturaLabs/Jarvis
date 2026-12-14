@@ -20,8 +20,8 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis.web.proxy import EgressProxy
-from jarvis.webchat import shell, workspaces
+from jarvis_host.web.proxy import EgressProxy
+from jarvis_host.webchat import shell, workspaces
 
 
 class _Pipe(io.BytesIO):

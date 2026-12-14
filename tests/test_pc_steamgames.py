@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from jarvis.pc.steamgames import steam_games
+from jarvis_host.pc.steamgames import steam_games
 
 if TYPE_CHECKING:
     from pathlib import Path

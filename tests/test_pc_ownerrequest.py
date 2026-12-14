@@ -4,7 +4,7 @@ import pytest
 
 from jarvis import wording
 from jarvis.operations import OperationRefusedError, Request
-from jarvis.pc.ownerrequest import not_owner_because, refuse_unless_owner
+from jarvis_host.pc.ownerrequest import not_owner_because, refuse_unless_owner
 
 ACTION = "close a window"
 

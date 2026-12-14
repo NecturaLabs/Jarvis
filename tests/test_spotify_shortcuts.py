@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.model import Thinking
-    from jarvis.spotify.ops import SpotifyOps
+    from jarvis_host.spotify.ops import SpotifyOps
 
 
 def _call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:

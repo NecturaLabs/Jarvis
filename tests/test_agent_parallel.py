@@ -10,10 +10,10 @@ import pytest
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import MAX_SIDE_BY_SIDE, Agent, Hooks, Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, OperationError, Registry, Result, current_request
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from jarvis.agent.hooks import CallShown

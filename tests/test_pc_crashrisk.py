@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.pc import crashrisk, hyprland
-from jarvis.pc.apps import HyprlandCompositor
-from jarvis.pc.crashrisk import marked_game, may_be_game
-from jarvis.pc.processes import Window, hyprland_windows
-from jarvis.pc.windows import HyprlandDesktop
+from jarvis_host.pc import crashrisk, hyprland
+from jarvis_host.pc.apps import HyprlandCompositor
+from jarvis_host.pc.crashrisk import marked_game, may_be_game
+from jarvis_host.pc.processes import Window, hyprland_windows
+from jarvis_host.pc.windows import HyprlandDesktop
 
 if TYPE_CHECKING:
     from pathlib import Path

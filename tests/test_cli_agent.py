@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from jarvis import cli, cliout, config
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import main
-from jarvis.cli import settings as cli_settings
+from jarvis import cliout, config
+from jarvis_host import cli
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import main
+from jarvis_host.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -126,8 +127,8 @@ def test_a_failed_command_says_so_and_carries_its_errors(
 
 @pytest.mark.parametrize(
     "argv",
-    [["acp"], ["chat"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
-    ids=["acp", "chat", "logs", "run", "spotify-login", "forget"],
+    [["acp"], ["-p", "hello"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
+    ids=["acp", "print", "logs", "run", "spotify-login", "forget"],
 )
 def test_an_interactive_command_refuses_the_agent_format(
     argv: list[str], capsys: pytest.CaptureFixture[str]

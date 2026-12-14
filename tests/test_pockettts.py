@@ -8,15 +8,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from jarvis import config, pockettts, voicefallback, voices
-from jarvis.audio import POCKETTTS_PREFIX, voice_files
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
-from jarvis.cli import settings as cli_settings
-from jarvis.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
-from jarvis.cloning.recordings import Clip
-from jarvis.webchat.profile import change, preferences
-from jarvis.webchat.speech import Speech, SpeechError
+from jarvis import config
+from jarvis_host import pockettts, voicefallback, voices
+from jarvis_host.audio import POCKETTTS_PREFIX, voice_files
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import entry as cli_entry
+from jarvis_host.cli import settings as cli_settings
+from jarvis_host.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
+from jarvis_host.cloning.recordings import Clip
+from jarvis_host.webchat.profile import change, preferences
+from jarvis_host.webchat.speech import Speech, SpeechError
 
 if TYPE_CHECKING:
     from collections.abc import Callable

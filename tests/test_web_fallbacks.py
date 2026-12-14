@@ -14,7 +14,8 @@ import pytest
 
 from jarvis.web import page as page_module
 from jarvis.web import structured
-from jarvis.web.arctic import (
+from jarvis.web.page import NoTextError, PageReader
+from jarvis_host.web.arctic import (
     API,
     CACHE_S,
     COMMENT_FETCH,
@@ -23,7 +24,6 @@ from jarvis.web.arctic import (
     SHORT_BUSY_S,
     ArcticShift,
 )
-from jarvis.web.page import NoTextError, PageReader
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -6,16 +6,16 @@ from uuid import uuid4
 
 import pytest
 
-from jarvis.app import web_ops
 from jarvis.config import Config
 from jarvis.operations import OperationError, request_scope
-from jarvis.web.arctic import ArcticShift
-from jarvis.web.openmeteo import OpenMeteo
-from jarvis.web.ops import REMEMBERED, Clients, Found, WebOps
 from jarvis.web.page import PageReader
-from jarvis.web.searxng import ImageHit, Searxng
-from jarvis.webchat.store import Chats
-from jarvis.webchat.web_state import (
+from jarvis_host.app import web_ops
+from jarvis_host.web.arctic import ArcticShift
+from jarvis_host.web.openmeteo import OpenMeteo
+from jarvis_host.web.ops import REMEMBERED, Clients, Found, WebOps
+from jarvis_host.web.searxng import ImageHit, Searxng
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.web_state import (
     MAX_STATE,
     clean_web_state,
     restore_web_state,

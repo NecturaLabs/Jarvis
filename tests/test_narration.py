@@ -14,7 +14,6 @@ from router_bench import isolated
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import Agent, Hooks, Limits, Steer
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, Config
 from jarvis.operations import (
@@ -28,12 +27,13 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis import app
+    from jarvis_host import app
 
 
 @dataclass

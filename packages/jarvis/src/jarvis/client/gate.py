@@ -1,0 +1,405 @@
+"""Safety gates and local tools for tester CLI mode (ADR 0061, amending ADR 0041 for testers).
+
+Before Jarvis touches a folder on a tester's computer, the tester must trust it (stored in
+`trusted-folders.json`). Before every shell command runs, the tester is prompted (`y` once, `a`
+for the rest of the session, `n` refuse) unless `--yolo` was passed (which prints a visible
+warning and records every command in the local audit log). Every local file write prints its
+path and byte size. Commands stop after 180 seconds by default unless `[coding.shell]` overrides.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, TextIO
+
+from jarvis import paths
+from jarvis.client import trust
+from jarvis.files import write_atomic_bytes
+from jarvis.operations import Operation, Result
+from jarvis.policy import Origin
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.audit import AuditLog
+
+DEFAULT_TIMEOUT_S: Final = 180
+MAX_OUTPUT_CHARS: Final = 32_000
+MAX_READ_BYTES: Final = 256 * 1024
+MAX_WRITE_BYTES: Final = 256 * 1024
+MAX_SEARCH_HITS: Final = 100
+_ONE_KB: Final = 1_000
+_ONE_MB: Final = 1_000_000
+_SKIP_DIRS: Final = frozenset({".git", ".venv", "node_modules", "__pycache__"})
+YOLO_WARNING: Final = (
+    "WARNING: --yolo is active. Folder trust and shell command confirmations are skipped; "
+    "every command is recorded in your local audit log."
+)
+
+
+def terminal_text(value: str) -> str:
+    """Keep control characters visible in approval prompts and file names."""
+    return value if value.isprintable() else repr(value)
+
+
+def format_size(size: int) -> str:
+    """Format a byte count concisely for written-file notices."""
+    if size >= _ONE_MB:
+        return f"{size / _ONE_MB:.2f} MB"
+    if size >= _ONE_KB:
+        return f"{size / _ONE_KB:.1f} KB"
+    return f"{size} bytes"
+
+
+def report_written_file(path: Path | str, size: int, *, stream: TextIO | None = None) -> None:
+    """Print the path and size of every file written by tester mode."""
+    out = sys.stderr if stream is None else stream
+    print(f"[wrote] {terminal_text(str(path))} ({format_size(size)})", file=out)
+
+
+@dataclass(frozen=True, slots=True)
+class TrustPrompt:
+    """Interactive prompt settings for folder trust checks."""
+
+    prompt: Callable[[str], str] = input
+    stream: TextIO | None = None
+    audit: AuditLog | None = None
+    state_dir: Path | None = None
+
+
+def ensure_folder_trusted(
+    folder: Path,
+    *,
+    yolo: bool = False,
+    io: TrustPrompt | None = None,
+) -> bool:
+    """Verify `folder` is trusted (or prompt to trust it); return False when refused."""
+    cfg = io or TrustPrompt()
+    out = sys.stderr if cfg.stream is None else cfg.stream
+    resolved = folder.expanduser().resolve()
+    if yolo:
+        print(YOLO_WARNING, file=out)
+        if cfg.audit is not None:
+            cfg.audit.record("tester_yolo_session", folder=trust.display_folder(str(resolved)))
+        return True
+    if trust.is_trusted(resolved, state_dir=cfg.state_dir):
+        return True
+    try:
+        label = terminal_text(str(resolved))
+        answer = cfg.prompt(f"Trust folder {label}? Jarvis may read and edit files here [y/N]: ")
+    except EOFError, KeyboardInterrupt:
+        return False
+    if answer.strip().lower() not in {"y", "yes"}:
+        print("Folder not trusted; exiting.", file=out)
+        if cfg.audit is not None:
+            cfg.audit.record("tester_folder_refused", folder=trust.display_folder(str(resolved)))
+        return False
+    trust.trust(resolved, state_dir=cfg.state_dir)
+    if cfg.audit is not None:
+        cfg.audit.record("tester_folder_trusted", folder=trust.display_folder(str(resolved)))
+    return True
+
+
+@dataclass(slots=True)
+class CommandGate:
+    """Interactive per-command approval (`y` / `a` / `n`) or `--yolo` auto-approve."""
+
+    yolo: bool = False
+    allow_all: bool = False
+    confirm_edit: Callable[[str], bool] | None = None
+    prompt: Callable[[str], str] = input
+    stream: TextIO | None = None
+    audit: AuditLog | None = None
+
+    def _record(self, event: str, command: str, **extra: object) -> None:
+        if self.audit is not None:
+            self.audit.record(event, command=command, **extra)
+
+    def approve(self, command: str) -> bool:
+        """Ask the tester whether `command` may run (or auto-approve under `allow_all`/`yolo`)."""
+        if self.yolo:
+            self._record("tester_yolo_command", command)
+            return True
+        if self.allow_all:
+            self._record("tester_command_allowed", command, mode="session")
+            return True
+        out = sys.stderr if self.stream is None else self.stream
+        print(f"\nRun command: {terminal_text(command)}", file=out)
+        try:
+            choice = self.prompt("Allow? [y]es once / [a]ll this session / [n]o: ").strip().lower()
+        except EOFError, KeyboardInterrupt:
+            choice = "n"
+        if choice in {"a", "all"}:
+            self.allow_all = True
+            self._record("tester_command_allowed", command, mode="session")
+            return True
+        if choice in {"y", "yes"}:
+            self._record("tester_command_allowed", command, mode="once")
+            return True
+        self._record("tester_command_refused", command)
+        return False
+
+
+def _protected(path: Path) -> bool:
+    return any(path.is_relative_to(folder.resolve()) for folder in paths.protected_dirs())
+
+
+def _resolve_in_folder(root: Path, rel: str) -> Path:
+    """Resolve `rel` strictly inside `root`, refusing symlinks and parent traversal.
+
+    Raises:
+        ValueError: `rel` escapes `root`, is absolute, or traverses a symlink.
+    """
+    cleaned = rel.strip()
+    if not cleaned or "\x00" in cleaned:
+        msg = "Provide a relative file path inside the trusted folder."
+        raise ValueError(msg)
+    candidate = Path(cleaned)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        msg = "Paths must stay inside the trusted folder."
+        raise ValueError(msg)
+    base = root.resolve()
+    current = base
+    for part in candidate.parts:
+        current /= part
+        if current.is_symlink():
+            msg = "Symlinks inside the trusted folder are not followed."
+            raise ValueError(msg)
+    resolved = current.resolve()
+    if _protected(resolved) or not resolved.is_relative_to(base):
+        msg = "Paths must stay inside the trusted folder."
+        raise ValueError(msg)
+    return resolved
+
+
+def _shell_argv(command: str) -> list[str]:
+    if os.name == "nt":
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/c", command]
+    return ["/bin/sh", "-c", command]
+
+
+def run_local_command(command: str, cwd: Path, *, timeout_s: int = DEFAULT_TIMEOUT_S) -> Result:
+    """Run one shell command in `cwd` across Linux, macOS, and Windows with a hard timeout."""
+    if not command.strip():
+        return Result("Provide a command to run.", ok=False)
+    try:
+        proc = subprocess.run(
+            _shell_argv(command),
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(1, timeout_s),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return Result(f"Command timed out after {timeout_s} seconds.", ok=False)
+    except OSError as exc:
+        return Result(f"Could not run command: {exc}", ok=False)
+    combined = (proc.stdout or "") + (
+        ("\n" if proc.stdout and proc.stderr else "") + proc.stderr if proc.stderr else ""
+    )
+    if len(combined) > MAX_OUTPUT_CHARS:
+        combined = combined[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
+    header = f"exit {proc.returncode}"
+    body = f"{header}\n{combined}".strip() if combined else header
+    return Result(body, ok=proc.returncode == 0, acted=True, origin=Origin.SHELL)
+
+
+def shell_operation(
+    root: Path,
+    gate: CommandGate,
+    *,
+    timeout_s: int = DEFAULT_TIMEOUT_S,
+) -> Operation:
+    """Return the tester-mode `run_command` operation guarded by `gate`."""
+
+    def _run(args: dict[str, Any]) -> Result:
+        command = str(args["command"])
+        if not gate.approve(command):
+            return Result("Command refused by user.", ok=False)
+        return run_local_command(command, root, timeout_s=timeout_s)
+
+    return Operation(
+        name="run_command",
+        description=(
+            "Run a shell command in the trusted project folder. The user is asked before each "
+            "command runs unless --yolo was enabled."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 4000}},
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+        run=_run,
+        side_effect=True,
+        audit_text=False,
+        contained=False,
+    )
+
+
+def _list_folder(root: Path, args: dict[str, Any]) -> Result:
+    sub = str(args.get("path") or ".").strip() or "."
+    try:
+        target = _resolve_in_folder(root, sub)
+    except ValueError as exc:
+        return Result(str(exc), ok=False)
+    if not target.is_dir():
+        return Result(f"{sub} is not a folder.", ok=False)
+    lines: list[str] = []
+    for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:200]:
+        kind = "dir" if entry.is_dir() else "file"
+        rel = entry.relative_to(root.resolve()).as_posix()
+        size = entry.stat().st_size if entry.is_file() and not entry.is_symlink() else 0
+        lines.append(f"{kind:4} {rel}" + (f" ({format_size(size)})" if kind == "file" else ""))
+    return Result("\n".join(lines) if lines else "Folder is empty.", origin=Origin.FILE)
+
+
+def _read_folder_file(root: Path, args: dict[str, Any]) -> Result:
+    try:
+        target = _resolve_in_folder(root, str(args["path"]))
+    except ValueError as exc:
+        return Result(str(exc), ok=False)
+    if not target.is_file():
+        return Result(f"{args['path']} does not exist.", ok=False)
+    with target.open("rb") as handle:
+        raw = handle.read(MAX_READ_BYTES)
+    return Result(raw.decode("utf-8", errors="replace"), origin=Origin.FILE)
+
+
+def _file_hits(file: Path, base: Path, query: str, limit: int) -> list[str]:
+    if file.is_symlink() or not file.is_file() or _protected(file):
+        return []
+    try:
+        if file.stat().st_size > MAX_READ_BYTES:
+            return []
+        text = file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    rel = file.relative_to(base).as_posix()
+    out: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if query in line.lower():
+            out.append(f"{rel}:{lineno}: {line.strip()[:160]}")
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _search_folder(root: Path, args: dict[str, Any]) -> Result:
+    query = str(args["query"]).lower()
+    hits: list[str] = []
+    base = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [
+            d
+            for d in sorted(dirnames)
+            if d not in _SKIP_DIRS and not (Path(dirpath) / d).is_symlink()
+        ]
+        for name in sorted(filenames):
+            hits.extend(_file_hits(Path(dirpath) / name, base, query, MAX_SEARCH_HITS - len(hits)))
+            if len(hits) >= MAX_SEARCH_HITS:
+                return Result("\n".join(hits), origin=Origin.FILE)
+    return Result("\n".join(hits) if hits else "No matches found.", origin=Origin.FILE)
+
+
+def _write_folder_file(
+    root: Path, args: dict[str, Any], notify: Callable[[Path, int], None]
+) -> Result:
+    try:
+        target = _resolve_in_folder(root, str(args["path"]))
+    except ValueError as exc:
+        return Result(str(exc), ok=False)
+    encoded = str(args["content"]).encode("utf-8")
+    if len(encoded) > MAX_WRITE_BYTES:
+        return Result(f"File exceeds the {format_size(MAX_WRITE_BYTES)} write limit.", ok=False)
+    if target.exists() and not target.is_file():
+        return Result("Choose a regular file.", ok=False)
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+    write_atomic_bytes(target, encoded, mode)
+    rel = target.relative_to(root.resolve())
+    notify(rel, len(encoded))
+    return Result(f"Wrote {rel.as_posix()} ({format_size(len(encoded))}).", acted=True)
+
+
+def file_operations(
+    root: Path,
+    *,
+    on_written: Callable[[Path, int], None] | None = None,
+    gate: CommandGate | None = None,
+) -> list[Operation]:
+    """Return list, read, search, and write operations scoped to the tester's trusted folder."""
+    notify = on_written or report_written_file
+
+    def write(args: dict[str, Any]) -> Result:
+        if (
+            gate is not None
+            and not gate.yolo
+            and gate.confirm_edit is not None
+            and not gate.confirm_edit(terminal_text(str(args["path"])))
+        ):
+            return Result("File edit refused.", ok=False)
+        return _write_folder_file(root, args, notify)
+
+    return [
+        Operation(
+            name="list_files",
+            description="List files and folders inside the trusted project folder.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string", "maxLength": 200}},
+                "additionalProperties": False,
+            },
+            run=lambda args: _list_folder(root, args),
+            side_effect=False,
+            contained=False,
+        ),
+        Operation(
+            name="read_file",
+            description="Read a text file inside the trusted project folder.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+            run=lambda args: _read_folder_file(root, args),
+            side_effect=False,
+            contained=False,
+        ),
+        Operation(
+            name="search_files",
+            description="Search text files inside the trusted project folder for a substring.",
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            run=lambda args: _search_folder(root, args),
+            side_effect=False,
+            contained=False,
+        ),
+        Operation(
+            name="write_file",
+            description="Write a text file inside the trusted project folder.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "content": {"type": "string", "maxLength": MAX_WRITE_BYTES},
+                },
+                "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+            run=write,
+            side_effect=True,
+            contained=False,
+        ),
+    ]

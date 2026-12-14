@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from jarvis.web.zonetimes import MAX_TIMES, zone_times_note
+from jarvis_host.web.zonetimes import MAX_TIMES, zone_times_note
 
 HERE = datetime(2026, 12, 9, 19, 34, tzinfo=ZoneInfo("Europe/Berlin"))
 

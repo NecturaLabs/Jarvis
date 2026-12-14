@@ -10,11 +10,11 @@ from test_agent import Clock, Counter, ScriptedModel
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.claims import asks_what_was_meant, tells_program_state
 from jarvis.agent.constants import ASKED_FIRST_REMINDER, OPEN_APP, UNLOOKED_REMINDER
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import OperationRefusedError, Registry
 from jarvis.policy import Origin
-from jarvis.session import Session
+from jarvis_host.app import no_action_operation
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
     from pathlib import Path

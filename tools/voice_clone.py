@@ -32,10 +32,11 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jarvis import config, paths
-from jarvis.audio.clean import CLEANER_MODEL, Cleaner
-from jarvis.cli.run import transcribers
-from jarvis.cloning import recordings
-from jarvis.cloning.fit import (
+from jarvis.secretfile import private_folder, read_private, write_private
+from jarvis_host.audio.clean import CLEANER_MODEL, Cleaner
+from jarvis_host.cli.run import transcribers
+from jarvis_host.cloning import recordings
+from jarvis_host.cloning.fit import (
     HEARD,
     HELD,
     LEAST,
@@ -46,7 +47,7 @@ from jarvis.cloning.fit import (
     pick,
     split,
 )
-from jarvis.cloning.judges import (
+from jarvis_host.cloning.judges import (
     FILES,
     JUDGES,
     Judges,
@@ -55,7 +56,7 @@ from jarvis.cloning.judges import (
     best_first_curated,
     voiced,
 )
-from jarvis.cloning.pocket import (
+from jarvis_host.cloning.pocket import (
     MIMI_ENCODER,
     POCKET_RATE,
     PROMPT_S,
@@ -63,9 +64,16 @@ from jarvis.cloning.pocket import (
     pick_prompt,
     pocket_speaker,
 )
-from jarvis.cloning.say import TAKES, BatchedSpeaker, Booth, speaker
-from jarvis.cloning.voice import ENCODER, RATE, SAME_SPEAKER, Encoder, Style, enough, read_style
-from jarvis.secretfile import private_folder, read_private, write_private
+from jarvis_host.cloning.say import TAKES, BatchedSpeaker, Booth, speaker
+from jarvis_host.cloning.voice import (
+    ENCODER,
+    RATE,
+    SAME_SPEAKER,
+    Encoder,
+    Style,
+    enough,
+    read_style,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -223,7 +231,7 @@ def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ig
     Raises:
         CloneError: Required models or usable single-speaker recordings are missing.
     """
-    from jarvis import pockettts
+    from jarvis_host import pockettts
 
     target = _voice_file(data_dir, args.name, "pockettts")
     _needs(
@@ -419,7 +427,7 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-m
     if not args.unchecked:
         hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
     if engine == "pockettts":
-        from jarvis import pockettts
+        from jarvis_host import pockettts
 
         emb, meta = pockettts.load_voice_npz(voice)
         real = np.asarray(meta["speaker"], np.float32) if "speaker" in meta else None
@@ -524,7 +532,7 @@ def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignor
     if not args.unchecked:
         hear = transcribers(config.load(), str, settings_file="voxtype-clone.toml")[1]
     if engine == "pockettts":
-        from jarvis import pockettts
+        from jarvis_host import pockettts
 
         emb, meta = pockettts.load_voice_npz(voice)
         speak_fn = pocket_speaker(
@@ -685,7 +693,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """Run the command; 0 when it is done."""
     logging.basicConfig(format="%(message)s")
-    logging.getLogger("jarvis.cloning").setLevel(logging.INFO)
+    logging.getLogger("jarvis_host.cloning").setLevel(logging.INFO)
     args = _arguments(argv)
     try:
         args.run(args, config.load().data_dir)

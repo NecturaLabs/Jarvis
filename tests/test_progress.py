@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, override
 from scripted_model import call
 from test_agent import Clock, Counter, ScriptedModel
 
-from jarvis.acp import PACE_EVERY_S, Pace
-from jarvis.activity import Doing, progress_label, progress_parts
 from jarvis.agent import Agent, Hooks, Progress
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Registry
+from jarvis_host.acp import PACE_EVERY_S, Pace
+from jarvis_host.activity import Doing, progress_label, progress_parts
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable

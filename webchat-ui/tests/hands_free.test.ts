@@ -3,19 +3,33 @@ import { HandsFree, MicrophoneError, type HandsFreeState } from "../src/lib/hand
 import { PLAYBACK } from "../src/lib/micStream";
 import { onFirstTouch } from "../src/lib/useHandsFree";
 import type { Heard } from "../src/lib/listenSocket";
-import { STEP, WakeStream, type Session } from "../src/lib/wakeModel";
+import { SileroVadStream, VAD_CHUNK, VadBurstGate, type Session } from "../src/lib/wakeModel";
 
 type Piece = Int16Array<ArrayBuffer>;
-const settle = () => new Promise((resolve) => setTimeout(resolve));
 const piece = (value: number, length = 100): Piece => new Int16Array(length).fill(value);
 
 /** Hands-free listening over parts that do only what a test says. */
-function rig({ mic = null as Error | null, detector = null as Error | null } = {}) {
-  const log = { states: [] as HandsFreeState[], woken: 0, lost: 0, asked: [] as Heard[], fed: [] as Piece[], resets: 0, closed: [] as string[] };
-  const requests: { sent: Piece[]; words: (text: string) => void; end: (heard: Heard | null) => void }[] = [];
+function rig({ mic = null as Error | null, session = null as Error | null } = {}) {
+  const log = {
+    states: [] as HandsFreeState[],
+    woken: 0,
+    lost: 0,
+    asked: [] as Heard[],
+    fed: [] as Piece[],
+    resets: 0,
+    cancels: 0,
+    closed: [] as string[],
+  };
   let sound: (piece: Piece) => void = () => {};
   let lost = () => {};
-  let wake: (at: number) => void = () => {};
+  let cb = {
+    onWake: () => {},
+    onWords: (_words: string) => {},
+    onFinal: (_heard: Heard) => {},
+    onCancelled: () => {},
+    onLost: () => {},
+    onFail: () => {},
+  };
   const listening = new HandsFree(
     {
       microphone: async (onSound, onLost) => {
@@ -23,22 +37,16 @@ function rig({ mic = null as Error | null, detector = null as Error | null } = {
         [sound, lost] = [onSound, onLost];
         return { stop: async () => void log.closed.push("mic") };
       },
-      detector: async (onWake, _onFail, onShare) => {
-        onShare(0.5);
-        if (detector) throw detector;
-        wake = onWake;
+      session: async (callbacks) => {
+        callbacks.onShare(0.5);
+        if (session) throw session;
+        cb = callbacks;
         return {
           feed: (p) => void log.fed.push(p),
+          cancel: () => void log.cancels++,
           reset: () => void log.resets++,
-          close: () => void log.closed.push("detector"),
+          close: () => void log.closed.push("session"),
         };
-      },
-      request: (onWords) => {
-        let end: (heard: Heard | null) => void = () => {};
-        const done = new Promise<Heard | null>((resolve) => (end = resolve));
-        const sent: Piece[] = [];
-        requests.push({ sent, words: onWords, end });
-        return { send: (p) => void sent.push(p), done, close: () => end(null) };
       },
     },
     {
@@ -48,33 +56,41 @@ function rig({ mic = null as Error | null, detector = null as Error | null } = {
       lost: () => void log.lost++,
     },
   );
-  return { listening, log, requests, say: (p: Piece) => sound(p), lose: () => lost(), wake: (at: number) => wake(at) };
+  return {
+    listening,
+    log,
+    say: (p: Piece) => sound(p),
+    lose: () => lost(),
+    wake: () => cb.onWake(),
+    words: (w: string) => cb.onWords(w),
+    finish: (h: Heard) => cb.onFinal(h),
+    lostTurn: () => cb.onLost(),
+  };
 }
 const last = (states: HandsFreeState[]) => states.at(-1);
 
-test("before the wake word sound goes to the detector and nowhere else", async () => {
-  const { listening, log, requests, say } = rig();
+test("sound feeds the VAD-gated wake session and loads cleanly", async () => {
+  const { listening, log, say } = rig();
   await listening.start();
   say(piece(1));
   expect(log.fed).toEqual([piece(1)]);
-  expect(requests).toEqual([]);
-  expect(log.states).toEqual([{ kind: "loading", share: 0 }, { kind: "loading", share: 0.5 }, { kind: "listening" }]);
+  expect(log.states).toEqual([
+    { kind: "loading", share: 0 },
+    { kind: "loading", share: 0.5 },
+    { kind: "listening" },
+  ]);
 });
 
-test("a request is what was said from the wake word's end on, and nothing before it", async () => {
-  const { listening, log, requests, say, wake } = rig();
+test("server wake transitions to hearing, emits partial words and final request", async () => {
+  const { listening, log, say, wake, words, finish } = rig();
   await listening.start();
   say(piece(1));
-  say(piece(2));
-  say(piece(3));
-  wake(150); // half of the second piece: the detector was behind
-  say(piece(4));
-  expect(requests[0].sent).toEqual([piece(2, 50), piece(3), piece(4)]);
+  wake();
   expect(log.woken).toBe(1);
-  requests[0].words("play");
+  expect(last(log.states)).toEqual({ kind: "hearing", words: "" });
+  words("play");
   expect(last(log.states)).toEqual({ kind: "hearing", words: "play" });
-  requests[0].end({ text: "play jazz", clip: "c" });
-  await settle();
+  finish({ text: "play jazz", clip: "c" });
   expect(log.asked).toEqual([{ text: "play jazz", clip: "c" }]);
   expect(last(log.states)).toEqual({ kind: "listening" });
   expect(log.resets).toBe(2);
@@ -82,42 +98,39 @@ test("a request is what was said from the wake word's end on, and nothing before
   expect(log.fed.at(-1)).toEqual(piece(5));
 });
 
-test("a wake word with nothing after it, a cancel or a failed connection asks nothing", async () => {
-  const { listening, log, requests, wake } = rig();
+test("an empty final or a cancel asks nothing and returns to listening", async () => {
+  const { listening, log, wake, finish } = rig();
   await listening.start();
-  wake(0);
-  requests[0].end({ text: "", clip: "" });
-  await settle();
-  wake(0);
+  wake();
+  finish({ text: "", clip: "" });
+  wake();
   listening.cancel();
-  await settle();
-  expect(requests.length).toBe(2);
+  expect(log.cancels).toBe(1);
   expect(log.asked).toEqual([]);
   expect(last(log.states)).toEqual({ kind: "listening" });
 });
 
-test("while the person dictates nothing is listened to", async () => {
-  const { listening, log, requests, say, wake } = rig();
+test("while held nothing is fed to the wake session", async () => {
+  const { listening, log, say, wake } = rig();
   await listening.start();
   listening.hold(true);
   expect(last(log.states)).toEqual({ kind: "held" });
   say(piece(1));
-  wake(10);
+  wake();
   expect(log.fed).toEqual([]);
-  expect(requests).toEqual([]);
+  expect(log.woken).toBe(0);
   listening.hold(false);
   say(piece(2));
   expect(log.fed).toEqual([piece(2)]);
 });
 
-test("turned off, it closes the microphone and drops the request being said", async () => {
-  const { listening, log, requests, wake } = rig();
+test("turned off, it closes the microphone and session and ignores late finals", async () => {
+  const { listening, log, wake, finish } = rig();
   await listening.start();
-  wake(0);
+  wake();
   listening.stop();
-  requests[0].end({ text: "too late", clip: "c" });
-  await settle();
-  expect(log.closed).toEqual(["detector", "mic"]);
+  finish({ text: "too late", clip: "c" });
+  expect(log.closed).toEqual(["session", "mic"]);
   expect(log.asked).toEqual([]);
   expect(last(log.states)).toEqual({ kind: "off" });
 });
@@ -135,14 +148,14 @@ for (const [what, parts, words] of [
   ["a refused microphone", { mic: refused }, "Allow microphone access"],
   ["the computer's own sound", { mic: new MicrophoneError("Monitor of Speakers") }, "Monitor of Speakers"],
   ["no microphone", { mic: new Error("none") }, "couldn’t open your microphone"],
-  ["a wake word that can't be fetched", { detector: new Error("404") }, "couldn’t load the wake word"],
+  ["a wake session that can't open", { session: new Error("404") }, "couldn’t load the wake word"],
 ] as const) {
   test(`${what} is said and nothing is left open`, async () => {
     const { listening, log } = rig(parts);
     await listening.start();
     const state = last(log.states);
     expect(state?.kind === "failed" && state.error).toContain(words);
-    expect(log.closed).toEqual("detector" in parts ? ["mic"] : []);
+    expect(log.closed).toEqual("session" in parts ? ["mic"] : []);
   });
 }
 
@@ -151,43 +164,65 @@ test("an unplugged microphone ends it", async () => {
   await listening.start();
   lose();
   expect(last(log.states)?.kind).toBe("failed");
-  expect(log.closed).toEqual(["detector", "mic"]);
+  expect(log.closed).toEqual(["session", "mic"]);
 });
 
-test("a wake word model starts from warm silence and carries its state from step to step", async () => {
-  const seen: number[] = [];
-  const session: Session = {
-    outputNames: ["score", "count_out"],
-    run: async ({ chunk, count }) => {
-      seen.push(Number(count.data[0]));
-      return { score: { data: [chunk.data[0]] }, count_out: { data: [Number(count.data[0]) + 1] } };
-    },
-  };
-  const stream = await WakeStream.open(session, { count: { data: [0] } }, (data) => ({ data }));
-  expect(seen.at(-1)).toBe(24);
-  expect(await stream.step(new Float32Array(STEP).fill(0.5))).toBe(0.5);
-  await stream.step(new Float32Array(STEP));
-  stream.reset();
-  await stream.step(new Float32Array(STEP));
-  expect(seen.slice(-3)).toEqual([25, 26, 25]);
-});
-
-test("a request whose connection failed is said to be lost, a cancelled one is not", async () => {
-  const { listening, log, requests, wake } = rig();
+test("a lost dictation reports lost and returns to listening", async () => {
+  const { listening, log, wake, lostTurn } = rig();
   await listening.start();
-  wake(0);
-  listening.cancel();
-  await settle();
-  expect(log.lost).toBe(0);
-  wake(0);
-  requests[1].end(null);
-  await settle();
+  wake();
+  lostTurn();
   expect(log.lost).toBe(1);
   expect(last(log.states)).toEqual({ kind: "listening" });
 });
 
+test("SileroVadStream maintains context and recurrent state across chunks", async () => {
+  const seenStates: number[] = [];
+  const session: Session = {
+    outputNames: ["output", "stateN"],
+    run: async ({ input, state }) => {
+      seenStates.push(Number(state.data[0]));
+      return {
+        output: { data: [Number(input.data[input.data.length - 1])] },
+        stateN: { data: [Number(state.data[0]) + 1] },
+      };
+    },
+  };
+  const vad = new SileroVadStream(
+    session,
+    (data) => ({ data }),
+    (data) => ({ data }),
+    { data: [16_000n] },
+  );
+  expect(await vad.probability(new Float32Array(VAD_CHUNK).fill(0.4))).toBeCloseTo(0.4);
+  expect(await vad.probability(new Float32Array(VAD_CHUNK).fill(0.1))).toBeCloseTo(0.1);
+  vad.reset();
+  await vad.probability(new Float32Array(VAD_CHUNK));
+  expect(seenStates).toEqual([0, 1, 0]);
+});
+
+test("VadBurstGate drops silence and flushes pre-roll + hangover bursts", () => {
+  const gate = new VadBurstGate({ thresh: 0.25, negThresh: 0.125, preRollS: 0.064, hangoverS: 0.064 });
+  const c1 = piece(1, VAD_CHUNK);
+  const c2 = piece(2, VAD_CHUNK);
+  const c3 = piece(3, VAD_CHUNK);
+  const c4 = piece(4, VAD_CHUNK);
+  const c5 = piece(5, VAD_CHUNK);
+  expect(gate.feed(c1, 0.05)).toEqual([]);
+  const onset = gate.feed(c2, 0.4);
+  expect(onset.map((e) => e.type)).toEqual(["burst_start", "audio", "audio"]);
+  expect(gate.feed(c3, 0.2).map((e) => e.type)).toEqual(["audio"]); // above negThresh
+  expect(gate.feed(c4, 0.05).map((e) => e.type)).toEqual(["audio"]); // hangover 1
+  expect(gate.feed(c5, 0.05).map((e) => e.type)).toEqual(["audio", "burst_end"]); // hangover 2 -> end
+});
+
 test("an input that carries what the computer plays is not a microphone", () => {
-  for (const name of ["Monitor of Built-in Audio", "Stereo Mix (Realtek)", "BlackHole 2ch", "CABLE Output (VB-Audio Virtual Cable)"]) {
+  for (const name of [
+    "Monitor of Built-in Audio",
+    "Stereo Mix (Realtek)",
+    "BlackHole 2ch",
+    "CABLE Output (VB-Audio Virtual Cable)",
+  ]) {
     expect(PLAYBACK.test(name)).toBe(true);
   }
   for (const name of ["", "Built-in Microphone", "Webcam with a Monitor Mount", "Headset (Hands-Free)"]) {

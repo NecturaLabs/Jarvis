@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from jarvis.webchat.wire import (
+from jarvis_host.webchat.wire import (
     MAX_TODOS,
     clean_checkpoint,
     clean_compacted,

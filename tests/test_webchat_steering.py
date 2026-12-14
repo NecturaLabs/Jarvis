@@ -11,17 +11,17 @@ import httpx
 import pytest
 
 from jarvis.config import ChatConfig, ModelConfig
-from jarvis.media import watch
 from jarvis.memory import STEERED
 from jarvis.model import StrataModel
-from jarvis.webchat import worker
-from jarvis.webchat import worker as worker_module
-from jarvis.webchat.chat import ChatBusyError, ChatService
-from jarvis.webchat.sandbox import WorkerEvents
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.steering import MAX_STEERS, Steering
-from jarvis.webchat.store import Chats
-from jarvis.webchat.terms import TERMS_VERSION
+from jarvis_host.media import watch
+from jarvis_host.webchat import worker
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.chat import ChatBusyError, ChatService
+from jarvis_host.webchat.sandbox import WorkerEvents
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.steering import MAX_STEERS, Steering
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

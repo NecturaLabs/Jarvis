@@ -1,9 +1,10 @@
-"""The product rules of AGENTS.md, enforced by scanning the source tree.
+"""The product rules of AGENTS.md, enforced by scanning both workspace packages.
 
 Each rule is a scanner function that takes one file's source and returns findings, so it is tested
 on small snippets (it flags what it should and passes what it should), and one test per rule runs it
-over `src/jarvis` and expects nothing. A finding names the rule and `file:line`. To allow something
-new, add it to the rule's allow-list below with a one-line reason, and say why in your pull request.
+over `packages/jarvis/src/jarvis` and `packages/jarvis-host/src/jarvis_host` and expects nothing. A
+finding names the rule and `file:line`. To allow something new, add it to the rule's allow-list
+below with a one-line reason, and say why in your pull request.
 """
 
 import ast
@@ -19,120 +20,100 @@ from urllib.parse import urlsplit
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parent.parent / "src" / "jarvis"
+REPOSITORY = Path(__file__).resolve().parent.parent
+SOURCES = (
+    ("jarvis", REPOSITORY / "packages" / "jarvis" / "src" / "jarvis"),
+    ("jarvis_host", REPOSITORY / "packages" / "jarvis-host" / "src" / "jarvis_host"),
+)
+_ROOT_BY_PKG = dict(SOURCES)
 
 # Files that may import httpx: the only places that talk to a server.
 HTTPX_FILES = {
-    "model.py": "the client of the local Strata server",
-    "audio/speechserver.py": "the client of the owner's own speech-to-text server, at an "
-    "address on their private network only (ADR 0057)",
-    "webchat/auth.py": "Discord and Google sign-in for approved testers (ADRs 0046 and 0047)",
-    "spotify/api.py": "the Spotify Web API client",
-    "spotify/auth.py": "the Spotify OAuth token exchange",
-    "web/guard.py": "the client that reaches only public addresses, for every outside web service",
-    "web/searxng.py": "the client of the local SearXNG search service (loopback only)",
-    "web/openmeteo.py": "the Open-Meteo weather and geocoding client (docs/adr/0007)",
-    "web/arctic.py": "the Arctic Shift Reddit archive client (docs/adr/0007)",
-    "web/page.py": "reads a web page a search returned, through web/guard.py's client",
-    "tester/client.py": "tester CLI gateway, device sign-in, usage and remote workspace client "
-    "(ADR 0061)",
+    "jarvis/model.py": "the client of the local Strata server",
+    "jarvis/web/guard.py": "the client that reaches only public addresses, for every outside web "
+    "service",
+    "jarvis/web/page.py": "reads a web page a search returned, through web/guard.py's client",
+    "jarvis/client/client.py": "user CLI gateway, device sign-in, Spotify, voice and usage client "
+    "(ADRs 0061 and 0062)",
+    "jarvis_host/audio/speechserver.py": "the client of the owner's own speech-to-text server, at "
+    "an address on their private network only (ADR 0057)",
+    "jarvis_host/webchat/auth.py": "Discord and Google sign-in for approved users (ADRs 0046 and "
+    "0047)",
+    "jarvis_host/spotify/api.py": "the Spotify Web API client",
+    "jarvis_host/spotify/auth.py": "the Spotify OAuth token exchange",
+    "jarvis_host/web/searxng.py": "the client of the local SearXNG search service (loopback only)",
+    "jarvis_host/web/openmeteo.py": "the Open-Meteo weather and geocoding client (docs/adr/0007)",
+    "jarvis_host/web/arctic.py": "the Arctic Shift Reddit archive client (docs/adr/0007)",
 }
 
 # Files that may import httpcore, httpx's connection layer: only the guard that checks every
 # connection's destination builds on it directly.
 HTTPCORE_FILES = {
-    "web/guard.py": "pins each connection to an address it checked is public",
+    "jarvis/web/guard.py": "pins each connection to an address it checked is public",
 }
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
-    "webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope and bwrap "
-    "with only its profile mounted (ADR 0046)",
-    "webchat/shell.py": "the browser profile's typed `run_command`, in a network namespace with "
-    "checked public proxy egress (ADR 0048)",
-    "webchat/usrview.py": "ldd over the allowed programs, to show browser chat's sandboxes only "
-    "the libraries those load",
-    "webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's fixed-size "
-    "workspace image (ADR 0046)",
-    "tester/gate.py": "tester CLI local shell command runner gated by folder trust and y/a/n "
-    "confirmation or --yolo (ADR 0061)",
-    "webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's recordings "
-    "to Opus and restore one to WAV when it is played, and to send a reply's speech to a page "
-    "that plays Opus as Opus (the owner's request, 2026-12-09)",
-    "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
-    "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
-    "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",
-    "cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, and "
-    "`systemctl --user show` for when a unit started",
-    "cli/run.py": "`systemctl --user show` of the model server's unit, read by the keeper that "
-    "starts it again when it stopped",
-    "cli/setup.py": "`systemctl --user` to enable and start the units `jarvis setup` wrote, and "
-    "`xdg-open` for the Spotify login link",
-    "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "
-    "restart and `reset-failed` the commands ask for",
-    "audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and `playerctl` "
-    "with the fixed arguments of `pc_volume` and `pc_media`",
-    "audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` records",
-    "audio/speaker.py": "pw-play, a voice's converter with a byte stream each way "
+    "jarvis/client/gate.py": "user CLI local shell command runner gated by folder trust and "
+    "y/a/n confirmation or --yolo (ADRs 0061 and 0062)",
+    "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
+    "and bwrap with only its profile mounted (ADR 0046)",
+    "jarvis_host/webchat/shell.py": "the browser profile's typed `run_command`, in a network "
+    "namespace with checked public proxy egress (ADR 0048)",
+    "jarvis_host/webchat/usrview.py": "ldd over the allowed programs, to show browser chat's "
+    "sandboxes only the libraries those load",
+    "jarvis_host/webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's "
+    "fixed-size workspace image (ADR 0046)",
+    "jarvis_host/webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's "
+    "recordings to Opus and restore one to WAV when it is played, and to send a reply's speech to "
+    "a page that plays Opus as Opus (the owner's request, 2026-12-09)",
+    "jarvis_host/cli/doctor.py": "`jarvisctl doctor`'s checks (the user manager's memlock limit "
+    "from `systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
+    "`jarvisctl update` and `jarvisctl plugins` start (git, uv, systemctl, the updated Jarvis)",
+    "jarvis_host/cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, "
+    "and `systemctl --user show` for when a unit started",
+    "jarvis_host/cli/run.py": "`systemctl --user show` of the model server's unit, read by the "
+    "keeper that starts it again when it stopped",
+    "jarvis_host/cli/setup.py": "`systemctl --user` to enable and start the units `jarvisctl "
+    "setup` wrote, and `xdg-open` for the Spotify login link",
+    "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the "
+    "start, stop, restart and `reset-failed` the commands ask for",
+    "jarvis_host/audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and "
+    "`playerctl` with the fixed arguments of `pc_volume` and `pc_media`",
+    "jarvis_host/audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` "
+    "records",
+    "jarvis_host/audio/speaker.py": "pw-play, a voice's converter with a byte stream each way "
     "(`start_audio_worker`), and the audio program `run_audio_program` is given, in a process "
     "group of its own that is killed with it",
-    "audio/stt.py": "`voxtype transcribe`, `voxtype status` and `voxtype info models` (the "
-    "commands AGENTS.md lists, `status` also with `--follow --extended`), and `omarchy-shell "
+    "jarvis_host/audio/stt.py": "`voxtype transcribe`, `voxtype status` and `voxtype info models` "
+    "(the commands AGENTS.md lists, `status` also with `--follow --extended`), and `omarchy-shell "
     "lock isLocked` for the lock screen's state",
-    "audio/wake.py": "the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
-    "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "
-    "in the chat",
-    "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "
-    "owner's request, 2026-11-21)",
-    "pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its Hyprland id, "
-    "PNG to stdout) and `wl-copy --type image/png` for `pc_screenshot`, fixed argument lists "
-    "(the owner's request, 2026-11-26)",
-    "pc/regexwork.py": "this interpreter with `-I -S` and a fixed standard-library script that "
-    "matches `search_files`' regular expression over lines it is sent, killed at the search's "
-    "deadline (Python's `re` cannot be stopped in-process)",
-    "pc/shell.py": "`pc_shell`, the opt-in shell ADR 0002 allows (#19): "
+    "jarvis_host/audio/wake.py": "the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
+    "jarvis_host/pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its "
+    "Hyprland id, PNG to stdout) and `wl-copy --type image/png` for `pc_screenshot`, fixed "
+    "argument lists (the owner's request, 2026-11-26)",
+    "jarvis_host/pc/regexwork.py": "this interpreter with `-I -S` and a fixed standard-library "
+    "script that matches `search_files`' regular expression over lines it is sent, killed at the "
+    "search's deadline (Python's `re` cannot be stopped in-process)",
+    "jarvis_host/pc/shell.py": "`pc_shell`, the opt-in shell ADR 0002 allows (#19): "
     "`systemd-run --user --scope` with fixed limits and `setpriv --no-new-privs`, and "
     "`systemctl --user stop` of that scope; `run_command` (`pc/coding_shell.py`) runs through "
     "it too, inside `bwrap` (ADR 0033)",
-    "pc/power.py": "`systemd-run --user --on-active` of `systemctl suspend|reboot|poweroff` or "
-    "`uwsm stop`, and `systemctl --user stop` of that timer, fixed argument lists, for "
-    "`pc_power`, serious, refused unless the owner asked (ADR 0033, ADR 0041, the owner's request, "
-    "2026-11-29)",
-    "t3push.py": "T3 Code's own `t3 thread list` and `t3 thread send`, with fixed argument lists "
-    "and the words on standard input, to show an announcement in the thread that runs `jarvis "
-    "acp` (ADR 0023, the owner's request, 2026-11-26)",
-    "web/browser.py": "`agent-browser`, headless, with fixed options and only the commands its "
-    "action policy allows, every connection through web/proxy.py (ADR 0016)",
+    "jarvis_host/pc/power.py": "`systemd-run --user --on-active` of `systemctl "
+    "suspend|reboot|poweroff` or `uwsm stop`, and `systemctl --user stop` of that timer, fixed "
+    "argument lists, for `pc_power`, serious, refused unless the owner asked (ADR 0033, ADR 0041, "
+    "the owner's request, 2026-11-29)",
+    "jarvis_host/t3push.py": "T3 Code's own `t3 thread list` and `t3 thread send`, with fixed "
+    "argument lists and the words on standard input, to show an announcement in the thread that "
+    "runs `jarvisctl acp` (ADR 0023, the owner's request, 2026-11-26)",
+    "jarvis_host/web/browser.py": "`agent-browser`, headless, with fixed options and only the "
+    "commands its action policy allows, every connection through web/proxy.py (ADR 0016)",
 }
-
-# The only commands chat/project.py may start, as its source writes them: the program and its
-# fixed words, "*" for a value read from the repository or from the module's table of tests.
-PROJECT_COMMANDS = frozenset(
-    {
-        ("git", "rev-parse", "--show-toplevel"),
-        ("git", "remote", "get-url", "origin"),
-        ("git", "branch", "--show-current"),
-        ("git", "-c", "core.fsmonitor=false", "grep", "-I", "-c", "-E", "*", "--", "*"),
-        (
-            "gh",
-            "run",
-            "list",
-            "-R",
-            "*",
-            "-b",
-            "*",
-            "-L",
-            "10",
-            "--json",
-            "headSha,status,conclusion",
-        ),
-    }
-)
 
 # Files that may build a path with a `voxtype` component other than the config directory.
 VOXTYPE_PATH_FILES = {
-    "audio/warm.py": "`jarvis doctor` and the read-ahead at the wake word read (never write) "
-    "Voxtype's downloaded model in its data dir",
+    "jarvis_host/audio/warm.py": "`jarvisctl doctor` and the read-ahead at the wake word read "
+    "(never write) Voxtype's downloaded model in its data dir",
 }
 
 # Hosts a string literal may point at; everything else is a hosted service Jarvis must not call.
@@ -171,7 +152,7 @@ class Finding:
     @override
     def __str__(self) -> str:
         """Return `file:line: detail`."""
-        return f"src/jarvis/{self.path}:{self.line}: {self.detail}"
+        return f"{self.path}:{self.line}: {self.detail}"
 
 
 type Scanner = Callable[[str, str], list[Finding]]
@@ -241,7 +222,7 @@ scan_subprocess = _import_scanner(
 def scan_urls(path: str, source: str) -> list[Finding]:
     """Flag a string literal holding a web address whose host is not allowed."""
     allowed = ALLOWED_HOSTS.keys() | (
-        WEBCHAT_AUTH_HOSTS.keys() if path == "webchat/auth.py" else ()
+        WEBCHAT_AUTH_HOSTS.keys() if path == "jarvis_host/webchat/auth.py" else ()
     )
     findings: list[Finding] = []
     for line, text in _strings(ast.parse(source)):
@@ -257,72 +238,6 @@ def scan_urls(path: str, source: str) -> list[Finding]:
                     )
                 )
     return findings
-
-
-def _of_module(node: ast.AST, module: str) -> str:
-    """Return the name `node` takes from `module` (`subprocess.run` gives "run"), else ""."""
-    if isinstance(node, ast.Attribute) and getattr(node.value, "id", "") == module:
-        return node.attr
-    return ""
-
-
-def _command(node: ast.AST) -> tuple[str, ...] | None:
-    """Return the command a list literal starting with `git` or `gh` writes, else None."""
-    if not isinstance(node, ast.List) or not node.elts:
-        return None
-    program = getattr(node.elts[0], "id", "")
-    if program not in {"git", "gh"}:
-        return None
-    words = (
-        e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else "*"
-        for e in node.elts[1:]
-    )
-    return (program, *words)
-
-
-def _from_imports(tree: ast.AST) -> list[int]:
-    """Return the lines that import a name out of subprocess."""
-    return [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "subprocess"
-    ]
-
-
-def scan_project_commands(path: str, source: str) -> list[Finding]:
-    """Flag anything chat/project.py could start besides its fixed commands.
-
-    It starts programs at one place, finds only `git` and `gh`, writes each command as one list
-    that is in `PROJECT_COMMANDS`, and adds to no command afterwards.
-    """
-    if path != "chat/project.py":
-        return []
-    tree = ast.parse(source)
-    found = [
-        (line, "imports subprocess apart from its one starter") for line in _from_imports(tree)
-    ]
-    starts = 0
-    for node in ast.walk(tree):
-        line = getattr(node, "lineno", 0)
-        name = _of_module(node, "subprocess")
-        starts += name == "Popen" and isinstance(node, ast.Attribute)
-        if name not in {"", "Popen", "DEVNULL", "PIPE", "TimeoutExpired"}:
-            found.append((line, f"uses subprocess.{name}"))
-        if isinstance(node, ast.Call) and _of_module(node.func, "shutil") == "which":
-            wanted = node.args[0] if node.args else None
-            if not (isinstance(wanted, ast.Constant) and wanted.value in {"git", "gh"}):
-                found.append((line, "looks for a program other than git and gh"))
-        command = _command(node)
-        if command is not None and command not in PROJECT_COMMANDS:
-            found.append((line, f"writes the command {' '.join(command)}"))
-        if isinstance(node, ast.AugAssign) and getattr(node.target, "id", "") == "args":
-            found.append((line, "adds to a command"))
-    if starts > 1:
-        found.append((0, "starts programs at more than one place"))
-    return [
-        Finding(path, line, f"{what}; it may start only the commands of PROJECT_COMMANDS.")
-        for line, what in found
-    ]
 
 
 def _path_parts(node: ast.expr) -> list[ast.expr]:
@@ -416,13 +331,20 @@ def scan_operation_names(path: str, source: str) -> list[Finding]:
     return findings
 
 
+def _all_source_files() -> list[tuple[str, Path]]:
+    found: list[tuple[str, Path]] = []
+    for pkg, root in SOURCES:
+        files = sorted(root.rglob("*.py"))
+        assert files, f"no source files under {root}"
+        found.extend((f"{pkg}/{file.relative_to(root).as_posix()}", file) for file in files)
+    return found
+
+
 def _scan_tree(scan: Scanner) -> list[Finding]:
-    files = sorted(SOURCE.rglob("*.py"))
-    assert files, f"no source files under {SOURCE}"
     return [
         finding
-        for file in files
-        for finding in scan(file.relative_to(SOURCE).as_posix(), file.read_text(encoding="utf-8"))
+        for rel, file in _all_source_files()
+        for finding in scan(rel, file.read_text(encoding="utf-8"))
     ]
 
 
@@ -443,30 +365,30 @@ def _report(findings: list[Finding]) -> str:
     ],
 )
 def test_httpx_outside_the_clients_is_flagged(source: str) -> None:
-    findings = scan_httpx("voice.py", source)
+    findings = scan_httpx("jarvis_host/voice.py", source)
     assert [f.line for f in findings] == [source.count("\n") + 1]
     assert "imports httpx" in str(findings[0])
-    assert str(findings[0]).startswith("src/jarvis/voice.py:")
+    assert str(findings[0]).startswith("jarvis_host/voice.py:")
 
 
 def test_httpx_in_a_client_or_not_at_all_passes() -> None:
-    assert scan_httpx("model.py", "import httpx") == []
-    assert scan_httpx("spotify/api.py", "import httpx") == []
-    assert scan_httpx("voice.py", "import httpxy\nx = 'httpx'") == []
+    assert scan_httpx("jarvis/model.py", "import httpx") == []
+    assert scan_httpx("jarvis_host/spotify/api.py", "import httpx") == []
+    assert scan_httpx("jarvis_host/voice.py", "import httpxy\nx = 'httpx'") == []
 
 
 def test_httpcore_outside_the_guard_is_flagged() -> None:
-    findings = scan_httpcore("web/page.py", "import httpcore")
+    findings = scan_httpcore("jarvis/web/page.py", "import httpcore")
     assert [f.line for f in findings] == [1]
     assert "imports httpcore" in str(findings[0])
-    assert scan_httpcore("web/guard.py", "import httpcore") == []
+    assert scan_httpcore("jarvis/web/guard.py", "import httpcore") == []
 
 
 def test_subprocess_outside_the_launchers_is_flagged() -> None:
-    findings = scan_subprocess("agent.py", "import subprocess")
+    findings = scan_subprocess("jarvis/agent.py", "import subprocess")
     assert [f.line for f in findings] == [1]
     assert "imports subprocess" in str(findings[0])
-    assert scan_subprocess("agent.py", "from subprocess import run")
+    assert scan_subprocess("jarvis/agent.py", "from subprocess import run")
 
 
 def test_subprocess_in_a_launcher_passes() -> None:
@@ -487,13 +409,13 @@ def test_subprocess_in_a_launcher_passes() -> None:
     ],
 )
 def test_a_hosted_address_is_flagged(literal: str) -> None:
-    findings = scan_urls("config.py", f"URL = {literal!r}")
+    findings = scan_urls("jarvis/config.py", f"URL = {literal!r}")
     assert [f.line for f in findings] == [1]
     assert "no hosted model or paid API" in str(findings[0])
 
 
 def test_an_address_in_an_f_string_is_flagged_by_its_literal_part() -> None:
-    assert scan_urls("config.py", 'URL = f"https://hosted.example/{path}"')
+    assert scan_urls("jarvis/config.py", 'URL = f"https://hosted.example/{path}"')
 
 
 @pytest.mark.parametrize(
@@ -511,12 +433,12 @@ def test_an_address_in_an_f_string_is_flagged_by_its_literal_part() -> None:
     ],
 )
 def test_a_local_or_spotify_address_passes(literal: str) -> None:
-    assert scan_urls("config.py", f"URL = {literal!r}") == []
+    assert scan_urls("jarvis/config.py", f"URL = {literal!r}") == []
 
 
 def test_an_address_in_a_docstring_is_not_a_backend() -> None:
-    assert scan_urls("config.py", '"""See https://docs.example/ for details."""') == []
-    assert scan_urls("config.py", 'def f():\n    """Docs: https://docs.example/."""') == []
+    assert scan_urls("jarvis/config.py", '"""See https://docs.example/ for details."""') == []
+    assert scan_urls("jarvis/config.py", 'def f():\n    """Docs: https://docs.example/."""') == []
 
 
 @pytest.mark.parametrize(
@@ -542,7 +464,7 @@ def test_an_address_in_a_docstring_is_not_a_backend() -> None:
     ],
 )
 def test_a_path_into_the_owners_voxtype_config_is_flagged(source: str) -> None:
-    findings = scan_voxtype_config("audio/stt.py", source)
+    findings = scan_voxtype_config("jarvis_host/audio/stt.py", source)
     assert findings
     assert {f.line for f in findings} == {1}
     assert "~/.config/voxtype" in str(findings[0])
@@ -550,13 +472,13 @@ def test_a_path_into_the_owners_voxtype_config_is_flagged(source: str) -> None:
 
 def test_a_voxtype_path_is_reported_on_its_own_line() -> None:
     source = 'a = 1\nP = Path.home() / ".config" / "voxtype" / "config.toml"\nQ = base / "voxtype"'
-    assert [f.line for f in scan_voxtype_config("audio/stt.py", source)] == [2, 3]
+    assert [f.line for f in scan_voxtype_config("jarvis_host/audio/stt.py", source)] == [2, 3]
 
 
 def test_a_voxtype_data_path_is_allowed_only_where_listed() -> None:
     source = 'P = xdg_data_home() / "voxtype" / "models"'
-    assert scan_voxtype_config("audio/warm.py", source) == []
-    assert scan_voxtype_config("audio/stt.py", source)
+    assert scan_voxtype_config("jarvis_host/audio/warm.py", source) == []
+    assert scan_voxtype_config("jarvis_host/audio/stt.py", source)
 
 
 @pytest.mark.parametrize(
@@ -574,7 +496,7 @@ def test_a_voxtype_data_path_is_allowed_only_where_listed() -> None:
     ],
 )
 def test_jarvis_own_voxtype_files_pass(source: str) -> None:
-    assert scan_voxtype_config("audio/stt.py", source) == []
+    assert scan_voxtype_config("jarvis_host/audio/stt.py", source) == []
 
 
 @pytest.mark.parametrize(
@@ -594,70 +516,30 @@ def test_jarvis_own_voxtype_files_pass(source: str) -> None:
 )
 def test_a_tool_that_suggests_a_second_agent_is_flagged(name: str) -> None:
     for source in (f'Operation("{name}", "d", {{}}, run)', f'Operation(name="{name}")'):
-        findings = scan_operation_names("ops.py", source)
+        findings = scan_operation_names("jarvis/ops.py", source)
         assert len(findings) == 1
         assert "one agent does all the work" in str(findings[0])
 
 
 def test_an_operation_name_the_scan_cannot_read_is_flagged() -> None:
-    findings = scan_operation_names("ops.py", "Operation(NAME, 'd', {}, run)")
+    findings = scan_operation_names("jarvis/ops.py", "Operation(NAME, 'd', {}, run)")
     assert "not a string literal" in str(findings[0])
-    assert scan_operation_names("ops.py", "Operation(f'x_{y}')")
+    assert scan_operation_names("jarvis/ops.py", "Operation(f'x_{y}')")
 
 
 def test_ordinary_operation_names_pass() -> None:
     for name in ("spotify_play", "no_action", "set_volume"):
-        assert scan_operation_names("ops.py", f'Operation("{name}", "d", {{}}, run)') == []
-    assert scan_operation_names("ops.py", "x = Other('delegate')") == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'subprocess.run([git, "branch", "--show-current"])',
-        "from subprocess import run",
-        'subprocess.Popen([git, "push"])',
-        'args = [gh, "pr", "list"]',
-        'args = [git, "grep", "-c", pattern]',
-        'shutil.which("sh")',
-        "shutil.which(name)",
-        'args = [git, "branch", "--show-current"]\nargs += ["--delete"]',
-        "subprocess.Popen(a)\nsubprocess.Popen(b)",
-    ],
-)
-def test_a_command_the_project_line_may_not_start_is_flagged(source: str) -> None:
-    findings = scan_project_commands("chat/project.py", source)
-    assert findings
-    assert "PROJECT_COMMANDS" in str(findings[0])
-
-
-def test_the_project_lines_own_commands_pass() -> None:
-    source = (
-        'git = shutil.which("git")\n'
-        'args = [git, "branch", "--show-current"]\n'
-        "subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)"
-    )
-    assert scan_project_commands("chat/project.py", source) == []
-    assert scan_project_commands("cli/units.py", 'subprocess.run(["sh"])') == []
-
-
-def test_the_projects_line_starts_only_its_fixed_commands() -> None:
-    findings = _scan_tree(scan_project_commands)
-    assert not findings, _report(findings)
-
-
-def test_every_fixed_command_of_the_project_line_is_still_written() -> None:
-    tree = ast.parse((SOURCE / "chat/project.py").read_text(encoding="utf-8"))
-    written = {command for node in ast.walk(tree) if (command := _command(node)) is not None}
-    assert written == PROJECT_COMMANDS
+        assert scan_operation_names("jarvis/ops.py", f'Operation("{name}", "d", {{}}, run)') == []
+    assert scan_operation_names("jarvis/ops.py", "x = Other('delegate')") == []
 
 
 # --- the real tree --------------------------------------------------------------------------------
 
 
 def test_the_allow_lists_name_real_files() -> None:
-    for path in (*HTTPX_FILES, *HTTPCORE_FILES, *SUBPROCESS_FILES, *VOXTYPE_PATH_FILES):
-        assert (SOURCE / path).is_file(), f"allow-list entry src/jarvis/{path} no longer exists"
+    for entry in (*HTTPX_FILES, *HTTPCORE_FILES, *SUBPROCESS_FILES, *VOXTYPE_PATH_FILES):
+        pkg, _, rel = entry.partition("/")
+        assert (_ROOT_BY_PKG[pkg] / rel).is_file(), f"allow-list entry {entry} no longer exists"
     reasons = [
         *HTTPX_FILES.values(),
         *HTTPCORE_FILES.values(),
@@ -699,9 +581,24 @@ def test_the_tree_has_no_second_agent_tool() -> None:
     assert not findings, _report(findings)
 
 
-# --- the lint table -------------------------------------------------------------------------------
+def test_user_package_never_imports_jarvis_host() -> None:
+    findings: list[Finding] = []
+    root = _ROOT_BY_PKG["jarvis"]
+    for file in sorted(root.rglob("*.py")):
+        rel = f"jarvis/{file.relative_to(root).as_posix()}"
+        findings.extend(
+            Finding(
+                rel,
+                line,
+                "imports jarvis_host; packages/jarvis must remain completely isolated from "
+                "owner-only host modules (ADR 0062).",
+            )
+            for line in _imports(ast.parse(file.read_text(encoding="utf-8")), "jarvis_host")
+        )
+    assert not findings, _report(findings)
 
-REPOSITORY = Path(__file__).resolve().parent.parent
+
+# --- the lint table -------------------------------------------------------------------------------
 
 # What `ruff.toml` must ban. Written out here (not read from the table) so deleting an entry fails.
 BANNED_MODULES = (
@@ -770,7 +667,7 @@ def test_ruff_bans_every_hosted_sdk_and_unlisted_way_to_reach_out(tmp_path: Path
     assert all("Product rule" in m for m in reported), "every ban names the rule it enforces"
 
 
-AZURE_HELPER = "src/jarvis/azure_wake_helper.py"
+AZURE_HELPER = "packages/jarvis-host/src/jarvis_host/azure_wake_helper.py"
 TID251_EXCEPTIONS = {"tests/test_spotify_auth.py"}
 
 
@@ -787,7 +684,7 @@ def test_only_the_listed_files_may_skip_the_banned_imports() -> None:
 
 def test_only_the_azure_helper_imports_the_speech_sdk_and_jarvis_never_imports_the_helper() -> None:
     sdk = "azure.cognitiveservices.speech"
-    for path in sorted(SOURCE.rglob("*.py")):
+    for _, path in _all_source_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {
             alias.name
@@ -801,14 +698,14 @@ def test_only_the_azure_helper_imports_the_speech_sdk_and_jarvis_never_imports_t
             assert not any(name.startswith("jarvis") for name in names)
         else:
             assert not any(name.startswith("azure") for name in names), relative
-            assert "jarvis.azure_wake_helper" not in names or relative.startswith("tests/"), (
+            assert "jarvis_host.azure_wake_helper" not in names or relative.startswith("tests/"), (
                 relative
             )
 
 
 def test_only_the_speech_sdk_import_in_its_helper_skips_the_ban_inline() -> None:
     skipping: list[str] = []
-    for path in sorted(SOURCE.rglob("*.py")):
+    for _, path in _all_source_files():
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if "ignore[" in line and "banned-api" in line:
                 skipping.append(

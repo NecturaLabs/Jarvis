@@ -13,19 +13,19 @@ import httpx
 import pytest
 
 from jarvis import config_testers
+from jarvis.client.client import RemoteWorkspaceClient, TokenSession
+from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
-from jarvis.tester.client import RemoteWorkspaceClient, TokenSession
-from jarvis.tester.creds import Credentials
-from jarvis.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.devices import DeviceStore, Tokens
-from jarvis.webchat.sandbox import Sandbox
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.terms import TERMS_VERSION
-from jarvis.webchat.usage import UsageStore
-from jarvis.webchat.workspaces import (
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.devices import DeviceStore, Tokens
+from jarvis_host.webchat.sandbox import Sandbox
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.usage import UsageStore
+from jarvis_host.webchat.workspaces import (
     MAX_UPLOAD_BYTES,
     Workspaces,
     WorkspaceStaleError,
@@ -446,3 +446,33 @@ def test_workspace_rejects_traversal_before_normalizing(tmp_path: Path, rel: str
             create_file(root, path, b"bad", overwrite=True)
     assert (other / "file").read_bytes() == b"other"
     assert download_file(root, "sub//ok.txt") == ("ok.txt", b"ok")
+
+
+def test_gateway_spotify_requires_a_device(ws_server: WorkspaceServer) -> None:
+    with ws_server.cli("invalid") as client:
+        assert client.get("/gateway/v1/spotify/status").status_code == 401
+    with ws_server.cli(ws_server.tester_a_token) as client:
+        assert client.get("/gateway/v1/spotify/status").json() == {
+            "configured": False,
+            "linked": False,
+        }
+
+
+def test_gateway_voice_uses_the_signed_in_profile(
+    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Speaker:
+        @staticmethod
+        def can_speak() -> bool:
+            return True
+
+        @staticmethod
+        def say(root: Path, session: str, text: str) -> bytes:
+            assert root == ws_server.site.root / "profiles" / ws_server.tester_a_profile
+            assert (session, text) == ("", "hello")
+            return b"wave"
+
+    monkeypatch.setattr(ws_server.site.chat, "speech", Speaker())
+    with ws_server.cli(ws_server.tester_a_token) as client:
+        assert client.post("/gateway/v1/speech", json={"text": " "}).status_code == 400
+        assert client.post("/gateway/v1/speech", json={"text": "hello"}).content == b"wave"

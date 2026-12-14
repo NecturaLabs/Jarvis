@@ -115,7 +115,7 @@ jobs:
           (cd webchat-ui && bun test)
           bun run --cwd webchat-ui build
           # A built file left uncommitted (a new font or script chunk) fails too, not only a changed one.
-          git status --porcelain -- src/jarvis/webchat/ui | tee /dev/stderr | (! grep -q .)
+          git status --porcelain -- packages/jarvis-host/src/jarvis_host/webchat/ui | tee /dev/stderr | (! grep -q .)
 
       - name: Licence information (REUSE)
         run: uv run reuse lint
@@ -129,13 +129,13 @@ jobs:
       - name: No private details (the general rules; the private list stays on the maintainer's PC)
         run: uv run python tools/check_private.py
 
-      - name: Tester build isolation (no owner modules, deps or commands)
-        run: uv run python tools/check_tester_build.py
+      - name: User package isolation (no host modules, deps or commands)
+        run: uv run python tools/check_user_package.py
 
       - name: Known vulnerabilities in the locked dependencies
         run: |
           set -euo pipefail
-          uv export --frozen --all-groups --no-emit-project --no-hashes -q > "$RUNNER_TEMP/requirements.txt"
+          uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q > "$RUNNER_TEMP/requirements.txt"
           uv run pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
 
       # Parallel sharded tests under branch coverage across all runner vCPUs, combined into .coverage.
@@ -177,19 +177,19 @@ jobs:
           echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
           echo "$tools/bin" >> "$GITHUB_PATH"
 
-      - name: Build, verify and test tester wheel
+      - name: Build, verify and test user wheel
         run: |
           set -euo pipefail
-          uv venv --python 3.14 "$RUNNER_TEMP/tester-venv"
-          "$RUNNER_TEMP/tester-venv/bin/python" tools/build_tester.py --out "$RUNNER_TEMP/dist"
-          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
-          "$RUNNER_TEMP/tester-venv/bin/python" tools/check_tester_build.py --wheel "$wheel"
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" --help >/dev/null
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" status --agent
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" tools --agent >/dev/null
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" trust --agent
-          PYTHONPATH=tools "$RUNNER_TEMP/tester-venv/bin/pytest" -q -o addopts="" \
+          uv venv --python 3.14 "$RUNNER_TEMP/user-venv"
+          "$RUNNER_TEMP/user-venv/bin/python" tools/build_user_wheel.py --out "$RUNNER_TEMP/dist"
+          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
+          uv pip install --python "$RUNNER_TEMP/user-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
+          "$RUNNER_TEMP/user-venv/bin/python" tools/check_user_package.py --wheel "$wheel"
+          "$RUNNER_TEMP/user-venv/bin/jarvis" --help >/dev/null
+          "$RUNNER_TEMP/user-venv/bin/jarvis" status --agent
+          "$RUNNER_TEMP/user-venv/bin/jarvis" tools --agent >/dev/null
+          "$RUNNER_TEMP/user-venv/bin/jarvis" trust --agent
+          PYTHONPATH=tools "$RUNNER_TEMP/user-venv/bin/pytest" -q -o addopts="" \
             tests/test_tester_build.py
 
   tester-macos:
@@ -221,19 +221,19 @@ jobs:
           echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
           echo "$tools/bin" >> "$GITHUB_PATH"
 
-      - name: Build, verify and test tester wheel
+      - name: Build, verify and test user wheel
         run: |
           set -euo pipefail
-          uv venv --python 3.14 "$RUNNER_TEMP/tester-venv"
-          "$RUNNER_TEMP/tester-venv/bin/python" tools/build_tester.py --out "$RUNNER_TEMP/dist"
-          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/tester-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
-          "$RUNNER_TEMP/tester-venv/bin/python" tools/check_tester_build.py --wheel "$wheel"
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" --help >/dev/null
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" status --agent
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" tools --agent >/dev/null
-          "$RUNNER_TEMP/tester-venv/bin/jarvis" trust --agent
-          PYTHONPATH=tools "$RUNNER_TEMP/tester-venv/bin/pytest" -q -o addopts="" \
+          uv venv --python 3.14 "$RUNNER_TEMP/user-venv"
+          "$RUNNER_TEMP/user-venv/bin/python" tools/build_user_wheel.py --out "$RUNNER_TEMP/dist"
+          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
+          uv pip install --python "$RUNNER_TEMP/user-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
+          "$RUNNER_TEMP/user-venv/bin/python" tools/check_user_package.py --wheel "$wheel"
+          "$RUNNER_TEMP/user-venv/bin/jarvis" --help >/dev/null
+          "$RUNNER_TEMP/user-venv/bin/jarvis" status --agent
+          "$RUNNER_TEMP/user-venv/bin/jarvis" tools --agent >/dev/null
+          "$RUNNER_TEMP/user-venv/bin/jarvis" trust --agent
+          PYTHONPATH=tools "$RUNNER_TEMP/user-venv/bin/pytest" -q -o addopts="" \
             tests/test_tester_build.py
 
   tester-windows:
@@ -272,19 +272,19 @@ jobs:
           "UV_PYTHON_INSTALL_DIR=$pyDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $binDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-      - name: Build, verify and test tester wheel
+      - name: Build, verify and test user wheel
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $venv = Join-Path $env:RUNNER_TEMP "tester-venv"
+          $venv = Join-Path $env:RUNNER_TEMP "user-venv"
           $dist = Join-Path $env:RUNNER_TEMP "dist"
           uv venv --python 3.14 $venv
           $py = Join-Path $venv "Scripts\python.exe"
           $jarvis = Join-Path $venv "Scripts\jarvis.exe"
-          & $py tools/build_tester.py --out $dist
-          $wheel = (Get-ChildItem -Path $dist -Filter "jarvis_tester-*.whl" | Select-Object -First 1).FullName
+          & $py tools/build_user_wheel.py --out $dist
+          $wheel = (Get-ChildItem -Path $dist -Filter "jarvis-*.whl" | Select-Object -First 1).FullName
           uv pip install --python $py $wheel "pytest==9.2.0" "pytest-timeout==2.4.0"
-          & $py tools/check_tester_build.py --wheel $wheel
+          & $py tools/check_user_package.py --wheel $wheel
           & $jarvis --help | Out-Null
           & $jarvis status --agent
           & $jarvis tools --agent | Out-Null

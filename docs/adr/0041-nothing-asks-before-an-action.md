@@ -81,7 +81,7 @@ asked is code a later change could wake.
 
 - ADR 0033, linked: its serious check stays, as a refusal where no owner can be sure
 - ADR 0031, linked: the PC-audio grant is unchanged; without it a caller changes nothing
-- `src/jarvis/policy.py`, `src/jarvis/agent/`, `src/jarvis/config_migrate.py`, `docs/reference/agent-and-policy.md`
+- `packages/jarvis/src/jarvis/policy.py`, `packages/jarvis/src/jarvis/agent/`, `packages/jarvis/src/jarvis/config_migrate.py`, `docs/reference/agent-and-policy.md`
 
 ## Amendment (2026-12-03): a serious call over other audio, with no echo check
 

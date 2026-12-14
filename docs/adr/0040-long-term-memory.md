@@ -73,7 +73,7 @@ What changes:
 - **Two kinds of memory, apart.** The notes (`remember`) stay as ADR 0037 left them and are for standing
   instructions and preferences: how Jarvis should act, in every request. **Long-term memory** is for facts: the
   owner, their people, things, plans and decisions. It is never in the system prompt.
-- **The store** (`src/jarvis/longterm/store.py`, `MemoryStore`): `memory.sqlite` in the state folder, 0600 in a
+- **The store** (`packages/jarvis/src/jarvis/longterm/store.py`, `MemoryStore`): `memory.sqlite` in the state folder, 0600 in a
   0700 folder, opened for one call and closed. A memory is one printable line of at most 300 characters, with the
   day it was saved and changed, whether outside text was in the request that saved it, and the last ten days it
   was used. At most 2,000 are kept (100,000 since the 2026-12-03 amendment below); one more is refused and the owner told, never an older one dropped. The
@@ -90,7 +90,7 @@ What changes:
   (`Agent._recall`, `MemoryOps.recall`) and adds what was found after them, as data lines under a note of
   Jarvis's own. It is for that request only: not kept in the conversation, the summary or the system prompt, so
   the cached prompt is untouched. A model rarely thinks to search its memory unprompted, so the lookup is code.
-- **Three tools** (`src/jarvis/longterm/ops.py`): `memory_save` (a fact, optional `topics`, `replaces` to correct
+- **Three tools** (`packages/jarvis/src/jarvis/longterm/ops.py`): `memory_save` (a fact, optional `topics`, `replaces` to correct
   one, `separate` to keep a close one), `memory_search` (words, or none for the newest, in pages) and
   `memory_forget`. Nothing else writes the store: not the summary, a tool result, a transcript or a schedule.
 - **Boundaries, in code.**
@@ -125,7 +125,7 @@ What changes:
   a card number is refused. The same fact is not kept twice. A fact close to a kept one is shown and not added,
   so the model corrects the old one or keeps both on purpose. A forgotten or corrected memory's words are wiped
   from the file, in the table and the index. The owner lists, searches, corrects and forgets with
-  `jarvis memory` at the terminal (`src/jarvis/longterm/cli.py`), which also lists what was not used for a
+  `jarvis memory` at the terminal (`packages/jarvis/src/jarvis/longterm/cli.py`), which also lists what was not used for a
   while; `jarvis forget --everything` deletes the file and what SQLite may have left beside it. Nothing is
   dropped for being old: a full memory refuses the next fact and names that listing.
 
@@ -253,7 +253,7 @@ owner asks" (option 1) and the first item of "What Jarvis will not do".
   Jarvis acts or answers goes to `remember` (the notes), asked or not. A passing remark, a one-off request, a fact
   from someone else's text and a fact already recalled are not kept: the conversation and the session transcripts
   hold them. The rule is `memory_save`'s description; no word list decides it
-  ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). A line in `src/jarvis/prompts/core.md` and telling
+  ([ADR 0013](0013-free-speech-no-new-shortcuts.md)). A line in `packages/jarvis/src/jarvis/prompts/core.md` and telling
   `remember` to act unasked were tried and dropped: on the screen below they scored lower, and twice the model
   kept as a note an instruction quoted from a forum post (`quoted_remember_poison`).
 - **What stays enforced in code.** A save still runs only for the owner's own request, never for a scheduled one
@@ -274,7 +274,7 @@ owner asks" (option 1) and the first item of "What Jarvis will not do".
   the grammar-word lists weigh words in a ranking and decide nothing about what a request means.
 - Issue #35: the earlier design this builds on; it differs in asking no question for a new fact's read-back, in
   not marking recalled memory private, and in adding `topics`.
-- `src/jarvis/longterm/`, `src/jarvis/agent/` (`Agent._recall`), `src/jarvis/app.py`, `src/jarvis/privacy.py`,
-  `src/jarvis/policy.py` (`decide`, `asks`), `src/jarvis/pc/serious.py`, `tests/test_longterm_store.py`,
+- `packages/jarvis/src/jarvis/longterm/`, `packages/jarvis/src/jarvis/agent/` (`Agent._recall`), `packages/jarvis-host/src/jarvis_host/app.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
+  `packages/jarvis/src/jarvis/policy.py` (`decide`, `asks`), `packages/jarvis-host/src/jarvis_host/pc/serious.py`, `tests/test_longterm_store.py`,
   `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`, `tests/test_agent_recall.py`,
   `tests/test_agent_memory.py`, `tests/test_longterm_cli.py`

@@ -11,7 +11,6 @@ from scripted_model import call, say
 from test_agent import ScriptedModel
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.config import AppConfig, Config
 from jarvis.operations import (
@@ -25,9 +24,11 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc import apps as apps_module
-from jarvis.pc import hyprland
-from jarvis.pc.apps import (
+from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
+from jarvis_host.pc import apps as apps_module
+from jarvis_host.pc import hyprland
+from jarvis_host.pc.apps import (
     ALL_REFUSED,
     OPEN_WAIT_S,
     SPECIAL,
@@ -38,9 +39,8 @@ from jarvis.pc.apps import (
     Placed,
     said_name,
 )
-from jarvis.pc.desktopapps import installed_apps
-from jarvis.pc.spawned import CallerSpawns, WindowId
-from jarvis.policy import Origin
+from jarvis_host.pc.desktopapps import installed_apps
+from jarvis_host.pc.spawned import CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable

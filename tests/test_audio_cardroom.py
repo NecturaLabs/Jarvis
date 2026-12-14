@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from jarvis.audio import stt as audio_stt
-from jarvis.audio import transcribe
-from jarvis.audio.cardroom import NO_CARD, gpu_build, on_card
-from jarvis.sysinfo import Gpu
+from jarvis_host.audio import stt as audio_stt
+from jarvis_host.audio import transcribe
+from jarvis_host.audio.cardroom import NO_CARD, gpu_build, on_card
+from jarvis_host.sysinfo import Gpu
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -67,14 +67,14 @@ def test_the_build_is_told_by_what_the_program_links_to(
     (tmp_path / build).chmod(0o755)
     (tmp_path / "program").symlink_to(tmp_path / build)
     monkeypatch.setattr(
-        "jarvis.audio.cardroom.shutil.which", lambda _name: str(tmp_path / "program")
+        "jarvis_host.audio.cardroom.shutil.which", lambda _name: str(tmp_path / "program")
     )
 
     assert gpu_build() is uses
 
 
 def test_a_pc_without_voxtype_has_no_build_for_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("jarvis.audio.cardroom.shutil.which", lambda _name: None)
+    monkeypatch.setattr("jarvis_host.audio.cardroom.shutil.which", lambda _name: None)
 
     assert not gpu_build()
 

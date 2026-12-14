@@ -5,10 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import config, paths, voices
-from jarvis.cli import main
-from jarvis.cli import run as run_cmd
-from jarvis.cli import settings as cli_settings
+from jarvis import config, paths
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -16,6 +13,10 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis_host import voices
+from jarvis_host.cli import main
+from jarvis_host.cli import run as run_cmd
+from jarvis_host.cli import settings as cli_settings
 
 
 def test_the_catalogue_lists_each_english_voice_once_with_a_description() -> None:

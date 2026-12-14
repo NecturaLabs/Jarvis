@@ -36,7 +36,7 @@ Panel {
   }
   readonly property color faint: Util.alpha(foreground, 0.35)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property string socketPath: Quickshell.env("XDG_RUNTIME_DIR") + "/jarvis/control.sock"
+  readonly property string socketPath: Quickshell.env("XDG_RUNTIME_DIR") + "/jarvis-host/control.sock"
 
   // Green for what runs and is well, from the theme, followed as it changes.
   Commons.WatchedFile { id: themeColors; path: Commons.Color.currentThemePath + "/colors.toml" }
@@ -424,7 +424,7 @@ Panel {
     Store.update(patch)
     actionProc.kind = next.kind
     actionProc.timedOut = false
-    actionProc.command = ["jarvis"].concat(next.args)
+    actionProc.command = ["jarvisctl"].concat(next.args)
     actionProc.running = true
     actionWatchdog.restart()
   }
@@ -509,12 +509,12 @@ Panel {
 
   function openChat() {
     close()
-    if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-chat jarvis chat")
+    if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-chat jarvis")
   }
 
   function openLog() {
     close()
-    if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-log jarvis logs")
+    if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-log jarvisctl logs")
   }
 
   // The voice list and the speed come from `jarvis --agent`: each a Python start,
@@ -582,7 +582,7 @@ Panel {
 
   Process {
     id: quietProc
-    command: ["nice", "-n", "19", "jarvis", "--agent", "doctor", "--quick"]
+    command: ["nice", "-n", "19", "jarvisctl", "--agent", "doctor", "--quick"]
     stdout: StdioCollector {
       onStreamFinished: {
         var read = Model.doctorSummary(text) // null when ended early: the last result stays
@@ -609,7 +609,7 @@ Panel {
   // the model files hashed, it takes seconds, so that runs only when asked.
   Process {
     id: doctorProc
-    command: ["jarvis", "--agent", "doctor"]
+    command: ["jarvisctl", "--agent", "doctor"]
     stdout: StdioCollector {
       onStreamFinished: Store.update({ doctor: Model.doctorSummary(text), doctorAt: Date.now() / 1000 })
     }
@@ -638,7 +638,7 @@ Panel {
 
   Process {
     id: voicesProc
-    command: ["jarvis", "--agent", "voice"]
+    command: ["jarvisctl", "--agent", "voice"]
     stdout: StdioCollector {
       onStreamFinished: {
         var read = Model.voiceOptions(text)
@@ -649,7 +649,7 @@ Panel {
 
   Process {
     id: speedProc
-    command: ["jarvis", "--agent", "speed"]
+    command: ["jarvisctl", "--agent", "speed"]
     stdout: StdioCollector {
       onStreamFinished: {
         var read = Model.speedFrom(text)

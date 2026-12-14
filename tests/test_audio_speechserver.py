@@ -12,21 +12,21 @@ import httpx
 import numpy as np
 import pytest
 
-from jarvis import audio as audio_module
 from jarvis import config
-from jarvis.audio import speechserver
-from jarvis.audio.base import AudioProgramStoppedError
-from jarvis.audio.speechserver import (
+from jarvis_host import audio as audio_module
+from jarvis_host.audio import speechserver
+from jarvis_host.audio.base import AudioProgramStoppedError
+from jarvis_host.audio.speechserver import (
     REST_S,
     TAILSCALE_LINK,
     SpeechServer,
     SpeechServerError,
     speech_server,
 )
-from jarvis.audio.stt import StopRun, stoppable
-from jarvis.cli import doctor
-from jarvis.cli.run import transcribers
-from jarvis.media import watch
+from jarvis_host.audio.stt import StopRun, stoppable
+from jarvis_host.cli import doctor
+from jarvis_host.cli.run import transcribers
+from jarvis_host.media import watch
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -430,13 +430,13 @@ def voxtype(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
         return LOCAL
 
     monkeypatch.setattr(audio_module, "transcribe", transcribe)
-    monkeypatch.setattr("jarvis.audio.cardroom.on_card", lambda *_: False)
+    monkeypatch.setattr("jarvis_host.audio.cardroom.on_card", lambda *_: False)
     return runs
 
 
 def _with_server(monkeypatch: pytest.MonkeyPatch, *says: str | None) -> _Asked:
     asked = _Asked(*says)
-    monkeypatch.setattr("jarvis.audio.speechserver.speech_server", lambda _url: asked)
+    monkeypatch.setattr("jarvis_host.audio.speechserver.speech_server", lambda _url: asked)
     return asked
 
 
@@ -518,7 +518,7 @@ def test_a_videos_sound_keeps_off_a_card_without_room(
 ) -> None:
     # 2026-12-10: a video's pieces each loaded Whisper onto the card beside the local model, which
     # the kernel then moved off it: the model stood still for seconds.
-    monkeypatch.setattr("jarvis.audio.cardroom.on_card", lambda *_: room)
+    monkeypatch.setattr("jarvis_host.audio.cardroom.on_card", lambda *_: room)
 
     watch.transcriber(config.AudioConfig())(SAMPLES, 90.0)
 
@@ -582,7 +582,7 @@ def test_noise_is_turned_down_before_transcribing_only_when_wanted(
     monkeypatch.setattr(
         server, "transcribe", lambda sound, *asked: sounds.append(sound) or answer(sound, *asked)
     )
-    monkeypatch.setattr("jarvis.audio.clean.for_hearing", lambda _dir: lambda sound: sound + 7)
+    monkeypatch.setattr("jarvis_host.audio.clean.for_hearing", lambda _dir: lambda sound: sound + 7)
 
     request, _ = transcribers(config.Config(audio=_audio(clean_speech=wanted)), str)
 

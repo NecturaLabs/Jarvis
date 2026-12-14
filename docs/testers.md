@@ -1,9 +1,9 @@
 # Testers: Jarvis on someone else's computer
 
-A tester runs the tester build of Jarvis on their own computer (Linux, Windows or macOS). The agent, its tools
+A tester runs the cross-platform `jarvis` client on their own computer (Linux, Windows or macOS). The agent, its tools
 and its questions run there. The gateway on your PC receives model requests, including file contents and
 command output the agent puts in the conversation. It also handles sign-in, usage and remote workspace
-requests. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
+requests. Voice features send microphone audio and reply text for processing. Spotify actions use the signed-in account’s grant. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
 Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic
 clock, which may pause during sleep.
@@ -12,13 +12,13 @@ clock, which may pause during sleep.
 
 1. Follow [web-chat.md](web-chat.md) to serve the web chat over HTTPS. Grant your account owner access
    with `--owner` on the allowlist command.
-2. Run `python -m jarvis.webchat --state-dir … --allow <id>` for a tester's Discord ID.
-   For a Google account use `--allow-google <email>` instead.
+2. Run `jarvisctl webchat allow --state-dir … <id>` for a tester's Discord ID.
+   For Google, pass the email address in place of the ID.
    They must sign in to the web chat once and accept the terms.
-3. Optionally give them a tier (T1 is the default): `python -m jarvis.webchat --state-dir … --tier T2 <id>`, or
+3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
    use the Accounts page.
 4. Set the repository variable `TESTER_SERVER_URL` to the web chat's address before a tester release, so
-   `jarvis login` needs no `--server`. Without it the tester types the address once.
+   `jarvis login` needs no `--server`. Without it, save the address with `jarvis server URL` before login.
 
 ## What the tester does
 
@@ -37,23 +37,36 @@ jarvis                    # opens the chat
 `jarvis login` prints an eight-letter code and a link. The tester opens the link in a browser signed in to the
 web chat, checks that the code matches and presses Allow.
 
-The tester package keeps its configuration and local data under `jarvis-tester` in the platform's
-config and state folders. The owner's package uses `jarvis`. Install each in its own Python environment.
+The client stores its config and sessions under `jarvis/`. The host uses `jarvis-host/`.
+Run `jarvis server` to see the selected endpoint, `jarvis server URL` to set it or
+`jarvis server --reset` to restore the release default. Login asks for a URL only when
+no address is available. Changing the setting leaves the active sign-in on its original server.
+To switch, log out, set the address and log in again.
+
 Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the server.
 
 ## What a tester can do
 
 | Command | What it does |
 |---|---|
-| `jarvis` / `jarvis chat` | the chat window |
-| `jarvis ask "…"` | one request, answer printed |
+| `jarvis` | inline terminal chat |
+| `jarvis -p "…"` | one request, answer printed |
 | `jarvis login` / `jarvis logout` | sign this computer in, or out (logout revokes it on the server) |
 | `jarvis trust` | list trusted folders; `--remove <folder>` forgets one |
 | `jarvis usage` | tier, five-hour and weekly use, and when each resets |
-| `jarvis status`, `model`, `tools`, `memory`, `forget`, `archive`, `doctor`, `update`, `uninstall`, `help` | as in the owner's build, without anything that changes the model |
+| `jarvis status` / `jarvis doctor` | inspect sign-in, model connectivity and cached voice support |
+| `jarvis model` / `jarvis tools` | inspect the served model or list tools |
+| `jarvis archive PATH.zip` | export local session files, history and the audit log |
+| `jarvis forget --everything` | clear those files while keeping the sign-in |
+| `jarvis update` / `jarvis uninstall` | print installation or removal instructions |
 
-Tools: run a command, list, read, search and write files, read a web page. No voice, wake word, Spotify or
-desktop tools, and no web search at first.
+Use `jarvis acp` for editors. Use `jarvis spotify login` to connect Spotify through the
+same account as Jarvis Web. `jarvis spotify status` checks the grant and `jarvis spotify logout`
+disconnects it for both clients. Spotify credentials stay on the server.
+
+Press Ctrl+G to start dictating and again to insert the transcript. With `/wake on` enabled, the client sends speech bursts to the host
+for wake detection, even before a match. Stop with `/wake off`. Use `--no-voice` for a text-only session.
+PC audio and desktop controls stay on the host.
 
 The trust list and audit log mask token-shaped secrets and credentials such as `token=…` in folder
 names. The approval prompt shows the exact folder so you can check what you are authorizing.

@@ -1,14 +1,14 @@
-"""Switching tools on and off (`jarvis.toolswitch`)."""
+"""Switching tools on and off (`jarvis_host.toolswitch`)."""
 
 import functools
 from typing import TYPE_CHECKING
 
-from jarvis import app
-from jarvis.app import ALWAYS_OFFERED, spotify_operations
 from jarvis.config import BoundariesConfig, Config, OpClassName, SpotifyConfig
-from jarvis.pc.coding_shell import CodingShell
 from jarvis.policy import OpClass
-from jarvis.toolswitch import ToolSetting, tool_settings, with_class
+from jarvis_host import app
+from jarvis_host.app import ALWAYS_OFFERED, spotify_operations
+from jarvis_host.pc.coding_shell import CodingShell
+from jarvis_host.toolswitch import ToolSetting, tool_settings, with_class
 
 if TYPE_CHECKING:
     import pytest

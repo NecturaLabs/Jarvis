@@ -2,20 +2,26 @@ import type { Heard } from "@/lib/listenSocket";
 
 type Piece = Int16Array<ArrayBuffer>;
 
-/** Finds the wake word in the sound it is given, on the device. */
-export interface Detector {
+/** Unified local-VAD + server-side wake-listen/STT session. */
+export interface WakeListenSession {
   feed(piece: Piece): void;
-  /** Forget what was heard; the next sample fed is sample 0. */
+  cancel(): void;
   reset(): void;
   close(): void;
 }
 
 /** What hands-free listening is made of, so its rules can be tested without a browser. */
 export interface Parts {
-  /** `onWake` is told how many samples since the last reset the wake word ended at. */
-  detector(onWake: (at: number) => void, onFail: () => void, onShare: (share: number) => void): Promise<Detector>;
+  session(callbacks: {
+    onWake: () => void;
+    onWords: (words: string) => void;
+    onFinal: (heard: Heard) => void;
+    onCancelled: () => void;
+    onLost: () => void;
+    onFail: () => void;
+    onShare: (share: number) => void;
+  }): Promise<WakeListenSession>;
   microphone(onSound: (piece: Piece) => void, onLost: () => void): Promise<{ stop(): Promise<void> }>;
-  request(onWords: (words: string) => void): { send(piece: Piece): void; done: Promise<Heard | null>; close(): void };
 }
 
 export type HandsFreeState =
@@ -34,23 +40,15 @@ export interface Told {
   lost(): void;
 }
 
-const RECENT = 16000; // samples kept while the detector works through them
-
 /**
- * Listens for the wake word and then for one request, again and again until stopped.
- *
- * Until the wake word is heard, sound goes to the detector and nowhere else. From its end on, sound
- * goes to one request; when the person stops talking, its words are handed over and the next wake
- * word is waited for.
+ * Listens for the wake word (VAD-gated locally, matched server-side) and then streams the spoken
+ * request on the same socket, again and again until stopped.
  */
 export class HandsFree {
-  private detector: Detector | null = null;
+  private session: WakeListenSession | null = null;
   private mic: { stop(): Promise<void> } | null = null;
-  private request: ReturnType<Parts["request"]> | null = null;
-  private recent: { end: number; piece: Piece }[] = [];
-  private fed = 0;
+  private hearing = false;
   private held = false;
-  private cancelled = false;
   private stopped = false;
 
   constructor(private readonly parts: Parts, private readonly told: Told) {}
@@ -58,25 +56,46 @@ export class HandsFree {
   async start(): Promise<void> {
     this.told.state({ kind: "loading", share: 0 });
     try {
-      // The microphone first: what it needs from the person is asked before anything is fetched.
-      const mic = await this.parts.microphone((piece) => this.hear(piece), () => this.fail("The microphone was disconnected."));
+      const mic = await this.parts.microphone(
+        (piece) => this.hear(piece),
+        () => this.fail("The microphone was disconnected."),
+      );
       if (this.stopped) return void (await mic.stop());
       this.mic = mic;
     } catch (error) {
       const refused = error instanceof Error && error.name === "NotAllowedError";
-      this.fail(refused
-        ? "Allow microphone access in your browser to listen for the wake word."
-        : error instanceof MicrophoneError ? error.message : "Jarvis couldn’t open your microphone.");
+      this.fail(
+        refused
+          ? "Allow microphone access in your browser to listen for the wake word."
+          : error instanceof MicrophoneError
+            ? error.message
+            : "Jarvis couldn’t open your microphone.",
+      );
       return;
     }
     try {
-      const detector = await this.parts.detector(
-        (at) => void this.wake(at),
-        () => this.fail("Listening for the wake word stopped working. Turn it on again."),
-        (share) => this.mic && this.told.state({ kind: "loading", share }),
-      );
-      if (this.stopped) return detector.close();
-      this.detector = detector;
+      const session = await this.parts.session({
+        onWake: () => this.onWake(),
+        onWords: (words) => {
+          if (this.hearing && !this.stopped) this.told.state({ kind: "hearing", words });
+        },
+        onFinal: (heard) => this.onFinal(heard),
+        onCancelled: () => {
+          if (this.stopped) return;
+          this.hearing = false;
+          this.listen();
+        },
+        onLost: () => {
+          if (this.stopped) return;
+          this.hearing = false;
+          this.told.lost();
+          this.listen();
+        },
+        onFail: () => this.fail("Listening for the wake word stopped working. Turn it on again."),
+        onShare: (share) => this.mic && this.told.state({ kind: "loading", share }),
+      });
+      if (this.stopped) return session.close();
+      this.session = session;
       this.listen();
     } catch {
       this.fail("Jarvis couldn’t load the wake word. Check your connection and try again.");
@@ -87,74 +106,63 @@ export class HandsFree {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.hearing = false;
     this.told.state({ kind: "off" });
     this.release();
   }
 
   /** Drop the request being said and listen for the wake word again. */
   cancel(): void {
-    this.cancelled = true;
-    this.request?.close();
+    if (!this.hearing) return;
+    this.hearing = false;
+    this.session?.cancel();
+    this.listen();
   }
 
-  /** Ignore the wake word while the person dictates. */
+  /** Ignore the wake word while the person dictates with the microphone button. */
   hold(held: boolean): void {
     if (this.held === held) return;
     this.held = held;
     if (held) this.cancel();
-    if (!this.request) this.listen();
+    if (!this.hearing) this.listen();
   }
 
   private listen(): void {
-    if (this.stopped || !this.detector) return;
-    this.detector.reset();
-    this.recent = [];
-    this.fed = 0;
+    if (this.stopped || !this.session) return;
+    this.session.reset();
     this.told.state(this.held ? { kind: "held" } : { kind: "listening" });
   }
 
   private hear(piece: Piece): void {
-    if (this.request) this.request.send(piece);
-    else if (this.detector && !this.held) {
-      this.fed += piece.length;
-      this.recent.push({ end: this.fed, piece });
-      while (this.recent[0].end < this.fed - RECENT) this.recent.shift();
-      this.detector.feed(piece);
+    if (this.session && (!this.held || this.hearing)) {
+      this.session.feed(piece);
     }
   }
 
-  private async wake(at: number): Promise<void> {
-    if (this.stopped || this.held || this.request) return;
-    const request = this.parts.request((words) => {
-      if (this.request === request && !this.stopped) this.told.state({ kind: "hearing", words });
-    });
-    this.request = request;
-    this.cancelled = false;
-    // The detector is a little behind the microphone: what was said since belongs to the request.
-    for (const { end, piece } of this.recent) {
-      if (end > at) request.send(piece.slice(Math.max(0, piece.length - (end - at))));
-    }
+  private onWake(): void {
+    if (this.stopped || this.held || this.hearing) return;
+    this.hearing = true;
     this.told.state({ kind: "hearing", words: "" });
     this.told.woken();
-    const heard = await request.done;
+  }
+
+  private onFinal(heard: Heard): void {
     if (this.stopped) return;
-    this.request = null;
+    this.hearing = false;
     this.listen();
-    if (this.cancelled) return;
-    if (!heard) this.told.lost();
-    else if (heard.text) this.told.asked(heard);
+    if (heard.text) this.told.asked(heard);
   }
 
   private fail(error: string): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.hearing = false;
     this.told.state({ kind: "failed", error });
     this.release();
   }
 
   private release(): void {
-    this.request?.close();
-    this.detector?.close();
+    this.session?.close();
     void this.mic?.stop();
   }
 }

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import pytest
 
-from jarvis import espeak, wording
+from jarvis import wording
 from jarvis.config import SpotifyConfig
 from jarvis.operations import (
     ArgumentError,
@@ -26,10 +26,16 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
-from jarvis.spotify.api import API, SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.errors import NoDeviceError, SpotifyAuthError, SpotifyError, SpotifyLoginExpired
-from jarvis.spotify.ops import REFRESH_RETRY_S, SpotifyOps, best_match, likeness, similarity
+from jarvis_host import espeak
+from jarvis_host.spotify.api import API, SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.errors import (
+    NoDeviceError,
+    SpotifyAuthError,
+    SpotifyError,
+    SpotifyLoginExpired,
+)
+from jarvis_host.spotify.ops import REFRESH_RETRY_S, SpotifyOps, best_match, likeness, similarity
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -2415,7 +2421,7 @@ def test_a_lost_login_is_logged_as_a_warning_that_names_the_login_command(
     ops.refresh()
 
     api.failure = SpotifyLoginExpired("expired")
-    with caplog.at_level(logging.WARNING, logger="jarvis.spotify.ops"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.spotify.ops"):
         ops.refresh()
 
     assert any(
@@ -2538,7 +2544,7 @@ def test_a_spotify_that_is_not_connected_is_not_retried_or_logged_every_minute(
     (tmp_path / "token-0.json").unlink()  # `jarvis spotify-login` was never run
     stop = _Waits(rounds=5)
 
-    with caplog.at_level(logging.WARNING, logger="jarvis.spotify.ops"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.spotify.ops"):
         thread = ops.start_refresh(stop)
         thread.join(timeout=5)
 

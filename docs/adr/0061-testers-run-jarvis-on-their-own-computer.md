@@ -1,6 +1,6 @@
 # ADR: Testers run Jarvis on their own computer and borrow only the owner's model
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) (2026-12-13): split into `packages/jarvis` (`jarvis`) and `packages/jarvis-host` (`jarvisctl`), inline TUI, gateway Spotify and voice
 **Date:** 2026-12-12
 **Amends:** [ADR 0005](0005-local-only.md), [ADR 0020](0020-model-on-another-machine.md),
 [ADR 0041](0041-nothing-asks-before-an-action.md)

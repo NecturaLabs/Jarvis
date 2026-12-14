@@ -19,8 +19,9 @@ from jarvis.operations import (
     Result,
     request_scope,
 )
-from jarvis.pc.background import Background, Process
-from jarvis.pc.coding_shell import (
+from jarvis.policy import Origin
+from jarvis_host.pc.background import Background, Process
+from jarvis_host.pc.coding_shell import (
     FENCE,
     FENCED,
     LANDLOCK_ABI,
@@ -29,9 +30,8 @@ from jarvis.pc.coding_shell import (
     SANDBOX_HOME,
     CodingShell,
 )
-from jarvis.pc.files import Boundary
-from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
-from jarvis.policy import Origin
+from jarvis_host.pc.files import Boundary
+from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
 
 if TYPE_CHECKING:
     from pathlib import Path

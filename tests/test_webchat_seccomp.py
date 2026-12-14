@@ -13,7 +13,7 @@ from typing import Self
 import pytest
 
 from jarvis.operations import OperationError, request_scope
-from jarvis.webchat import seccomp, shell
+from jarvis_host.webchat import seccomp, shell
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or platform.machine() != "x86_64", reason="an x86-64 Linux filter"

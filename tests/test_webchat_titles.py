@@ -11,9 +11,9 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelStatus, StrataModel
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.store import Chats
-from jarvis.webchat.titles import chat_title, infer_title, provisional_title
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.titles import chat_title, infer_title, provisional_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable

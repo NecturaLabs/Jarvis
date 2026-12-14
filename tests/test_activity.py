@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.activity import (
+from jarvis.audit import AuditLog
+from jarvis.memory import NOTED
+from jarvis_host.activity import (
     AuditTail,
     clock_time,
     describe,
@@ -18,8 +20,6 @@ from jarvis.activity import (
     working_label,
     working_line,
 )
-from jarvis.audit import AuditLog
-from jarvis.memory import NOTED
 
 if TYPE_CHECKING:
     import os

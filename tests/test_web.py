@@ -26,13 +26,6 @@ import pytest
 
 from jarvis.web import guard
 from jarvis.web import page as page_module
-from jarvis.web.arctic import (
-    API,
-    BUSY_UNSAID_S,
-    ArcticShift,
-    RedditBusyError,
-    RedditUnavailableError,
-)
 from jarvis.web.guard import (
     WITHIN,
     BlockedDestinationError,
@@ -43,9 +36,16 @@ from jarvis.web.guard import (
     public_client,
     read_capped,
 )
-from jarvis.web.openmeteo import FORECAST, GEOCODE, OpenMeteo, WeatherUnavailableError
 from jarvis.web.page import READ_LIMIT_S, NoTextError, PageError, PageReader, check_url
-from jarvis.web.searxng import SearchUnavailableError, Searxng
+from jarvis_host.web.arctic import (
+    API,
+    BUSY_UNSAID_S,
+    ArcticShift,
+    RedditBusyError,
+    RedditUnavailableError,
+)
+from jarvis_host.web.openmeteo import FORECAST, GEOCODE, OpenMeteo, WeatherUnavailableError
+from jarvis_host.web.searxng import SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -1337,10 +1337,10 @@ def test_each_search_logs_which_engines_answered_by_name_only(
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=answer)
 
-    with caplog.at_level(logging.INFO, logger="jarvis.web.searxng"):
+    with caplog.at_level(logging.INFO, logger="jarvis_host.web.searxng"):
         Searxng("http://127.0.0.1:8888", _mock(handler)).search("secret kettle", limit=5)
 
-    (record,) = [r for r in caplog.records if r.name == "jarvis.web.searxng"]
+    (record,) = [r for r in caplog.records if r.name == "jarvis_host.web.searxng"]
     line = record.getMessage()
     assert line == "search engines: answered yahoo, yandex; did not answer duckduckgo, wikidata"
     assert "kettle" not in line  # neither the query nor what an engine said

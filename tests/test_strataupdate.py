@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import config, paths, services, strataupdate
+from jarvis import config, paths
 from jarvis.audit import AuditLog
+from jarvis_host import services, strataupdate
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

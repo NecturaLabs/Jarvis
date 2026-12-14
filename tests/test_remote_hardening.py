@@ -26,16 +26,17 @@ import pytest
 from strata_fixture import engine_run_config, install_engine
 from test_remote import KEY, LISTED, TUNNEL
 
-from jarvis import app, audio, cli, config, paths, services, update
-from jarvis.about import facts
+from jarvis import config, paths
 from jarvis.agent import Limits
-from jarvis.cli import common as cli_common
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import run as cli_run
-from jarvis.cli import setup as cli_setup
-from jarvis.cli import status as cli_status
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
+from jarvis_host import app, audio, cli, services, update
+from jarvis_host.about import facts
+from jarvis_host.cli import common as cli_common
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.cli import status as cli_status
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -111,7 +112,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-pytestmark = pytest.mark.usefixtures("home")
+pytestmark = pytest.mark.usefixtures("host_namespace", "home")
 
 DNS_NAME = "https://model.example.test"
 
@@ -795,7 +796,8 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     assert not any(SENTINEL in text for text in texts)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    assert cli.main(["ask", "hello"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert cli.main(["-p", "hello"]) == 0
     seen = capsys.readouterr()
     assert "remote model server" in seen.out
     assert SENTINEL not in seen.out + seen.err

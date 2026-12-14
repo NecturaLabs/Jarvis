@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.webchat.workspaces import MAX_PREVIEW_BYTES, read_preview
+from jarvis_host.webchat.workspaces import MAX_PREVIEW_BYTES, read_preview
 
 if TYPE_CHECKING:
     from pathlib import Path

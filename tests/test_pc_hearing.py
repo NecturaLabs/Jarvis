@@ -11,8 +11,6 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
-from jarvis.audio import FRAME
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.operations import (
@@ -27,7 +25,10 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc.hearing import (
+from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
+from jarvis_host.audio import FRAME
+from jarvis_host.pc.hearing import (
     MAX_LISTEN_S,
     MIN_LISTEN_S,
     NOTHING_PLAYED,
@@ -40,7 +41,6 @@ from jarvis.pc.hearing import (
     PcHearing,
     saved_authority,
 )
-from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

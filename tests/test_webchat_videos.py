@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from PIL import Image
 
-from jarvis.media import watch
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
@@ -20,13 +19,14 @@ from jarvis.operations import (
     current_request,
     request_scope,
 )
-from jarvis.pc.ownerrequest import refuse_unless_owner
-from jarvis.pc.shell import Ran
 from jarvis.pictures import prepare
 from jarvis.policy import Origin
-from jarvis.webchat import videos, worker
-from jarvis.webchat.sandbox import WorkerEvents, read_reply, write_within
-from jarvis.webchat.videos import (
+from jarvis_host.media import watch
+from jarvis_host.pc.ownerrequest import refuse_unless_owner
+from jarvis_host.pc.shell import Ran
+from jarvis_host.webchat import videos, worker
+from jarvis_host.webchat.sandbox import WorkerEvents, read_reply, write_within
+from jarvis_host.webchat.videos import (
     GONE,
     MAX_TURN_VIDEOS,
     TurnVideos,
@@ -34,7 +34,7 @@ from jarvis.webchat.videos import (
     VideoRelay,
     answered,
 )
-from jarvis.webchat.workspaces import WorkspaceError
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from jarvis.config import Config

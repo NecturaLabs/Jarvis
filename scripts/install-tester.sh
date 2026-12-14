@@ -5,7 +5,7 @@
 set -eu
 
 REPO="${JARVIS_RELEASE_REPO:-NecturaLabs/Jarvis}"
-WHEEL_URL="${JARVIS_TESTER_WHEEL_URL:-}"
+WHEEL_URL="${JARVIS_WHEEL_URL:-${JARVIS_TESTER_WHEEL_URL:-}}"
 
 say() {
   printf '%s\n' "$*"
@@ -50,18 +50,18 @@ resolve_wheel_url() {
   else
     die "curl or wget is required to download the release."
   fi
-  url=$(printf '%s\n' "${body}" | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*jarvis_tester-[^"]*\.whl\)".*/\1/p' | head -n 1)
-  [ -n "${url}" ] || die "Could not find a jarvis_tester wheel in the latest release of ${REPO}."
+  url=$(printf '%s\n' "${body}" | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\/jarvis-[^"]*\.whl\)".*/\1/p' | head -n 1)
+  [ -n "${url}" ] || die "Could not find a jarvis wheel in the latest release of ${REPO}."
   printf '%s\n' "${url}"
 }
 
 main() {
   ensure_uv
   wheel=$(resolve_wheel_url)
-  say "Installing Jarvis tester CLI from ${wheel}..."
+  say "Installing Jarvis CLI from ${wheel}..."
   uv tool install --python 3.14 --force "${wheel}"
   say ""
-  say "Jarvis tester CLI installed."
+  say "Jarvis CLI installed."
   say "Next steps:"
   say "  jarvis login"
   say "  jarvis"

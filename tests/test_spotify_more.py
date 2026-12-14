@@ -7,7 +7,6 @@ import httpx
 import pytest
 from test_spotify_ops import LOW_TIDE, PC, FakeSpotify, build_ops, find_op, playing_state
 
-from jarvis.cli.run import started_fields
 from jarvis.config import Config, SpotifyConfig
 from jarvis.operations import (
     ArgumentError,
@@ -18,7 +17,8 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
-from jarvis.spotify.auth import SCOPES, scopes
+from jarvis_host.cli.run import started_fields
+from jarvis_host.spotify.auth import SCOPES, scopes
 
 if TYPE_CHECKING:
     from pathlib import Path

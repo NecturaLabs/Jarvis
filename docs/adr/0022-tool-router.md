@@ -26,7 +26,7 @@ that changes tools freely would trade tokens for time.
 
 Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[chat]`, default `all`.
 
-- **Groups** (`src/jarvis/toolgroups.py`). Every operation belongs to exactly one group: `music`, `sound`,
+- **Groups** (`packages/jarvis/src/jarvis/toolgroups.py`). Every operation belongs to exactly one group: `music`, `sound`,
   `screen`, `apps`, `system`, `files`, `everyday`, `web`, `browser`, `schedule`, `guides` and `jarvis`, plus
   the **core**. A group has a one-line summary written from what its tools do. Membership is one list of
   names in one place and a test fails for an operation no group names, so a new tool cannot be left out.

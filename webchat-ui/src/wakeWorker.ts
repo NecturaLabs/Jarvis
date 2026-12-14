@@ -1,78 +1,100 @@
 import * as ort from "onnxruntime-web/wasm";
-import { STEP, WakeStream, type Session, type Tensor } from "@/lib/wakeModel";
+import {
+  RATE,
+  SileroVadStream,
+  VAD_CHUNK,
+  VAD_CONTEXT,
+  VadBurstGate,
+  type Session,
+  type Tensor,
+} from "@/lib/wakeModel";
 
-/** Scores the microphone's sound for the wake words, off the page's own thread. */
+/** Runs public MIT Silero VAD off the main thread and emits ONLY speech bursts. */
+
+export interface VadConfig {
+  thresh: number;
+  neg_thresh: number;
+  pre_roll_s: number;
+  hangover_s: number;
+}
 
 export interface WakeSetup {
   engine: ArrayBuffer; // ONNX Runtime's WebAssembly, gzipped
-  models: { threshold: number; data: ArrayBuffer }[];
+  vadModel: ArrayBuffer; // Public MIT silero_vad.onnx
+  vad: VadConfig;
 }
-/** To the worker: the setup once, then sound; null forgets what was heard. */
+
+/** To the worker: setup once, then PCM chunks; null resets VAD buffers. */
 export type ToWake = WakeSetup | Int16Array<ArrayBuffer> | null;
-/** From it: ready, or a wake word that ended `at` this many samples after the last null. */
-export type FromWake = { type: "ready" } | { type: "wake"; at: number } | { type: "failed" };
 
-const tell = (message: FromWake) => postMessage(message);
-let models: { threshold: number; stream: WakeStream }[] = [];
-let held = new Float32Array(0);
-let at = 0;
+/** From the worker: ready, VAD burst events to stream to `/api/wake-listen`, or failed. */
+export type FromWake =
+  | { type: "ready" }
+  | { type: "burst_start" }
+  | { type: "burst_audio"; samples: Int16Array<ArrayBuffer> }
+  | { type: "burst_end" }
+  | { type: "failed" };
 
-function zeros(session: ort.InferenceSession): Record<string, Tensor> {
-  const state: Record<string, Tensor> = {};
-  for (const input of session.inputMetadata) {
-    if (!input.isTensor || input.name === "chunk") continue;
-    const shape = input.shape.map(Number);
-    const size = shape.reduce((product, length) => product * length, 1);
-    state[input.name] = input.type === "int64"
-      ? new ort.Tensor("int64", new BigInt64Array(size), shape)
-      : new ort.Tensor("float32", new Float32Array(size), shape);
-  }
-  return state;
-}
+const tell = (message: FromWake, transfer: Transferable[] = []) =>
+  postMessage(message, { transfer });
+
+let vad: SileroVadStream | null = null;
+let gate: VadBurstGate | null = null;
+let pending = new Int16Array(0);
 
 async function setUp(setup: WakeSetup): Promise<void> {
   const engine = new Blob([setup.engine]).stream().pipeThrough(new DecompressionStream("gzip"));
-  ort.env.wasm.numThreads = 1; // more need a cross-origin isolated page
+  ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmBinary = await new Response(engine).arrayBuffer();
-  models = await Promise.all(setup.models.map(async ({ threshold, data }) => {
-    const session = await ort.InferenceSession.create(data, { executionProviders: ["wasm"] });
-    const sound = (samples: Float32Array) => new ort.Tensor("float32", samples, [1, STEP]);
-    return { threshold, stream: await WakeStream.open(session as Session, zeros(session), sound) };
-  }));
+  const session = await ort.InferenceSession.create(setup.vadModel, { executionProviders: ["wasm"] });
+  const makeInput = (samples: Float32Array): Tensor =>
+    new ort.Tensor("float32", samples, [1, VAD_CONTEXT + VAD_CHUNK]);
+  const makeState = (zeros: Float32Array): Tensor => new ort.Tensor("float32", zeros, [2, 1, 128]);
+  const sr: Tensor = new ort.Tensor("int64", BigInt64Array.from([BigInt(RATE)]), []);
+  vad = new SileroVadStream(session as Session, makeInput, makeState, sr);
+  gate = new VadBurstGate({
+    thresh: setup.vad.thresh,
+    negThresh: setup.vad.neg_thresh,
+    preRollS: setup.vad.pre_roll_s,
+    hangoverS: setup.vad.hangover_s,
+  });
+  pending = new Int16Array(0);
   tell({ type: "ready" });
 }
 
-function forget(): void {
-  for (const { stream } of models) stream.reset();
-  held = new Float32Array(0);
+function reset(): void {
+  vad?.reset();
+  gate?.reset();
+  pending = new Int16Array(0);
 }
 
 async function hear(piece: Int16Array): Promise<void> {
-  const sound = new Float32Array(held.length + piece.length);
-  sound.set(held);
-  for (let i = 0; i < piece.length; i++) sound[held.length + i] = piece[i] / 32768;
-  let first = 0;
-  for (; first + STEP <= sound.length; first += STEP) {
-    const samples = sound.slice(first, first + STEP);
-    at += STEP;
-    let heard = false;
-    for (const { threshold, stream } of models) heard = (await stream.step(samples)) >= threshold || heard;
-    if (!heard) continue;
-    forget();
-    tell({ type: "wake", at });
-    return;
+  if (!vad || !gate) return;
+  const combined = new Int16Array(pending.length + piece.length);
+  combined.set(pending, 0);
+  combined.set(piece, pending.length);
+  let offset = 0;
+  for (; offset + VAD_CHUNK <= combined.length; offset += VAD_CHUNK) {
+    const chunk = combined.slice(offset, offset + VAD_CHUNK);
+    const floats = new Float32Array(VAD_CHUNK);
+    for (let i = 0; i < VAD_CHUNK; i++) floats[i] = chunk[i] / 32768;
+    const prob = await vad.probability(floats);
+    for (const event of gate.feed(chunk, prob)) {
+      if (event.type === "burst_start") tell({ type: "burst_start" });
+      else if (event.type === "burst_end") tell({ type: "burst_end" });
+      else tell({ type: "burst_audio", samples: event.samples }, [event.samples.buffer]);
+    }
   }
-  held = sound.slice(first);
+  pending = combined.slice(offset);
 }
 
-// One message after the other: a step awaits the engine, and the next needs its state.
 let turn = Promise.resolve();
 addEventListener("message", ({ data }: MessageEvent<ToWake>) => {
-  turn = turn.then(async () => {
-    if (data === null) {
-      forget();
-      at = 0;
-    } else if (data instanceof Int16Array) await hear(data);
-    else await setUp(data);
-  }).catch(() => tell({ type: "failed" }));
+  turn = turn
+    .then(async () => {
+      if (data === null) reset();
+      else if (data instanceof Int16Array) await hear(data);
+      else await setUp(data);
+    })
+    .catch(() => tell({ type: "failed" }));
 });

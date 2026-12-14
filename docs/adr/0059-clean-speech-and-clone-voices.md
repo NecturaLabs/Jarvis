@@ -84,5 +84,5 @@ automatically, and no custom voice file is bundled.
 - [ADR 0057](0057-speech-server.md): the server the cleaned recording goes to
 - [ADR 0044](0044-voice-library.md): the recordings `--mic` and `--pc` read
 - [ADR 0006](0006-gpl-licence.md): the licences of the models
-- `src/jarvis/audio/clean.py`, `src/jarvis/audio/fbank.py`, `src/jarvis/cloning/`, `tools/voice_clone.py`,
+- `packages/jarvis-host/src/jarvis_host/audio/clean.py`, `packages/jarvis-host/src/jarvis_host/audio/fbank.py`, `packages/jarvis-host/src/jarvis_host/cloning/`, `tools/voice_clone.py`,
   `tools/get_speech_tools.py`, `tools/export_speech_models.py`, [models.md](../models.md#cloning-a-voice)

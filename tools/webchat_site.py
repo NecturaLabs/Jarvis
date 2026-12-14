@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
+UI = Path(__file__).resolve().parents[1] / "packages/jarvis-host/src/jarvis_host" / "webchat" / "ui"
 FONT_ASSETS = (
     "schibsted-grotesk-latin.woff2",
     "schibsted-grotesk-latin-ext.woff2",

@@ -1,6 +1,7 @@
 """RVC voices: the kept worker, the protocol, failures, cancellation, the config and the catalogue.
 
-The worker (`jarvis.rvc_worker`) runs for real, in this Python, over a stand-in RVC checkout whose
+The worker (`jarvis_host.rvc_worker`) runs for real, in this Python, over a stand-in RVC
+checkout whose
 `infer` package converts without PyTorch: a sentence's first bytes say what the stand-in does.
 """
 
@@ -15,10 +16,11 @@ import pytest
 from pydantic import ValidationError
 from waiting import settle, wait_until
 
-from jarvis import config, paths, rvc, voices
-from jarvis.audio import Speaker
+from jarvis import config, paths
 from jarvis.operations import request_scope, validate_args
-from jarvis.rvc import RvcError, RvcSpeech
+from jarvis_host import rvc, voices
+from jarvis_host.audio import Speaker
+from jarvis_host.rvc import RvcError, RvcSpeech
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -477,7 +479,7 @@ def test_a_kokoro_voice_wins_over_an_rvc_voice_of_the_same_name(
 
 
 def test_an_rvc_voice_sings_with_its_base_kokoro_voice(checkout: Path, tmp_path: Path) -> None:
-    from jarvis.sing.engines import kokoro_voice  # ruff: ignore[import-outside-top-level] - loads the singing modules
+    from jarvis_host.sing.engines import kokoro_voice  # ruff: ignore[import-outside-top-level] - loads the singing modules
 
     voice = _voice(tmp_path, base="kokoro:bf_emma")
     cfg = config.Config(audio=config.AudioConfig(voice="rvc:test", rvc=_rvc(checkout, voice)))

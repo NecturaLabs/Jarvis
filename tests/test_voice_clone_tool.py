@@ -12,8 +12,8 @@ import voice_clone
 from get_singer import Download, DownloadError
 
 from jarvis import config
-from jarvis.audio.clean import CLEANER_MODEL
-from jarvis.cloning.judges import FILES, JUDGES
+from jarvis_host.audio.clean import CLEANER_MODEL
+from jarvis_host.cloning.judges import FILES, JUDGES
 
 if TYPE_CHECKING:
     from collections.abc import Callable

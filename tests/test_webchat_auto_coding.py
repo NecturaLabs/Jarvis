@@ -11,13 +11,13 @@ import pytest
 
 from jarvis import config
 from jarvis.config import ModelConfig
-from jarvis.media import watch
 from jarvis.model import StrataModel
-from jarvis.webchat import sandbox, worker
-from jarvis.webchat import worker as worker_module
-from jarvis.webchat.steps import OperationSteps
-from jarvis.webchat.store import Chats
-from jarvis.webchat.web_state import WebTurn
+from jarvis_host.media import watch
+from jarvis_host.webchat import sandbox, worker
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.steps import OperationSteps
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Generator

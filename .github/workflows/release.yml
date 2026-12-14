@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 15
     env:
       UV_PYTHON_PREFERENCE: managed
-      TESTER_SERVER_URL: ${{ vars.TESTER_SERVER_URL }}
+      JARVIS_DEFAULT_SERVER_URL: ${{ vars.JARVIS_DEFAULT_SERVER_URL || vars.TESTER_SERVER_URL }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,18 +46,18 @@ jobs:
       - name: Sync environment
         run: uv sync --locked
 
-      - name: Build tester wheel
+      - name: Build user wheel
         run: |
           set -euo pipefail
-          uv run python tools/build_tester.py --out dist/tester --server-url "${TESTER_SERVER_URL:-}"
+          uv run python tools/build_user_wheel.py --out dist/user --server-url "${JARVIS_DEFAULT_SERVER_URL:-}"
 
-      - name: Verify tester wheel isolation
+      - name: Verify user wheel isolation
         run: |
           set -euo pipefail
-          wheel=$(find dist/tester -maxdepth 1 -name 'jarvis_tester-*.whl' | head -n 1)
-          uv run python tools/check_tester_build.py --wheel "$wheel"
+          wheel=$(find dist/user -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
+          uv run python tools/check_user_package.py --wheel "$wheel"
 
-      - name: Publish tester assets to GitHub release
+      - name: Publish user CLI assets to GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
@@ -67,8 +67,8 @@ jobs:
             gh release create "$TAG" --generate-notes
           fi
           gh release upload "$TAG" \
-            dist/tester/jarvis_tester-*.whl \
-            dist/tester/jarvis_tester-*.whl.sha256 \
+            dist/user/jarvis-*.whl \
+            dist/user/jarvis-*.whl.sha256 \
             scripts/install-tester.sh \
             scripts/install-tester.ps1 \
             --clobber

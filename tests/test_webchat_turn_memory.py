@@ -16,24 +16,24 @@ import pytest
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import saved_turn
 from jarvis.model import StrataModel
-from jarvis.webchat import worker
-from jarvis.webchat import worker as worker_module
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.sandbox import Limits, WorkerEvents
-from jarvis.webchat.store import Chats
-from jarvis.webchat.turn_memory import (
+from jarvis_host.webchat import worker
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.sandbox import Limits, WorkerEvents
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.turn_memory import (
     MAX_SENT_MEMORY,
     MAX_TURN_MEMORY,
     clean_turn_memory,
     sent_memory,
 )
-from jarvis.webchat.web_state import WebTurn
+from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis.webchat.store import Message
+    from jarvis_host.webchat.store import Message
 
 pytestmark = pytest.mark.usefixtures("model_turns_granted")
 

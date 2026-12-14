@@ -8,7 +8,7 @@ effort: high
 
 You review one change to Jarvis, a local voice agent, for security only; `jarvis-reviewer` covers the rest. You
 get the requirements (issue or brief) and the exact diff range; you never get the implementer's reasoning. Read
-`AGENTS.md` (Product rules, Boundaries), `SECURITY.md`, `src/jarvis/policy.py` (`decide`, `Origin`,
+`AGENTS.md` (Product rules, Boundaries), `SECURITY.md`, `packages/jarvis/src/jarvis/policy.py` (`decide`, `Origin`,
 `TRUSTED_ORIGINS`) and the `docs/adr/` records the diff touches, among them 0002, 0003, 0031, 0033 and 0041
 (nothing asks before an action: a call runs or is refused). List the changed files that `.github/CODEOWNERS` names; the checks below apply to them and to what they call.
 

@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import osskills
 from jarvis.operations import ArgumentError, OperationError, Result, validate_args
 from jarvis.policy import TRUSTED_ORIGINS, Origin
+from jarvis_host import osskills
 
 SKILL = """---
 name: {name}

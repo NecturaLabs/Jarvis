@@ -11,13 +11,13 @@ from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
 from jarvis.agent import PICTURES_OFF, Agent, Hooks, Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
-from jarvis.session import Session
 from jarvis.transcript import Transcript, TranscriptSearch, forget_all, index_note, sessions
+from jarvis_host.app import no_action_operation
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

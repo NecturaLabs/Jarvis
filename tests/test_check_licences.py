@@ -266,9 +266,9 @@ def test_only_the_project_may_use_the_project_source() -> None:
 
 
 def test_the_real_environment_and_lock_have_no_findings() -> None:
-    project = cl.project_name(ROOT)
+    project, members = cl.workspace_projects(ROOT)
     assert cl.check_distributions(cl.installed(), project) == []
-    assert cl.check_lock((ROOT / "uv.lock").read_text(encoding="utf-8"), project) == []
+    assert cl.check_lock((ROOT / "uv.lock").read_text(encoding="utf-8"), project, members) == []
 
 
 def test_main_exits_zero_on_the_real_tree(capsys: pytest.CaptureFixture[str]) -> None:

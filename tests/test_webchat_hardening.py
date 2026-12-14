@@ -16,24 +16,24 @@ from PIL import Image
 
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
-from jarvis.webchat.auth import AuthStore
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.reply_images import (
+from jarvis_host.webchat.auth import AuthStore
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.reply_images import (
     MAX_ENCODED_IMAGE,
     MAX_REPLY_IMAGE_BYTES,
     ShownImages,
     clean_reply_image,
 )
-from jarvis.webchat.server import Server, Site
-from jarvis.webchat.shell import ISOLATED
-from jarvis.webchat.speech import (
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.shell import ISOLATED
+from jarvis_host.webchat.speech import (
     MAX_PENDING_CLIPS,
     RATE,
     Speech,
     SpeechBusyError,
     wav_bytes,
 )
-from jarvis.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -302,7 +302,7 @@ def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_pa
 
 
 def test_webchat_prompt_and_bundle_support_safe_visuals_without_raw_html() -> None:
-    from jarvis import app  # ruff: ignore[import-outside-top-level]
+    from jarvis_host import app  # ruff: ignore[import-outside-top-level]
 
     prompt = app.system_prompt(Config(), "chat", via="web")
     assert "Never embed remote images in" in prompt

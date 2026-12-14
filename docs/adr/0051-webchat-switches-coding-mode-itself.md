@@ -74,7 +74,7 @@ Jarvis will not switch a chat by matching words, and will not keep a mode across
 - [ADR 0017](0017-coding-mode.md): the coding mode and `switch_model`, amended here for the web chat
 - [ADR 0046](0046-browser-chat-profiles.md): the browser chat profiles and their workspace shell
 - [ADR 0013](0013-free-speech-no-new-shortcuts.md): no phrase decides a switch
-- `src/jarvis/agentmodes.py` (`ConversationModes`), `src/jarvis/app.py` (`switch_operation`, `build`),
-  `src/jarvis/webchat/worker.py`,
-  `src/jarvis/webchat/sandbox.py`, `src/jarvis/webchat/store.py`, `src/jarvis/webchat/chat.py`,
+- `packages/jarvis-host/src/jarvis_host/agentmodes.py` (`ConversationModes`), `packages/jarvis-host/src/jarvis_host/app.py` (`switch_operation`, `build`),
+  `packages/jarvis-host/src/jarvis_host/webchat/worker.py`,
+  `packages/jarvis-host/src/jarvis_host/webchat/sandbox.py`, `packages/jarvis-host/src/jarvis_host/webchat/store.py`, `packages/jarvis-host/src/jarvis_host/webchat/chat.py`,
   `webchat-ui/src/components/Header.tsx`, `docs/web-chat.md`

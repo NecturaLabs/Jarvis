@@ -1,0 +1,152 @@
+"""Workspace file routes for a tester's signed-in computer (ADR 0061).
+
+A signed-in computer reaches only its own account's workspace, through a Bearer access token
+(never a web chat cookie), after the server checks the account's standing. All path validation,
+symlink checks and hourly transfer limits run on the server in `workspace_api` and `workspaces`.
+"""
+
+import json
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Final
+from urllib.parse import urlsplit
+
+from jarvis_host.webchat import workspace_api
+from jarvis_host.webchat.gateway import STANDING_REFUSALS, bearer, error
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from email.message import Message
+
+    from jarvis_host.webchat.chat import ChatService
+    from jarvis_host.webchat.device_api import Standing
+    from jarvis_host.webchat.devices import DeviceStore
+    from jarvis_host.webchat.server import Site
+    from jarvis_host.webchat.usage import UsageStore
+
+GET_ROUTES: Final = frozenset(
+    {
+        "/gateway/v1/workspace/files",
+        "/gateway/v1/workspace/file",
+        "/gateway/v1/workspace/download",
+    }
+)
+POST_ROUTES: Final = frozenset(
+    {
+        "/gateway/v1/workspace/create",
+        "/gateway/v1/workspace/update",
+        "/gateway/v1/workspace/rename",
+        "/gateway/v1/workspace/delete",
+    }
+)
+ROUTES: Final = GET_ROUTES | POST_ROUTES
+# Room for a 50 MB file encoded as base64 in JSON, plus metadata.
+MAX_BODY: Final = 68 * 1024 * 1024
+
+
+def account_standing(site: Site, profile: str) -> Standing:
+    """Say whether an account may use the gateway now (ADR 0061)."""
+    store = site.auth_store
+    if store is not None and not store.approved(profile):
+        return "revoked"
+    if not site.terms().accepted(profile):
+        return "terms"
+    return "paused" if site.usage_store().paused(profile) else "ok"
+
+
+def json_body_length(headers: Message, max_bytes: int) -> int:
+    """Return validated Content-Length for a JSON request body.
+
+    Raises:
+        ValueError: headers are missing, chunked, non-JSON, or out of range.
+    """
+    lengths = headers.get_all("Content-Length", [])
+    if (
+        len(lengths) != 1
+        or headers.get("Transfer-Encoding")
+        or headers.get_content_type() != "application/json"
+        or not lengths[0].isdigit()
+        or not 0 < int(lengths[0]) <= max_bytes
+    ):
+        raise ValueError
+    return int(lengths[0])
+
+
+def authenticate(
+    devices: DeviceStore,
+    headers: Message,
+    standing: Callable[[str], Standing],
+) -> str | workspace_api.Answer:
+    """Check the Bearer access token and account standing; return `profile` or an error Answer."""
+    computer = devices.check(bearer(headers))
+    if computer is None:
+        return workspace_api.Answer(
+            HTTPStatus.UNAUTHORIZED,
+            error("Sign in again with jarvis login.", "invalid_token"),
+            extra=(("WWW-Authenticate", 'Bearer error="invalid_token"'),),
+        )
+    state = standing(computer.profile)
+    if state != "ok":
+        if state == "revoked":
+            devices.revoke(computer.id)
+        status, kind, words = STANDING_REFUSALS[state]
+        return workspace_api.Answer(status, error(words, kind))
+    return computer.profile
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceGateway:
+    """Serves a signed-in computer's own workspace routes under `/gateway/v1/workspace/`."""
+
+    devices: DeviceStore
+    usage: UsageStore
+    chat: ChatService
+
+    def _meter(self) -> workspace_api.Meter:
+        return workspace_api.Meter(self.usage, source="cli", clock_time=False)
+
+    def serve_get(
+        self, headers: Message, raw_path: str, standing: Callable[[str], Standing]
+    ) -> workspace_api.Answer:
+        """Answer one GET workspace route for a signed-in computer (own workspace only)."""
+        auth = authenticate(self.devices, headers, standing)
+        if isinstance(auth, workspace_api.Answer):
+            return auth
+        url = urlsplit(raw_path)
+        if url.path == "/gateway/v1/workspace/download":
+            return workspace_api.download(self.chat, auth, url.query, meter=self._meter())
+        if url.path in {"/gateway/v1/workspace/files", "/gateway/v1/workspace/file"}:
+            return workspace_api.files(self.chat, auth, url.path, url.query, meter=self._meter())
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
+
+    def serve_post(
+        self,
+        headers: Message,
+        path: str,
+        read_body: Callable[[int], bytes],
+        standing: Callable[[str], Standing],
+    ) -> workspace_api.Answer:
+        """Answer one POST workspace route for a signed-in computer (own workspace only)."""
+        auth = authenticate(self.devices, headers, standing)
+        if isinstance(auth, workspace_api.Answer):
+            return auth
+        try:
+            body = json.loads(read_body(MAX_BODY))
+        except ValueError, TimeoutError:
+            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+        if not isinstance(body, dict):
+            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
+        handlers: dict[str, Callable[[], workspace_api.Answer]] = {
+            "/gateway/v1/workspace/create": lambda: workspace_api.create(
+                self.chat, auth, body, meter=self._meter()
+            ),
+            "/gateway/v1/workspace/update": lambda: workspace_api.update(
+                self.chat, auth, body, meter=self._meter()
+            ),
+            "/gateway/v1/workspace/rename": lambda: workspace_api.rename(self.chat, auth, body),
+            "/gateway/v1/workspace/delete": lambda: workspace_api.delete(self.chat, auth, body),
+        }
+        handler = handlers.get(path)
+        if handler is None:
+            return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
+        return handler()

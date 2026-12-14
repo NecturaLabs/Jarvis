@@ -18,11 +18,11 @@ from waiting import wait_until
 
 from jarvis.config import FilesConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, Registry, validate_args
-from jarvis.pc import files as files_module
-from jarvis.pc import regexwork
-from jarvis.pc.files import Boundary, FileOps, FileRefusalError
 from jarvis.pictures import MAX_SIDE
 from jarvis.policy import Origin
+from jarvis_host.pc import files as files_module
+from jarvis_host.pc import regexwork
+from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
 
 # The roots Jarvis shipped before the whole PC became the default: most tests below are about a
 # narrow boundary, so they name it; `FilesConfig()` itself is held to "/" by its own tests.

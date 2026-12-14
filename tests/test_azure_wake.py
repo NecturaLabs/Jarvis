@@ -13,8 +13,9 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import azure_wake_helper, cli, config
-from jarvis.audio import (
+from jarvis import config
+from jarvis_host import azure_wake_helper, cli
+from jarvis_host.audio import (
     AZURE_LEAD_BACK,
     FRAME,
     RATE,
@@ -25,9 +26,9 @@ from jarvis.audio import (
     azure_wake_command,
     keyword_tail,
 )
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import main
-from jarvis.cli import settings as cli_settings
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import main
+from jarvis_host.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -533,9 +534,9 @@ class _LiveKit:
 
 
 def _engine(monkeypatch: pytest.MonkeyPatch, **audio: object) -> config.Config:
-    import jarvis.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
+    import jarvis_host.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
 
-    monkeypatch.setattr(jarvis.audio, "WakeWord", _LiveKit)
+    monkeypatch.setattr(jarvis_host.audio, "WakeWord", _LiveKit)
     cfg = config.Config()
     return cfg.model_copy(update={"audio": cfg.audio.model_copy(update=audio)})
 
@@ -557,7 +558,7 @@ def test_azure_without_a_model_file_falls_back_to_livekit(
 def test_azure_that_cannot_start_falls_back_to_livekit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import jarvis.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
+    import jarvis_host.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
 
     table = tmp_path / "hey.table"
     table.write_bytes(b"model")
@@ -566,7 +567,7 @@ def test_azure_that_cannot_start_falls_back_to_livekit(
         msg = "the Azure wake helper did not start"
         raise AudioError(msg)
 
-    monkeypatch.setattr(jarvis.audio, "AzureWake", broken)
+    monkeypatch.setattr(jarvis_host.audio, "AzureWake", broken)
     cfg = _engine(monkeypatch, wake_engine="azure", azure_keyword_model=str(table))
 
     assert isinstance(cli.wake_word(cfg), _LiveKit)
@@ -575,7 +576,7 @@ def test_azure_that_cannot_start_falls_back_to_livekit(
 def test_azure_with_a_model_listens_through_the_no_network_helper(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import jarvis.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
+    import jarvis_host.audio  # ruff: ignore[import-outside-top-level] - patched where cli reads it
 
     table = tmp_path / "hey.table"
     table.write_bytes(b"model")
@@ -585,7 +586,7 @@ def test_azure_with_a_model_listens_through_the_no_network_helper(
         started.append(command)
         return object()
 
-    monkeypatch.setattr(jarvis.audio, "AzureWake", azure)
+    monkeypatch.setattr(jarvis_host.audio, "AzureWake", azure)
     cfg = _engine(monkeypatch, wake_engine="azure", azure_keyword_model=str(table))
 
     assert isinstance(cli.wake_word(cfg), FallbackWake)

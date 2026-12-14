@@ -4,7 +4,7 @@ import hashlib
 import re
 from typing import TYPE_CHECKING
 
-from jarvis import models
+from jarvis_host import models
 
 if TYPE_CHECKING:
     from pathlib import Path
