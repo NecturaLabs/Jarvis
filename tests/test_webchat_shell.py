@@ -47,7 +47,7 @@ class _Process:
         return None
 
     @staticmethod
-    def poll() -> int:
+    def poll() -> int | None:
         return 0
 
     @staticmethod
@@ -379,3 +379,30 @@ def test_the_shell_limit_is_the_servers_setting_and_the_commands_description_say
     finally:
         shell.set_limit(shell.LIMIT)
     assert shell.limit() == 180
+
+
+def test_eof_before_exit_still_obeys_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list[bool] = []
+
+    class EarlyClose(_Process):
+        @staticmethod
+        @override
+        def poll() -> int | None:
+            return None if not killed else -9
+
+        @staticmethod
+        @override
+        def kill() -> None:
+            killed.append(True)
+
+    seen = iter((False, True))
+    with request_scope(foreign=False, words="run checks", cancelled=lambda: next(seen, True)):
+        monkeypatch.setattr(shell.subprocess, "Popen", EarlyClose)
+        monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+        monkeypatch.setattr(shell.os, "read", lambda _fd, _n: b"")
+        monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+        monkeypatch.setattr(shell, "open_tmp", lambda _: os.open(os.devnull, os.O_RDONLY))
+        result = shell.operation().run({"command": "ls"})
+    assert killed
+    assert not result.ok
+    assert "stopped" in result.text

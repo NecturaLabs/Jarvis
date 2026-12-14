@@ -1,6 +1,6 @@
 # ADR: Long runs: time is the ceiling, the run compacts and goes on, and the model is shared per call
 
-**Status:** proposed
+**Status:** proposed. Amended 2026-12-14 (below) for Web restart checks.
 **Date:** 2026-12-09
 **Amends:** [ADR 0017](0017-coding-mode.md), [ADR 0045](0045-model-narrates-its-research.md), [ADR 0046](0046-browser-chat-profiles.md)
 
@@ -85,3 +85,16 @@ which the product rules forbid.
 - `packages/jarvis/src/jarvis/agent/longrun.py`, `packages/jarvis/src/jarvis/agent/hooks.py`, `packages/jarvis-host/src/jarvis_host/webchat/runs.py`,
   `packages/jarvis-host/src/jarvis_host/webchat/turns.py`, `packages/jarvis-host/src/jarvis_host/webchat/wire.py`, `packages/jarvis-host/src/jarvis_host/webchat/worker.py`,
   `webchat-ui/src/lib/runFollow.ts`, `docs/web-chat.md`, `docs/configuration.md`
+
+## Amendment (2026-12-14): bind Web restarts to the last recorded action
+
+Following a stream reads its existing events. Restarting a worker can repeat a write if its
+last checkpoint predates that write. A profile worker therefore saves a private receipt before
+acting and binds its next checkpoint to the current record. It checkpoints after each step.
+A resumed worker compares the request, receipt and checkpoint before asking the model to
+continue. If it cannot establish what happened it reports the interruption and stops. This
+can interrupt a harmless read too. Repeating a possibly completed action would cost more.
+
+The Web worker retains its budgets and the origins of outside text. It restores neither
+browser handles nor file read permissions. A later edit needs another read and a rendered
+check needs a current preview. Other channels retain their usual checkpoint interval.

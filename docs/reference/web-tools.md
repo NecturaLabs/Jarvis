@@ -64,6 +64,10 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 ### `web/browserops.py`
 
+For a Web profile, the [private preview](../web-chat.md#profiles-and-tools) alone accepts
+key presses, wheel input, resizing and reload. `web/inspection.py` supplies fixed geometry
+and focus measurements. `webchat/proof.py` records which checks apply to the current files.
+
 **Owns.** `browser_open` (an address `WebOps.admit` allows, or the open preview's own address, opened in the preview, a link the page shows, or another part of the page), `browser_act` (runs at once, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md); `prepare` binds the element, its page and link destination, so the audit and the act name the same one) and, in the chat, `browser_screenshot`; closing the browser when the conversation is forgotten.
 
 **Must not.** Pass page text on as trusted, or open an address `web_read` would not.

@@ -271,3 +271,18 @@ def test_usrview_trims_disallowed_tools_and_includes_supported_toolchains(tmp_pa
         "lib/ruby",
     ):
         assert str(usr / trimmed) not in shown
+
+
+def test_worker_loads_both_packages_without_importing_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "view", tuple)
+    cmd = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
+    paths = cmd[cmd.index("PYTHONPATH") + 1].split(":")
+    for package in ("jarvis", "jarvis_host"):
+        assert any(
+            cmd[cmd.index(path) - 2] == "--ro-bind"
+            and (Path(cmd[cmd.index(path) - 1]) / package / "__init__.py").is_file()
+            for path in paths
+        )
+    assert "-P" in cmd[cmd.index("/jarvis/venv/bin/python") :]

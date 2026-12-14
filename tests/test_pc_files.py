@@ -1226,6 +1226,7 @@ def test_an_edit_changes_the_one_passage_and_keeps_the_rest_as_it_was(home: Path
     [
         ("- milk\n- eggs\n", "- tea", "does not contain"),
         ("- eggs\n- eggs\n", "- eggs", "2 times"),
+        ("aaa", "aa", "2 times"),
     ],
 )
 def test_an_edit_whose_passage_is_missing_or_not_unique_is_refused_before_it_runs(
@@ -2056,3 +2057,21 @@ def test_reads_run_at_once_each_give_their_own_file(home: Path) -> None:
         texts = list(pool.map(lambda name: _read(ops, f"~/Documents/{name}"), names))
 
     assert all(f"note number {n}" in text for n, text in enumerate(texts))
+
+
+def test_replacement_rechecks_after_filling_temporary_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = home / "Documents" / "todo.md"
+    op, bound = _bound_replace(home)
+    original = os.fsync
+
+    def competing(fd: int) -> None:
+        original(fd)
+        target.write_bytes(b"newer")
+
+    monkeypatch.setattr(os, "fsync", competing)
+    with pytest.raises(OperationError, match="changed"):
+        op.run(bound)
+    assert target.read_bytes() == b"newer"
+    assert list(target.parent.iterdir()) == [target]

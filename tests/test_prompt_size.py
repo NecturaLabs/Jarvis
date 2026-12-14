@@ -178,3 +178,18 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("web_search", "count"),
         ("web_search", "read"),
     }
+
+
+def test_web_measurement_uses_each_workers_actual_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--channel", "web", "--json"]) == 0
+    normal, coding = json.loads(capsys.readouterr().out)
+    assert normal["channel"] == "web-normal"
+    assert coding["channel"] == "web-coding"
+    assert coding["tool_count"] > normal["tool_count"] > 0
+    assert coding["system_prompt"] > normal["system_prompt"] > 0
+    assert coding["tools"] > normal["tools"] > 0
+    # Synthetic default Web worker with the full catalogue. Keep details on demand.
+    assert normal["first_call"] <= 10338
+    assert coding["first_call"] <= 11993

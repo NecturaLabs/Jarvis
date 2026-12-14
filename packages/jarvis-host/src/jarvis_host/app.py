@@ -402,7 +402,8 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         .rstrip("\n"),
         {"words": str(words)},
     )
-    coding_text = prompts.joinpath("coding.md").read_text(encoding="utf-8") if coding else ""
+    coding_file = "coding-web.md" if web else "coding.md"
+    coding_text = prompts.joinpath(coding_file).read_text(encoding="utf-8") if coding else ""
     abilities_text = abilities(registry, web=web)
     pictures_text = (
         (PICTURES_SEEN_WEB if web else PICTURES_SEEN) if reads_pictures(config) else PICTURES_UNSEEN
@@ -421,12 +422,14 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     listed = tuple(
         skill
         for skill in skills.usable(
-            skills.available(extra=extra.skills),
+            skills.guides(extra.skills, web=web),
             None if registry is None else lambda tool: registry.get(tool) is not None,
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
     offered = None if registry is None else frozenset(registry.names())
+    if offered is not None and "read_skill" not in offered:
+        listed = ()
     guides = (
         ""
         if web
@@ -893,32 +896,24 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
 ) -> Registry:
     """Return the operations for a channel, sized to its limits.
 
-    Resetting the registry forgets what the web operations' searches returned, which are those of
-    the channel's other mode too when both are given the same `found`. `voice_running` says whether
-    a voice service is there to say the reminders set here. Where `auto` in `[coding.chat]` or
-    `[coding.voice]` lets the model switch modes itself, `switch_model` is offered: into coding
-    mode, or with `coding` (the registry of coding mode) back out of it. With `audio.listen_to_pc`
-    on, the voice channel also has `pc_audio_listen`, which hears through `listening` (the voice
-    service's; without it, as in `jarvis ask`, it refuses every listen). Operations named in `off`
-    are left out before anything is derived from the rest, so a routed agent's `use_tools` offers,
-    and its toolbox lists, only groups that still have a tool. The screen watch tools (`pc_watch`
-    and two more) are offered only with `watching`, the voice service's: a watch lives in that
-    process. The chat channel also has `todo_write` and `ask_owner`, over the window's `todos` and
-    `questions` (fresh ones when not given). The long-term memory tools work on `memory`, the
-    agent's own store (in the state folder when not given). `reloads` says whether a switch of
-    mode loads a model (`switch_operation`).
+    Apply `off` before computing groups and skill prerequisites. Both modes can share search
+    results, browser sessions and the chat's todo list. Web uses only shipped guides, with
+    preview actions restricted to the private session. A registry reset forgets search results.
     """
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
     web = config.model_copy(
         update={"research": config.research.model_copy(update={"page_chars": pages})}
     )
-    shipped = skills.available(extra=plugins.loaded(config.plugins, config.data_dir).skills)
+    shipped = skills.guides(plugins.loaded(config.plugins, config.data_dir).skills, web=web_turn)
     guides = osskills.available(osskills.catalog(), channel, coding=coding)
-    skill_values = skills.values_for(config, part_chars=write_part_chars(limits))
 
     def read_skill(found: tuple[skills.Skill, ...]) -> Operation:
-        return skills.skill_operation(found, max_chars=limits.tool_text_chars, values=skill_values)
+        return skills.skill_operation(
+            found,
+            max_chars=limits.tool_text_chars,
+            values=skills.values_for(config, part_chars=write_part_chars(limits)),
+        )
 
     shown = chat_pictures() if channel == "chat" else None
     memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
@@ -1035,9 +1030,11 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             limits.reply_tokens * CHARS_PER_REPLY_TOKEN, allow_repeat=channel == "voice"
         ),
     ]
+    if web_turn and "browser_preview" in off:
+        off = {*off, "browser_act"}
     ops = [op for op in ops if op.name not in off]
     online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
-    usable = skills.usable(shipped, offered.__contains__)  # a skill needing a missing tool is out
+    usable = skills.filtered(shipped, offered, offered_lines)
     if usable != shipped:
         ops = [read_skill(usable) if op.name == "read_skill" else op for op in ops]
         ops = [op for op in ops if usable or op.name != "read_skill"]
@@ -1410,6 +1407,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     model_client: StrataModel | None = None,
     additional: Sequence[Operation] = (),
     web_found: Found | None = None,
+    web_registry: Callable[[Registry], Registry] | None = None,
+    web_checks: Callable[[], str] = str,
     web_owner: bool = False,
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
@@ -1417,19 +1416,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
 ) -> Jarvis:
     """Assemble the agent from the config.
 
-    `via` marks every audit event of this agent with where its requests come from ("chat", "ask",
-    "acp", `VOICE_VIA` for the voice service, which the chat shows only with `[channels] shared`
-    on). The chat and `jarvis acp` get the chat's limits and written replies; only the chat keeps
-    its conversation across sessions (`chat.resume`; an ACP session has its own, and none is kept).
-    `session` marks the agent's audit events too, so a window can tell its own from others'. With
-    `units` (the model server's systemd unit) the agent follows the mode Jarvis is in and can switch
-    it; without, it stays in the normal mode. With `mode` it stays in that mode whatever Jarvis is
-    in (`jarvis acp --coding`): it holds the answering mark and notes use of the shared model, with
-    mode switches disabled. With `conversation_mode` the agent keeps a mode of its own instead,
-    starting there (the web chat's, kept with each chat): `switch_model` moves it without a
-    model server, and `mode_changed` hears each switch (`ConversationModes`). `coding_only` are
-    offered in coding mode alone, `additional` in both. `listening` provides the PC audio for
-    `pc_audio_listen`. In the live voice service, `pc_enabled` selects the matching setup.
+    `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
+    Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
+    registry with the same per-request checks. `coding_only` adds tools just in Coding.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1529,6 +1518,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             reloads=not own_mode,
         )
         registry = hearing.gate_pc_tools(registry, pc_enabled)
+        if via == "web" and web_registry is not None:
+            registry = web_registry(registry)
         prompt = system_prompt(
             cfg,
             channel,
@@ -1543,6 +1534,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             if model_client is not None or (shared_profile and model.remote)
             else strata_model(cfg, key)
         )
+        prompt += web_checks()
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
     fresh = via == "chat" and not config.chat.resume  # a chat window that starts anew

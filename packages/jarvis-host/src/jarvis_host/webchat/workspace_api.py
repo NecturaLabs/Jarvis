@@ -9,6 +9,7 @@ import base64
 import binascii
 import math
 import time
+import unicodedata
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -144,12 +145,51 @@ def files(
         size = len(content.encode("utf-8")) if isinstance(content, str) else 0
         if refused := meter.charge(profile, "download", size):
             return refused
+    if not is_list:
+        data["complete"] = not (data.get("truncated") or data.get("binary"))
+    data["versions"] = [1, 2]
     return Answer(HTTPStatus.OK, data)
+
+
+CONDITIONAL = 2
+_INCOMPLETE = Answer.error(
+    HTTPStatus.CONFLICT,
+    "This operation requires a complete text preview.",
+    more={"code": "incomplete_read"},
+)
+
+
+def _contract(body: dict[str, object], *, creating: bool = False) -> Answer | None:
+    """Version 1 callers can send a revision. Version 2 requires it for any replacement."""
+    version = body.get("version", 1)
+    if type(version) is not int or version not in {1, 2}:
+        return Answer.error(HTTPStatus.BAD_REQUEST, "Unknown workspace version.")
+    if creating:
+        if "revision" in body or (version == CONDITIONAL and body.get("overwrite")):
+            return Answer.error(HTTPStatus.BAD_REQUEST, "Use update to replace a file.")
+    elif body.get("complete", True) is not True:
+        return _INCOMPLETE
+    elif version == 1:
+        return (
+            Answer.error(HTTPStatus.BAD_REQUEST, "Invalid revision.")
+            if "revision" in body and not isinstance(body["revision"], str)
+            else None
+        )
+    elif not isinstance(body.get("revision"), str) or not body["revision"]:
+        return Answer.error(
+            HTTPStatus.PRECONDITION_REQUIRED,
+            "Read the current revision first.",
+            more={"code": "revision_required"},
+        )
+    return None
 
 
 def _failed(error: Exception, answers: dict[type[Exception], Answer]) -> Answer:
     """The answer for the first kind of error in `answers` that `error` is."""
-    return next(answer for kind, answer in answers.items() if isinstance(error, kind))
+    answer = next(answer for kind, answer in answers.items() if isinstance(error, kind))
+    if isinstance(error, WorkspaceStaleError):
+        return Answer(answer.status, {**(answer.body or {}), "code": "stale_revision"})
+    return answer
 
 
 _CHANGE_ERRORS: dict[type[Exception], Answer] = {
@@ -168,6 +208,7 @@ _SAVE_ERRORS: dict[type[Exception], Answer] = {
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be saved."),
 }
 _CREATE_ERRORS: dict[type[Exception], Answer] = {
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, "Read the file again before replacing."),
     **_CHANGE_ERRORS,
     WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
     FileExistsError: Answer.error(HTTPStatus.CONFLICT, "A file at that path already exists."),
@@ -188,6 +229,7 @@ _UPDATE_ERRORS: dict[type[Exception], Answer] = {
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be updated."),
 }
 _DELETE_ERRORS: dict[type[Exception], Answer] = {
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, "Read the file again before deleting."),
     **_CHANGE_ERRORS,
     ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Use a valid workspace path to delete."),
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be deleted."),
@@ -218,6 +260,8 @@ def _change(
     profile: str,
     change: Callable[[Path], dict[str, object]],
     errors: dict[type[Exception], Answer],
+    *,
+    require_complete: str = "",
 ) -> Answer:
     """Make one change to the profile's workspace while no chat or other change uses it."""
     if chat.sandbox is None:
@@ -225,7 +269,12 @@ def _change(
     workspaces = chat.sandbox.workspaces
     try:
         with chat.workspace_change(profile):
-            return Answer(HTTPStatus.OK, change(workspaces.mount(profile)))
+            mount = workspaces.mount(profile)
+            if require_complete:
+                current = read_preview(mount, require_complete)
+                if current["binary"] or current["truncated"]:
+                    return _INCOMPLETE
+            return Answer(HTTPStatus.OK, change(mount))
     except (
         ChatBusyError,
         WorkspaceError,
@@ -294,6 +343,8 @@ def save(
     meter: Meter | None = None,
 ) -> Answer:
     """Save edited text over a workspace file whose revision still matches."""
+    if problem := _contract(body):
+        return problem
     rel, content, revision = body.get("path"), body.get("content"), body.get("revision")
     if not isinstance(rel, str) or not isinstance(content, str) or not isinstance(revision, str):
         if chat.sandbox is None:
@@ -306,7 +357,11 @@ def save(
     if meter is not None and (refused := meter.charge(profile, "upload", len(content.encode()))):
         return refused
     return _change(
-        chat, profile, lambda mount: write_file(mount, rel, content, revision), _SAVE_ERRORS
+        chat,
+        profile,
+        lambda mount: write_file(mount, rel, content, revision),
+        _SAVE_ERRORS,
+        require_complete=rel,
     )
 
 
@@ -321,6 +376,8 @@ def create(
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     rel = body.get("path")
+    if problem := _contract(body, creating=True):
+        return problem
     overwrite = body.get("overwrite", False)
     data = _decode_content(body)
     if not isinstance(rel, str) or not isinstance(overwrite, bool) or data is None:
@@ -350,6 +407,8 @@ def update(
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     rel = body.get("path")
+    if problem := _contract(body):
+        return problem
     revision = body.get("revision")
     data = _decode_content(body)
     if (
@@ -369,6 +428,9 @@ def update(
         profile,
         lambda mount: update_file(mount, rel, data, revision=revision),
         _UPDATE_ERRORS,
+        require_complete=unicodedata.normalize("NFC", rel)
+        if body.get("version") == CONDITIONAL
+        else "",
     )
 
 
@@ -377,14 +439,22 @@ def delete(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     rel = body.get("path")
+    if problem := _contract(body):
+        return problem
+    revision = body.get("revision")
+    if revision is not None and not isinstance(revision, str):
+        return Answer.error(HTTPStatus.BAD_REQUEST, "Invalid revision.")
     recursive = body.get("recursive", False)
     if not isinstance(rel, str) or not isinstance(recursive, bool):
         return Answer.error(HTTPStatus.BAD_REQUEST, "Choose a workspace path to delete.")
     return _change(
         chat,
         profile,
-        lambda mount: delete_file(mount, rel, recursive=recursive),
+        lambda mount: delete_file(mount, rel, recursive=recursive, revision=revision),
         _DELETE_ERRORS,
+        require_complete=unicodedata.normalize("NFC", rel)
+        if body.get("version") == CONDITIONAL
+        else "",
     )
 
 

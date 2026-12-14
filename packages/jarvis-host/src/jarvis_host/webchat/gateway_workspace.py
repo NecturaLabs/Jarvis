@@ -147,6 +147,14 @@ class WorkspaceGateway:
             "/gateway/v1/workspace/delete": lambda: workspace_api.delete(self.chat, auth, body),
         }
         handler = handlers.get(path)
-        if handler is None:
-            return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
-        return handler()
+        # The upload can span an account change or a device revocation.
+        current = authenticate(self.devices, headers, standing)
+        if isinstance(current, workspace_api.Answer):
+            return current
+        if auth != current:
+            return workspace_api.Answer.error(HTTPStatus.FORBIDDEN, "Account changed.")
+        return (
+            handler()
+            if handler
+            else workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
+        )

@@ -184,7 +184,12 @@ def create_artifact(
     answer = workspace_api.create(
         chat,
         profile,
-        {"path": rel, "content": content, "overwrite": overwrite},
+        {
+            **{key: body[key] for key in ("version", "revision") if key in body},
+            "path": rel,
+            "content": content,
+            "overwrite": overwrite,
+        },
         meter=workspace_api.Meter(usage),
     )
     if answer.status != HTTPStatus.OK or answer.body is None:
@@ -233,7 +238,7 @@ def delete_artifact(
         validate_artifact_path(rel)
     except ValueError:
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
-    answer = workspace_api.delete(chat, profile, {"path": rel})
+    answer = workspace_api.delete(chat, profile, {**body, "path": rel, "recursive": False})
     if answer.status == HTTPStatus.OK:
         store.remove(profile, rel)
     return answer

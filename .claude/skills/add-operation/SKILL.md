@@ -97,6 +97,14 @@ Mirror the existing tests of the module (`tests/test_spotify_ops.py`, `tests/tes
 
 Each new test is seen failing first (break the operation, watch it fail, restore).
 
+For Web operations, capture the actual worker request in Normal and Coding with the tool
+enabled and denied. Check the rendered skill and all continued lines. Keep preview input
+on the private origin. Test missing assets, stale references, and the shell refusal after
+outside content. Bind workspace writes to the revision delivered to the model. Cover a
+competing edit and restart before and after the write. Record only what the worker
+observed and verify that the Files tab and shared artifacts expose no recovery state.
+Measure both modes with `uv run python tools/prompt_size.py --channel web --json`.
+
 ## 3. Docs
 
 - `docs/configuration.md` `[boundaries.classes]` when switching it off matters to the owner; `README.md` "What it does today";

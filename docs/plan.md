@@ -52,6 +52,10 @@ is token-budgeted and summarized (plan: about 10 turns), speech allows 8 model c
 trailing silence ends an utterance (plan: 1.0 s). Kokoro is the default voice; Piper is still supported
 behind the same speech setting, as the Piper-licence risk below asked.
 
+Web workers check a static build against an asset manifest, keep per-chat action receipts
+and bind edits to the revision read. See [Web profiles](web-chat.md#profiles-and-tools)
+and [restart behavior](web-chat.md#restarts).
+
 ## Owner requirements (fixed)
 
 - Always running; wakes on "Hey Jarvis" (bare "Jarvis" later, optional).

@@ -47,6 +47,9 @@ class Message(TypedDict):
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
     """Move a deleted chat's transcript under `transcripts/deleted/` without following symlinks."""
     folder = root / "state" / "jarvis" / "transcripts"
+    if SESSION_ID.fullmatch(session):
+        with contextlib.suppress(OSError):
+            (folder.parent / "checks" / f"{session}.json").unlink(missing_ok=True)
     src = folder / f"{session}{SUFFIX}"
     if not src.is_file() and not src.is_symlink():
         src = folder / f"{session}{COLD_SUFFIX}"  # compressed while its chat was quiet
@@ -324,6 +327,19 @@ class Chats:
                     asked["sent"] = at
                 messages.extend((asked, answer))
             return row[0], messages
+
+    def has_reply(self, key: str, session: str, sent_ms: int) -> bool:
+        """Check for a committed turn left behind by a crash before the final event."""
+        with self._open() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM turn_sent s JOIN turn t ON t.seq=s.turn "
+                    "JOIN chat_session c ON c.chat=t.chat "
+                    "WHERE t.chat=? AND c.session=? AND s.at=? LIMIT 1",
+                    (key, session, sent_ms),
+                ).fetchone()
+                is not None
+            )
 
     def reply_image(self, key: str) -> tuple[str, bytes] | None:
         """Read a saved image only from this authenticated profile's database."""

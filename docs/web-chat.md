@@ -217,6 +217,31 @@ PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only und
 destination checks and closes when the turn ends; in Coding mode, `browser_preview` and
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
+Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
+result. For new interfaces and redesigns, the worker can read one design guide. It covers
+layout, type, contrast, keyboard navigation and motion. React performance advice applies
+to React projects. Apple conventions apply to Apple targets and Apple-inspired designs.
+A separate guide covers testing the rendered page when preview controls are available.
+
+Run short build and test commands before opening the static preview. A command that
+exceeds 8 KiB of output stops. For a verbose build, redirect its output to a scratch file,
+save the exit status, print a short tail and exit with that status. Closing stdout early
+does not end the time limit or disable Stop.
+
+Open the output directory, including its assets. The worker checks the files against a
+manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
+eligible assets. Hidden files, dependencies under `node_modules`, links and private files
+stay out. The preview URL is private. A changed build needs a new preview.
+
+In a preview, `browser_act` accepts a fresh element reference, a key, horizontal and vertical
+wheel deltas, a viewport size, reload or an observation. A check compares the requested
+condition with page geometry, focus or dialog state. Page errors and failed resources appear
+with the observation. A passing command proves only its exit status. A page load cannot
+establish that a control works or that a backend accepted a transaction. A screenshot alone
+does not establish that the model inspected the picture. After outside research or a preview,
+a blocked rebuild and any remaining failures belong in the reply. A new user request can
+run the build and repeat those checks.
+
 Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The worker has
 no speech engine or graphics card, so it hands the call to the server, which watches it as the
 desktop Jarvis does and sends back the transcript and frames. The server checks the call again: a
@@ -241,6 +266,25 @@ same sanitized Markdown view as chat replies (no raw HTML and no remote image fe
 image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the browser with a
 click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
+
+### Conditional changes
+
+All chats in a profile use the same workspace. A Web agent has to read an existing file
+through the last page before changing it. For a write or command, the model must quote
+the part of the current request that calls for it. On the first such proposal, the
+worker also checks the request with the same model, without tools, file contents or
+web results. It repeats the check when you steer the request. The check counts toward
+usage. An unclear answer leaves the workspace unchanged. For a whole-file replacement it receives a
+summary of removals and must return the review code for those exact bytes and revision.
+An exact edit needs a unique match, including overlaps. A command can change files too.
+The worker compares file revisions before and after it and can undo a retained change only
+while its result is unchanged. The service excludes other profile writers during a turn.
+
+The gateway accepts `"version": 2` on the existing workspace routes. Create is exclusive.
+Update and single-file delete require the `revision` from the current file. A missing
+revision returns 428. A mismatch returns 409 with `stale_revision`. Refresh and review
+the change before retrying. Version 2 rejects updates and deletes with 409
+`incomplete_read` when the text preview is truncated or binary. Unversioned calls retain their existing contract. No stored data changes.
 
 ## Page hosted apart
 
@@ -362,12 +406,14 @@ the desktop uses apply to every profile; the profile's own copy of them is ignor
 
 On SIGTERM the service takes no new request (it says "Jarvis is restarting. Try again in a
 moment."), keeps each running run's latest checkpoint and event file, ends its worker without
-telling the page the run stopped, and exits. The agent makes a checkpoint at every compaction and
-every 8 model calls, so a restart loses at most a few steps. On the next start the service finds
-runs that were cut (not stopped) and resumes each by itself in a new worker (`"resume"` in the
-request): the event numbers continue, a `resumed` event (`after_s`) tells the page, and the page
-follows it as it would any run. A run that a restart cut three times is given up, as is one whose
-profile is gone.
+telling the page the run stopped, and exits. The Web worker checkpoints after each step
+and at compaction. The next worker compares the saved request and checkpoint with the
+private action record before continuing. It keeps the mode, steering order, outside sources,
+elapsed time and used calls. If an action may have run after the checkpoint or the record
+is damaged, the reply reports an interruption. Jarvis leaves the workspace in place for
+inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
+recovery. Event numbers continue across restart. Following an existing run from another
+tab only replays events and never repeats the work.
 
 The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
 no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`

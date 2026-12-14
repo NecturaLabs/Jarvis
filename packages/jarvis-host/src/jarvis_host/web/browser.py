@@ -48,6 +48,7 @@ from jarvis.web.page import (
     hidden_parts,
     without_hidden,
 )
+from jarvis_host.web import inspection
 from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
@@ -332,6 +333,30 @@ def _field(row: Mapping[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _diagnostics(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
+    """Validate the payloads of the three diagnostic commands before using them.
+
+    Raises:
+        BrowserError: the browser returned incomplete observations.
+    """
+    try:
+        data = rows[1]["result"]["result"]
+        messages = rows[2]["result"]["messages"]
+        errors = rows[3]["result"]["errors"]
+    except KeyError, TypeError, IndexError:
+        msg = "The preview diagnostics were incomplete."
+        raise BrowserError(msg) from None
+    if not isinstance(data, dict) or not isinstance(messages, list) or not isinstance(errors, list):
+        msg = "The preview diagnostics were invalid."
+        raise BrowserError(msg)
+    warnings = [
+        str(m.get("text", ""))[:160]
+        for m in messages[-20:]
+        if isinstance(m, dict) and m.get("type") in {"error", "warning"}
+    ]
+    return data, (warnings + [str(e)[:160] for e in errors[-3:]])[-4:]
+
+
 class Browser:
     """One headless browser session, started on first use and closed when idle."""
 
@@ -347,6 +372,7 @@ class Browser:
         origin: str = "",
         on_close: Callable[[], None] | None = None,
         actions: tuple[str, ...] = (),
+        preview_build: Callable[[], str] | None = None,
     ) -> None:
         """Drive `program` (agent-browser's full path), keeping its throwaway files under `root`.
 
@@ -355,7 +381,12 @@ class Browser:
         `actions` are the ones its policy allows beyond `ALLOWED_ACTIONS` (`PageBrowser`'s).
         """
         super().__init__()
-        self._actions = (*ALLOWED_ACTIONS, *actions)
+        self.preview_build = preview_build if origin else None
+        self._actions = (
+            *ALLOWED_ACTIONS,
+            *actions,
+            *(inspection.ACTIONS if self.preview_build else ()),
+        )
         self._origin = origin
         self._program = program
         self._root = root
@@ -645,6 +676,8 @@ class Browser:
         if proxy is not None and proxy.was_refused(parts.hostname or "", port):
             msg = "that address is not a public web address, so it isn't opened"
             raise BrowserError(msg)
+        if self.preview_build is not None:
+            self._checked(address)
         hidden = hidden_parts(_field(html, "html"), MAX_NAME)
         page_text = without_hidden(_field(text, "text"), hidden)[:MAX_OUTPUT]
         elements, links = _shown(snapshot, hidden)
@@ -834,6 +867,47 @@ class Browser:
             msg = "the page changed since; look at it again before acting"
             raise BrowserError(msg)
         return view, rows[look:]
+
+    def preview_action(self, commands: list[list[str]], url: str) -> View:
+        """Send a typed preview action only while the bound document is still open.
+
+        Raises:
+            BrowserError: the preview closed or changed.
+        """
+        with self._lock:
+            self._still_open()
+            if not self._origin or self._view is None or self._view.url != url:
+                msg = "Open the preview again before acting."
+                raise BrowserError(msg)
+            self._checked(url)
+            check = self._batch([["get", "url"]])
+            self._done(check, 1, "check the preview")
+            if _field(check[0], "url") != url:
+                msg = "The preview changed. Open it again."
+                raise BrowserError(msg)
+            return self._act(commands, "check the preview", acting=bool(commands))
+
+    def observe(self) -> dict[str, Any]:
+        """Read fixed diagnostics in the single-origin browser. All returned data is untrusted.
+
+        Raises:
+            BrowserError: the document moved or the observation is missing.
+        """
+        with self._lock:
+            self._still_open()
+            if self.preview_build is None or self._view is None:
+                return {}
+            rows = self._batch(
+                [["get", "url"], ["eval", inspection.OBSERVE], ["console"], ["errors"]]
+            )
+            self._done(rows, 4, "inspect the preview")
+            data, errors = _diagnostics(rows)
+            if _field(rows[0], "url") != self._view.url:
+                msg = "The preview changed. Open it again."
+                raise BrowserError(msg)
+            data["errors"] = errors
+            self._idle()
+            return data
 
     def click(self, expect: Element, url: str, href: str | None = None) -> View:
         """Click an element the owner agreed to, if the page still shows it, and return the page.

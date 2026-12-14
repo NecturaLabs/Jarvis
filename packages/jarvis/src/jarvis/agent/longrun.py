@@ -218,7 +218,7 @@ class AgentLongRun(AgentUsage):
         """Count a model call that did not end the request toward the guard, and checkpoint it."""
         turn.idle = 0 if turn.progressed else turn.idle + 1
         turn.progressed = False
-        if turn.model_calls - turn.checkpointed >= CHECKPOINT_EVERY:
+        if hooks.checkpoint_each_step or turn.model_calls - turn.checkpointed >= CHECKPOINT_EVERY:
             self._checkpoint(turn, hooks)
 
     # --- keeping the request in room -----------------------------------------------------
@@ -552,6 +552,13 @@ class AgentLongRun(AgentUsage):
             "elapsed_s": float(self._clock() - turn.started),
             "thorough": turn.thorough,
         }
+        if hooks.checkpoint_each_step:
+            snapshot["budget"] = {
+                "calls": turn.calls,
+                "lookups": turn.lookups,
+                "model_calls": turn.model_calls,
+                "steps": turn.steps_used,
+            }
         self._tell(hooks.checkpoint, snapshot)
 
     @staticmethod
@@ -585,6 +592,15 @@ class AgentLongRun(AgentUsage):
         The model then carries on from the summary and the calls made since (`ledger`) as it does
         after a condensing, with the todo list set again where the front end shows it.
         """
+        if (
+            turn.hooks
+            and turn.hooks.checkpoint_each_step
+            and isinstance(budget := snapshot.get("budget"), dict)
+        ):
+            turn.calls = int(budget["calls"])
+            turn.lookups = int(budget["lookups"])
+            turn.model_calls = int(budget["model_calls"])
+            turn.steps_used = int(budget["steps"])
         for words in _strings(snapshot.get("steers")):
             if words.strip():
                 turn.steered.append(words)

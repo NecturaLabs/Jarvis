@@ -7,7 +7,10 @@ in); like every action they run unasked (ADR 0041). The fences around the browse
 in `jarvis_host.web.browser`.
 """
 
+import json
 import unicodedata
+from dataclasses import replace
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -21,6 +24,7 @@ from jarvis.operations import (
 )
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis_host.web import inspection
 from jarvis_host.web.browser import (
     MAX_PARTS,
     TYPABLE,
@@ -148,6 +152,8 @@ def act_summary(args: dict[str, Any]) -> str:
 
     A link's words say where it goes as well: its name alone can say anything.
     """
+    if args.get("action", "element") != "element":
+        return f"preview {args['action']}"
     words = " ".join(str(args.get("text", "")).split())
     if not words:
         return f"click {_where(args)}{_goes_to(args)}"
@@ -184,6 +190,9 @@ class BrowserOps:
         self._shown = shown
         self._start_preview = preview
         self._act_preview_only = act_preview_only
+        self._generation = 0
+        self._serial = 0
+        self._references: dict[str, str] = {}
         self._preview: Browser | None = None  # the open preview, while the model works in it
         self._preview_origin = ""  # its server's scheme and host, while it is open
 
@@ -196,16 +205,41 @@ class BrowserOps:
         """Close the open preview, if any, and drive the web session again."""
         preview, self._preview = self._preview, None
         self._preview_origin = ""
+        self._references.clear()
         self._browser = self._web
         if preview is not None:
             preview.close()
 
     # --- reading ----------------------------------------------------------------------------
 
+    def _fresh(self, elements: tuple[Element, ...]) -> tuple[Element, ...]:
+        self._references.clear()
+        displayed: list[Element] = []
+        for element in elements:
+            self._serial += 1
+            ref = f"e{self._serial}"
+            self._references[ref] = element.ref
+            displayed.append(replace(element, ref=ref))
+        return tuple(displayed)
+
+    def _native(self, value: object) -> str:
+        ref = _ref(value)
+        if not self._act_preview_only or self._preview is None:
+            return ref
+        if ref not in self._references:
+            msg = "This reference expired. Use the latest preview."
+            raise OperationError(msg)
+        return self._references[ref]
+
     def _page(self, view: View, part: int = 1) -> Result:
         """Word what a page shows: its address, a part of its text and the elements it offers."""
         head = f"Page {view.title} ({view.host}): {view.url}" if view.title else f"Page {view.url}"
-        listed, count = _listed(view.elements, self._room // ELEMENT_SHARE)
+        elements = view.elements
+        if self._act_preview_only and self._preview is not None:
+            self._generation += 1
+            elements = self._fresh(elements)
+            head = f"Private static preview {urlsplit(view.url).path}: {view.title}"
+        listed, count = _listed(elements, self._room // ELEMENT_SHARE)
         room = max(self._room - len(head) - len(listed) - 200, 200)
         parts = _parts(view.text, room)
         number = min(part, len(parts))
@@ -227,6 +261,8 @@ class BrowserOps:
             total = len(view.elements)
             more = f", the first {count} of {total}" if count < total else ""
             lines.extend((f"Elements{more}:", listed))
+        if self._act_preview_only and self._preview_origin:
+            lines = [line.replace(self._preview_origin, "[preview]") for line in lines]
         return Result(cut_inert("\n".join(lines), self._room), Origin.WEB, note=" ".join(notes))
 
     def open(self, args: dict[str, Any]) -> Result:
@@ -259,7 +295,7 @@ class BrowserOps:
             url = self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
-            address = self._browser.link(_ref(link)) if link else url
+            address = self._browser.link(self._native(link)) if link else url
             return self._page(self._browser.open(address), part)
         except BrowserError as exc:
             raise OperationError(f"the page could not be opened: {exc}") from exc
@@ -278,14 +314,19 @@ class BrowserOps:
         if self._start_preview is None:
             msg = "previews are not offered here"
             raise OperationError(msg)
-        session, address = self._start_preview(str(args["path"]))
         self._end_preview()
+        session, address = self._start_preview(str(args["path"]))
         self._preview = self._browser = session
         self._preview_origin = _origin(address)
         try:
-            return self._page(session.open(address), int(args.get("part", 1)))
+            page = self._page(session.open(address), int(args.get("part", 1)))
+            result = self._observed(page, {}, "") if session.preview_build is not None else page
         except BrowserError as exc:
+            self._end_preview()
             raise OperationError(f"the preview could not be opened: {exc}") from exc
+        if not result.ok:
+            self._end_preview()
+        return result
 
     def screenshot(self, args: dict[str, Any]) -> Result:
         """Show the owner one screen of the open page in the chat.
@@ -304,7 +345,11 @@ class BrowserOps:
         try:
             data = self._browser.screenshot(part)
             picture = prepare(data, view.title or view.host, max_side=SHOWN_SIDE)
-            path = self._shown.keep(picture)
+            path = (
+                self._shown.keep(picture)
+                if not (self._act_preview_only and self._preview is not None)
+                else None
+            )
             # The model checks what it built. Its name is Jarvis's own: a page's title is the
             # page's words, and the picture's name reaches the model outside any data wrapper.
             look = prepare(data, f"screen {part}")
@@ -315,6 +360,8 @@ class BrowserOps:
         except OSError as exc:
             msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
             raise OperationError(msg) from exc
+        if path is None:
+            return Result(f"Private preview capture {part}.", Origin.WEB, look=look)
         return Result(
             f"Screen {part} of {view.host}.",
             Origin.WEB,
@@ -337,14 +384,23 @@ class BrowserOps:
         The call acts only if the element and its page are still there.
 
         Raises:
-            OperationRefusedError: text is to be typed into a password, hidden or file field, or
-                acting on public websites is disallowed here (refused before anything is done).
             OperationError: no page is open, the page shows no such element, or text is to be
                 typed into an element that takes none.
         """
         self._check_act_allowed()
         view = self._browser.view
-        ref = _ref(args.get("element", ""))
+        if self._act_preview_only:
+            commands = inspection.commands(args)
+            if view is None:
+                msg = "Open a fresh preview."
+                raise OperationError(msg)
+            args = {**args, "generation": self._generation}
+            if args.get("action", "element") != "element":
+                return {**args, "commands": commands, "page": view.url}
+        return self._bind_element(args, view)
+
+    def _bind_element(self, args: dict[str, Any], view: View | None) -> dict[str, Any]:
+        ref = self._native(args.get("element", ""))
         element = view.element(ref) if view is not None else None
         if view is None or element is None:
             msg = "the page shows no such element now. Open the page again."
@@ -392,9 +448,32 @@ class BrowserOps:
             OperationError: the page changed, or the click or typing failed.
         """
         self._check_act_allowed()
-        expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
+        if self._act_preview_only and args.get("generation") != self._generation:
+            msg = "The preview changed. Use the latest view."
+            raise OperationError(msg)
         page, words = str(args["page"]), str(args.get("text", "")).strip()
         try:
+            before = self._browser.observe() if self._act_preview_only else {}
+            view = self._apply(args, page, words)
+            result = self._page(view)
+        except UncertainActionError as exc:
+            raise UncertainOutcomeError(f"Not known whether that happened: {exc}.") from exc
+        except BrowserError as exc:
+            raise OperationError(f"that could not be done on the page: {exc}") from exc
+        if not self._act_preview_only or self._browser.preview_build is None:
+            return result
+        try:
+            return self._observed(result, before, str(args.get("expect", "")))
+        except BrowserError as exc:
+            self._end_preview()
+            msg = "The input was sent but the result could not be checked."
+            raise UncertainOutcomeError(msg) from exc
+
+    def _apply(self, args: dict[str, Any], page: str, words: str) -> View:
+        if "commands" in args:
+            view = self._browser.preview_action(args["commands"], page)
+        else:
+            expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
             if words:
                 view = self._browser.fill(
                     expect, page, words, submit=bool(args.get("submit", True))
@@ -402,11 +481,33 @@ class BrowserOps:
             else:
                 goes_to = args.get("goes_to")
                 view = self._browser.click(expect, page, None if goes_to is None else str(goes_to))
-        except UncertainActionError as exc:
-            raise UncertainOutcomeError(f"Not known whether that happened: {exc}.") from exc
-        except BrowserError as exc:
-            raise OperationError(f"that could not be done on the page: {exc}") from exc
-        return self._page(view)
+        return view
+
+    def _observed(self, result: Result, before: dict[str, Any], check: str) -> Result:
+        after = self._browser.observe()
+        digest = self._browser.preview_build
+        build = digest() if digest else ""
+        complete = bool(build and after.get("status") == HTTPStatus.OK and not after.get("failed"))
+        ok = complete and (not check or inspection.compare(before, after, check))
+        measured = json.dumps(after, ensure_ascii=False)[:1200].replace(
+            self._preview_origin, "[preview]"
+        )
+        report = f"Build {build[:12] or 'incomplete'}. {measured}\n{result.text}"
+        note = result.note
+        if not complete:
+            note = "A preview asset or response was missing. Check the build and reopen it."
+        elif check:
+            note = f"Measured {check}: {'passed' if ok else 'failed'}. {note}"
+        return inspection.Observation(
+            cut_inert(report, self._room),
+            Origin.WEB,
+            ok=ok,
+            note=note,
+            acted=bool(before),
+            build=build,
+            check=check,
+            measured=measured,
+        )
 
     # --- the operations ---------------------------------------------------------------------
 
@@ -486,15 +587,22 @@ class BrowserOps:
                 [
                     Operation(
                         "browser_act",
-                        act_desc,
+                        act_desc
+                        + (
+                            " Or action key (key), wheel (dx, dy), resize (width, "
+                            "height), reload or observe. Set expect to test one result."
+                            if self._act_preview_only
+                            else ""
+                        ),
                         {
                             "type": "object",
                             "properties": {
+                                **(inspection.properties() if self._act_preview_only else {}),
                                 "element": _REF,
                                 "text": {"type": "string", "maxLength": MAX_TEXT},
                                 "submit": {"type": "boolean"},
                             },
-                            "required": ["element"],
+                            "required": [] if self._act_preview_only else ["element"],
                             "additionalProperties": False,
                         },
                         self.act,
@@ -521,6 +629,9 @@ class BrowserOps:
                         "additionalProperties": False,
                     },
                     self.screenshot,
+                    prepare=(lambda args: {**args, "private_preview": self._preview is not None})
+                    if self._act_preview_only
+                    else None,
                     side_effect=False,
                     spoken_summary=lambda _a: "show you the page",
                 )

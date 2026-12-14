@@ -222,6 +222,7 @@ class TurnState:
     idle: int = 0
     progressed: bool = False
     stalled: bool = False
+    steps_used: int = 0
     model_calls: int = 0  # model calls that answered: a checkpoint is taken every few
     checkpointed: int = 0  # ... the count at the last one
     # What a long run needs to carry on after its messages were condensed or lost (`longrun`).

@@ -9,6 +9,7 @@ import math
 import queue
 import sys
 import threading
+from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 from jarvis import config, paths
@@ -21,15 +22,16 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.efforts import KNOWN, Routing
-from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis_host.activity import progress_parts
-from jarvis_host.app import build
+from jarvis_host.app import build, files_boundary
 from jarvis_host.cli.common import setup_logging
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.webchat import shell
+from jarvis_host.webchat.proof import INTERRUPTED, Proof
 from jarvis_host.webchat.reply_images import ShownImages
 from jarvis_host.webchat.shell import operation
 from jarvis_host.webchat.steps import COMPACTING, OperationSteps
@@ -49,6 +51,7 @@ if TYPE_CHECKING:
     from jarvis.agent import Agent
     from jarvis.config import Effort
     from jarvis.memory import Turn
+    from jarvis.operations import Request
     from jarvis_host.web.ops import Found
     from jarvis_host.webchat.store import Message
 
@@ -473,6 +476,7 @@ def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to
     *,
     turns: ModelTurns | None = None,
     report: Callable[[dict[str, object]], None] | None = None,
+    proof: Proof | None = None,
 ) -> Hooks:
     """Build agent hooks that relay drafts, shown images, live step/progress events and steers.
 
@@ -481,29 +485,31 @@ def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to
     (`{"context": ...}`, `{"compacted": ...}`, `{"checkpoint": ...}`). A hook this version of
     the agent does not have is left out.
     """
-    operations = OperationSteps()
+    operations = OperationSteps(count=proof.record.step if proof else 0)
+    deliver = on_step or (lambda _step: None)
 
     def _recorded(entry: dict[str, object]) -> None:
         if shown is not None:
             shown.record(entry)
-        if on_step is not None:
-            if payload := operations.event(entry):
-                on_step(payload)
-            elif (label := COMPACTING.get(str(entry.get("event")))) is not None:
-                on_step({"kind": "status", "label": label})
+        payload = operations.event(entry)
+        if proof:
+            proof.event(entry, operations.count)
+        if payload:
+            deliver(payload)
+        elif (label := COMPACTING.get(str(entry.get("event")))) is not None:
+            deliver({"kind": "status", "label": label})
 
     def _relayed(payload: dict[str, object] | None) -> None:
-        if payload is not None and on_step is not None:
-            on_step(payload)
+        if payload is not None:
+            deliver(payload)
 
     def _progress(info: Progress) -> None:
         operations.progress(info)
-        if on_step is not None:
-            _emit_progress_step(info, on_step)
+        _emit_progress_step(info, deliver)
 
     hooks = Hooks(
         preview=preview,
-        recorded=_recorded if (shown is not None or on_step is not None) else None,
+        recorded=_recorded,
         progress=_progress if on_step is not None else None,
         call_shown=(lambda info: _relayed(operations.call(info))) if on_step is not None else None,
         thought=(lambda text: _relayed(operations.thought(text))) if on_step is not None else None,
@@ -511,11 +517,13 @@ def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to
         steering=steers.waiting if steers is not None else lambda: False,
         steer_cuts_answer=False,  # typed steers never cut an answer already on the page
     )
-    return dataclasses.replace(hooks, **_long_run_hooks(turns, report))
+    return dataclasses.replace(hooks, **_long_run_hooks(turns, report, proof))
 
 
 def _long_run_hooks(
-    turns: ModelTurns | None, report: Callable[[dict[str, object]], None] | None
+    turns: ModelTurns | None,
+    report: Callable[[dict[str, object]], None] | None,
+    proof: Proof | None = None,
 ) -> dict[str, object]:
     """Return the long-run hooks a request gives the agent's `Hooks`."""
     given: dict[str, object] = {}
@@ -524,8 +532,58 @@ def _long_run_hooks(
     if report is not None:
         given["context"] = lambda info: report({"context": info})
         given["compacted"] = lambda info: report({"compacted": info})
-        given["checkpoint"] = lambda snapshot: report({"checkpoint": snapshot})
+        given["checkpoint_each_step"] = proof is not None
+        given["checkpoint"] = lambda snapshot: report(
+            {"checkpoint": proof.snapshot(snapshot) if proof else snapshot}
+        )
     return given
+
+
+def _change_check(model: StrataModel, turns: ModelTurns | None) -> Callable[[Request], bool]:
+    """Check user intent once, on demand, with the same metered model and no tools or results."""
+    decision: tuple[str, bool] | None = None
+
+    def requested(request: Request) -> bool:
+        nonlocal decision
+        words = request.words
+        if decision and decision[0] == words:
+            return decision[1]
+        decision = (words, False)
+        if request.cancelled() or request.time_left() <= 0:
+            return False
+        instruction = (
+            "Classify the user's request. Reply CHANGE only if they ask to create, save, "
+            "modify, delete, build, fix or run something in the workspace. Questions, "
+            "ideas, plans and audits without requested changes are READ. Respect explicit "
+            "read-only instructions. If uncertain reply READ. Output one word only."
+        )
+        try:
+            with turns() if turns else contextlib.nullcontext():
+                left = min(10.0, request.time_left())
+                if left <= 0 or request.cancelled():
+                    return False
+                reply = model.chat(
+                    [
+                        {"role": "system", "content": instruction},
+                        {"role": "user", "content": words},
+                    ],
+                    [],
+                    timeout_s=left,
+                    max_tokens=6,
+                    cancelled=request.cancelled,
+                )
+        except ModelError, ModelCancelledError:
+            return False
+        allowed = (
+            reply.get("finish_reason") == "stop"
+            and str(reply.get("content", "")).strip() == "CHANGE"
+            and not reply.get("tool_calls")
+            and not request.cancelled()
+        )
+        decision = (words, allowed)
+        return allowed
+
+    return requested
 
 
 def answer(  # ruff: ignore[too-many-parameters] - one request and profile capabilities
@@ -553,6 +611,8 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     videos: bool = False,
     limits: object = None,
     resume: dict[str, object] | None = None,
+    run_id: str = "",
+    recovering: bool = False,
     turns: ModelTurns | None = None,
     report: Callable[[dict[str, object]], None] | None = None,
     window: int | None = None,
@@ -584,8 +644,10 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     if sent_pictures and len(pictures) != sent_pictures:
         return UNREAD_PICTURES
     saved = config.load()
-    unavailable = UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}
-    disabled = {**saved.boundaries.classes, **dict.fromkeys(unavailable, "deny")}
+    disabled = {
+        **saved.boundaries.classes,
+        **dict.fromkeys(UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}, "deny"),
+    }
     spotify = (
         spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
     )
@@ -620,17 +682,31 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
             "strata": saved.strata.model_copy(
-                update={**sized, **({"mode": "remote", "remote_pictures": True} if vision else {})}
+                update={**sized, "mode": "remote", "remote_pictures": vision}
             ),
             "files": web_files(saved.files),
         }
     )
+    proof = Proof(
+        files_boundary(cfg),
+        root=Path(cfg.files.workspace),
+        session=session,
+        run=run_id,
+        words=words,
+        resume=resume,
+        recovering=recovering,
+        change_check=_change_check(model, turns),
+    )
+    if proof.reconcile:
+        return INTERRUPTED
     jarvis = build(
         cfg,
         via="web",
         session="web",
         model_client=model,
         web_found=found,
+        web_registry=proof.registry,
+        web_checks=proof.guidance,
         web_owner=web_owner,
         coding_only=(operation(),) if workspace_shell else (),
         conversation_mode="coding" if mode == "coding" else "normal",
@@ -640,7 +716,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     if report is not None and jarvis.todos is not None:
         jarvis.todos.subscribe(lambda items: report({"todos": [_todo_row(item) for item in items]}))
     restored = _restore(agent, history, session, summary=summary)
-    hooks = build_hooks(preview, shown, on_step, steers, turns=turns, report=report)
+    hooks = build_hooks(preview, shown, on_step, steers, turns=turns, report=report, proof=proof)
     try:
         reply = agent.handle(words, hooks, pictures=pictures, resume=resume or None)
     finally:
@@ -649,7 +725,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         stats.update(_stats(agent))
     if remembered is not None:
         _keep_newest(agent, restored[0], remembered, had_summary=restored[1])
-    return web_reply(reply)
+    return proof.finish(web_reply(reply))
 
 
 def _restore(
@@ -770,6 +846,8 @@ def _serve_request() -> None:
         videos=request.get("videos") is True,
         limits=request.get("limits"),
         resume=resume if isinstance(resume, dict) else None,
+        run_id=str(request.get("run_id", "")),
+        recovering=request.get("recovering") is True,
         turns=turns,
         report=emit,
         window=served_window(request.get("window")),

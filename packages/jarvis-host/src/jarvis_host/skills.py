@@ -21,7 +21,7 @@ import math
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
@@ -297,7 +297,9 @@ def _owner_at(folder: str) -> tuple[Skill, ...]:
     return owner_skills(Path(folder))[0]
 
 
-def available(folder: Path | None = None, *, extra: tuple[Skill, ...] = ()) -> tuple[Skill, ...]:
+def available(
+    folder: Path | None = None, *, extra: tuple[Skill, ...] = (), web: bool = False
+) -> tuple[Skill, ...]:
     """Return every skill the model may read: the shipped ones, the owner's, then `extra`.
 
     The owner's are read once per process and folder, so the prompt and `read_skill` always
@@ -305,9 +307,28 @@ def available(folder: Path | None = None, *, extra: tuple[Skill, ...] = ()) -> t
     or chat window. `extra` is the plugins' (`plugins.loaded`), read once per process the same
     way; a name already taken is left out.
     """
-    found = (*shipped(), *_owner_at(str(owner_folder() if folder is None else folder)))
+    if web:
+        return shipped()
+    local = (s for s in shipped() if s.name not in {"frontend-design", "rendered-ui"})
+    found = (*local, *_owner_at(str(owner_folder() if folder is None else folder)))
     taken = {skill.name for skill in found}
     return (*found, *(skill for skill in extra if skill.name not in taken))
+
+
+def guides(extra: tuple[Skill, ...], *, web: bool) -> tuple[Skill, ...]:
+    """Web reads only shipped guides. Other channels keep their enabled extensions."""
+    return shipped() if web else available(extra=extra)
+
+
+def filtered(
+    found: tuple[Skill, ...], offered: set[str], render: Callable[[str, frozenset[str]], str]
+) -> tuple[Skill, ...]:
+    """Gate optional instructions using the same marks as the system prompt."""
+    names = frozenset(offered)
+    return tuple(
+        skill if skill.owner or skill.plugin else replace(skill, body=render(skill.body, names))
+        for skill in usable(found, offered.__contains__)
+    )
 
 
 def doctor_notes(folder: Path | None = None) -> list[str]:

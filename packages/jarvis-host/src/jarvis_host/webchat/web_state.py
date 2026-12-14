@@ -137,6 +137,8 @@ class WebTurn:
     """Trusted link state, audience prompt, and shown pictures for one browser turn."""
 
     previous: str = ""
+    run_id: str = ""
+    recovering: bool = False
     current: str | None = None
     web_owner: bool = False  # wording only; never part of the persisted link state
     mode: str = "normal"  # the chat's mode: what the request starts in, then what it ended in

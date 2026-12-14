@@ -157,3 +157,21 @@ def test_a_saved_todo_list_that_is_damaged_reads_as_none() -> None:
     assert read_todos("[" * 100_000) == []
     saved = json.dumps([{"content": "Plan", "status": "completed"}])
     assert read_todos(saved) == [{"content": "Plan", "status": "completed"}]
+
+
+def test_receipt_checkpoint_requires_a_complete_binding() -> None:
+    proof = {"run": "a" * 32, "digest": "b" * 64, "step": 23, "effects": 2}
+    quota = {"calls": 3, "model_calls": 7, "lookups": 1, "steps": 4}
+    snapshot = _checkpoint(version=2, proof=proof, budget=quota)
+    clean = clean_checkpoint(snapshot)
+    assert clean is not None
+    assert clean["proof"] == proof
+    assert clean["budget"] == quota
+    for bad in (
+        {"run": "../mine"},
+        {"digest": ""},
+        {"effects": -1},
+        {"step": True},
+        {"page": "localhost"},
+    ):
+        assert clean_checkpoint({**snapshot, "proof": {**proof, **bad}}) is None

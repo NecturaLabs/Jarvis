@@ -19,6 +19,7 @@ from jarvis_host.webchat.chat import (
     ChatService,
     ChatStoppedError,
 )
+from jarvis_host.webchat.queue import Queued
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.store import Chats
@@ -959,3 +960,128 @@ def test_a_stop_by_chat_while_a_run_is_being_set_up_ends_it(tmp_path: Path) -> N
     assert stopped == [True]  # the run was admitted but not launched when the stop named its chat
     _until(lambda: service.run_of("mine") is None, "the run ending")
     assert _events(run)[-1]["type"] == "stopped"
+
+
+def test_a_corrupt_checkpoint_cannot_turn_into_a_fresh_request(tmp_path: Path) -> None:
+    first, sandbox = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="c" * 32)
+    assert sandbox.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file is not None
+    file = run.file.with_suffix(".json")
+    meta = json.loads(file.read_text())
+    meta["checkpoint"] = {"version": 2, "words": "Long.", "proof": {}}
+    file.write_text(json.dumps(meta))
+    second, worker = _open()
+    worker.gate.set()
+    second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile))
+    _until(lambda: second.run_of("mine") is None, "the reconciliation ending")
+    assert worker.words == []
+    saved = chats.get(run.chat)
+    assert saved is not None
+    assert "interrupted" in saved[1][-1]["content"].lower()
+
+
+def test_restart_after_the_reply_commit_does_not_add_a_second_turn(tmp_path: Path) -> None:
+    first, worker = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="e" * 32)
+    assert worker.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file
+    meta = json.loads(run.file.with_suffix(".json").read_text())
+    chats.add(
+        run.chat,
+        "title",
+        "Long.",
+        "Saved.",
+        time.time_ns(),
+        sent=meta["sent_ms"],
+        session=meta["session"],
+    )
+    second, again = _open()
+    again.gate.set()
+    second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile))
+    _until(lambda: second.run_of("mine") is None, "restart to finish")
+    assert not again.words
+    found = chats.get(run.chat)
+    assert found
+    assert [m["content"] for m in found[1]] == ["Long.", "Saved."]
+
+
+def test_drain_never_picks_up_an_acknowledged_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, sandbox = _open()
+    sandbox.snapshot = _snapshot()
+    ready = threading.Event()
+    release = threading.Event()
+
+    def held(timeout: float | None = None) -> bool:
+        del timeout
+        ready.set()
+        release.wait(10)
+        return False
+
+    monkeypatch.setattr(sandbox.gate, "wait", held)
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Do the long thing.", request="a" * 32)
+    try:
+        assert sandbox.started.wait(5)
+        assert ready.wait(5)
+        assert first.stop("mine", run.request)
+        assert first.drain(wait_s=0) == 0
+        assert not list((tmp_path / "runs" / "mine").glob("*.json"))
+    finally:
+        release.set()
+        _until(lambda: first.run_of("mine") is None)
+    second, _ = _open()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 0
+
+
+@pytest.mark.parametrize("bad", [1.5, 10**500, -(10**20)])
+def test_invalid_recovery_timestamp_never_interrupts_startup(tmp_path: Path, bad: float) -> None:
+    first, worker = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="e" * 32)
+    assert worker.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file
+    path = run.file.with_suffix(".json")
+    meta = json.loads(path.read_bytes())
+    path.write_text(json.dumps({**meta, "sent_ms": bad}))
+    second, again = _open()
+    again.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 0
+    assert not again.words
+
+
+def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path) -> None:
+    first, worker = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="e" * 32)
+    assert worker.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file
+    meta = json.loads(run.file.with_suffix(".json").read_bytes())
+    chats.add(
+        run.chat,
+        "title",
+        "Long.",
+        "Saved.",
+        time.time_ns(),
+        sent=meta["sent_ms"],
+        session=meta["session"],
+    )
+    first.queues.add(chats.file.parent, run.chat, Queued("Next"))
+    second, again = _open()
+    again.gate.set()
+    second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile))
+    _until(lambda: second.run_of("mine") is None, "next turn to finish")
+    assert again.words == ["Next"]

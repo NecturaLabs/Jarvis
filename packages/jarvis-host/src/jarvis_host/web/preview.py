@@ -12,6 +12,7 @@ that one port and nothing else, not the internet either (ADR 0016). The folder m
 may write (`Boundary.writable`), the same rule as `write_file`.
 """
 
+import hashlib
 import hmac
 import http.server
 import mimetypes
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from jarvis_host.pc.files import Boundary
     from jarvis_host.web.browser import Runner
 
+MAX_DEPTH = 32
+MAX_ENTRIES = 10000
 MAX_FILE_BYTES = 20_000_000
 # A request must arrive within this long, and no more than this many are served at once (as the
 # proxy in front limits its own): a program on this PC needs no token to open a connection and
@@ -64,7 +67,7 @@ class FolderServer:
             NotADirectoryError: it is not a folder.
         """
         super().__init__()
-        self._allow_workspace_root = allow_workspace_root
+        self.frozen = allow_workspace_root
         self.folder = self._check_folder(folder, boundary)
         if not self.folder.is_dir():
             msg = f"{boundary.show(self.folder)} is not a folder"
@@ -73,12 +76,57 @@ class FolderServer:
         self._server: http.server.ThreadingHTTPServer | None = None
         self._root: int | None = None  # the folder, held open while it is served
         self._lock = threading.Lock()
+        self._assets: dict[tuple[str, ...], bytes] = {}
+        self._manifest = ""
+        self.missing = False
         self.header = HEADER
         self.token = secrets.token_urlsafe(24)
 
+    def _freeze(self, root: int) -> None:
+        # Walk relative to the already verified descriptor. Never open a link or device.
+        total = 0
+        entries = 0
+        assets: dict[tuple[str, ...], bytes] = {}
+        for folder, dirs, names, fd in os.fwalk(".", dir_fd=root, follow_symlinks=False):
+            entries += len(dirs) + len(names)
+            if entries > MAX_ENTRIES or len(Path(folder).parts) > MAX_DEPTH:
+                msg = "Preview a smaller build folder."
+                raise OperationError(msg)
+            dirs[:] = [
+                d for d in dirs if not d.startswith(".") and d not in {"node_modules", "lost+found"}
+            ]
+            for name in names:
+                parts = (*Path(folder).parts, name)
+                if name.startswith(".") or self._boundary.secret(self.folder.joinpath(*parts)):
+                    continue
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    continue
+                total += info.st_size
+                if total > 128 * 1024 * 1024:
+                    msg = "Preview a build folder under 128 MiB."
+                    raise OperationError(msg)
+                file = os.open(name, _FILE, dir_fd=fd)
+                try:
+                    data = _bounded(file)
+                finally:
+                    os.close(file)
+                if data is not None:
+                    assets[parts] = hashlib.sha256(data).digest()
+        digest = hashlib.sha256()
+        for parts, content in sorted(assets.items()):
+            digest.update(os.fsencode("/".join(parts)) + b"\0" + content)
+        self._manifest = digest.hexdigest()
+        self._assets = assets
+        self.missing = False
+
+    def build(self) -> str:
+        """Return this build's identifier unless an asset was unavailable."""
+        return self._manifest if self._root is not None and not self.missing else ""
+
     def _check_folder(self, folder: Path, boundary: Boundary) -> Path:
         if (
-            self._allow_workspace_root
+            self.frozen
             and boundary.workspace is not None
             and not folder.is_symlink()
             and folder.resolve() == boundary.workspace
@@ -147,6 +195,11 @@ class FolderServer:
         except OSError:
             return None
         else:
+            key = (*parts, INDEX) if directory else parts
+            if self.frozen and (
+                data is None or hashlib.sha256(data).digest() != self._assets.get(key)
+            ):
+                return None
             return (data, directory) if data is not None else None
         finally:
             for fd in opened:
@@ -184,6 +237,8 @@ class FolderServer:
             if opened != self.folder or self._check_folder(opened, self._boundary) != opened:
                 msg = "the preview folder changed before it could be opened"
                 raise FileRefusalError(msg)
+            if self.frozen:
+                self._freeze(root)
             made = http.server.ThreadingHTTPServer((LOOPBACK, 0), handler)
             startup.callback(made.server_close)
             made.daemon_threads = True
@@ -241,6 +296,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             return
         found = self.folder.read_file(self.path)
         if found is None:
+            if urlsplit(self.path).path != "/favicon.ico":
+                self.folder.missing = True
             self.send_error(404)
             return
         data, directory = found
@@ -254,6 +311,12 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        if self.folder.frozen:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'self'; "
+                "worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+            )
         self.end_headers()
         if body:
             self.wfile.write(data)
@@ -291,6 +354,7 @@ def preview_browser(
         ),
         origin=server.origin,
         on_close=server.stop,
+        preview_build=server.build if server.build() else None,
     )
 
 

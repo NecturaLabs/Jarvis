@@ -180,6 +180,8 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
             chunks.append(chunk)
             remaining -= len(chunk)
         raw = b"".join(chunks)
+        if info.st_nlink != 1 or file_revision(os.fstat(file_fd)) != file_revision(info):
+            raise OSError
     finally:
         if file_fd >= 0:
             os.close(file_fd)
@@ -189,7 +191,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
     content = preview_text(data, truncated=truncated)
     binary = content is None
     return {
-        "revision": _file_revision(info),
+        "revision": file_revision(info),
         "path": "/".join(parts),
         "name": leaf,
         "size": info.st_size,
@@ -199,7 +201,8 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
     }
 
 
-def _file_revision(info: os.stat_result) -> str:
+def file_revision(info: os.stat_result) -> str:
+    """Hash file identity and metadata, including change time, for optimistic writes."""
     fields = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     return hashlib.sha256(":".join(map(str, fields)).encode()).hexdigest()
 
@@ -259,13 +262,13 @@ def _rename_link(parent_fd: int, source: str, name: str, revision: str) -> None:
     before = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise OSError
-    if _file_revision(before) != revision:
+    if file_revision(before) != revision:
         raise WorkspaceStaleError
     if name == source:
         return
     _check_rename_siblings(parent_fd, source, name)
     current = os.stat(source, dir_fd=parent_fd, follow_symlinks=False)
-    if _file_revision(current) != revision:
+    if file_revision(current) != revision:
         raise WorkspaceStaleError
     os.link(source, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
     try:
@@ -301,47 +304,26 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     return target
 
 
-def _expect_regular_revision(parent_fd: int, leaf: str, revision: str) -> os.stat_result:
-    """Stat `leaf` in `parent_fd`, ensuring it is one unlinked regular file matching `revision`.
-
-    Raises:
-        OSError: the entry is missing or not a single-link regular file.
-        WorkspaceStaleError: the file changed since its preview was opened.
-    """
-    info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise OSError
-    if _file_revision(info) != revision:
-        raise WorkspaceStaleError
-    return info
-
-
-def _write_temp_file(parent_fd: int, name: str, mode: int, data: bytes) -> None:
-    """Create and fsync a new regular file in `parent_fd` without following symlinks."""
-    tmp_fd = os.open(
+@contextlib.contextmanager
+def _staged(parent_fd: int, mode: int, data: bytes) -> Generator[str]:
+    """Own the temporary entry only after exclusive creation, including on failed writes."""
+    name = f".jarvis-update-{uuid4().hex}.tmp"
+    fd = os.open(
         name,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
         mode,
         dir_fd=parent_fd,
     )
-    with os.fdopen(tmp_fd, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-
-
-def _replace_checked(parent_fd: int, leaf: str, data: bytes, revision: str) -> None:
-    """Write `data` to a temp file and atomically replace `leaf` only if `revision` still holds."""
-    before = _expect_regular_revision(parent_fd, leaf, revision)
-    temporary = f".jarvis-edit-{uuid4().hex}.tmp"
-    _write_temp_file(parent_fd, temporary, stat.S_IMODE(before.st_mode), data)
     try:
-        _expect_regular_revision(parent_fd, leaf, revision)
-        os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary, dir_fd=parent_fd)
-        raise
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fchmod(fd, mode & 0o777)
+            os.fsync(handle.fileno())
+        yield name
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=parent_fd)
 
 
 def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, object]:
@@ -364,7 +346,7 @@ def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, o
         raise WorkspaceTooLargeError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _replace_checked(parent_fd, parts[-1], data, revision)
+        _replace_regular(parent_fd, parts[-1], data, revision)
     finally:
         os.close(parent_fd)
     return read_preview(root, "/".join(parts))
@@ -429,28 +411,8 @@ def _file_meta(parent_fd: int, parts: list[str]) -> dict[str, object]:
         "name": leaf,
         "size": info.st_size,
         "mtime": int(info.st_mtime),
-        "revision": _file_revision(info),
+        "revision": file_revision(info),
     }
-
-
-def _place_new(parent_fd: int, temporary: str, leaf: str, *, overwrite: bool) -> None:
-    """Move `temporary` into `leaf` without following symlinks or replacing a folder/symlink.
-
-    Raises:
-        OSError: an existing entry is not a single-link regular file.
-    """
-    if not overwrite:
-        os.link(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
-        os.unlink(temporary, dir_fd=parent_fd)
-        return
-    try:
-        existing = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    else:
-        if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
-            raise OSError
-    os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
 
 
 def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -> dict[str, object]:
@@ -463,15 +425,20 @@ def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -
     if len(data) > MAX_UPLOAD_BYTES:
         raise WorkspaceTooLargeError
     parent_fd = _ensure_dir(root, parts[:-1])
-    temporary = f".jarvis-create-{uuid4().hex}.tmp"
+    leaf = parts[-1]
     try:
-        _write_temp_file(parent_fd, temporary, 0o600, data)
-        try:
-            _place_new(parent_fd, temporary, parts[-1], overwrite=overwrite)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(temporary, dir_fd=parent_fd)
-            raise
+        if overwrite:
+            try:
+                before = _expect_regular_file(parent_fd, leaf, None)
+            except FileNotFoundError:
+                pass
+            else:
+                _replace_regular(parent_fd, leaf, data, file_revision(before))
+                return _file_meta(parent_fd, parts)
+        with _staged(parent_fd, 0o600, data) as temporary:
+            os.link(
+                temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False
+            )
         return _file_meta(parent_fd, parts)
     finally:
         os.close(parent_fd)
@@ -487,23 +454,24 @@ def _expect_regular_file(parent_fd: int, leaf: str, revision: str | None) -> os.
     info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise OSError
-    if revision is not None and _file_revision(info) != revision:
+    if revision is not None and file_revision(info) != revision:
         raise WorkspaceStaleError
     return info
 
 
 def _replace_regular(parent_fd: int, leaf: str, data: bytes, revision: str | None) -> None:
-    """Write `data` to a temp file and atomically replace `leaf` after checking `revision`."""
+    """Write `data` to a temp file and atomically replace `leaf` after checking `revision`.
+
+    Raises:
+        PermissionError: the original file is read-only.
+    """
     before = _expect_regular_file(parent_fd, leaf, revision)
-    temporary = f".jarvis-update-{uuid4().hex}.tmp"
-    _write_temp_file(parent_fd, temporary, stat.S_IMODE(before.st_mode), data)
-    try:
+    revision = file_revision(before)  # legacy writes must also preserve a concurrent change
+    if not before.st_mode & stat.S_IWUSR:
+        raise PermissionError
+    with _staged(parent_fd, stat.S_IMODE(before.st_mode), data) as temporary:
         _expect_regular_file(parent_fd, leaf, revision)
         os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary, dir_fd=parent_fd)
-        raise
 
 
 def update_file(
@@ -547,12 +515,34 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
         raise OSError
 
 
-def delete_file(root: Path, rel: str, *, recursive: bool = False) -> dict[str, object]:
+def _delete_checked(parent_fd: int, leaf: str, revision: str, *, recursive: bool) -> None:
+    """A conditional delete never enters the directory or recursive removal path.
+
+    Raises:
+        ValueError: the request was for a directory or an invalid revision.
+        WorkspaceStaleError: another writer replaced the entry before the final check.
+    """
+    if recursive or not re.fullmatch(r"[0-9a-f]{64}", revision):
+        raise ValueError
+    _expect_regular_file(parent_fd, leaf, revision)
+    # Every supported writer holds the same profile lock. Check the actual directory
+    # entry again under that lock rather than handing off to an unbound tree walk.
+    if file_revision(os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)) != revision:
+        raise WorkspaceStaleError
+    os.unlink(leaf, dir_fd=parent_fd)
+
+
+def delete_file(
+    root: Path, rel: str, *, recursive: bool = False, revision: str | None = None
+) -> dict[str, object]:
     """Delete a regular file or folder inside `root` without following symlinks."""
     parts = _clean_write_parts(root, rel)
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _delete_entry(parent_fd, parts[-1], recursive=recursive)
+        if revision is None:
+            _delete_entry(parent_fd, parts[-1], recursive=recursive)
+        else:
+            _delete_checked(parent_fd, parts[-1], revision, recursive=recursive)
     finally:
         os.close(parent_fd)
     return {"deleted": "/".join(parts)}

@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import threading
 import zipfile
 from contextlib import contextmanager
@@ -476,3 +477,128 @@ def test_gateway_voice_uses_the_signed_in_profile(
     with ws_server.cli(ws_server.tester_a_token) as client:
         assert client.post("/gateway/v1/speech", json={"text": " "}).status_code == 400
         assert client.post("/gateway/v1/speech", json={"text": "hello"}).content == b"wave"
+
+
+def test_conditional_workspace_writes_are_scoped_and_never_fall_back(
+    ws_server: WorkspaceServer,
+) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        target = {"path": "text.txt", "version": 2}
+        first = cli.post(base + "create", json={**target, "content": "one"}).json()
+        change = {**target, "content": " two\r\n"}
+        assert cli.post(base + "update", json=change).status_code == 428
+        updated = cli.post(base + "update", json={**change, "revision": first["revision"]})
+        assert updated.status_code == 200
+        assert cli.post(base + "create", json={**change, "overwrite": True}).status_code == 400
+        for method in ("update", "delete"):
+            stale = cli.post(base + method, json={**change, "revision": first["revision"]})
+            assert stale.status_code == 409
+            assert stale.json()["code"] == "stale_revision"
+        assert cli.post(base + "delete", json=target).status_code == 428
+        assert cli.get(base + "download", params={"path": "text.txt"}).content == b" two\r\n"
+        assert (
+            cli.post(
+                base + "delete", json={**target, "revision": updated.json()["revision"]}
+            ).status_code
+            == 200
+        )
+
+
+@pytest.mark.parametrize("revision", [None, "", False, "unknown"])
+def test_delete_never_ignores_an_explicit_invalid_revision(
+    ws_server: WorkspaceServer, revision: object
+) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        target = {"path": "note.md"}
+        assert cli.post(base + "create", json={**target, "content": "saved"}).is_success
+        assert cli.post(base + "delete", json={**target, "revision": revision}).is_error
+        assert cli.get(base + "download", params=target).content == b"saved"
+
+
+@pytest.mark.parametrize("initial", [None, b"original"])
+def test_overwrite_preserves_an_intervening_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial: bytes | None
+) -> None:
+    target = tmp_path / "notes.txt"
+    if initial is not None:
+        target.write_bytes(initial)
+    sync = os.fsync
+
+    def save(fd: int) -> None:
+        sync(fd)
+        target.write_bytes(b"new save")
+
+    monkeypatch.setattr(os, "fsync", save)
+    with pytest.raises((WorkspaceStaleError, FileExistsError)):
+        create_file(tmp_path, "notes.txt", b"old", overwrite=True)
+    assert target.read_bytes() == b"new save"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_create_never_discards_a_revision(ws_server: WorkspaceServer) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        target = {"path": "entry.md"}
+        first = cli.post(base + "create", json={**target, "content": "before"}).json()
+        assert cli.post(base + "update", json={**target, "content": "current"}).is_success
+        stale = {**target, "content": "old", "overwrite": True, "revision": first["revision"]}
+        assert cli.post(base + "create", json=stale).is_error
+        assert cli.get(base + "download", params=target).content == b"current"
+
+
+def test_incomplete_preview_cannot_authorize_a_conditional_save(ws_server: WorkspaceServer) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        target = {"path": "data.bin"}
+        created = cli.post(base + "create", json={**target, "content": "abc\u0000xyz"}).json()
+        req = {**target, "version": 2, "revision": created["revision"], "content": "new"}
+        for method in ("update", "delete"):
+            result = cli.post(base + method, json=req)
+            assert result.status_code == 409
+            assert result.json()["code"] == "incomplete_read"
+        assert cli.get(base + "download", params=target).content == b"abc\x00xyz"
+
+
+def test_conditional_delete_never_removes_a_tree(ws_server: WorkspaceServer) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        target = {"version": 2, "path": "report.txt"}
+        saved = cli.post(base + "create", json={**target, "content": "ok"}).json()
+        assert (
+            cli.post(
+                base + "delete", json={**target, "revision": saved["revision"], "recursive": True}
+            ).status_code
+            == 400
+        )
+        assert cli.get(base + "download", params={"path": "report.txt"}).content == b"ok"
+
+
+def test_conditional_update_keeps_original_permissions(tmp_path: Path) -> None:
+    path = tmp_path / "text.txt"
+    path.write_bytes(b"original")
+    path.chmod(0o664)
+    update_file(
+        tmp_path, path.name, b"current", revision=str(read_preview(tmp_path, path.name)["revision"])
+    )
+    assert path.stat().st_mode & 0o777 == 0o664
+
+
+def test_conditional_preview_checks_the_actual_normalized_target(
+    ws_server: WorkspaceServer,
+) -> None:
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        base = "/gateway/v1/workspace/"
+        canonical = "caf\u00e9.txt"
+        alias = "cafe\u0301.txt"
+        saved = cli.post(base + "create", json={"path": canonical, "content": "a\u0000b"}).json()
+        sandbox = ws_server.site.chat.sandbox
+        assert sandbox
+        folder = sandbox.workspaces.mount(ws_server.tester_a_profile)
+        (folder / alias).write_text("ordinary text")
+        request = {"path": alias, "version": 2, "revision": saved["revision"], "content": "x"}
+        for method in ("update", "delete"):
+            assert cli.post(base + method, json=request).status_code == 409
+        assert (folder / canonical).read_bytes() == b"a\x00b"
+        assert (folder / alias).read_text() == "ordinary text"

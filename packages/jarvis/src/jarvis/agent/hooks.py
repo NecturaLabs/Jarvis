@@ -210,6 +210,7 @@ class Hooks:
     compacted: Callable[[dict[str, int]], None] | None = None
     model_turn: Callable[[], AbstractContextManager[object]] | None = None
     checkpoint: Callable[[dict[str, object]], None] | None = None
+    checkpoint_each_step: bool = False
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

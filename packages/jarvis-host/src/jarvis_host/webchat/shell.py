@@ -362,11 +362,7 @@ def _run(args: dict[str, Any]) -> Result:
 
 
 def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
-    """Run `command` in the sandbox, with the workspace's open scratch folder as its /tmp.
-
-    Raises:
-        OperationError: the command's output pipe could not be opened.
-    """
+    """Run the command with only the selected profile and scratch mounted."""
     egress_dir = _egress_tempdir()
     sock_path = egress_dir / "p.sock"
     auth_path = egress_dir / "auth"
@@ -388,36 +384,47 @@ def _run_in(command: str, request: Request | None, tmp_fd: int) -> Result:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         ) as process:
-            if process.stdout is None:
-                msg = "The command could not open an output pipe."
-                raise OperationError(msg)
-            output = bytearray()
-            stop = "Command timed out."
-            end = time.monotonic() + _limit
-            try:
-                while time.monotonic() < end:
-                    if request is not None and request.cancelled():
-                        stop = "Command stopped."
-                        break
-                    if not select.select([process.stdout], [], [], 0.1)[0]:
-                        continue
-                    chunk = os.read(process.stdout.fileno(), MAX_OUTPUT + 1 - len(output))
-                    output.extend(chunk)
-                    if not chunk:
-                        stop = ""
-                        break
-                    if len(output) > MAX_OUTPUT:
-                        stop = "Command stopped at the output limit."
-                        break
-            finally:
-                if stop and process.poll() is None:
-                    process.kill()
-                code = process.wait(timeout=2)
+            return _output(process, request)
     finally:
         if filter_fd >= 0:
             os.close(filter_fd)
         proxy.stop()
         shutil.rmtree(egress_dir, ignore_errors=True)
+
+
+def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result:
+    if process.stdout is None:
+        msg = "The command could not open an output pipe."
+        raise OperationError(msg)
+    output = bytearray()
+    stop = "Command timed out."
+    eof = False
+    end = time.monotonic() + _limit
+    try:
+        while time.monotonic() < end:
+            if request is not None and request.cancelled():
+                stop = "Command stopped."
+                break
+            if eof:
+                if process.poll() is not None:
+                    stop = ""
+                    break
+                time.sleep(0.05)
+                continue
+            if not select.select([process.stdout], [], [], 0.1)[0]:
+                continue
+            chunk = os.read(process.stdout.fileno(), MAX_OUTPUT + 1 - len(output))
+            output.extend(chunk)
+            if not chunk:
+                eof = True
+                continue
+            if len(output) > MAX_OUTPUT:
+                stop = "Command stopped at the output limit."
+                break
+    finally:
+        if stop and process.poll() is None:
+            process.kill()
+        code = process.wait(timeout=2)
     words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
     summary = stop or f"Exit status {code}."
     return Result(f"{summary}\n{words}", ok=code == 0 and not stop, acted=True, origin=Origin.SHELL)

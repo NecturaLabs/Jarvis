@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import jarvis
 from jarvis import config
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.modes import MODES
@@ -247,6 +248,8 @@ class Sandbox:
                 "web_owner": web_turn is not None and web_turn.web_owner,
                 "mode": web_turn.mode if web_turn is not None else "normal",
                 "session": session,
+                "run_id": web_turn.run_id if web_turn else "",
+                "recovering": web_turn is not None and web_turn.recovering,
                 "vision": vision,
                 "effort": effort,
                 "videos": self.videos is not None and self.videos.offered(),
@@ -377,6 +380,9 @@ def worker_command(
         str(SOURCE),
         "/jarvis/src",
         "--ro-bind",
+        str(Path(jarvis.__file__).resolve().parents[1]),
+        "/jarvis/shared",
+        "--ro-bind",
         sys.prefix,
         "/jarvis/venv",
         *browser_binds,
@@ -434,7 +440,7 @@ def worker_command(
         "/run/profile",
         "--setenv",
         "PYTHONPATH",
-        "/jarvis/src",
+        "/jarvis/src:/jarvis/shared",
         "--setenv",
         "PATH",
         worker_path,
@@ -448,6 +454,8 @@ def worker_command(
         "LANG",
         "C.UTF-8",
         "/jarvis/venv/bin/python",
+        "-P",  # never import code from the writable working directory
+        "-s",
         "-m",
         "jarvis_host.webchat.worker",
     ]

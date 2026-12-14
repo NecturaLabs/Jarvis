@@ -148,7 +148,8 @@ class AgentSteps(AgentCalls):
             turn.cold = True
             turn.cues.start()
         try:
-            for step in itertools.count():
+            for step in itertools.count(turn.steps_used):
+                turn.steps_used = step + 1
                 if step >= self._step_cap(turn):
                     break
                 if hooks.cancelled():

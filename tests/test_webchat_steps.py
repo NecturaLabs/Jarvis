@@ -526,3 +526,29 @@ def test_a_saved_step_of_a_tool_the_log_hides_is_hidden_when_the_chat_loads() ->
         },
     ]
     assert read_trace(json.dumps(saved)) == []
+
+
+@pytest.mark.parametrize("op", ["browser_act", "browser_preview", "browser_screenshot"])
+def test_web_verification_attempt_roundtrips_its_identity(op: str) -> None:
+    events = OperationSteps(count=51)
+    start = clean_step(events.event({"event": "tool_call", "op": op}))
+    assert start
+    assert start["op"] == op
+    assert start["step_id"] == 52
+    done = clean_step(events.event({"event": "tool_result", "op": op, "ok": False}))
+    assert done
+    assert done["step_id"] == 52
+    assert done["outcome"] == "failed"
+
+
+def test_preview_addresses_stay_out_of_activity() -> None:
+    activity = OperationSteps()
+    args = {"page": "http://127.0.0.1:46570/index.html", "action": "key", "key": "Tab"}
+    activity.call(CallShown("browser_act", args, "page"))
+    row = activity.event(
+        {"event": "tool_call", "op": "browser_act", "action": "page", "args": args}
+    )
+    assert row
+    assert "127.0.0.1" not in str(row)
+    assert "46570" not in str(row)
+    assert "/jarvis/shared" not in steps.mask("File /jarvis/shared/jarvis/module.py")

@@ -6,11 +6,13 @@ plain data, with known keys only, bounded types and sizes. A line that does not 
 
 import json
 import math
+import re
 from typing import Final
 
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
+CHECKPOINT_VERSION = 2
 MAX_TODOS: Final = 100
 MAX_TODO_TEXT: Final = 500
 MAX_CHECKPOINT: Final = 1_000_000  # one checkpoint, as JSON
@@ -123,6 +125,23 @@ def _ledger_ok(raw: object) -> list[str] | None:
     return list(raw)
 
 
+def _binding(raw: dict[str, object]) -> bool:
+    proof, budget = raw.get("proof"), raw.get("budget")
+    return (
+        isinstance(proof, dict)
+        and set(proof) == {"run", "digest", "step", "effects"}
+        and isinstance(proof["run"], str)
+        and re.fullmatch(r"[a-f0-9]{32}", proof["run"]) is not None
+        and isinstance(proof["digest"], str)
+        and re.fullmatch(r"[a-f0-9]{64}", proof["digest"]) is not None
+        and _count(proof["step"]) is not None
+        and _count(proof["effects"]) is not None
+        and isinstance(budget, dict)
+        and set(budget) == {"calls", "model_calls", "lookups", "steps"}
+        and all(_count(v) is not None for v in budget.values())
+    )
+
+
 def clean_checkpoint(raw: object) -> dict[str, object] | None:
     """Keep a snapshot of a running request, to resume it after a restart.
 
@@ -130,7 +149,12 @@ def clean_checkpoint(raw: object) -> dict[str, object] | None:
     `todos`, `mode`, `provenance`, `elapsed_s`, `thorough`), each bounded. The snapshot stays on
     the server and goes back only to this profile's own worker.
     """
-    if not isinstance(raw, dict) or raw.get("version") != 1 or not _words_ok(raw):
+    if (
+        not isinstance(raw, dict)
+        or type(raw.get("version")) is not int
+        or raw["version"] not in {1, 2}
+        or not _words_ok(raw)
+    ):
         return None
     todos, provenance, elapsed, ledger, thorough = (
         clean_todos(raw.get("todos", [])),
@@ -161,6 +185,10 @@ def clean_checkpoint(raw: object) -> dict[str, object] | None:
         "elapsed_s": elapsed,
         "thorough": thorough,
     }
+    if raw["version"] == CHECKPOINT_VERSION:
+        if not _binding(raw):
+            return None
+        clean.update(version=2, proof=raw["proof"], budget=raw["budget"])
     return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_CHECKPOINT else None
 
 

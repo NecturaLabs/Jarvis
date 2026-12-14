@@ -489,3 +489,20 @@ def test_workspace_root_preview_allowed_only_when_opted_in(home: Path) -> None:
             assert address.endswith(expected)
         finally:
             session.close()
+
+
+def test_cloud_preview_never_serves_a_mixed_build(home: Path) -> None:
+    folder = home / "Documents" / "site"
+    server = FolderServer(folder, _boundary(home), allow_workspace_root=True)
+    server.start()
+    try:
+        assert server.read("/css/a.css") == b"h1{}"
+        (folder / "css/a.css").write_bytes(b"new")
+        (folder / "new.js").write_bytes(b"new")
+        assert server.read("/css/a.css") is None
+        assert server.read("/new.js") is None
+        assert server.read("/out.txt") is None
+        assert server.read("/.env") is None
+        assert server.read("/id_rsa") is None
+    finally:
+        server.stop()

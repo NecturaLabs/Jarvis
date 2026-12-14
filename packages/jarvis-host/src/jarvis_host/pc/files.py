@@ -1413,9 +1413,7 @@ def _named(size: object, identity: object) -> tuple[int, ...] | None:
 def _write(target: _Target, data: bytes, mode: str) -> None:
     """Write `data` into the folder's own descriptor, never through a link at the last name.
 
-    `create` makes a new file only; `append` adds to the end; `replace` writes a fresh file
-    beside it, with the old file's read and write permissions, and renames it over, so a reader
-    sees the old content or the new.
+    Recheck the target after flushing the replacement, just before the rename.
 
     Raises:
         FileRefusalError: the open target is not safe for a text write.
@@ -1429,6 +1427,7 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
         fd = os.open(temp, flags, FILE_MODE if carried is None else 0o600, dir_fd=folder)
         try:
             _fill(fd, data, mode=carried)
+            _check_replaced(target)
             os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
             with contextlib.suppress(OSError):
@@ -1556,13 +1555,12 @@ def _edited(text: str, args: dict[str, Any], shown: str) -> str:
     if not find:
         msg = "An edit needs find: the exact text to change."
         raise FileRefusalError(msg)
-    count = text.count(find)
-    if count != 1:
-        msg = (
-            f"{shown} does not contain that text; read it again and copy the passage exactly."
-            if count == 0
-            else f"{shown} contains that text {count} times; give more of the lines around it."
-        )
+    first = text.find(find)
+    if first < 0:
+        msg = f"{shown} does not contain that text; read it again and copy the passage exactly."
+        raise FileRefusalError(msg)
+    if text.find(find, first + 1) >= 0:
+        msg = f"{shown} contains that text at least 2 times; give more of the lines around it."
         raise FileRefusalError(msg)
     return text.replace(find, new, 1)
 

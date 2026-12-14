@@ -137,7 +137,9 @@ WEB_ABILITIES = (
     ("image_search", "find and show pictures"),
     ("browser_open", "open web pages in a headless browser"),
     ("calculate", "work out sums"),
-    ("read_file", "list, search and read files in the workspace"),
+    ("read_file", "read workspace files"),
+    ("list_dir", "list folders"),
+    ("search_files", "search files"),
     ("write_file", "write files in the workspace"),
     ("run_command", "run Bash commands in the workspace"),
 )
@@ -211,11 +213,52 @@ def undo_rule(*, web: bool, offered: frozenset[str] | None) -> str:
     return "- To undo an action, do the opposite action when there is one."
 
 
+def _web_task(offered: frozenset[str] | None) -> str:
+    design = {"read_skill", "read_file", "write_file"}
+    route = (
+        "- For a new UI or redesign, read_skill frontend-design before planning or writing.\n"
+        if offered is None or design <= offered
+        else ""
+    )
+    return (
+        "- Questions, plans, ideas and reviews are read-only unless "
+        "a change or saved result was requested. "
+        "For review only, inspect and report.\n"
+        "- Finish the authorized goal within this profile and its permissions. "
+        "Preserve unrelated work. "
+        "Use safe defaults and state material assumptions. "
+        "Ask only if the answer changes scope or outcome. "
+        "If blocked, finish independent work.\n"
+        "- Verify outcomes separately. Report failed, blocked or unverified checks.\n"
+        + route.rstrip()
+    )
+
+
 def channel_prompt_fill(
     *, web: bool, shared_channels: bool, offered: frozenset[str] | None
 ) -> dict[str, str]:
     """Return channel-specific template substitutions that leave desktop prompts byte-identical."""
     return {
+        "task_rule": _web_task(offered)
+        if web
+        else (
+            "- When the request maps to a tool, call it. Never ask for permission or whether to do "
+            "what was asked, a step\n"
+            "  it needs first included: do it."
+        ),
+        "search_rule": (
+            "- Keep private workspace content and credentials out of searches and URLs."
+            if web
+            else "- Search with the owner's words, fixing obvious mishearings or typos of names."
+        ),
+        "artifact_rule": (
+            "Save requested deliverables with artifact_create unless the user "
+            "wants an answer or review only."
+            if web
+            else "For research reports, plans, standalone HTML pages or reusable code, "
+            "save an artifact with artifact_create by default (sorted under "
+            "artifacts/) and summarize the key points in chat."
+        ),
         "runtime_host": "You run on the Jarvis server" if web else "You run on this computer",
         "about_rule": WEB_ABOUT_RULE if web else DESKTOP_ABOUT_RULE,
         "undo_rule": undo_rule(web=web, offered=offered),

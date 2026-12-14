@@ -51,6 +51,12 @@ _LABELS = {
     "watch_video": ("page", "Watching a video"),
     "reddit_read": ("page", "Reading a Reddit thread"),
     "browser_open": ("open_page", "Opening a web page"),
+    "browser_preview": ("open_page", "Opening a private preview"),
+    "browser_act": ("page", "Testing a preview"),
+    "browser_screenshot": ("page", "Capturing a page"),
+    "artifact_create": ("write", "Creating an artifact"),
+    "artifact_update": ("write", "Editing an artifact"),
+    "artifact_delete": ("write", "Deleting an artifact"),
     "list_dir": ("folder", "Listing a workspace folder"),
     "read_file": ("read", "Reading a file"),
     "write_file": ("write", "Writing a file"),
@@ -74,6 +80,12 @@ _NAMES = {
     "watch_video": "Watch",
     "reddit_read": "Reddit",
     "browser_open": "Open",
+    "browser_preview": "Preview",
+    "browser_act": "Interact",
+    "browser_screenshot": "Capture",
+    "artifact_create": "Create",
+    "artifact_update": "Edit",
+    "artifact_delete": "Delete",
     "list_dir": "List",
     "read_file": "Read",
     "write_file": "Write",
@@ -145,7 +157,7 @@ class StepRow(TypedDict):
 # ever the person's own.
 _INTERNAL = re.compile(
     r"(?<![\w.:-])(?:"
-    r"10(?:\.\d{1,3}){3}"
+    r"(?:127|10)(?:\.\d{1,3}){3}"
     r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
     r"|192\.168(?:\.\d{1,3}){2}"
     r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}"
@@ -157,7 +169,7 @@ _INTERNAL = re.compile(
 )
 _HOME = re.compile(r"(?<![\w.:/\]-])/home/[^/\s'\"`]+")  # a path, not a web address's
 # Jarvis's own mounts in a profile's sandbox: its code, environment and the profile's state.
-_MOUNTS = re.compile(r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|venv|bin))(?![\w.-])")
+_MOUNTS = re.compile(r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|shared|venv|bin))(?![\w.-])")
 _HIDDEN_PATH = "[jarvis]"
 _HIDDEN_ADDRESS = "[internal address]"
 _SHORTEST_SECRET = 6

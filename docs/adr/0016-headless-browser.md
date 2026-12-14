@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403)
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403). Amended 2026-12-14 (below) for Web preview verification.
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -228,3 +228,17 @@ with no text is: once per address in a conversation, the same proxy, profile and
 refuses the browser too is not browsed again in the conversation. On 2026-12-08 eight of nine sites that
 refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB a try (#164); that cost
 is now paid for the pages the browser can read. Nothing hides what the browser is, as before.
+
+## Amendment (2026-12-14): verify a frozen build in a Web profile
+
+A browser can read an HTML file before an edit and its script after the edit. A successful
+response would then describe a page that belonged to neither build. The Web preview hashes
+the allowed files on open and checks every response against those hashes. An unexpected file
+or changed asset requires reopening the build. This costs a bounded scan of the output folder
+and avoids copying an entire workspace into another writable directory.
+
+Only this private session accepts the additional input actions and fixed layout observations.
+The public browser stays read-only in Web. All observations, including diagnostics and pictures,
+retain web provenance. The worker records which condition it measured. A scroll measurement
+says nothing about whether a filter selected the right rows. If a compiled page needs another
+build after a preview, the shell restriction still applies until a new request.
