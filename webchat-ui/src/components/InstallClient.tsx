@@ -45,24 +45,26 @@ export function InstallClient({ origin = SITE }: { origin?: string }) {
             ))}
           </div>
         </div>
-        <CommandLine key={command} label="install" command={command} />
+        <InstallLine key={command} command={command} />
         <p className="mt-3 text-[0.8125rem] leading-5 text-muted-foreground">
           On first sign-in, open the link and approve the code if it matches your terminal.
         </p>
         <dl className="mt-9 divide-y divide-border border-t border-border text-sm">
-          <div className="grid grid-cols-[1fr_15rem] items-center gap-4 py-3">
+          <div className="grid grid-cols-[9rem_1fr] items-center gap-4 py-4">
             <dt className="inline-flex items-center gap-2 font-medium">
               <SquareTerminal aria-hidden="true" className="size-4 text-muted-foreground" />
               Terminal
             </dt>
-            <dd><CommandLine label="CLI" command="jarvis" /></dd>
+            <dd className="text-muted-foreground">
+              Run <span className="font-mono text-[0.8125rem] text-foreground">jarvis</span> in your project folder.
+            </dd>
           </div>
-          <div className="grid grid-cols-[1fr_15rem] items-center gap-4 py-3">
+          <div className="grid grid-cols-[9rem_1fr] items-center gap-4 py-4">
             <dt className="inline-flex items-center gap-2 font-medium">
               <CodeXml aria-hidden="true" className="size-4 text-muted-foreground" />
               Editor (ACP)
             </dt>
-            <dd><CommandLine label="ACP" command="jarvis acp" /></dd>
+            <dd><span className="font-mono text-[0.8125rem]">jarvis acp</span></dd>
           </div>
         </dl>
       </div>
@@ -70,19 +72,15 @@ export function InstallClient({ origin = SITE }: { origin?: string }) {
   );
 }
 
-function CommandLine({ command, label }: { command: string; label: "install" | "CLI" | "ACP" }) {
-  const setup = label === "install";
-  const { copied, copy, notice } = useReplyCopy(command, setup ? "Install command" : label + " command");
+function InstallLine({ command }: { command: string }) {
+  const { copied, copy, notice } = useReplyCopy(command, "Install command");
   return (
     <>
       <button
         type="button"
-        aria-label={"Copy " + label + " command"}
+        aria-label="Copy install command"
         onClick={copy}
-        className={
-          "group flex w-full items-center justify-between gap-3 border text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-active " +
-          (setup ? "mt-3 min-h-14 rounded-xl border-border bg-code-bg px-4 py-3" : "min-h-10 rounded-lg border-transparent px-3")
-        }
+        className="group mt-3 flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border bg-code-bg px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-active"
       >
         <code className="min-w-0 select-text overflow-x-auto whitespace-nowrap font-mono text-[0.84375rem] leading-5 text-foreground" dir="ltr">
           {command}

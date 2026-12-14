@@ -7,10 +7,10 @@ test("one command installs CLI and ACP directly from this service", () => {
   const html = renderToStaticMarkup(<InstallClient origin={origin} />);
   expect(html).toContain("Install CLI &amp; ACP");
   expect(html.match(/aria-label="Copy install command"/g)).toHaveLength(1);
-  expect(html).toContain('aria-label="Copy ACP command"');
-  expect(html).toContain(">jarvis acp</code>");
-  expect(html).toContain('aria-label="Copy CLI command"');
-  expect(html).toContain(">jarvis</code>");
+  expect(html.match(/aria-label="Copy /g)).toHaveLength(1);
+  expect(html).toContain(" in your project folder.");
+  expect(html).toContain(">jarvis acp</span>");
+  expect(html).not.toContain("argument");
   expect(html).toContain("curl -fsSL https://chat.example.org/install.sh | sh");
   expect(html).not.toMatch(/github|uv tool|jarvis login|--yolo|install\.ps1/);
   expect(installCommand(origin, true)).toBe("irm https://chat.example.org/install.ps1 | iex");

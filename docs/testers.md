@@ -58,7 +58,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis update` / `jarvis uninstall` | print installation or removal instructions |
 | `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 
-Copy `jarvis acp` from the Editor row into your editor’s local stdio agent settings.
+Use `jarvis acp` in your editor’s local stdio agent settings.
 The editor starts `jarvis acp` and can cancel a running prompt. It receives the action
 and target for each tool call. Open `jarvis` in the project first to trust it. By default
 an editor session in an untrusted folder can chat but has no local file or shell tools.
