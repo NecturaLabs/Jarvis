@@ -429,3 +429,75 @@ def test_literal_marker_in_steer_does_not_consume_queued_paste(
         display.display(io.StringIO(), lambda: bool(keys))
     assert followups.take() == [marker]
     assert followups.pastes.deliver(followups.queued.popleft()) == "private\n" * 54
+
+
+@pytest.mark.parametrize("action", ["\x1b[A\x1b[B", "\x7f\x1f"])
+def test_restoring_a_large_paste_recovers_its_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("demo"), on_cycle_mode=lambda: PermissionMode.ASK)
+        pipe.send_text("first\r")
+        assert editor.prompt() == "first"
+        body = "large\n" * 8
+        pipe.send_text(f"\x1b[200~{body}\x1b[201~{action}\r")
+        assert editor.prompt() == body
+
+
+@pytest.mark.parametrize("report", ["\x1b[13;131u", "\x1b[13;66u"])
+def test_modified_enter_does_not_submit_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("demo"), on_cycle_mode=lambda: PermissionMode.ASK)
+        pipe.send_text(f"first{report}second\r")
+        assert editor.prompt() == "first\nsecond"
+
+
+def test_busy_selection_stays_editable_on_prompt_handoff(
+    output: FrameOutput, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copy = Mock(return_value=True)
+    monkeypatch.setattr(gate, "copy_selection", copy)
+    buf = Buffer()
+    buf.insert_text("abcdefg")
+    status = StatusInfo("demo")
+    keys = []
+    console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    console.frames = output
+    display = activity.Activity(
+        lambda: ("", "Working", "", ""),
+        keys.append,
+        status=status,
+        buffer=buf,
+        followups=FollowUps(status),
+    )
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        editor = Composer(
+            tmp_path, status, on_cycle_mode=lambda: PermissionMode.ASK, console=console
+        )
+        pipe.send_text(drag(5, 16, 7, 16) + "\x0f")
+        display.display(io.StringIO(), lambda: bool(keys))
+        pipe.send_text("Z\r")
+        assert editor.prompt(prefill=buf.text) == "abZfg"
+    copy.assert_called_once_with("cde")
+
+
+def test_recalling_queue_preserves_text_around_a_large_paste(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+    status = StatusInfo("demo")
+    keys = []
+    buf = Buffer()
+    followups = FollowUps(status)
+    display = activity.Activity(
+        lambda: ("", "Working", "", ""), keys.append, status=status, buffer=buf, followups=followups
+    )
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        pipe.send_text("review \x1b[200~" + "notes\n" * 8 + "\x1b[201~ please\x11\x1b[A\x0f")
+        display.display(io.StringIO(), lambda: bool(keys))
+    assert buf.text == "review [Pasted text #1 +8 lines] please"
+    assert status.media.pastes.expand(buf.text) == "review " + "notes\n" * 8 + " please"

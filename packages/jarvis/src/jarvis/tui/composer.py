@@ -24,7 +24,7 @@ from jarvis import paths
 from jarvis.client.instructions import reserved
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
-from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
+from jarvis.tui.frames import NEWLINE, SEND_NOW, FrameOutput, bind_history, configure_escape
 from jarvis.tui.media import PASTE_TOKEN, PasteStore
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import PromptViewport, input_style, parse_shell_escape
@@ -397,6 +397,7 @@ class Composer:
         return kb
 
     def _listen(self) -> None:
+        self.status.media.resume_selection(self._session.default_buffer)
         self._slash_choices(self._session.default_buffer)
         if self.voice_pending is not None:
             self._session.app.create_background_task(self._yield_on_voice())
@@ -473,6 +474,15 @@ def _bind_suggestions(kb: KeyBindings) -> None:
 
 
 def _bind_submission(kb: KeyBindings, status: StatusInfo, pastes: PasteStore) -> None:
+    @kb.add(Keys.Ignore)
+    def _modified(event: KeyPressEvent) -> None:
+        if event.data in NEWLINE:
+            if event.current_buffer.selection_state:
+                event.current_buffer.cut_selection()
+            event.current_buffer.insert_text("\n")
+        elif event.data in SEND_NOW:
+            _submit(event)
+
     @kb.add("enter")
     def _submit(event: KeyPressEvent) -> None:
         buf = event.current_buffer

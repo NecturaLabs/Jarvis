@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.document import Document
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
@@ -38,6 +39,7 @@ class PastedMessage:
 
     display: str
     body: str = field(repr=False)
+    markers: dict[str, str] = field(default_factory=dict, repr=False)
 
     @override
     def __str__(self) -> str:
@@ -51,6 +53,22 @@ class PasteStore:
 
     items: dict[str, str] = field(default_factory=dict, repr=False)
     serial: int = 0
+    _previous: str = field(default="", repr=False)
+    _removed: dict[str, tuple[str, str]] = field(default_factory=dict, repr=False)
+
+    def editing(self, text: str) -> None:
+        """Undo and history restore the original immutable draft object.
+
+        An equal string typed later must never recover a removed paste.
+        """
+        for label in list(self.items):
+            if label not in text:
+                self._removed[label] = (self._previous, self.items.pop(label))
+        for label, (draft, body) in list(self._removed.items()):
+            if text is draft:
+                self.items[label] = body
+                del self._removed[label]
+        self._previous = text if self.items else ""
 
     @staticmethod
     def large(text: str) -> bool:
@@ -76,8 +94,16 @@ class PasteStore:
     def submit(self, text: str) -> str | PastedMessage:
         """Freeze only the markers present in this submission."""
         expanded = self.expand(text)
+        message = PastedMessage(text, expanded, self.items.copy()) if expanded != text else text
         self.clear()
-        return PastedMessage(text, expanded) if expanded != text else text
+        return message
+
+    def recall(self, text: str | PastedMessage) -> str:
+        """Reinstate the draft with its surrounding words editable."""
+        if isinstance(text, PastedMessage) and text.markers:
+            self.items.update(text.markers)
+            return text.display
+        return self.collapse(self.deliver(text))
 
     @staticmethod
     def deliver(text: str | PastedMessage) -> str:
@@ -87,6 +113,8 @@ class PasteStore:
     def clear(self) -> None:
         """Forget submitted text without reusing old marker numbers."""
         self.items.clear()
+        self._removed.clear()
+        self._previous = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +184,15 @@ class MediaDraft:
     items: list[Attachment] = field(default_factory=list)
     submitted: tuple[pictures.Picture, ...] = field(default=(), repr=False)
     loading: bool = False
+    selection: Document | None = field(default=None, repr=False)
     serial: int = 0
+
+    def resume_selection(self, buf: Buffer) -> None:
+        """Transfer only the same draft's active selection to a new editor."""
+        saved, self.selection = self.selection, None
+        if saved and saved.text == buf.text:
+            buf.cursor_position = saved.cursor_position
+            buf.selection_state = saved.selection
 
     def selected(self, text: str) -> list[Attachment]:
         """Use only intact labels, in the order visible in the prompt."""
@@ -169,10 +205,7 @@ class MediaDraft:
         """Discard bytes as soon as their last intact marker leaves the editor."""
         if self.items:
             self.items = self.selected(buf.text)
-        if self.pastes.items:
-            self.pastes.items = {
-                label: body for label, body in self.pastes.items.items() if label in buf.text
-            }
+        self.pastes.editing(buf.text)
 
     def _add(self, buf: Buffer, data: bytes, *, video: bool) -> None:
         self.items = self.selected(buf.text)

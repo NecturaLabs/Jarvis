@@ -18,7 +18,7 @@ disabled. Check both the terminal writes and the live screen. A screen snapshot 
 can miss a second banner pushed into scrollback. In a private tmux session with
 isolated state, resize a tall terminal down by five rows and back, then type `/` at
 80 columns by 12 rows. Check the suggestions, draft and permission row together.
-Repeat in Kitty with native scrollback. With Num Lock on, interrupt a turn while
+Repeat in Kitty with native scrollback. With Num Lock on, press Esc during a reply while
 a large paste is still in the draft. Check that the marker survives, no key
 report appears, and sending expands the paste once. Drag backwards across a
 wrapped draft, wait for the copy count to fade and replace the selected text.

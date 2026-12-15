@@ -1200,3 +1200,55 @@ def test_unavailable_model_metadata_recovers_after_first_answer(editor: Editor) 
     ]
     refreshed = next(frame for frame in updates if frame["sessionUpdate"] == "config_option_update")
     assert refreshed["configOptions"][1]["options"][0]["name"] == "Example 4"
+
+
+@pytest.mark.parametrize("change", ["account", "trust", "forget"])
+def test_recheck_session_before_replay_after_model_lookup(editor: Editor, change: str) -> None:
+    sid = editor.open_session()
+    editor.prompt(sid, "saved-marker")
+    editor.rpc("session/close", sessionId=sid)
+
+    def revoke(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/models")
+        if change == "account":
+            creds.save(
+                creds.Credentials("https://example.org", "other", "other", 9e9), editor.state
+            )
+        elif change == "trust":
+            trust.untrust(editor.root, editor.state)
+        else:
+            (editor.state / "sessions").rename(editor.state / "forgotten")
+        return editor.gateway(request)
+
+    editor.server.transport = httpx.MockTransport(revoke)
+    response = editor.rpc("session/load", sessionId=sid, cwd=str(editor.root))
+    assert response["error"]["code"] == (-32000 if change == "account" else -32002)
+    assert "saved-marker" not in str(editor.frames)
+    assert not _text(editor.frames)
+
+
+def test_opening_another_thread_does_not_block_input(editor: Editor) -> None:
+    editor.rpc("initialize", protocolVersion=1)
+    entered = threading.Event()
+    release = threading.Event()
+    returned = threading.Event()
+
+    def stall(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        release.wait(3)
+        return editor.gateway(request)
+
+    editor.server.transport = httpx.MockTransport(stall)
+
+    def dispatch() -> None:
+        editor.server.handle_message(_message("session/new", cwd=str(editor.root)), background=True)
+        returned.set()
+
+    reader = threading.Thread(target=dispatch, daemon=True, name="sample-reader")
+    reader.start()
+    try:
+        assert entered.wait(2)
+        assert returned.wait(1)
+    finally:
+        release.set()
+        reader.join(4)

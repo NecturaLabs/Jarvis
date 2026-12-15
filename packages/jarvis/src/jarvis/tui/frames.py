@@ -40,6 +40,9 @@ SYNC_END = "\x1b[?2026l"
 _KEY_REPORT = re.compile(r"\x1b\[([0-9]{1,7})(?:;([0-9]{1,3}))?([uABCDHF~])")
 _LOCK_FLAGS = 64 | 128
 _CTRL_MODIFIER = 5
+_LOCKS = (0, 64, 128, 192)
+SEND_NOW = {"\x1b[27;5;13~", *(f"\x1b[13;{mask + 5}u" for mask in _LOCKS)}
+NEWLINE = {f"\x1b[13;{mask + mod}u" for mask in _LOCKS for mod in (2, 3)}
 
 
 def _kitty_key(code: int, modifier: int) -> Keys:
@@ -53,9 +56,6 @@ def _kitty_key(code: int, modifier: int) -> Keys:
         (127, 1): Keys.ControlH,
         (127, 5): Keys.ControlW,
         (13, 1): Keys.ControlM,
-        (13, 2): Keys.ControlM,
-        (13, 3): Keys.ControlM,
-        (13, 5): Keys.ControlM,
     }.get((code, modifier), Keys.Ignore)
 
 
@@ -64,6 +64,8 @@ class _TerminalParser(Vt100Parser):
 
     @override
     def _get_match(self, prefix: str) -> Keys | tuple[Keys, ...] | None:
+        if prefix in SEND_NOW or prefix in NEWLINE:
+            return Keys.Ignore  # Only the two chat editors opt into modified Enter.
         if not (match := _KEY_REPORT.fullmatch(prefix)):
             return super()._get_match(prefix)
         code, raw, suffix = match.groups()

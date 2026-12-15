@@ -78,6 +78,7 @@ class Session:
     model_id: str = "jarvis"
     model_label: str = "Jarvis"
     model_known: bool = False
+    opening: bool = False
 
     @property
     def folder(self) -> Path:
@@ -191,10 +192,16 @@ class Session:
 
     def identify_model(self) -> bool:
         """Read the public name, retaining a fallback when the gateway is unavailable."""
-        if identity := self.runtime.session.editor_model():
-            self.model_id, self.model_label = identity
-            self.model_known = True
-        return self.model_known
+        cancelled = self.transport.cancelled
+        deadline = time.monotonic() + 2
+        self.transport.cancelled = lambda: cancelled() or time.monotonic() >= deadline
+        try:
+            if identity := self.runtime.session.editor_model():
+                self.model_id, self.model_label = identity
+                self.model_known = True
+            return self.model_known
+        finally:
+            self.transport.cancelled = cancelled
 
     def options(self) -> dict[str, Any]:
         """Advertise the same gateway model and efforts to both ACP pickers."""

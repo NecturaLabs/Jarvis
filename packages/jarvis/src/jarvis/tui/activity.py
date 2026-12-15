@@ -228,7 +228,11 @@ class Activity:
         )
         configure_escape(app)
         self._app = app
+        if self.status and self.buffer is not None:
+            self.status.media.resume_selection(self.buffer)
         self._run(app)
+        if self.status and self.buffer is not None and self.buffer.selection_state:
+            self.status.media.selection = self.buffer.document
 
     def _run(self, app: Application[None]) -> None:
         shared = app.output

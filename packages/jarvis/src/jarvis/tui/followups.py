@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.keys import Keys
 
+from jarvis.tui.frames import NEWLINE, SEND_NOW
 from jarvis.tui.media import PastedMessage, PasteStore
 from jarvis.tui.viewport import fit
 
@@ -20,11 +21,6 @@ if TYPE_CHECKING:
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
     from jarvis.tui.footer import StatusInfo
-
-
-_LOCKS = (0, 64, 128, 192)
-_SEND_NOW = {"\x1b[27;5;13~", *(f"\x1b[13;{mask + 5}u" for mask in _LOCKS)}
-_NEWLINE = {f"\x1b[13;{mask + mod}u" for mask in _LOCKS for mod in (2, 3)}
 
 
 class FollowUps:
@@ -94,17 +90,20 @@ class FollowUps:
     def bind(self, keys: KeyBindings, buffer: Buffer, interrupt: Callable[[], None]) -> None:
         """Accept only chat messages. Shell and slash commands stay editable."""
 
+        @keys.add(Keys.Ignore)
         @keys.add("enter")
         @keys.add("c-q")
         @keys.add("c-s")
         def send(event: KeyPressEvent) -> None:
-            if event.data in _NEWLINE:
+            if event.data in NEWLINE:
                 if buffer.selection_state:
                     buffer.cut_selection()
                 buffer.insert_text("\n")
                 return
-            if event.data in _SEND_NOW:
+            if event.data in SEND_NOW:
                 send_now(event)
+                return
+            if event.key_sequence[-1].key == Keys.Ignore:
                 return
             text = buffer.text.strip()
             if not self._chat(text):
@@ -125,7 +124,7 @@ class FollowUps:
             with self.lock:
                 if self.pending or self.queued:
                     text = (self.pending or self.queued).pop()
-                    buffer.insert_text(self.pastes.collapse(self.pastes.deliver(text)))
+                    buffer.insert_text(self.pastes.recall(text))
 
     def _send_now(self, buffer: Buffer, interrupt: Callable[[], None]) -> None:
         draft = buffer.text.strip()

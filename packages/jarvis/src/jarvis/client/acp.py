@@ -235,7 +235,7 @@ class GatewayAcpServer:
             self._initialize(key, params)
             return
         if method == "session/new":
-            self._open(key, params, "", replay=False)
+            self._open(key, params, "", replay=False, background=background)
             return
         if method not in {
             "session/prompt",
@@ -253,7 +253,7 @@ class GatewayAcpServer:
             self._error(key, *_INVALID)
             return
         if method in {"session/load", "session/resume"}:
-            self._open(key, params, sid, replay=method == "session/load")
+            self._open(key, params, sid, replay=method == "session/load", background=background)
             return
         self._session_method(key, method, sid, params, background=background)
 
@@ -272,7 +272,7 @@ class GatewayAcpServer:
                 self._missing(key, sid)
             elif method == "session/cancel":
                 self._reply(key, {"cancelled": self._cancel(sid)})
-            elif sid in self._active:
+            elif sid in self._active or session.opening:
                 self._error(key, *BUSY)
             elif not session.valid():
                 self._release(session)
@@ -331,7 +331,9 @@ class GatewayAcpServer:
                 return True
             return False
 
-    def _open(self, key: object, params: Frame, sid: str, *, replay: bool) -> None:
+    def _open(
+        self, key: object, params: Frame, sid: str, *, replay: bool, background: bool
+    ) -> None:
         try:
             folder = _root(params)
         except OSError, RuntimeError, ValueError:
@@ -383,8 +385,48 @@ class GatewayAcpServer:
                 self._missing(key, sid)
                 return
             raise
-        session.identify_model()
+        session.opening = True
         self._sessions[session.sid] = session
+        if not background:
+            self._finish_open(key, session, replay=replay)
+            return
+        self._workers = [worker for worker in self._workers if worker.is_alive()]
+        worker = threading.Thread(
+            target=self._finish_open,
+            args=(key, session),
+            kwargs={"replay": replay},
+            name="jarvis-acp-model",
+            daemon=True,
+        )
+        self._workers.append(worker)
+        worker.start()
+
+    def _finish_open(self, key: object, session: Session, *, replay: bool) -> None:
+        # A slow model listing must never stall cancels or approvals on stdin.
+        session.transport.cancelled = lambda: self._closed or session.closing
+        try:
+            session.identify_model()
+            with self._lock:
+                self._publish_open(key, session, replay=replay)
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - close failed opens without exposing diagnostics to the editor
+            with self._lock:
+                if self._sessions.get(session.sid) is session:
+                    self._release(session)
+            self._error(key, *_INTERNAL)
+
+    def _publish_open(self, key: object, session: Session, *, replay: bool) -> None:
+        # Trust, account and saved state may have changed during the lookup.
+        if self._closed or self._sessions.get(session.sid) is not session:
+            self._missing(key, session.sid)
+            return
+        if not session.valid():
+            self._release(session)
+            if session.signed_in():
+                self._missing(key, session.sid)
+            else:
+                self._error(key, *AUTH)
+            return
+        session.opening = False
         if replay:
             self._replay(session)
         self._reply(key, {"sessionId": session.sid, **session.options()})
