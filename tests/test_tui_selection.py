@@ -14,7 +14,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import ColorDepth, DummyOutput
 
 from jarvis.client import gate
-from jarvis.tui import activity
+from jarvis.tui import activity, picker
 from jarvis.tui.composer import Composer
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.followups import FollowUps
@@ -445,7 +445,9 @@ def test_restoring_a_large_paste_recovers_its_body(
         assert editor.prompt() == body
 
 
-@pytest.mark.parametrize("report", ["\x1b[13;131u", "\x1b[13;66u"])
+@pytest.mark.parametrize(
+    "report", ["\x1b[13;131u", "\x1b[13;66u", "\x1b[27;2;13~", "\x1b[27;3;13~"]
+)
 def test_modified_enter_does_not_submit_early(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str
 ) -> None:
@@ -501,3 +503,32 @@ def test_recalling_queue_preserves_text_around_a_large_paste(
         display.display(io.StringIO(), lambda: bool(keys))
     assert buf.text == "review [Pasted text #1 +8 lines] please"
     assert status.media.pastes.expand(buf.text) == "review " + "notes\n" * 8 + " please"
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "\x1b[13;131u",
+        "\x1b[13;66u",
+        "\x1b[13;197u",
+        "\x1b[27;2;13~",
+        "\x1b[27;3;13~",
+        "\x1b[27;5;13~",
+    ],
+)
+def test_modified_enter_cannot_approve_a_highlighted_action(
+    report: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        monkeypatch.setattr(picker, "create_input", lambda: pipe)
+        pipe.send_text(report + "\x03")
+        assert (
+            picker.pick_one(
+                "Run command?",
+                [picker.Choice("y", "Allow", hotkey="y"), picker.Choice("n", "Deny", hotkey="n")],
+                default=0,
+                console=TuiConsole(file=io.StringIO(), force_terminal=True),
+            )
+            is None
+        )

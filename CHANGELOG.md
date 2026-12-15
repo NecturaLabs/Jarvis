@@ -10,9 +10,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - On Linux and macOS, drag across text in a CLI draft to copy it, then type
   or paste to replace it. The purple highlight stays after copying. Backspace
-  and Delete remove the selection.
-  Large pastes appear as a single marker while Jarvis works. Esc keeps your
-  draft without leaving key codes in it when Num Lock or Caps Lock is on.
+  and Delete remove the selection. Large pastes appear as a single marker
+  while Jarvis works.
+- Esc keeps your draft without leaving key codes in it when Num Lock or Caps
+  Lock is on. In xterm, Shift+Enter and Alt+Enter insert a line break in the
+  draft and leave approval prompts open.
 - ACP editors show a short model name and capitalize effort labels. The model
   and effort IDs stay the same.
 

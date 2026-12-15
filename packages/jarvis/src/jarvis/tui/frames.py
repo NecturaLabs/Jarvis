@@ -42,7 +42,11 @@ _LOCK_FLAGS = 64 | 128
 _CTRL_MODIFIER = 5
 _LOCKS = (0, 64, 128, 192)
 SEND_NOW = {"\x1b[27;5;13~", *(f"\x1b[13;{mask + 5}u" for mask in _LOCKS)}
-NEWLINE = {f"\x1b[13;{mask + mod}u" for mask in _LOCKS for mod in (2, 3)}
+NEWLINE = {
+    "\x1b[27;2;13~",
+    "\x1b[27;3;13~",
+    *(f"\x1b[13;{mask + mod}u" for mask in _LOCKS for mod in (2, 3)),
+}
 
 
 def _kitty_key(code: int, modifier: int) -> Keys:

@@ -64,8 +64,9 @@ the terminal open between requests preserves the conversation.
 Pastes longer than five lines or 500 characters appear as one marker, such as
 `[Pasted text #1 +54 lines]`. Backspace after the marker removes the whole paste.
 This works while Jarvis replies, too. Esc keeps the unsent draft and any selection.
-Use Alt+Enter to add a line without sending. When you send
-or steer, Jarvis receives the full text.
+Use Alt+Enter to add a line without sending. Shift+Enter works too if your
+terminal reports it separately from Enter. When you send or steer, Jarvis
+receives the full text.
 
 ## Paste an image or video
 
