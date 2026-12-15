@@ -75,7 +75,8 @@ def test_terminal_resume_is_folder_specific(tmp_path: Path) -> None:
         store.conversation_path("../escape")
     assert next_mode(PermissionMode.ASK) is PermissionMode.AUTO_EDIT
     assert next_mode(PermissionMode.AUTO_EDIT) is PermissionMode.YOLO
-    assert next_mode(PermissionMode.YOLO) is PermissionMode.ASK
+    assert next_mode(PermissionMode.YOLO) is PermissionMode.YOLOFR
+    assert next_mode(PermissionMode.YOLOFR) is PermissionMode.ASK
 
 
 def test_silence_stays_local_until_a_burst_then_hangover_ends_it() -> None:
@@ -418,8 +419,10 @@ def test_compact_tools_and_diff_limits() -> None:
         "jarvis.badge.ask",
         "jarvis.badge.edit",
         "jarvis.badge.yolo",
+        "jarvis.badge.yolo",
     ]
     assert PermissionMode.YOLO.label == "YOLO"
+    assert PermissionMode.YOLOFR.label == "YOLOFR"
 
 
 def test_composer_rules_and_footer_respect_terminal_width() -> None:

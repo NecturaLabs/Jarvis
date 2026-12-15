@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output.
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources.
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -261,3 +261,16 @@ The CLI runs commands on the local machine. A program can print a misleading
 command that the model follows. Ask and Auto-accept edits still require shell
 approval. With session approval or YOLO, that command can run without review.
 Read-only mode and a disabled command tool still prevent execution.
+
+## Amendment (2026-12-15): local command sources
+
+The CLI checks commands from local reads, directory listings and file searches
+the same way it checks commands from shell output. Ask and Auto-accept edits allow
+simple reads without a prompt. Auto-accept edits also allows simple file changes.
+Previously a matching line in a
+file stopped the command before the user could approve it. Keep the source on
+each result so remote files and pages still receive their own checks.
+
+YOLOFR additionally lets the local shell and file writer act on outside text.
+That choice applies only to the CLI on the computer running it. The host,
+web chat, editor and remote operations keep their existing checks.

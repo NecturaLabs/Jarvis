@@ -90,6 +90,32 @@ def _show_destination(url: str, label: str) -> bool:
 
 
 class _Answer(Markdown):
+    def preserve_operators(self) -> None:
+        """Keep paired numeric operators such as 7*4 + 3*5 out of Markdown emphasis."""
+        for token in self.parsed:
+            parts = token.children or []
+            for index in range(1, len(parts) - 3):
+                first = parts[index]
+                if first.markup not in {"*", "**"}:
+                    continue
+                middle, second, right = parts[index + 1 : index + 4]
+                # Outer emphasis can make the operators close and reopen a span.
+                if first.markup != second.markup or (first.nesting, second.nesting) not in {
+                    (1, -1),
+                    (-1, 1),
+                }:
+                    continue
+                if (
+                    parts[index - 1].content[-1:].isdecimal()
+                    and middle.content[:1].isdecimal()
+                    and middle.content[-1:].isdecimal()
+                    and right.content[:1].isdecimal()
+                ):
+                    for marker in (first, second):
+                        marker.type = "text"
+                        marker.nesting = 0
+                        marker.content = marker.markup
+
     def expose_links(self) -> None:
         """Use Rich's visible address format when a label could mislead."""
         for token in self.parsed:
@@ -206,6 +232,7 @@ def reply_turn(
 ) -> Turn:
     """Format prose and structured answers identically during and after streaming."""
     answer = _Answer(sanitize_terminal(raw).strip(), hyperlinks=links)
+    answer.preserve_operators()
     if links:
         answer.expose_links()
     timing = ""

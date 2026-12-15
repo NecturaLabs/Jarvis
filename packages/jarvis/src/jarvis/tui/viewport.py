@@ -219,10 +219,15 @@ def _live_banner() -> FormattedText:
 
 def _has_banner() -> bool:
     output = get_app().output
+    layout = get_app().layout.container
+    minimum = _HEADER_ROWS
+    if isinstance(layout, InlineRows) and layout.approval:
+        # Keep space for two action rows, three decisions and the paging hint.
+        minimum = _BANNER_HEIGHT + PROMPT_ROWS + 1 + 6
     return (
         isinstance(output, FrameOutput)
         and output.status is not None
-        and output.get_size().rows >= _HEADER_ROWS
+        and output.get_size().rows >= minimum
     )
 
 
@@ -293,11 +298,17 @@ class InlineRows(HSplit):
     """Reserve just the live controls. Unused rows otherwise enter scrollback on resize."""
 
     def __init__(
-        self, children: Sequence[AnyContainer], *, pinned: bool = False, panel: bool = False
+        self,
+        children: Sequence[AnyContainer],
+        *,
+        pinned: bool = False,
+        panel: bool = False,
+        approval: bool = False,
     ) -> None:
         """Pinned layouts place flexible space between the transcript and controls."""
         super().__init__(children)
         self.pinned = pinned
+        self.approval = approval
         content = lru_cache(maxsize=1)(_opening_content)
 
         def opening() -> FormattedText:
@@ -486,6 +497,7 @@ def choice_layout(
             ],
             pinned=True,
             panel=settings,
+            approval=approval,
         ),
         focused_element=panel,
     )

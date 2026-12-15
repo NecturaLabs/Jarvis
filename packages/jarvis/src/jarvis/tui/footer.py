@@ -236,6 +236,7 @@ class StatusInfo:
             PermissionMode.ASK: "class:toolbar.mode",
             PermissionMode.AUTO_EDIT: "class:toolbar.warn",
             PermissionMode.YOLO: "class:toolbar.rec",
+            PermissionMode.YOLOFR: "class:toolbar.rec",
         }[self.mode]
         parts.append(
             (
@@ -243,7 +244,7 @@ class StatusInfo:
                 "Auto" if compact and self.mode == PermissionMode.AUTO_EDIT else self.mode.label,
             )
         )
-        if self.shell_allowed and self.mode != PermissionMode.YOLO:
+        if self.shell_allowed and self.mode not in {PermissionMode.YOLO, PermissionMode.YOLOFR}:
             parts.append(("class:toolbar.warn", "Shell allowed"))
         if not separate:
             parts.append(("class:toolbar.dim", self.effort))

@@ -85,11 +85,35 @@ PC audio and desktop controls stay on the host.
 The trust list and audit log mask token-shaped secrets and credentials such as `token=…` in folder
 names. The approval prompt shows the exact folder so you can check what you are authorizing.
 
-In the terminal, Jarvis asks whether to trust each new folder. Declining exits the client. After that, before
-each command it asks: `y` runs it, `a` runs it and every command for the rest of the session, `n` refuses it.
-Every file it writes is shown with its path and size. `jarvis --yolo` skips the folder question and every
-command question, prints a warning and logs each command. Every model call, answer and refusal is kept in the
-tester's local log. A command stops after 180 seconds unless `[coding.shell]` says otherwise.
+## Local permissions
+
+Jarvis asks whether to trust the starting folder. You can name another local file
+or directory by absolute path, including on a different Windows drive. In Ask,
+Auto-accept edits and Read-only, allow access once or allow the displayed folder
+for this session. Changing modes, clearing the chat or resuming another session
+clears that permission. It never grants shell approval.
+
+Shift+Tab cycles through the first four modes. Start Read-only with `--read-only`.
+
+| Mode | What happens on this PC |
+| --- | --- |
+| Ask | Review edits and most commands. Simple reads can run without a prompt. |
+| Auto-accept edits | Apply local edits and simple filesystem commands in scope. Other commands still ask. |
+| YOLO (`--yolo`) | Skip folder, local edit and command prompts. Keep duplicate and source checks. |
+| YOLOFR (`--yolofr`) | Skip local prompts and allow repeated local file operations and commands, even when their targets came from outside content. |
+| Read-only | Inspect files without editing them, running commands or changing services. |
+
+Local files and command output can suggest a command. The selected mode decides
+whether to ask. When asked, choose `y` for one command, `a` for all commands this
+session or `n` to decline. A program or file can suggest harmful commands.
+YOLOFR can also act on text from websites. Use a disposable environment when
+working with content you don’t trust. Commands run with your OS permissions.
+YOLOFR gives no additional rights on the gateway, in an editor or in remote storage.
+
+A command stops after 180 seconds
+unless `[coding.shell]` says otherwise. Esc stops waiting for a gateway tool and asks Windows to
+stop the running command and its children. Check for changes before retrying. A remote action
+may already have run, and a process that detached from its shell may still be running.
 
 ## Reading CLI results
 

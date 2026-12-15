@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -77,6 +78,20 @@ def title_context(memory: Conversation) -> list[dict[str, str]]:
     ]
 
 
+def _unsuitable_title(label: str, context: list[dict[str, str]]) -> bool:
+    """Reject script switches in Latin requests and echoed file names or project IDs."""
+    requests = " ".join(turn["request"] for turn in context)
+
+    def latin_only(text: str) -> bool:
+        return all(not c.isalpha() or "LATIN" in unicodedata.name(c, "") for c in text)
+
+    if latin_only(requests) and not latin_only(label):
+        return True
+    messages = " ".join(turn["request"] + " " + turn["reply"] for turn in context)
+    identifiers = re.findall(r"\w+(?:[.]\w+|[-_]\d+)\b|#\d+|\b[A-Z]+\d+\b", messages)
+    return any(name.casefold() in label.casefold() for name in identifiers)
+
+
 def infer_title(model: GatewayModel, context: list[dict[str, str]]) -> str:
     """Request a short topic from the selected model, outside the conversation."""
     result = model.chat(
@@ -107,6 +122,7 @@ def infer_title(model: GatewayModel, context: list[dict[str, str]]) -> str:
     if (
         not label
         or MARK in label
+        or _unsuitable_title(label, context)
         or any(label.casefold() == session_title(t["request"]).casefold() for t in context)
     ):
         return ""

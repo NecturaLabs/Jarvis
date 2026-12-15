@@ -9,11 +9,12 @@ import secrets
 import stat
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis.client.recovery import Journal, digest
 from jarvis.operations import Operation, Result, current_request, inert
-from jarvis.policy import action_hash
+from jarvis.policy import Origin, action_hash
 from jarvis.posixutil import (
     O_DIRECTORY,
     O_NOFOLLOW,
@@ -24,7 +25,6 @@ from jarvis.posixutil import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
     from jarvis.client.gate import CommandGate
 
@@ -33,6 +33,22 @@ _UTF8_CONTINUATION = 0x80
 LIMIT = 256 * 1024
 SCAN = 16 * 1024 * 1024
 STALE = "File or folder changed. Read it again before editing."
+
+
+class PathDeclinedError(ValueError):
+    """The user declined access outside the initial folder."""
+
+
+def file_error(error: OSError | ValueError) -> Result:
+    """A declined path is a permission decision, so the agent must respect it."""
+    if isinstance(error, PathDeclinedError):
+        return Result(str(error), ok=False, category="denied")
+    return Result(
+        error_text(error),
+        ok=False,
+        category="stale" if str(error) == STALE else "invalid",
+        origin=Origin.FILE,
+    )
 
 
 def error_text(error: OSError | ValueError) -> str:
@@ -78,6 +94,51 @@ def chunks(data: bytes) -> Generator[bytes]:
         yield data[start:]
 
 
+def label(root: Path, target: Path) -> Path:
+    """Use a single spelling for inspection, approval and undo across drives."""
+    return target.relative_to(root) if target.is_relative_to(root) else target
+
+
+def local_target(
+    root: Path, raw: str, gate: CommandGate, resolve: Callable[[Path, str], Path]
+) -> Path:
+    """Check a CLI path before reading it. Editor tools keep their workspace boundary.
+
+    Raises:
+        ValueError: the path is ambiguous.
+        PathDeclinedError: access was declined.
+    """
+    path = Path(raw.strip())
+    if not gate.pc_wide or (not path.anchor and ".." not in path.parts):
+        return resolve(root, raw).relative_to(root)
+    if (path.anchor and not path.is_absolute()) or path.drive.startswith("\\\\"):
+        raise ValueError("Use a full local path with a drive letter.")
+    absolute = Path(os.path.normpath(root / path))
+    base = Path(absolute.anchor)
+    relative = str(absolute.relative_to(base))
+    target = resolve(base, relative)
+    if target.is_relative_to(root):
+        return target.relative_to(root)
+    if not gate.yolo and not any(target.is_relative_to(d) for d in gate.directories):
+        directory = target if target.is_dir() else target.parent
+        message = f"Access {str(target)!r} outside the project? Session scope: {str(directory)!r}"
+        try:
+            answer = (
+                gate.confirm_path(message)
+                if gate.confirm_path
+                else gate.prompt(message + " [y] once / [a] folder for session / [n] deny: ")
+            )
+        except EOFError, KeyboardInterrupt:
+            answer = "n"
+        if answer == "a":
+            gate.directories.add(directory)
+        elif answer != "y":
+            raise PathDeclinedError("Local path access declined.")
+        if not gate.allowed() or resolve(base, relative) != target:
+            raise ValueError(STALE)
+    return target
+
+
 def identity(path: Path) -> tuple[int, int]:
     """Return the device and inode without resolving a final link."""
     info = path.stat(follow_symlinks=False)
@@ -89,7 +150,7 @@ def _chain(root: Path, rel: Path) -> tuple[tuple[int, int], ...]:
     current = root
     for part in rel.parent.parts:
         current /= part
-        if current.is_symlink():
+        if current.is_symlink() or current.is_junction():
             raise ValueError(STALE)
         if not current.exists():
             break
@@ -118,6 +179,10 @@ def parent(root: Path, rel: Path, *, create: bool = False) -> Generator[int | No
         stack.callback(os.close, fd)
         if create:
             flock_exclusive(fd, nonblocking=True)
+        if rel.is_absolute():
+            fd = os.open(rel.anchor, os.O_RDONLY | O_DIRECTORY)
+            stack.callback(os.close, fd)
+            rel = rel.relative_to(rel.anchor)
         for part in rel.parent.parts:
             if create:
                 with contextlib.suppress(FileExistsError):
@@ -191,7 +256,7 @@ def _check_display_copy(before: bytes, after: bytes) -> None:
         )
 
 
-def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
+def _change(old: Image | None, args: dict[str, Any], journal: Journal, *, automatic: bool) -> bytes:
     mode = args.get("mode", "create")
     data = str(args["content"]).encode()
     if mode != "edit" and "find" in args:
@@ -209,7 +274,7 @@ def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
         raise ValueError("File is read-only.")
     if mode == "restore" and not data:
         return journal.restore(str(args["path"]), old.data)
-    if mode == "write" and str(args.get("reason", "")).strip():
+    if mode == "write" and (automatic or str(args.get("reason", "")).strip()):
         _check_display_copy(old.data, data)
         return data
     if mode == "append":
@@ -390,7 +455,12 @@ def write(
             before = image(path, fd, LIMIT)
             if not os.access(path, os.W_OK):
                 raise ValueError("File is read-only.")
-    data = _change(before, {**args, "path": rel.as_posix()}, gate.journal)
+    data = _change(
+        before,
+        {**args, "path": rel.as_posix()},
+        gate.journal,
+        automatic=gate.pc_wide and (gate.yolo or gate.auto_edit),
+    )
     if len(data) > LIMIT or b"\0" in data:
         raise ValueError("Choose UTF-8 text within the write limit.")
     if before and before.data == data:
@@ -442,6 +512,9 @@ def _review(
     request = current_request()
     ready = _has_baseline(rel, before, args.get("mode", "create"))
     replace = before is not None and args.get("mode") == "write"
+    automatic = gate.yolo or (gate.auto_edit and ready)
+    if gate.yolofr or (replace and gate.pc_wide and automatic):
+        return None
     review = gate.review_edit or gate.confirm_edit if replace else gate.confirm_edit
     if gate.editor_edit:
         return _editor_review(rel, before, args, gate.editor_edit, data)

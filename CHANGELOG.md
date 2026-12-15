@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI can read and edit files across local drives. Commands found in local
+  files use the selected approval mode. Shift+Tab now includes YOLOFR
+  (`--yolofr`), which skips local prompts and permits repeated commands.
+  It can act on instructions from untrusted content. Remote permissions stay unchanged.
+- Short terminals keep approval choices visible while you page through the
+  action. The session picker distinguishes untitled conversations by ID.
+  Resuming on Windows no longer prints the welcome banner below the history.
+- The terminal keeps the multiplication signs in expressions like `7*4 + 3*5`.
+- Esc stops waiting for stalled gateway tools. When a command times out
+  or you cancel it, Jarvis asks Windows to stop the command and its children.
 - The CLI retries failed connections up to twice when the model request has
   not started. It shows connection progress and a single error if the
   connection fails. Use `/recovery` to see which kinds of actions have no

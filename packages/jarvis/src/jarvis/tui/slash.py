@@ -281,7 +281,7 @@ def _handle_resume(arg: str, ctx: SlashContext) -> None:
         choices.append(
             Choice(
                 session.session_id,
-                session.title or "Untitled",
+                session.title or f"Untitled {session.session_id}",
                 hint=f"{tokens:,} tokens" if tokens is not None else "—",
                 last_active=session.last_active_at(ctx.status.time_format),
             )

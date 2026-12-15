@@ -64,8 +64,13 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         return 2
 
     folder = Path(args.folder).expanduser().resolve() if args.folder else Path.cwd().resolve()
-    yolo = bool(getattr(args, "yolo", False))
-    io = TrustPrompt(prompt=env.prompt, stream=sys.stderr, state_dir=env.state_dir)
+    yolo = bool(getattr(args, "yolo", False) or getattr(args, "yolofr", False))
+    io = TrustPrompt(
+        prompt=env.prompt,
+        stream=sys.stderr,
+        state_dir=env.state_dir,
+        yolofr=bool(getattr(args, "yolofr", False)),
+    )
     if not ensure_folder_trusted(folder, yolo=yolo, io=io):
         return 2
     try:
@@ -74,6 +79,7 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
             yolo=yolo,
             cfg=config.load(env.config_file),
             options=RuntimeOptions(
+                yolofr=bool(getattr(args, "yolofr", False)),
                 read_only=bool(getattr(args, "read_only", False)),
                 effort=args.effort,
                 state_dir=env.state_dir,
@@ -310,9 +316,14 @@ def cmd_listen(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     """Run a headless VAD-gated wake-listen + speech conversation loop in the terminal."""
     env = ctx or CliContext()
     folder = Path(args.folder).expanduser().resolve() if args.folder else Path.cwd().resolve()
-    yolo = bool(getattr(args, "yolo", False))
+    yolo = bool(getattr(args, "yolo", False) or getattr(args, "yolofr", False))
     no_speak = bool(getattr(args, "no_speak", False))
-    io = TrustPrompt(prompt=env.prompt, stream=sys.stderr, state_dir=env.state_dir)
+    io = TrustPrompt(
+        prompt=env.prompt,
+        stream=sys.stderr,
+        state_dir=env.state_dir,
+        yolofr=bool(getattr(args, "yolofr", False)),
+    )
     if not ensure_folder_trusted(folder, yolo=yolo, io=io):
         return 2
     try:
@@ -320,6 +331,7 @@ def cmd_listen(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
             folder,
             yolo=yolo,
             options=RuntimeOptions(
+                yolofr=bool(getattr(args, "yolofr", False)),
                 read_only=bool(getattr(args, "read_only", False)),
                 state_dir=env.state_dir,
                 prompt=env.prompt,
@@ -549,6 +561,8 @@ def _editor_options(args: argparse.Namespace) -> str:
 
 
 def _invalid_options(args: argparse.Namespace) -> str:
+    if args.yolofr and (args.read_only or args.yolo or args.command not in {None, "listen"}):
+        return "use --yolofr alone for a local CLI session, listen or -p"
     if args.print_prompt is not None and args.command:
         return "use -p on its own, without a subcommand"
     if args.command == "acp":
@@ -557,9 +571,11 @@ def _invalid_options(args: argparse.Namespace) -> str:
         return "listening requires voice input. Remove --no-voice to listen."
     if args.folder and not Path(args.folder).expanduser().is_dir():
         return f"not a project folder: {args.folder}"
-    if args.resume_id is not None and args.continue_last:
-        return "choose either --resume or --continue"
-    return ""
+    return (
+        "choose either --resume or --continue"
+        if args.resume_id is not None and args.continue_last
+        else ""
+    )
 
 
 def dispatch(
@@ -589,6 +605,7 @@ def dispatch(
             TuiOptions(
                 folder=folder,
                 yolo=bool(args.yolo),
+                yolofr=bool(args.yolofr),
                 read_only=bool(args.read_only),
                 effort=args.effort,
                 continue_last=bool(args.continue_last),

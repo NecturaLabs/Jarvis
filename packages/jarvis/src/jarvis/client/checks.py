@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -88,6 +89,32 @@ def _inspect(entry: os.DirEntry[str], root: Path, folders: list[Path], result: I
     result.files[relative] = revision(info)
     if name == "index.html":
         result.pages[relative] = info.st_dev, info.st_ino, info.st_size
+
+
+def stop_tree_args(pid: int) -> list[str]:
+    """Address the Windows shell tree by PID before its root process exits.
+
+    Raises:
+        FileNotFoundError: Windows did not supply its system directory.
+    """
+    root = os.environ.get("SYSTEMROOT")
+    if not root or not Path(root).is_absolute():
+        raise FileNotFoundError
+    return [str(Path(root) / "System32" / "taskkill.exe"), "/PID", str(pid), "/T", "/F"]
+
+
+def interrupted(elapsed: float, *, cancelled: bool) -> Result:
+    """Do not claim that stopping a shell undid changes or stopped detached children."""
+    reason = "Command cancelled." if cancelled else "Command timed out."
+    return Result(
+        reason + " Inspect possible changes before proceeding.",
+        category="cancelled" if cancelled else "timeout",
+        ok=False,
+        acted=True,
+        uncertain=True,
+        origin=Origin.SHELL,
+        elapsed=elapsed,
+    )
 
 
 def invocation(command: str, *, check: bool) -> tuple[list[str] | str, str | None]:
@@ -201,12 +228,62 @@ def _invalid_check(command: str) -> Result | None:
     return None
 
 
+def _simple_local_command(gate: CommandGate, command: str) -> bool:
+    """Recognize literal filesystem operands only. Leave shell syntax to the prompt."""
+    if not gate.pc_wide or not re.fullmatch(r"[A-Za-z0-9_./ -]+", command):
+        return False
+    words = command.split()
+    if not words:
+        return False
+    program, *args = words
+    if os.name == "nt":
+        reads, edits = {"dir", "type"}, {"mkdir", "md", "copy", "move"}
+    else:
+        reads, edits = (
+            {"pwd", "ls", "cat", "head", "tail", "wc"},
+            {"mkdir", "touch", "mv", "cp", "rm", "rmdir"},
+        )
+    if program not in reads and not (gate.auto_edit and program in edits and args):
+        return False
+    if os.name != "nt":
+        binary = shutil.which(program)
+        if not binary or Path(binary).resolve().parent not in {Path("/bin"), Path("/usr/bin")}:
+            return False
+    if not args:
+        return program in {"pwd", "ls", "dir"}
+    return all(_local_operand(gate, arg) for arg in args) and _literal_destination(
+        gate.journal.root, program, args
+    )
+
+
+def _literal_destination(root: Path, program: str, args: list[str]) -> bool:
+    if program not in {"cp", "mv", "copy", "move"}:
+        return True
+    pair = 2
+    return len(args) == pair and not (root / args[-1]).is_dir()
+
+
+def _local_operand(gate: CommandGate, arg: str) -> bool:
+    path = Path(arg)
+    if arg.startswith("-") or path.anchor or not path.parts or ".." in path.parts or reserved(path):
+        return False
+    target = gate.journal.root
+    for part in path.parts:
+        target /= part
+        if part.startswith(".") or target.is_symlink() or target.is_junction():
+            return False
+    return True
+
+
 def _approved(gate: CommandGate, args: dict[str, Any]) -> bool:
     if not gate.allowed():
         return False
     if gate.editor_action and not gate.yolo:
         return gate.editor_action("run_command", args, "") and gate.allowed()
-    return gate.approve(str(args["command"])) and gate.allowed()
+    command = str(args["command"])
+    if not gate.yolo and args.get("mode") != "check" and _simple_local_command(gate, command):
+        return gate.allowed()
+    return gate.approve(command) and gate.allowed()
 
 
 def _blocked(gate: CommandGate, key: str, *, check: bool) -> None:

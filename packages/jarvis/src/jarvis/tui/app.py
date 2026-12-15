@@ -56,6 +56,7 @@ class TuiOptions:
 
     folder: Path | None = None
     yolo: bool = False
+    yolofr: bool = False
     read_only: bool = False
     effort: config.Effort | None = None
     continue_last: bool = False
@@ -127,7 +128,7 @@ def _run_session(opts: TuiOptions, console: TuiConsole) -> int:
 
     if not _ensure_trusted_inline(
         folder,
-        yolo=opts.yolo,
+        yolo=opts.yolo or opts.yolofr,
         state_dir=opts.state_dir,
         console=console,
         prompt_fn=opts.prompt_fn,
@@ -156,10 +157,11 @@ def _run_session(opts: TuiOptions, console: TuiConsole) -> int:
     try:
         runtime = build_tester_runtime(
             folder,
-            yolo=opts.yolo,
+            yolo=opts.yolo or opts.yolofr,
             cfg=cfg,
             options=RuntimeOptions(
                 channel="interactive",
+                yolofr=opts.yolofr,
                 read_only=opts.read_only,
                 effort=opts.effort,
                 state_dir=opts.state_dir,
@@ -189,6 +191,8 @@ class _Interactive:
         self.runtime = runtime
         self.folder = runtime.folder
         mode = PermissionMode.YOLO if opts.yolo else PermissionMode.ASK
+        if opts.yolofr:
+            mode = PermissionMode.YOLOFR
         if opts.read_only:
             mode = PermissionMode.READ_ONLY
         probed, spotify_linked = probe_connections(runtime.model, runtime.spotify)
@@ -223,6 +227,7 @@ class _Interactive:
         self.ptt_session: PushToTalkSession | None = None
 
         self.runtime.gate.confirm_edit = self._confirm_edit
+        self.runtime.gate.confirm_path = self._confirm_path
         self.runtime.gate.review_edit = self._confirm_edit
         self.runtime.gate.on_output = self._test_output if cfg.chat.project_line else None
         self.slash_ctx = SlashContext(
@@ -314,11 +319,11 @@ class _Interactive:
         """Replace the previous display only after the saved conversation loaded."""
         if frames := self.console.frames:
             frames.start_chat(self.status)
-            if self.opts.prompt_fn is None:
-                # Startup resume runs before the first prompt would initialize the display.
-                self.composer.viewport.welcome = False
         elif self.console.is_tty:
             self.console.rich.clear(home=True)
+        if (frames or self.console.is_tty) and self.opts.prompt_fn is None:
+            # A startup resume draws the transcript before the first prompt.
+            self.composer.viewport.welcome = False
         if memory.summary:
             self.console.print(Text("Earlier conversation summary", style="jarvis.muted"))
             self.console.print(Text(sanitize_terminal(memory.summary)))
@@ -398,6 +403,26 @@ class _Interactive:
             self._notice(f"Dictation error: {exc}")
             return None
 
+    def _confirm_path(self, message: str) -> str:
+        return self.runner.ask(
+            lambda: (
+                pick_one(
+                    "Access a path outside this project?",
+                    [
+                        Choice("y", "Allow once", hotkey="y"),
+                        Choice("a", "Allow folder for this session", hotkey="a"),
+                        Choice("n", "Deny", hotkey="n"),
+                    ],
+                    subtitle=message,
+                    default=2,
+                    status=self.status,
+                    console=self.console,
+                    prompt_fn=self.opts.prompt_fn,
+                )
+                or "n"
+            )
+        )
+
     def _confirm_edit(self, action: str) -> bool:
         return (
             self.runner.ask(
@@ -419,13 +444,19 @@ class _Interactive:
 
     def _reset_shell(self) -> None:
         self.runtime.gate.allow_all = False
+        self.runtime.gate.directories.clear()
         self.status.shell_allowed = False
 
     def _cycle_mode(self) -> PermissionMode:
         self._reset_shell()
         new = next_mode(self.status.mode)
-        self.runtime.gate.yolo = new is PermissionMode.YOLO
-        self.runtime.gate.confirm_edit = self._confirm_edit if new is PermissionMode.ASK else None
+        self.runtime.gate.yolo = new in {PermissionMode.YOLO, PermissionMode.YOLOFR}
+        self.runtime.gate.auto_edit = new is PermissionMode.AUTO_EDIT
+        self.runtime.gate.yolofr = new is PermissionMode.YOLOFR
+        self.runtime.registry.yolofr = self.runtime.gate.yolofr
+        self.runtime.gate.confirm_edit = (
+            self._confirm_edit if new in {PermissionMode.ASK, PermissionMode.YOLOFR} else None
+        )
         return new
 
     def _new_session(self) -> str:
@@ -542,6 +573,19 @@ class _Interactive:
                 Text(sanitize_terminal(self._toggle_wake(enable=True)), style="jarvis.accent")
             )
 
+    def _trust_after_switch(self, text: str, *, spoken: bool) -> bool:
+        if not text.strip() or (not spoken and text.lstrip().startswith("/")):
+            return True
+        if (self.opts.yolo or self.opts.yolofr) and not self.runtime.gate.allowed():
+            return _ensure_trusted_inline(
+                self.folder,
+                yolo=False,
+                state_dir=self.opts.state_dir,
+                console=self.console,
+                prompt_fn=self.opts.prompt_fn,
+            )
+        return True
+
     def _chat(self) -> None:
         prefill = ""
         while True:
@@ -559,7 +603,7 @@ class _Interactive:
             self.status.shell_allowed = self.runtime.gate.allow_all
             user_text = self._read(spoken, prefill)
             prefill = ""
-            if user_text is None:
+            if user_text is None or not self._trust_after_switch(user_text, spoken=bool(spoken)):
                 return
             stripped = user_text.strip()
             if not stripped:

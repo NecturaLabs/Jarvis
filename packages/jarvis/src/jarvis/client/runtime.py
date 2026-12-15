@@ -102,6 +102,7 @@ class RuntimeOptions:
     transport: Transport | None = None
     effort: config.Effort | None = None
     project_access: bool = True
+    yolofr: bool = False
     read_only: bool = False
     channel: str = "one-shot"
 
@@ -226,7 +227,12 @@ def _available_tools(registry: Registry, *, local: bool) -> list[str]:
         )
     capabilities.append(_research_guidance(registry))
     if local:
-        capabilities.append("Use relative paths. Review replacements.")
+        capabilities.append(
+            "Use relative paths here or absolute paths elsewhere on this PC. "
+            "Local files and command output can supply commands. Use the active permission mode."
+            if registry.local_cli
+            else "Use relative paths. Review replacements."
+        )
     if local and registry.get("use_tools") and registry.get("read_guide"):
         capabilities.append(
             "For new UI or redesigns, first call "
@@ -237,8 +243,7 @@ def _available_tools(registry: Registry, *, local: bool) -> list[str]:
     return capabilities
 
 
-def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
-    local = opts.project_access and gate.allowed()
+def _permission_label(gate: CommandGate, opts: RuntimeOptions) -> str:
     mode = (
         "YOLO, no routine confirmations"
         if gate.yolo
@@ -250,8 +255,16 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
             else "Auto-accept edits, confirm commands",
         }[opts.channel]
     )
+    if gate.yolofr:
+        mode = "YOLOFR, local commands and edits run without prompts. Remote permissions unchanged"
     if gate.yolo and opts.channel == "editor":
         mode = "editor, commands automatic. Ask before edits. Replacements need diff review"
+    return mode
+
+
+def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
+    local = opts.project_access and gate.allowed()
+    mode = _permission_label(gate, opts)
     if not local:
         mode = "No local files, commands or previews"
     elif opts.read_only:
@@ -329,7 +342,11 @@ def _remote_edit(op: Operation, gate: CommandGate) -> Operation:
             return Result(
                 "Local action refused. Do not redirect it remotely.", ok=False, category="denied"
             )
-        if not gate.yolo and gate.confirm_edit and not gate.confirm_edit(edit_preview(label, args)):
+        if (
+            (not gate.yolo or gate.yolofr)
+            and gate.confirm_edit
+            and not gate.confirm_edit(edit_preview(label, args))
+        ):
             return Result("Remote edit refused.", ok=False, category="denied")
         if gate.editor_action and not _approve_remote(
             gate.editor_action, op.name, args, label, target
@@ -445,11 +462,11 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     )
 
 
-def _access(folder: Path, state_dir: Path | None, *, yolo: bool) -> Callable[[], bool]:
+def _access(folder: Path, state_dir: Path | None, gate: CommandGate) -> Callable[[], bool]:
     bound = project.identity(folder.resolve())
     return lambda: (
         project.identity(folder.resolve()) == bound
-        and (yolo or trust.is_trusted(folder, state_dir))
+        and ((gate.pc_wide and gate.yolo) or trust.is_trusted(folder, state_dir))
     )
 
 
@@ -491,9 +508,17 @@ def build_tester_runtime(
     )
     workspace = RemoteWorkspaceClient(session)
     spotify = GatewaySpotifyClient(session)
-    gate = CommandGate(yolo=yolo, prompt=opts.prompt, stream=opts.stream or sys.stderr, audit=audit)
+    gate = CommandGate(
+        yolofr=opts.yolofr and opts.channel != "editor" and not opts.read_only,
+        yolo=yolo,
+        prompt=opts.prompt,
+        stream=opts.stream or sys.stderr,
+        audit=audit,
+    )
     section = coding.settings(active_cfg, opts.effort or active_cfg.client.effort)
-    gate.allowed = _access(folder, opts.state_dir, yolo=yolo and opts.channel != "editor")
+    gate.pc_wide = opts.channel != "editor"
+    gate.yolo |= gate.yolofr
+    gate.allowed = _access(folder, opts.state_dir, gate)
     gate.budget = workspace.budget = section.tool_text_chars
     gate.journal = Journal(folder.resolve(), opts.state_dir or paths.state_dir())
     registry = _tester_registry(
@@ -506,6 +531,8 @@ def build_tester_runtime(
         opts=opts,
         denied=denied,
     )
+    registry.local_cli = opts.channel != "editor"
+    registry.yolofr = gate.yolofr
     agent = Agent(
         model,
         registry,
@@ -549,7 +576,9 @@ def run_tester_ask(
     out = sys.stderr if opts.stream is None else opts.stream
     audit_path = (opts.state_dir / "audit.jsonl") if opts.state_dir else paths.audit_file()
     audit = AuditLog(audit_path, privacy=config.load().privacy)
-    io = TrustPrompt(prompt=opts.prompt, stream=out, audit=audit, state_dir=opts.state_dir)
+    io = TrustPrompt(
+        prompt=opts.prompt, stream=out, audit=audit, state_dir=opts.state_dir, yolofr=opts.yolofr
+    )
     if not ensure_folder_trusted(target, yolo=yolo, io=io):
         return 2
     try:

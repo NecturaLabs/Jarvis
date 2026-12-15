@@ -162,6 +162,21 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
+    local_file: bool = False
+
+    def target_evidence(self, namespace: str, value: str) -> str:
+        """Keep file prose while excluding structural directory prefixes from local hits."""
+        if any(ref.path == value and ref.namespace == namespace for ref in self.entries):
+            return self.prose
+        if (
+            self.local_file
+            and namespace == "local"
+            and self.entries
+            and all(ref.source in {"list_files", "search_files"} for ref in self.entries)
+        ):
+            names = [ref.path.rsplit("/", 1)[-1] for ref in self.entries]
+            return "\n".join([self.prose, *names])
+        return self.text
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
@@ -371,7 +386,7 @@ class Request:
         """Whether outside text came into this request itself, not only the conversation's."""
         return bool(self.first_outside)
 
-    def saw(
+    def saw(  # ruff: ignore[too-many-parameters] - retain the source alongside file evidence
         self,
         origin: str,
         text: str = "",
@@ -379,6 +394,7 @@ class Request:
         printed: Iterable[str] | None = None,
         entries: tuple[FileReference, ...] = (),
         prose: str = "",
+        local_file: bool = False,
     ) -> None:
         """Note that text of `origin` came into the request, and keep `text` to compare with.
 
@@ -391,7 +407,14 @@ class Request:
             self.first_outside.append(origin)
         if text:
             self.heard_text.append(
-                Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
+                Heard(
+                    origin,
+                    text[:MAX_KEPT],
+                    printed is not None,
+                    entries,
+                    prose[:MAX_KEPT],
+                    local_file,
+                )
             )
             kept = sum(len(heard.text) for heard in self.heard_text)
             if len(text) > MAX_KEPT:
@@ -938,6 +961,8 @@ class Registry:
         super().__init__()
         self.client = client
         self.web_root = ""
+        self.local_cli = False
+        self.yolofr = False
         self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
@@ -947,6 +972,15 @@ class Registry:
         for op in self._ops.values():
             if (group := self.group_for(op.name)) is not None:
                 self._by_group.setdefault(group, []).append(op)
+
+    def unrestricted_local(self, name: str) -> bool:
+        """Limit the local CLI override to tools running on this computer."""
+        return (
+            self.client
+            and self.local_cli
+            and self.yolofr
+            and name in {"read_file", "list_files", "search_files", "run_command", "write_file"}
+        )
 
     def reset(self) -> None:
         """Make the operations forget what they keep from the conversation (search results)."""

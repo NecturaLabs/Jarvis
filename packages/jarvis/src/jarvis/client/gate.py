@@ -105,6 +105,7 @@ class TrustPrompt:
     stream: TextIO | None = None
     audit: AuditLog | None = None
     state_dir: Path | None = None
+    yolofr: bool = False
 
 
 def ensure_folder_trusted(
@@ -117,8 +118,8 @@ def ensure_folder_trusted(
     cfg = io or TrustPrompt()
     out = sys.stderr if cfg.stream is None else cfg.stream
     resolved = folder.expanduser().resolve()
-    if yolo:
-        print(YOLO_WARNING, file=out)
+    if yolo or cfg.yolofr:
+        print(YOLO_WARNING.replace("--yolo", "--yolofr") if cfg.yolofr else YOLO_WARNING, file=out)
         if cfg.audit is not None:
             cfg.audit.record("tester_yolo_session", folder=trust.display_folder(str(resolved)))
         return True
@@ -146,6 +147,11 @@ class CommandGate:
 
     yolo: bool = False
     allow_all: bool = False
+    pc_wide: bool = False
+    auto_edit: bool = False
+    yolofr: bool = False
+    confirm_path: Callable[[str], str] | None = None
+    directories: set[Path] = field(default_factory=set)
     allowed: Callable[[], bool] = field(default=lambda: True)
     review_edit: Callable[[str], bool] | None = None
     editor_edit: Callable[[dict[str, Any], str | None, str], bool] | None = None
@@ -213,22 +219,18 @@ def project_path(root: Path, rel: str) -> Path:
         raise ValueError(msg)
     candidate = Path(cleaned)
     if reserved(candidate):
-        msg = "Agent configuration is outside the project tools."
-        raise ValueError(msg)
-    if candidate.is_absolute() or ".." in candidate.parts:
-        msg = "Paths must stay inside the trusted folder."
-        raise ValueError(msg)
+        raise ValueError("Agent configuration is outside the project tools.")
+    if candidate.anchor or ".." in candidate.parts:
+        raise ValueError("Paths must stay inside the trusted folder.")
     base = root.resolve()
     current = base
     for part in candidate.parts:
         current /= part
-        if current.is_symlink():
-            msg = "Symlinks inside the trusted folder are not followed."
-            raise ValueError(msg)
+        if current.is_symlink() or current.is_junction():
+            raise ValueError("Symlinks inside the trusted folder are not followed.")
     resolved = current.resolve()
     if _protected(resolved) or not resolved.is_relative_to(base):
-        msg = "Paths must stay inside the trusted folder."
-        raise ValueError(msg)
+        raise ValueError("Paths must stay inside the trusted folder.")
     return resolved
 
 
@@ -402,24 +404,20 @@ def _collect_command(
     while any(thread.is_alive() for thread in readers) or proc.poll() is None:
         stop = cancelled()
         if stop or time.monotonic() - start >= timeout:
-            with contextlib.suppress(ProcessLookupError):
-                if os.name == "posix":
+            if os.name == "posix":
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGKILL)
-                else:
+            elif proc.poll() is None:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(
+                        checks.stop_tree_args(proc.pid), capture_output=True, timeout=3, check=False
+                    )
+                if proc.poll() is None:
                     proc.kill()
             done.set()
             for thread in readers:
                 thread.join()
-            reason = "Command cancelled." if stop else "Command timed out."
-            return Result(
-                reason + " Inspect possible changes before proceeding.",
-                category="cancelled" if stop else "timeout",
-                ok=False,
-                acted=True,
-                uncertain=True,
-                origin=Origin.SHELL,
-                elapsed=time.monotonic() - start,
-            )
+            return checks.interrupted(time.monotonic() - start, cancelled=stop)
         time.sleep(0.015)
     if on_output:
         on_output(b"\n".join(t for t in tails if t)[-4096:].decode("utf-8", "replace"))
@@ -533,8 +531,8 @@ _RESERVE = 190
 
 
 def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
-    target = project_path(root, str(args["path"]))
-    rel = target.relative_to(root)
+    rel = Path(args["path"])
+    target = root / rel
     with project.parent(root, rel) as fd:
         image = project.image(target, fd)
     if args.get("revision", image.revision) != image.revision:
@@ -569,7 +567,7 @@ def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
         request.inspections[key] = (image.revision, len(text[:end].encode()), request.message)
 
     # Only the exact bytes we created in this request can refer to their own path.
-    # The same text stays external for every other file and command.
+    # The same text stays external for every other file.
     return Result(
         page,
         origin=Origin.FILE,
@@ -629,9 +627,9 @@ def _rows(rows: Iterator[Row], args: dict[str, Any], budget: int, limit: int) ->
 
 
 def _list_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
-    target = project_path(root, str(args.get("path") or "."))
+    target = root / args["path"]
     for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower(), p.name)):
-        rel = entry.relative_to(root)
+        rel = project.label(root, entry)
         if reserved(rel) or entry.is_symlink() or _protected(entry) or not str(rel).isprintable():
             continue
         info = entry.lstat()
@@ -643,8 +641,9 @@ def _list_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
 
 def _search_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
     query = str(args["query"]).lower()
-    scope = project_path(root, str(args.get("path", ".")))
-    for dirpath, dirnames, filenames in os.walk(root):
+    scope = root / args["path"]
+    rows = os.walk(scope) if scope.is_dir() else [(str(scope.parent), [], [scope.name])]
+    for dirpath, dirnames, filenames in rows:
         directory = Path(dirpath)
         dirnames[:] = [
             d
@@ -652,13 +651,12 @@ def _search_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
             if d not in _SKIP_DIRS
             and not reserved(Path(d))
             and not (directory / d).is_symlink()
+            and not (directory / d).is_junction()
             and not _protected(directory / d)
         ]
         for name in sorted(filenames):
             file = directory / name
-            if not file.is_relative_to(scope):
-                continue
-            rel = file.relative_to(root)
+            rel = project.label(root, file)
             if reserved(rel) or not str(rel).isprintable() or file.is_symlink() or _protected(file):
                 continue
             try:
@@ -752,7 +750,7 @@ def file_operations(
     on_written: Callable[[Path, int], None] | None = None,
     gate: CommandGate | None = None,
 ) -> list[Operation]:
-    """Return list, read, search, and write operations scoped to the tester's trusted folder."""
+    """Return local file operations for the current client and permission mode."""
     notify = on_written or report_written_file
 
     root = root.resolve()
@@ -760,10 +758,13 @@ def file_operations(
     if not hasattr(access, "journal"):
         access.journal = Journal(root)
     bound = project.identity(root)
+    path_limit = 4096 if access.pc_wide else 200
 
     def perform(name: str, args: dict[str, Any]) -> Result:
         if root.is_symlink() or project.identity(root) != bound or not access.allowed():
             raise ValueError("Project access changed. Trust the folder before continuing.")
+        path = project.local_target(root, str(args.get("path") or "."), access, project_path)
+        args = {**args, "path": path.as_posix()}
         if name == "list_files":
             result = _rows(_list_folder(root, args), args, access.budget, 200)
             return _document_hint(result, access)
@@ -773,27 +774,21 @@ def file_operations(
             if gate is None and not {"offset", "revision"}.intersection(args):
                 return _read_lines(root, args)
             return _read_folder_file(root, args, access.budget)
-        target = project_path(root, str(args["path"]))
-        return project.write(root, target.relative_to(root), _write_mode(args), access, notify)
+        return project.write(root, path, _write_mode(args), access, notify)
 
     def dispatch(name: str, args: dict[str, Any]) -> Result:
         try:
             return perform(name, args)
         except (OSError, ValueError) as exc:
-            return Result(
-                project.error_text(exc),
-                ok=False,
-                category="stale" if str(exc) == project.STALE else "invalid",
-                origin=Origin.FILE,
-            )
+            return project.file_error(exc)
 
     return [
         Operation(
             name="list_files",
-            description="List files and folders inside the trusted project folder.",
+            description="List local files and folders.",
             parameters={
                 "type": "object",
-                "properties": {**_PAGE, "path": {"type": "string", "maxLength": 200}},
+                "properties": {**_PAGE, "path": {"type": "string", "maxLength": path_limit}},
                 "additionalProperties": False,
             },
             run=lambda args: dispatch("list_files", args),
@@ -803,11 +798,11 @@ def file_operations(
         ),
         Operation(
             name="read_file",
-            description="Read project text from a one-based line, optionally limiting line count.",
+            description="Read local text from a one-based line, optionally limiting line count.",
             parameters={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "path": {"type": "string", "minLength": 1, "maxLength": path_limit},
                     **_PAGE,
                     "from_line": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
                     "lines": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
@@ -827,7 +822,7 @@ def file_operations(
                 "type": "object",
                 "properties": {
                     **_PAGE,
-                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "path": {"type": "string", "minLength": 1, "maxLength": path_limit},
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
                 },
                 "required": ["query"],
@@ -850,7 +845,7 @@ def file_operations(
             parameters={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "path": {"type": "string", "minLength": 1, "maxLength": path_limit},
                     "content": {"type": "string", "maxLength": project.LIMIT},
                     "append": {"type": "boolean"},
                     "mode": {

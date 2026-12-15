@@ -48,6 +48,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError
 from jarvis.operations import REMEMBERED_ORIGINS, FileReference, Heard, inert, validate_args
+from jarvis.policy import Origin
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 
@@ -122,7 +123,14 @@ def _heard(row: dict[str, Any]) -> Heard:
     origin, text = str(row.get("origin", "")), str(row.get("text", ""))
     entries = row.get("entries")
     if not isinstance(entries, list) or not isinstance(row.get("prose"), str):
-        return Heard(origin, text, bool(row.get("listing")), (), text)
+        return Heard(
+            origin,
+            text,
+            bool(row.get("listing")),
+            (),
+            text,
+            origin == Origin.FILE.value and row.get("local_file") is True,
+        )
     refs: list[FileReference] = []
     for ref in entries:
         if (
@@ -561,6 +569,7 @@ class AgentLongRun(AgentUsage):
                     "origin": h.origin,
                     "text": h.text,
                     "listing": h.listing,
+                    **({"local_file": True} if h.local_file else {}),
                     **(
                         {"entries": [list(ref) for ref in h.entries], "prose": h.prose}
                         if h.listing and request and not request.printed

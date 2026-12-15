@@ -121,19 +121,22 @@ those groups. Disabling preview opening also hides controls that require a previ
 ## Input and approvals
 
 `tui/app.py` asks whether to trust the folder before it builds the gateway runtime.
-Trust allows local file access. `!command` and model-requested shell commands go through
-the command gate. Approve one command, allow commands for the session or deny the request.
-In Ask mode, Jarvis asks before writing a local file or changing a remote file or artifact.
-Shift+Tab switches to Auto-accept edits, then YOLO, then back to Ask. Auto-accept edits
-keeps shell approval separate. YOLO allows shell commands too.
+Use relative paths in the project and absolute paths elsewhere on the PC.
+For a location outside the project, grant access once or add the displayed
+folder for the session. This does not load instructions from that folder.
+Jarvis keeps the full path in local edit previews and undo records.
 
-A follow-up shell command can use a path, test name or command printed earlier
-in the same request. In Ask and Auto-accept edits, Jarvis prompts before running
-it unless you’ve approved commands for the session. YOLO skips the prompt.
-A program can print misleading instructions, so use session approval and YOLO
-only with programs you trust.
+Shift+Tab cycles through Ask, Auto-accept edits, YOLO and YOLOFR. See
+[local permissions](../testers.md#local-permissions) for the differences.
+Both YOLO modes skip the startup trust question. In Ask, Jarvis shows
+the proposed diff before a local edit. A command from a file or an earlier
+command’s output goes through the ordinary command checks. Simple reads
+such as `dir` on Windows or `pwd` and `ls` on Linux can run without approval. Auto-accept edits also handles
+simple file commands such as `mkdir reports` in the working folder.
+Compound commands and shell expansions still ask unless you granted
+session approval or chose a YOLO mode.
 
-Starting with `--yolo` also skips the folder question. An approval shortcut selects
+An approval shortcut selects
 the action. Press Enter to confirm. Session-wide shell approval appears beside the
 mode and expires on a mode change, `/clear` or resume. Local file approvals show the proposed diff. Page through it before you decide.
 
@@ -179,8 +182,9 @@ edits Jarvis reads the current text or shows a diff for review. An exact edit
 needs a unique fragment smaller than the file. If a file changes during
 approval, read it again.
 
-Whole-file replacement requires a reason and review even in YOLO. Without an
-interactive reviewer, use exact edits. Jarvis checks whole-file replacements
+In Ask, whole-file replacement requires a reason and diff review. Auto-accept
+edits can replace a file after a complete current read. Both YOLO modes can
+replace a file without review. Jarvis checks whole-file replacements
 for lines copied with angle brackets escaped for display. If it finds one, it
 leaves the file unchanged. To convert characters to HTML entities, edit that
 passage directly.
@@ -326,7 +330,9 @@ To stop the background checks, see [configuration](../configuration.md#host-conv
 `tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
 After the first successful reply, Jarvis asks the selected model for a short title
 based on the conversation. This runs in the background and counts toward usage.
-If naming fails, the session stays untitled and Jarvis tries again after another reply.
+Jarvis drops generated titles that copy filenames or project identifiers, and titles
+in a different script for Latin-script requests. If naming fails, the picker
+shows the session ID beside Untitled. Jarvis tries again after another reply.
 Names fit in 40 terminal cells. Use `/rename New name` or enter `/rename` and
 type a name. Esc cancels. The name also appears in `/status` and
 in the session picker. A manual name always takes precedence. Renaming leaves the

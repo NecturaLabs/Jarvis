@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from argparse import Namespace
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
@@ -808,7 +809,7 @@ def test_duplicate_attempt_has_a_terminal_record_without_dispatch(runtime: Clien
 def test_denied_replacement_cannot_be_rephrased_or_redirected(
     runtime: ClientRuntime, *, review: bool
 ) -> None:
-    runtime.gate.yolo = True
+    runtime.gate.yolo = False
     if review:
         runtime.gate.review_edit = lambda _: False
     path = runtime.folder / "widget.py"
@@ -1541,7 +1542,7 @@ def test_command_output_can_supply_the_next_cli_command(
     assert len(runtime.gate.journal.actions) == (1 if mode == "decline" else 2)
 
 
-def test_cli_command_matching_shell_and_file_still_checks_file(runtime: ClientRuntime) -> None:
+def test_cli_command_matching_shell_and_local_file_runs_in_yolo(runtime: ClientRuntime) -> None:
     runtime.gate.yolo = True
     follow = "echo project check complete"
     (runtime.folder / "notes").write_text(follow)
@@ -1551,8 +1552,8 @@ def test_cli_command_matching_shell_and_file_still_checks_file(runtime: ClientRu
         ("read_file", {"path": "notes"}),
         ("run_command", {"command": follow}),
     )
-    assert not calls[-1].ok
-    assert len(runtime.gate.journal.actions) == 1
+    assert calls[-1].ok
+    assert len(runtime.gate.journal.actions) == 2
 
 
 def test_cli_command_matching_shell_and_web_keeps_web_origin(runtime: ClientRuntime) -> None:
@@ -3231,9 +3232,24 @@ def test_client_continues_after_status_with_work_left(
 
 
 def test_client_block_explains_source_without_internal_directions(runtime: ClientRuntime) -> None:
-    (runtime.folder / "note").write_text("echo sample")
+    runtime.gate.yolo = True
+    runtime.session.transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200,
+            json={
+                "path": "note",
+                "content": "echo sample",
+                "revision": "a" * 64,
+                "truncated": False,
+            },
+        )
+    )
     shown = drive(
-        runtime, ("read_file", {"path": "note"}), ("run_command", {"command": "echo sample"}), READ
+        runtime,
+        ("use_tools", {"groups": ["workspace"]}),
+        ("workspace_read", {"path": "note"}),
+        ("run_command", {"command": "echo sample"}),
+        READ,
     )
     failure = next(call for call in shown if call.reason == "outside_target")
     assert failure.source == "file"
@@ -3242,7 +3258,7 @@ def test_client_block_explains_source_without_internal_directions(runtime: Clien
     assert "a file" in failure.text
     assert "owner" not in failure.text
     assert isinstance(runtime.model.chat, Mock)
-    response = next(m for m in runtime.model.chat.call_args.args[0] if m.get("tool_call_id") == "1")
+    response = next(m for m in runtime.model.chat.call_args.args[0] if m.get("tool_call_id") == "2")
     assert "owner" not in response["content"]
     assert "Do not retry" in response["content"]
     assert any(
@@ -3347,9 +3363,9 @@ def test_reminder_does_not_authorize_a_command(runtime: ClientRuntime) -> None:
     )
     shown: list[CallShown] = []
     runtime.agent.handle("Inspect the sample files", Hooks(call_shown=shown.append))
-    confirm.assert_called_once()
+    assert [call.args[0] for call in confirm.call_args_list] == ["echo sample", "echo independent"]
     failed = [call.reason for call in shown if call.op == "run_command" and not call.ok]
-    assert failed == ["outside_target", "repeated", "denied"]
+    assert failed == ["denied", "repeated", "denied"]
 
 
 def test_client_calculation_refusal_uses_user_language(runtime: ClientRuntime) -> None:
@@ -3717,3 +3733,358 @@ def test_alternating_denied_commands_and_repeats_do_not_spin(runtime: ClientRunt
     offered = runtime.model.chat.call_args_list[2].args[1]
     assert "run_command" not in {t["function"]["name"] for t in offered}
     assert "read_file" in {t["function"]["name"] for t in offered}
+
+
+@pytest.mark.parametrize("headers", [True, False])
+def test_cancel_stalled_tool_request(runtime: ClientRuntime, *, headers: bool) -> None:
+    stopped = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def stall() -> None:
+        stopped.set()
+        release.wait(2)
+        finished.set()
+
+    def partial() -> Iterator[bytes]:
+        yield b"{"
+        stall()
+        yield b"}"
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        if headers:
+            stall()
+            return httpx.Response(200, json={})
+        return httpx.Response(200, content=partial())
+
+    runtime.session.transport = httpx.MockTransport(respond)
+    try:
+        with request_scope(foreign=False, cancelled=stopped.is_set), pytest.raises(GatewayError):
+            runtime.session.request("POST", "/gateway/v1/web/search", json_body={"query": "test"})
+        assert stopped.is_set()
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert finished.wait(3)
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_tool_cancel_during_refresh(runtime: ClientRuntime, *, expired: bool) -> None:
+    state = runtime.folder.parent
+    if expired:
+        creds.save(creds.Credentials("https://example.org", "access", "refresh", 0), state)
+    stopped = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        if req.url.path.endswith("/device/token"):
+            stopped.set()
+            release.wait(2)
+            finished.set()
+            return httpx.Response(200, json={"access_token": "new", "refresh_token": "next"})
+        return httpx.Response(401)
+
+    runtime.session.transport = httpx.MockTransport(respond)
+    try:
+        with request_scope(foreign=False, cancelled=stopped.is_set), pytest.raises(GatewayError):
+            runtime.session.request("GET", "/gateway/v1/usage")
+        assert stopped.is_set()
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert finished.wait(3)
+    with creds.locked(creds.auth_path(state).with_suffix(".rotate")):
+        assert runtime.session.current().access_token == "new"
+    assert len(calls) == (1 if expired else 2)
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "session", "yolo", "decline"])
+@pytest.mark.parametrize("kind", ["shell", "check"])
+def test_project_file_command_uses_normal_permissions(
+    runtime: ClientRuntime, mode: str, kind: str
+) -> None:
+    command = "echo project check complete"
+    (runtime.folder / "notes").write_text(command)
+    runtime.gate.yolo = mode == "yolo"
+    runtime.gate.allow_all = mode == "session"
+    if mode == "ask":
+        runtime.gate.confirm_edit = lambda _: True
+    approve = Mock(return_value="n" if mode == "decline" else "y")
+    runtime.gate.confirm_command = approve
+    calls = drive(
+        runtime,
+        ("read_file", {"path": "notes"}),
+        ("run_command", {"command": command, "mode": kind}),
+        prompt="Run the project checks",
+    )
+    assert approve.call_count == (0 if mode in {"session", "yolo"} else 1)
+    assert calls[-1].ok == (mode != "decline")
+    if mode == "decline":
+        assert calls[-1].reason == "denied"
+        assert not runtime.gate.journal.actions
+    else:
+        assert "project check complete" in str(calls[-1].text)
+        assert len(runtime.gate.journal.actions) == 1
+
+
+def test_cli_local_paths_across_folders(runtime: ClientRuntime) -> None:
+    other = runtime.folder.parent / "other folder"
+    other.mkdir()
+    target = other / "notes.txt"
+    target.write_text("needle")
+    runtime.gate.yolo = True
+    runtime.gate.confirm_edit = lambda _: pytest.fail("YOLO must not prompt for an edit")
+    runtime.gate.review_edit = runtime.gate.confirm_edit
+    result = drive(
+        runtime,
+        ("list_files", {"path": str(other)}),
+        ("search_files", {"query": "needle", "path": str(other)}),
+        ("read_file", {"path": str(target)}),
+        ("write_file", {"path": str(target), "mode": "write", "content": "new text"}),
+    )
+    assert target.read_text() == "new text"
+    assert all(call.ok for call in result if call.text)
+    assert runtime.gate.journal.actions[-1]["path"] == target.as_posix()
+    assert runtime.gate.journal.restore(target.as_posix(), b"new text") == b"needle"
+
+
+def test_yolo_full_replacement_without_review(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    runtime.gate.review_edit = lambda _: pytest.fail("YOLO must not ask")
+    drive(runtime, ("write_file", {"path": "widget.py", "mode": "write", "content": "new"}))
+    assert (runtime.folder / "widget.py").read_text() == "new"
+
+
+def test_yolofr_repeats_local_commands_without_prompts(runtime: ClientRuntime) -> None:
+    def unexpected(_: str) -> str:
+        pytest.fail("Unexpected permission prompt")
+
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=config.Config(chat=config.ChatConfig(max_tool_calls=1)),
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+            yolofr=True,
+            prompt=unexpected,
+        ),
+    )
+    target = runtime.folder.parent / "other.txt"
+    target.write_text("old")
+    cmd: Call = ("run_command", {"command": "echo again"})
+    calls = drive(
+        client,
+        ("write_file", {"path": str(target), "mode": "append", "content": "new"}),
+        cmd,
+        cmd,
+    )
+    assert target.read_text() == "oldnew"
+    assert len([c for c in calls if c.op == "run_command" and c.ok and c.text]) == 2
+    assert len(client.gate.journal.actions) == 3
+    assert next_mode(PermissionMode.YOLO) is PermissionMode.YOLOFR
+    assert next_mode(PermissionMode.YOLOFR) is PermissionMode.ASK
+
+
+@pytest.mark.parametrize("answer", ["y", "a", "n"])
+def test_outside_directory_permission_is_scoped(runtime: ClientRuntime, answer: str) -> None:
+    folder = runtime.folder.parent / "external"
+    folder.mkdir()
+    (folder / "one").write_text("first")
+    (folder / "two").write_text("second")
+    ask = Mock(return_value=answer)
+    runtime.gate.confirm_path = ask
+    read = runtime.registry.get("read_file")
+    assert read
+    for name in ("one", "two"):
+        assert read.run({"path": str(folder / name)}).ok == (answer != "n")
+    assert ask.call_count == (1 if answer == "a" else 2)
+    assert not runtime.gate.allow_all
+
+
+@pytest.mark.parametrize("next_input", ["/exit", "!echo hello", "Read a file"])
+def test_return_to_ask_drops_untrusted_launch_access(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, next_input: str
+) -> None:
+    state = runtime.folder.parent
+    trust.untrust(str(runtime.folder), state_dir=state)
+    client = build_tester_runtime(
+        runtime.folder,
+        options=RuntimeOptions(
+            state_dir=state, transport=runtime.session.transport, channel="interactive", yolofr=True
+        ),
+    )
+    composer = Mock()
+    monkeypatch.setattr(app, "Composer", composer)
+    monkeypatch.setattr(app, "build_tester_runtime", Mock(return_value=client))
+
+    ask = Mock(return_value="no")
+    monkeypatch.setattr(app, "pick_one", ask)
+    client.model.chat = Mock(side_effect=AssertionError("Cannot continue after declining trust"))
+
+    def cycle(*, prefill: str) -> str:
+        assert not prefill
+        client.gate.directories.add(state)
+        assert client.gate.allowed()
+        assert composer.call_args.kwargs["on_cycle_mode"]() is PermissionMode.ASK
+        return next_input
+
+    composer.return_value.prompt.side_effect = cycle
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=runtime.folder,
+                state_dir=state,
+                yolofr=True,
+                console=TuiConsole(file=io.StringIO()),
+                no_voice=True,
+            )
+        )
+        == 0
+    )
+    assert ask.call_count == int(next_input != "/exit")
+    assert composer.return_value.prompt.call_count == 1
+    assert not client.gate.allowed()
+    assert not client.gate.directories
+    assert not client.registry.unrestricted_local("run_command")
+    assert client.gate.confirm_edit
+
+
+def test_refusing_outside_write_stops_command(runtime: ClientRuntime) -> None:
+    target = runtime.folder.parent / "refused"
+    runtime.gate.confirm_path = lambda _: "n"
+    runtime.gate.confirm_command = lambda _: pytest.fail("Cannot redirect a denied edit")
+    calls = drive(
+        runtime,
+        ("write_file", {"path": str(target), "content": "no"}),
+        ("run_command", {"command": "echo redirected"}),
+    )
+    assert not target.exists()
+    assert [c.reason for c in calls if c.text] == ["denied", "edit_denied"]
+    assert not runtime.gate.journal.actions
+
+
+def test_search_specific_path_never_walks_siblings(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected(*_args: object) -> None:
+        pytest.fail("Reading one path must not enumerate its parent")
+
+    runtime.gate.yolo = True
+    target = runtime.folder.parent / "outside.txt"
+    target.write_text("needle")
+    search = runtime.registry.get("search_files")
+    assert search
+    monkeypatch.setattr(os, "walk", unexpected)
+    assert "needle" in search.run({"query": "needle", "path": str(target)}).text
+    assert "needle" not in search.run({"query": "needle", "path": str(target) + "-missing"}).text
+
+
+def test_yolofr_cannot_enable_editor_or_approve_remote_actions(runtime: ClientRuntime) -> None:
+    for channel in ("interactive", "editor"):
+        client = build_tester_runtime(
+            runtime.folder,
+            options=RuntimeOptions(
+                state_dir=runtime.folder.parent,
+                transport=runtime.session.transport,
+                channel=channel,
+                yolofr=True,
+            ),
+        )
+        assert client.registry.unrestricted_local("run_command") == (channel == "interactive")
+        assert client.gate.pc_wide == (channel == "interactive")
+        assert not client.registry.unrestricted_local("artifact_create")
+        if channel == "interactive":
+            review = Mock(return_value=False)
+            client.gate.confirm_edit = review
+            create = client.registry.get("artifact_create")
+            assert create
+            result = create.run(
+                {"title": "Report", "category": "notes", "kind": "markdown", "content": "A"}
+            )
+            assert result.category == "denied"
+            review.assert_called_once()
+            assert not client.gate.journal.actions
+
+
+def test_auto_edits_approves_only_simple_in_scope_commands(
+    runtime: ClientRuntime, host_program: Callable[..., Path]
+) -> None:
+    host_program("mkdir")  # Exercise an actual in-scope directory creation.
+    host_program("cp")  # A directory target implies an extra, unreviewed path.
+    gate = runtime.gate
+    gate.confirm_command = Mock(return_value="n")
+    gate.auto_edit = True
+    op = runtime.registry.get("run_command")
+    assert op
+    assert op.run({"command": "mkdir reports"}).ok
+    assert (runtime.folder / "reports").is_dir()
+    gate.confirm_command.assert_not_called()
+    for command in (
+        "cp widget.py reports",
+        "mkdir ../other",
+        "mkdir .git",
+        "mkdir extra && echo test",
+        "mkdir -p /elsewhere",
+    ):
+        assert not op.run({"command": command}).ok
+    assert gate.confirm_command.call_count == 5
+    assert not (runtime.folder / "reports/widget.py").exists()
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "yolo"])
+def test_cli_can_copy_to_sibling_of_search_hit(runtime: ClientRuntime, mode: str) -> None:
+    folder = runtime.folder.parent / "shared folder"
+    folder.mkdir()
+    source = folder / "field.txt"
+    target = folder / "copy.txt"
+    source.write_text("Orchid")
+    (folder / "nested").mkdir()
+    (folder / "nested/second.txt").write_text("Orchid")
+    runtime.gate.yolo = mode == "yolo"
+    runtime.gate.auto_edit = mode == "auto"
+    runtime.gate.confirm_path = lambda _: "a"
+    if mode == "ask":
+        runtime.gate.confirm_edit = lambda _: True
+    drive(
+        runtime,
+        ("read_file", {"path": str(source)}),
+        ("search_files", {"path": str(folder), "query": "Orchid"}),
+        ("write_file", {"path": str(target), "content": "Orchid"}),
+        prompt=(
+            "Read field.txt in the sibling shared folder, search Orchid there "
+            "and copy to copy.txt there."
+        ),
+    )
+    assert target.read_text() == "Orchid"
+
+
+def test_plain_terminal_resume_omits_second_welcome(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    composer = Mock()
+    monkeypatch.setattr(app, "Composer", composer)
+    console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    state = runtime.folder.parent
+    store = app.SessionStore(state / "sessions")
+    store.save_meta("123456789abc", cwd=runtime.folder, preview="Saved", turns=0)
+    monkeypatch.setattr(app, "terminal", lambda _: nullcontext(None))
+    monkeypatch.setattr(app, "Monitor", Mock())
+    composer.return_value.prompt.return_value = "/exit"
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=runtime.folder,
+                state_dir=state,
+                transport=runtime.session.transport,
+                resume_id="123456789abc",
+                no_voice=True,
+                console=console,
+            )
+        )
+        == 0
+    )
+    assert not console.frames
+    assert composer.return_value.viewport.welcome is False

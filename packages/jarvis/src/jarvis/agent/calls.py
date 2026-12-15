@@ -271,6 +271,9 @@ class AgentCalls(AgentGate):
                 body,
                 entries=result.entries if complete else (),
                 prose=result.prose,
+                local_file=self._registry.local_cli
+                and result.origin is Origin.FILE
+                and name in {READ_FILE, "list_files", "search_files"},
             )
         else:
             request.saw(result.origin.value, body, printed=self._printed(name, call, body))

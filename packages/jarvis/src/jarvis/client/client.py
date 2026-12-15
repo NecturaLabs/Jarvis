@@ -10,12 +10,12 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import platform
 import re
 import socket
 import threading
 import time
-from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
@@ -33,7 +33,7 @@ from jarvis.artifacts import (
 )
 from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
-from jarvis.client.exchange import Exchange, Reconnect, reading_response
+from jarvis.client.exchange import CLI_ROTATIONS, Exchange, Reconnect, reading_response, wait_for_io
 from jarvis.client.timestamps import format_clock
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
@@ -75,7 +75,6 @@ _UNIT_SCALES: Final[dict[str, tuple[tuple[int, str, str], ...]]] = {
 
 
 _MAX_RESPONSE = 16 * 1024 * 1024
-_READERS = threading.BoundedSemaphore(32)
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
@@ -86,7 +85,7 @@ class EditorTransport(httpx.BaseTransport):
         """Keep the injected offline transport, or create a fresh connection per request."""
         self.transport = transport
         self.cancelled: Callable[[], bool] = lambda: False
-        self.rotations: set[threading.Thread] = set()
+        self.rotations = CLI_ROTATIONS
 
     @override
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -101,35 +100,15 @@ class EditorTransport(httpx.BaseTransport):
         Raises:
             httpx.ReadError: cancelled or no reader available.
         """
-        cancelled = self.cancelled
-        if cancelled() or not _READERS.acquire(blocking=False):
-            raise httpx.ReadError("Request stopped.")
-        future: Future[T] = Future()
-
-        def read() -> None:
-            try:
-                future.set_result(operation())
-            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - return transport errors to the caller
-                if not future.done():
-                    future.set_exception(exc)
-            finally:
-                self.rotations.discard(threading.current_thread())
-                _READERS.release()
-
-        worker = threading.Thread(target=read, daemon=True, name="jarvis-acp-http")
-        if active is None:
-            self.rotations.add(worker)
-        worker.start()
-        while not future.done():
-            if cancelled():
-                if active:
-                    _interrupt(active[0])
-                raise httpx.ReadError("Request stopped.")
-            try:
-                return future.result(timeout=0.01)
-            except TimeoutError:
-                continue
-        return future.result()
+        try:
+            return wait_for_io(
+                operation,
+                self.cancelled,
+                self.rotations if active is None else None,
+                lambda: _interrupt(active[0]) if active else None,
+            )
+        except InterruptedError as exc:
+            raise httpx.ReadError("Request stopped.") from exc
 
 
 def _read(
@@ -538,9 +517,19 @@ class TokenSession:
                 previous, state_dir=state, clock=self._clock, transport=transport, check_login=True
             )
 
-    def _refresh(self) -> creds_mod.Credentials:
-        previous = self._creds
+    def _turn_transport(self, deadline: float) -> Transport | None:
         transport = self.transport
+        if (turn := current_request()) and not isinstance(transport, EditorTransport):
+            # Tool calls can stall between bytes just like a model stream.
+            transport = EditorTransport(transport)
+            transport.cancelled = lambda: (
+                turn.cancelled() or turn.time_left() <= 0 or time.monotonic() >= deadline
+            )
+        return transport
+
+    def _refresh(self, deadline: float) -> creds_mod.Credentials:
+        previous = self._creds
+        transport = self._turn_transport(deadline) if self._persisted else self.transport
         if isinstance(transport, EditorTransport):
             cancelled = transport.cancelled
             try:
@@ -584,21 +573,23 @@ class TokenSession:
             response = client.get("/gateway/v1/models")
         return None if response.is_error else _json_object(response).get("data")
 
-    def current(self) -> creds_mod.Credentials:
+    def current(self, *, deadline: float = math.inf) -> creds_mod.Credentials:
         """Return valid credentials, refreshing proactively when close to expiry."""
         with self._lock:
             self._check_login()
             if self._creds.expires_at - REFRESH_MARGIN_S <= self._clock():
-                return self._refresh()
+                return self._refresh(deadline)
             return self._creds
 
-    def refresh_after_401(self, failed_access: str) -> creds_mod.Credentials:
+    def refresh_after_401(
+        self, failed_access: str, *, deadline: float = math.inf
+    ) -> creds_mod.Credentials:
         """Refresh once after an HTTP 401, deduplicating concurrent callers."""
         with self._lock:
             self._check_login()
             if self._creds.access_token != failed_access:
                 return self._creds
-            return self._refresh()
+            return self._refresh(deadline)
 
     def request(
         self,
@@ -614,21 +605,23 @@ class TokenSession:
         Raises:
             GatewayError: network failure or authentication refused after refresh.
         """
-        cred = self.current()
+        deadline = time.monotonic() + timeout
+        transport = self._turn_transport(deadline)
+        cred = self.current(deadline=deadline)
         for attempt in (1, 2):
             try:
                 with _http_client(
                     cred.server,
                     timeout=timeout,
                     bearer=cred.access_token,
-                    transport=self.transport,
+                    transport=transport,
                 ) as client:
                     resp = client.request(method, path, json=json_body, params=params)
             except httpx.HTTPError as exc:
                 msg = f"Could not reach {cred.server}: {exc}"
                 raise GatewayError(msg, code="network") from exc
             if resp.status_code == HTTPStatus.UNAUTHORIZED and attempt == 1:
-                cred = self.refresh_after_401(cred.access_token)
+                cred = self.refresh_after_401(cred.access_token, deadline=deadline)
                 continue
             return resp
         msg = "Authentication failed."
@@ -944,7 +937,7 @@ class GatewayModel:
         self.on_phase("Connecting to Jarvis")
         while True:
             _time_left(deadline)
-            cred = self.session.current()
+            cred = self.session.current(deadline=deadline)
             try:
                 return self._receive(cred, payload, deadline, on_delta)
             except _CONNECT_ERRORS as exc:
@@ -956,7 +949,7 @@ class GatewayModel:
             except GatewayError as exc:
                 if exc.status == HTTPStatus.UNAUTHORIZED and not refreshed:
                     refreshed = True
-                    self.session.refresh_after_401(cred.access_token)
+                    self.session.refresh_after_401(cred.access_token, deadline=deadline)
                     continue
                 if not retry.wait(exc.retry_after, _cancelled):
                     raise

@@ -253,6 +253,8 @@ class AgentGate(AgentWords):
         self, op: Operation, args: dict[str, Any], asked_for: str, turn: TurnState
     ) -> Result | None:
         """Return what to say of a call made before, in this request or a remembered one."""
+        if self._registry.unrestricted_local(op.name):
+            return None
         if (pointed := self._remembered_read(op, args, asked_for, turn)) is not None:
             return pointed
         if (pointed := self._found_above(op, args, asked_for, turn)) is not None:
@@ -558,8 +560,10 @@ class AgentGate(AgentWords):
         name = str(obj(call.get("function")).get("name"))
         if name == NO_ACTION:
             return self._decided(call, hooks, turn)
-        turn.calls += 1
-        if turn.calls > self._call_cap(turn):
+        local = self._registry.unrestricted_local(name)
+        if not local:
+            turn.calls += 1
+        if not local and turn.calls > self._call_cap(turn):
             turn.failed = turn.failed or turn.client
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
@@ -872,7 +876,12 @@ class AgentGate(AgentWords):
         channel; a scheduled job and PC audio keep their own refusals too.
         """
         request = turn.request
-        if request is None or not op.side_effect or not request.read_outside:
+        if (
+            request is None
+            or not op.side_effect
+            or not request.read_outside
+            or self._registry.unrestricted_local(op.name)
+        ):
             return None
         job = _schedules_action(op, args)
         if job and args in request.before.get(op.name, ()):
@@ -886,20 +895,17 @@ class AgentGate(AgentWords):
             printed = key == PATH_ARG and listed(value, request.printed)
             heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
             if self._registry.client and op.name == "run_command" and key == "command":
-                # The CLI command gate decides follow-ups to local command output (ADR 0042).
-                heard = [(source, text) for source, text in heard if source != Origin.SHELL.value]
+                # Local files and shell output go through normal command approval (ADR 0042).
+                heard = [
+                    (h.origin, h.text)
+                    for h in request.heard_text
+                    if h.origin != Origin.SHELL.value
+                    and not (self._registry.local_cli and h.local_file)
+                ]
             if self._registry.client and key == PATH_ARG:
                 namespace = "remote" if op.name.startswith(("workspace_", "artifact_")) else "local"
                 heard = [
-                    (
-                        h.origin,
-                        h.prose
-                        if any(
-                            ref.path == value and ref.namespace == namespace for ref in h.entries
-                        )
-                        else h.text,
-                    )
-                    for h in request.heard_text
+                    (h.origin, h.target_evidence(namespace, value)) for h in request.heard_text
                 ]
             origin = (
                 workspace_source(value, self._registry.web_root, request)

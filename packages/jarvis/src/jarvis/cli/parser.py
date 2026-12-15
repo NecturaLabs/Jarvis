@@ -70,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip folder trust and shell command approval prompts for this session.",
     )
     parser.add_argument(
+        "--yolofr",
+        action="store_true",
+        help="Run local commands and edits across the PC without prompts.",
+    )
+    parser.add_argument(
         "--listen",
         action="store_true",
         help="Start interactive session with VAD-gated wake-word listening enabled.",

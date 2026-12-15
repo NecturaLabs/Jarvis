@@ -121,12 +121,20 @@ class Menu:
         self._wrapped = (*key, wrapped)
         return wrapped
 
+    def _review_rows(self, height: int) -> int:
+        # Leave two lines for the action even on a very small terminal.
+        rows = max(0, height - _RESERVED_ROWS)
+        minimum = 2
+        return (
+            max(minimum, rows - len(self.choices) + 1) if self.approval and rows > minimum else rows
+        )
+
     def render(self, width: int, height: int) -> FormattedText:
         """Keep the choice and footer on screen, with paging for long commands."""
         if self.choices and self.choices[0].last_active:
             return self._sessions(width, height)
         lines = self._heading(width)
-        room = max(0, height - _RESERVED_ROWS)
+        room = self._review_rows(height)
         parts = FormattedText()
         self.offset = min(self.offset, max(0, len(lines) - room))
         for line in lines[self.offset : self.offset + room]:
@@ -159,7 +167,7 @@ class Menu:
             parts.append(("", "\n"))
         actions = [("↑↓", "move"), ("ENTER", "select"), ("ESC", "cancel")]
         if len(lines) > room:
-            actions = [("PGUP/PGDN", "review"), ("ESC", "cancel")]
+            actions.insert(0, ("PGUP/PGDN", "review"))
         parts.extend(
             panel_lines([shortcuts(actions, width, "")], width, color=not no_color_enabled())
         )
@@ -214,7 +222,7 @@ class Menu:
 
     def _reviewed(self, event: KeyPressEvent) -> bool:
         size = event.app.output.get_size()
-        room = self._height(size.rows) - _RESERVED_ROWS
+        room = self._review_rows(self._height(size.rows))
         return room > 0 and self.offset + room >= len(self._heading(size.columns))
 
     def _navigation(self, keys: KeyBindings) -> None:
@@ -231,7 +239,7 @@ class Menu:
         @keys.add("pageup")
         @keys.add("pagedown")
         def page(event: KeyPressEvent) -> None:
-            step = max(1, self._height(event.app.output.get_size().rows) - _RESERVED_ROWS)
+            step = max(1, self._review_rows(self._height(event.app.output.get_size().rows)))
             if event.key_sequence[-1].key == Keys.PageUp:
                 step *= -1
             self.offset = max(0, self.offset + step)

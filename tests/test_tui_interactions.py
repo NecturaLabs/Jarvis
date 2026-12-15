@@ -36,7 +36,7 @@ from jarvis.tui.live import TurnRunner, format_tool_block
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
-from jarvis.tui.transcript import duration, rate_label, reply_turn, user_turn
+from jarvis.tui.transcript import duration, preview_lines, rate_label, reply_turn, user_turn
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1034,3 +1034,14 @@ def test_duplicate_rows_collapse_without_losing_details(tmp_path: Path) -> None:
     TurnRunner(TuiConsole(file=stream), tmp_path, status=status).run(agent, "review")
     assert stream.getvalue().count("(duplicate)") == 1
     assert len(status.steps) == 6
+
+
+def test_numeric_operators_survive_markdown() -> None:
+    text = "*Cost* **7*4 + 3*5** = 43. 2**3 + 4**5. `7*4 + 3*5`"
+    assert preview_lines(text, 90, "") == ["● Cost 7*4 + 3*5 = 43. 2**3 + 4**5. 7*4 + 3*5"]
+
+
+@pytest.mark.parametrize("expression", ["7*4 + 3*5", "2**3 + 4**5"])
+@pytest.mark.parametrize("marker", ["*", "**"])
+def test_emphasized_numeric_operators(expression: str, marker: str) -> None:
+    assert preview_lines(f"{marker}Cost: {expression}{marker}", 90, "") == [f"● Cost: {expression}"]

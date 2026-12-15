@@ -1,11 +1,13 @@
-"""Wait for headers and body chunks under one deadline. Never dispatch tools or invoke callbacks."""
+"""Bound gateway reads and let dispatched sign-in updates finish after a prompt stops."""
 
 from __future__ import annotations
 
+import atexit
 import contextvars
 import queue
 import threading
 import time
+from concurrent.futures import Future
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
 
@@ -14,6 +16,64 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
 _READERS = threading.BoundedSemaphore(32)
+_TOOL_READERS = threading.BoundedSemaphore(32)
+CLI_ROTATIONS: set[threading.Thread] = set()
+
+
+@atexit.register
+def _finish_rotations() -> None:
+    # A cancelled prompt can exit while its replacement sign-in is still being saved.
+    deadline = time.monotonic() + 16
+    for worker in CLI_ROTATIONS.copy():
+        if worker.ident is not None:
+            worker.join(max(0, deadline - time.monotonic()))
+
+
+def wait_for_io[T](
+    operation: Callable[[], T],
+    cancelled: Callable[[], bool],
+    rotations: set[threading.Thread] | None,
+    interrupt: Callable[[], None],
+) -> T:
+    """Release a cancelled caller while allowing dispatched rotations to finish.
+
+    Raises:
+        InterruptedError: the call was stopped or all readers are occupied.
+    """
+    if cancelled() or not _TOOL_READERS.acquire(blocking=False):
+        raise InterruptedError
+    future: Future[T] = Future()
+    done = threading.Event()
+
+    def release() -> None:
+        if rotations is not None:
+            rotations.discard(worker)
+        _TOOL_READERS.release()
+        done.set()
+
+    def read() -> None:
+        try:
+            future.set_result(operation())
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - pass reader errors to the caller
+            future.set_exception(exc)
+        finally:
+            release()
+
+    worker = threading.Thread(
+        target=read, daemon=True, name="jarvis-tool-http", context=contextvars.Context()
+    )
+    if rotations is not None:
+        rotations.add(worker)
+    try:
+        worker.start()
+    except RuntimeError as exc:
+        release()
+        raise InterruptedError from exc
+    while not done.wait(0.01):
+        if cancelled():
+            interrupt()
+            raise InterruptedError
+    return future.result()
 
 
 @contextmanager

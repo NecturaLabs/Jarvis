@@ -1,6 +1,6 @@
 # ADR: Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server
 
-**Status:** accepted; amended 2026-12-14 (below)
+**Status:** accepted; amended 2026-12-14 (below). Amended 2026-12-15 for CLI access across local drives.
 **Date:** 2026-12-13
 **Supersedes:** [ADR 0028](0028-voice-and-chat-as-two-channels.md) (the Textual chat window and `chat_hand_off`), [ADR 0030](0030-one-conversation-across-voice-and-chat.md), [ADR 0035](0035-one-session-for-voice-and-chat.md)
 **Amends:** [ADR 0058](0058-webchat-live-speech.md) (private wake models never leave the server; clients gate audio with public Silero VAD), [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) (workspace packaging, default server, gateway Spotify and voice, inline TUI and ACP)
@@ -57,3 +57,17 @@ The owner wants Jarvis to work alongside other assistants without inheriting the
 The CLI reads only its config directory’s `AGENTS.md` and the exact trusted project’s
 `.jarvis/AGENTS.md`. It never searches parent folders for instructions. Both files enter
 the model context. Permission checks stay in code.
+
+## Amendment (2026-12-15): CLI access across local drives
+
+A user can work across folders without starting a new conversation. Local file
+tools accept absolute paths. Ask, Auto-accept edits and Read-only offer a single
+access or a folder grant for the session. Grants expire when the user changes
+mode or conversation. The original project still determines which instructions
+and saved sessions apply.
+
+YOLO skips local approvals. YOLOFR also allows repeated local reads, writes and
+commands without charging them against the tool-call count. It can repeat a
+side effect or follow a command suggested by outside content. Neither mode
+changes the identity used to run commands or the gateway’s account limits.
+The editor protocol keeps its separate workspace and permission model.

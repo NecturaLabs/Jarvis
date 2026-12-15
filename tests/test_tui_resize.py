@@ -20,6 +20,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout import Window
+from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
@@ -1455,3 +1456,79 @@ def test_busy_context_stays_visible(
         assert "456 tokens" in seen[0]
     if draft:
         assert "ENTER" in seen[0]
+
+
+def test_short_approval_keeps_all_choices_visible() -> None:
+    output = Terminal()
+    output.size = Size(rows=12, columns=42)
+    menu = Menu(
+        "Access a path outside this project?",
+        "Folder " + "a long name " * 18,
+        [
+            Choice("y", "Allow once", hotkey="y"),
+            Choice("a", "Allow folder", hotkey="a"),
+            Choice("n", "Deny", hotkey="n"),
+        ],
+        2,
+        TuiConsole(file=io.StringIO()),
+        status=StatusInfo("project"),
+    )
+    with create_pipe_input() as pipe, set_app(Application[None](input=pipe, output=output)):
+        text = fragment_list_to_text(menu.view())
+    assert "[Y] Allow once" in text
+    assert "[A] Allow folder" in text
+    assert "[N] Deny" in text
+    assert "PGUP/PGDN" in text
+    assert "↑↓" in text
+    assert "ENTER" in text
+
+
+@pytest.mark.parametrize("height", [11, 12, 13, 14, 15, 16])
+def test_approval_with_live_banner_keeps_choices(height: int) -> None:
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=height, columns=42), term="xterm-kitty", enable_cpr=False
+    )
+    status = StatusInfo("project")
+    output.start_chat(status)
+    menu = Menu(
+        "Approve change?",
+        "Details " * 40,
+        [
+            Choice("y", "Allow once", hotkey="y"),
+            Choice("a", "Allow folder", hotkey="a"),
+            Choice("n", "Deny", hotkey="n"),
+        ],
+        2,
+        TuiConsole(file=io.StringIO()),
+        status=status,
+    )
+    layout = choice_layout(
+        Window(FormattedTextControl(menu.view), wrap_lines=False), status, approval=True
+    )
+    screen = Screen()
+    with (
+        create_pipe_input() as pipe,
+        set_app(Application[None](layout=layout, input=pipe, output=output)),
+    ):
+        layout.container.write_to_screen(
+            screen, MouseHandlers(), WritePosition(0, 0, 42, height), "", True, None
+        )
+    text = "\n".join(
+        "".join(screen.data_buffer[y][x].char for x in range(42)) for y in range(height)
+    )
+    for name in ("Approve change?", "[Y] Allow once", "[A] Allow folder", "[N] Deny", "PGUP/PGDN"):
+        assert name in text
+
+
+def test_untitled_session_choices_are_distinguishable(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = Mock()
+    ctx.sessions.list_sessions.return_value = [
+        Mock(session_id=key, title="", last_active_at=lambda _: "12:00")
+        for key in ("a123456789ab", "b123456789ab")
+    ]
+    ctx.sessions.context_size.return_value = 65
+    picker = Mock(return_value=None)
+    monkeypatch.setattr("jarvis.tui.slash.pick_one", picker)
+    assert handle_slash("/resume", ctx)
+    first, second = picker.call_args.args[1]
+    assert first.label != second.label

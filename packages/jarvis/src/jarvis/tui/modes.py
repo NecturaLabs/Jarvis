@@ -12,6 +12,7 @@ class PermissionMode(StrEnum):
     ASK = "ask"
     AUTO_EDIT = "auto_edit"
     YOLO = "yolo"
+    YOLOFR = "yolofr"
 
     @property
     def label(self) -> str:
@@ -22,7 +23,7 @@ class PermissionMode(StrEnum):
             return "Ask"
         if self is PermissionMode.AUTO_EDIT:
             return "Auto-accept edits"
-        return "YOLO"
+        return "YOLOFR" if self is PermissionMode.YOLOFR else "YOLO"
 
     @property
     def style(self) -> str:
@@ -38,11 +39,12 @@ _ORDER: tuple[PermissionMode, ...] = (
     PermissionMode.ASK,
     PermissionMode.AUTO_EDIT,
     PermissionMode.YOLO,
+    PermissionMode.YOLOFR,
 )
 
 
 def next_mode(current: PermissionMode) -> PermissionMode:
-    """Cycle `Ask` -> `Auto-accept edits` -> `YOLO` -> `Ask`."""
+    """Cycle `Ask` -> `Auto-accept edits` -> `YOLO` -> `YOLOFR` -> `Ask`."""
     if current is PermissionMode.READ_ONLY:
         return current
     idx = _ORDER.index(current)

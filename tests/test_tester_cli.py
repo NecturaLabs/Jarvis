@@ -68,7 +68,7 @@ from jarvis.tui.composer import SLASH_COMMANDS, list_project_files
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput
-from jarvis.tui.sessions import SessionStore, title_context
+from jarvis.tui.sessions import SessionStore, infer_title, title_context
 from jarvis.voice_client import VoiceClientError
 
 if TYPE_CHECKING:
@@ -2182,3 +2182,51 @@ def test_one_shot_returns_safe_receipts_for_denied_write(
     assert "sensitive_marker" not in json.dumps(receipts)
     assert "widget.py" not in json.dumps(receipts)
     assert (root / "widget.py").read_text() == "old"
+
+
+def test_yolofr_one_shot_skips_trust_and_names_active_mode(tmp_path: Path) -> None:
+    output = io.StringIO()
+    opts = RuntimeOptions(
+        state_dir=tmp_path,
+        stream=output,
+        yolofr=True,
+        prompt=lambda _: pytest.fail("Unexpected trust prompt"),
+    )
+    assert run_tester_ask("hello", folder=tmp_path, options=opts) == 2
+    assert "--yolofr" in output.getvalue()
+    assert "jarvis login" in output.getvalue()
+    assert not trust.is_trusted(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["invoice.txtの生成と検証", "Project Indigo-43 Details", "Verify invoice.txt", "生成发票"],
+)
+def test_generated_title_excludes_foreign_script_and_copied_identifiers(title: str) -> None:
+    model = Mock()
+    model.chat.return_value = {"content": title}
+    context = [{"request": "Write invoice.txt for project Indigo-43", "reply": "Done"}]
+    assert not infer_title(model, context)
+    model.chat.return_value = {"content": "Invoice generation and checks"}
+    assert infer_title(model, context) == "Invoice generation and checks"
+
+
+@pytest.mark.parametrize(
+    "label", ["Verify invoice.txt", "Review task #1234", "Plan ABC123 changes"]
+)
+def test_titles_do_not_copy_identifiers_from_either_side(label: str) -> None:
+    model = Mock()
+    model.chat.return_value = {"content": label}
+    assert not infer_title(
+        model, [{"request": "Work on task #1234 for ABC123", "reply": "Saved invoice.txt"}]
+    )
+
+
+def test_generated_title_handles_latin_punctuation_and_accents() -> None:
+    model = Mock()
+    model.chat.return_value = {"content": "生成发票"}
+    assert not infer_title(
+        model, [{"request": "Let\u2019s review café receipts.", "reply": "Done"}]
+    )
+    model.chat.return_value = {"content": "Café receipt review"}
+    assert infer_title(model, [{"request": "Let\u2019s review café receipts.", "reply": "Done"}])

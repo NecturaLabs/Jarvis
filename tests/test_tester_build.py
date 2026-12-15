@@ -2,12 +2,14 @@
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
 import time
 import zipfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import build_user_wheel
 import check_user_package
@@ -15,10 +17,12 @@ import httpx
 import pytest
 
 from jarvis import cli, clock, paths, posixutil
-from jarvis.client import build_info, client
+from jarvis.agent import Hooks
+from jarvis.client import build_info, client, trust
 from jarvis.client import creds as creds_mod
-from jarvis.client.gate import CommandGate, file_operations, shell_operation
+from jarvis.client.gate import CommandGate, file_operations, run_local_command, shell_operation
 from jarvis.client.recovery import Journal
+from jarvis.client.runtime import RuntimeOptions, build_tester_runtime
 from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
@@ -377,6 +381,7 @@ def test_interrupted_update_keeps_the_installed_client(tmp_path: Path) -> None:
         """
 import os, sys, zipfile
 from pathlib import Path
+from unittest.mock import Mock
 base, wheel = map(Path, sys.argv[1:3])
 sys.path.insert(0, str(base))
 from jarvis import __version__, paths
@@ -507,3 +512,105 @@ def test_quoted_shell_propagates_nonzero_exit(shell_project: Path) -> None:
     assert result.exit_code == 5
     assert not result.ok
     assert gate.journal.actions[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_cancel_stops_shell_child(tmp_path: Path, *, cancel: bool) -> None:
+    ready = tmp_path / "ready"
+    late = tmp_path / "late"
+    (tmp_path / "child.py").write_text(
+        "import pathlib, time\n"
+        "from jarvis.client.creds import lease\n"
+        "handle = lease(pathlib.Path('held'))\n"
+        "pathlib.Path('ready').touch()\n"
+        "time.sleep(1.5)\n"
+        "pathlib.Path('late').touch()\n",
+        encoding="utf-8",
+    )
+    command = f'"{sys.executable}" child.py && echo done'
+    result = run_local_command(
+        command,
+        tmp_path,
+        timeout_s=10 if cancel else 1,
+        cancelled=lambda: cancel and ready.exists(),
+    )
+    assert ready.exists()
+    assert result.category == ("cancelled" if cancel else "timeout")
+    assert result.acted
+    assert result.uncertain
+    assert not result.ok
+    # Process exit and the release of its file handles are asynchronous.
+    time.sleep(2)
+    assert not late.exists()
+    os.close(creds_mod.lease(tmp_path / "held"))
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "session", "yolo", "yolofr", "deny", "read_only"])
+def test_local_cli_permissions_on_installed_wheel(tmp_path: Path, mode: str) -> None:
+    state = tmp_path / "state"
+    root = tmp_path / "project"
+    root.mkdir()
+    other = tmp_path / "other folder"
+    other.mkdir()
+    target = other / "outside.txt"
+    target.write_text("before", encoding="utf-8")
+    line = "echo project command"
+    (root / "notes").write_text(line, encoding="utf-8")
+    creds_mod.save(creds_mod.Credentials("https://example.org", "test", "test", 9e9), state)
+    trust.trust(root, state)
+    client_runtime = build_tester_runtime(
+        root,
+        yolo=mode == "yolo",
+        options=RuntimeOptions(
+            state_dir=state,
+            channel="interactive",
+            read_only=mode == "read_only",
+            yolofr=mode == "yolofr",
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
+        ),
+    )
+    gate = client_runtime.gate
+    gate.allow_all = mode == "session"
+    approve = Mock(return_value="n" if mode == "deny" else "y")
+    gate.confirm_command = approve
+    gate.confirm_path = Mock(return_value="a")
+    gate.confirm_edit = Mock(return_value=True) if mode == "ask" else None
+    read = client_runtime.registry.get("read_file")
+    assert read
+    assert read.run({"path": str(target)}).text == "before"
+    assert gate.confirm_path.call_count == (0 if mode in {"yolo", "yolofr"} else 1)
+    if mode == "read_only":
+        assert not client_runtime.registry.get("run_command")
+        assert not client_runtime.registry.get("write_file")
+        return
+    steps = [("read_file", {"path": "notes"}), ("run_command", {"command": line})]
+    if mode == "yolofr":
+        steps.append(("run_command", {"command": line}))
+    messages = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": str(i),
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+            ],
+        }
+        for i, (name, args) in enumerate(steps)
+    ]
+    client_runtime.model.chat = Mock(
+        side_effect=[*messages, {"role": "assistant", "content": "Finished."}]
+    )
+    client_runtime.agent.handle("Run the project checks", Hooks())
+    assert approve.call_count == (1 if mode in {"ask", "auto", "deny"} else 0)
+    assert len(gate.journal.actions) == {"yolofr": 2, "deny": 0}.get(mode, 1)
+    assert all(a["status"] == "ok" for a in gate.journal.actions)
+    if mode in {"ask", "yolo", "yolofr"}:
+        write = client_runtime.registry.get("write_file")
+        assert write
+        assert write.run(
+            {"path": str(target), "mode": "write", "content": "after", "reason": "Update"}
+        ).ok
+        assert target.read_text() == "after"

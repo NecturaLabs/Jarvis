@@ -203,7 +203,10 @@ class Journal:
 
     def _reconcile(self, action: dict[str, Any]) -> None:
         rel = Path(action["path"])
-        if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        if rel.is_absolute():
+            # A saved receipt cannot grant new access outside this session's folder.
+            return
+        if rel.anchor or ".." in rel.parts or not rel.parts:
             raise ValueError("Invalid recovery path.")
         current = self.root
         for part in rel.parts:
