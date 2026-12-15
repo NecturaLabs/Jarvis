@@ -105,7 +105,21 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
+While a command runs, the live line shows the current step and elapsed time.
+It distinguishes scanning, running and checking changes. After ten seconds
+without new progress the line shows how long it has been quiet. Use `/steps`
+to inspect completed calls. A slow project scan stops early and reports
+incomplete coverage. Each scan has a 400 ms budget between filesystem calls.
+
+On Windows the footer reads CPU time and available physical memory from
+Windows. GPU use reflects the busiest engine. Dedicated memory appears when
+Windows supplies matching usage and capacity. Under WSL the footer labels
+the Linux guest's readings **WSL**. They can differ from Windows Task Manager.
+
 The CLI labels direct executable checks **Check** and shell commands **Shell**.
+Join direct checks with `&&` to run them in order under one approval. The
+first failed step stops the sequence. Shell pipelines provide a shell exit
+status only. Keep passwords out of commands and chat.
 A shell interpreter submitted as a direct check stops the request with
 `shell_check` before anything starts. No automatic retry follows.
 

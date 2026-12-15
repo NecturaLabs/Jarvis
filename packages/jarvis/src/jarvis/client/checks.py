@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from jarvis.client.instructions import reserved
@@ -15,6 +17,7 @@ from jarvis.client.project import revision
 from jarvis.client.recovery import Journal, RecoveryBlockedError, digest
 from jarvis.operations import Result, current_request
 from jarvis.policy import action_hash
+from jarvis.redact import credential_input
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,6 +25,7 @@ if TYPE_CHECKING:
     from jarvis.client.gate import CommandGate
 
 MAX_FILES = 10000
+_SCAN_SECONDS = 0.4
 _MAX_PATHS = 50
 
 
@@ -32,42 +36,54 @@ class Inventory:
     files: dict[str, str] = field(default_factory=dict)
     pages: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     incomplete: bool = False
+    cut: bool = False
 
     @property
     def key(self) -> str:
         """Identify this inventory, including its gaps."""
         return digest(json.dumps([self.files, self.incomplete], sort_keys=True).encode())
 
-    def missed(self, _error: OSError) -> None:
-        """Record an unreadable directory."""
-        self.incomplete = True
-
 
 def inventory(root: Path) -> Inventory:
-    """Collect metadata without executing project code or following links."""
+    """Bound metadata work even on mounted drives. Never follow links or junctions."""
     result = Inventory()
-    for base, dirs, names in os.walk(root, onerror=result.missed):
-        for name in [*dirs, *names]:
-            path = Path(base) / name
-            if len(result.files) >= MAX_FILES:
-                result.incomplete = True
-                return result
-            if name in {".git", "node_modules", ".venv", "__pycache__"} or reserved(Path(name)):
-                result.incomplete = True
-                if name in dirs:
-                    dirs.remove(name)
-                continue
-            try:
-                info = path.lstat()
-            except OSError:
-                result.incomplete = True
-                continue
-            if not stat.S_ISDIR(info.st_mode):
-                relative = path.relative_to(root).as_posix()
-                result.files[relative] = revision(info)
-                if name == "index.html":
-                    result.pages[relative] = info.st_dev, info.st_ino, info.st_size
+    deadline = monotonic() + _SCAN_SECONDS
+    folders = [root]
+    while folders:
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if len(result.files) >= MAX_FILES or monotonic() >= deadline:
+                        result.incomplete = result.cut = True
+                        return result
+                    _inspect(entry, root, folders, result)
+        except OSError:
+            result.incomplete = True
     return result
+
+
+def _inspect(entry: os.DirEntry[str], root: Path, folders: list[Path], result: Inventory) -> None:
+    name = entry.name
+    if name in {".git", "node_modules", ".venv", "__pycache__"} or reserved(Path(name)):
+        result.incomplete = True
+        return
+    try:
+        info = entry.stat(follow_symlinks=False)
+    except OSError:
+        result.incomplete = True
+        return
+    path = Path(entry.path)
+    if stat.S_ISDIR(info.st_mode):
+        if entry.is_junction():
+            result.incomplete = True
+        else:
+            folders.append(path)
+        return
+    relative = path.relative_to(root).as_posix()
+    result.files[relative] = revision(info)
+    if name == "index.html":
+        result.pages[relative] = info.st_dev, info.st_ino, info.st_size
 
 
 class _ShellCheckError(ValueError):
@@ -81,17 +97,6 @@ def direct(command: str) -> list[str]:
         ValueError: the command is blank or contains shell syntax.
         _ShellCheckError: direct checks exclude shell interpreters.
     """
-    controls = "|;&<>\n`$"
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=controls)
-    lexer.commenters = ""
-    lexer.whitespace_split = True
-    lexer.whitespace = " \t\r"
-    if any(c in command for c in "`$\n") or any(
-        token and all(char in controls for char in token) for token in lexer
-    ):
-        raise ValueError(
-            "Run one executable per check. Send separate calls for chained commands or pipelines."
-        )
     argv = shlex.split(command, posix=os.name != "nt")
     if not argv:
         raise ValueError("A check needs one executable.")
@@ -108,6 +113,15 @@ def direct(command: str) -> list[str]:
         raise _ShellCheckError(
             "Direct checks require one executable. Shell interpreters are excluded."
         )
+    controls = "|;&<>\n`$"
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=controls)
+    lexer.commenters = ""
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    if any(c in command for c in "`$\n") or any(
+        token and all(char in controls for char in token) for token in lexer
+    ):
+        raise ValueError("Pipelines cannot verify each exit. Use separate direct checks.")
     return argv
 
 
@@ -143,9 +157,25 @@ def _stop(reason: str, explanation: str, *, check: bool) -> Result:
     )
 
 
+_SEGMENT = re.compile(r"""'(?:[^']*)'|"(?:[^"\\]|\\.)*"|\\.|\&\&""")
+
+
+def _stages(command: str) -> list[str]:
+    """Split unquoted AND operators only. Never reinterpret a check as a shell."""
+    start = 0
+    parts = []
+    for match in _SEGMENT.finditer(command):
+        if match[0] == "&&":
+            parts.append(command[start : match.start()].strip())
+            start = match.end()
+    parts.append(command[start:].strip())
+    return parts
+
+
 def _invalid_check(command: str) -> Result | None:
     try:
-        direct(command)
+        for stage in _stages(command):
+            direct(stage)
     except _ShellCheckError as exc:
         return _stop("shell_check", str(exc), check=True)
     except ValueError as exc:
@@ -171,7 +201,6 @@ def execute(
 ) -> Result:
     """Record intent, receipt and coverage on both successful and unsuccessful commands."""
     check = args.get("mode") == "check"
-    request = current_request()
     key = action_hash("run_command", args)
     journal = gate.journal
     try:
@@ -184,14 +213,8 @@ def execute(
         )
     if isinstance(old, Result):
         return old
-    result = run(
-        str(args["command"]),
-        root,
-        timeout_s=min(timeout, request.time_left()) if request else timeout,
-        on_output=gate.on_output,
-        cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
-        check=check,
-    )
+    result = _run_stages(root, gate, timeout, args, run)
+    gate.on_phase("Checking changes")
     result = replace(result, command_mode="check" if check else "shell")
     try:
         return _record(root, journal, old, result, key)
@@ -217,6 +240,64 @@ def execute(
         )
 
 
+def _run_stages(
+    root: Path, gate: CommandGate, timeout: int, args: dict[str, Any], run: Callable[..., Result]
+) -> Result:
+    check = args.get("mode") == "check"
+    command = str(args["command"])
+    stages = _stages(command) if check else [command]
+    request = current_request()
+    deadline = monotonic() + timeout
+    output = []
+    limit = 32000
+    truncated = False
+    for index, stage in enumerate(stages, 1):
+        phase = "Running check" if check else "Running command"
+        part = f"{index}/{len(stages)}"
+        gate.on_phase(f"{phase} {part}" if len(stages) > 1 else phase)
+        remaining = deadline - monotonic()
+        if request:
+            remaining = min(remaining, request.time_left())
+        if remaining <= 0:
+            result = Result("Time limit reached.", ok=False, category="timeout")
+        else:
+            result = run(
+                stage,
+                root,
+                timeout_s=remaining,
+                on_output=gate.on_output,
+                cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
+                check=check,
+            )
+        if len(stages) == 1:
+            return result
+        line = f"Check {part} · {result.text}"
+        truncated |= result.truncated or len(line) > limit
+        output.append(line[:limit])
+        limit = max(0, limit - len(line))
+        if not result.ok or index == len(stages):
+            return replace(
+                result,
+                text="\n".join(output),
+                dispatched=result.dispatched or index > 1,
+                acted=result.acted or (index > 1 and not result.ok),
+                truncated=truncated,
+            )
+    raise AssertionError("Missing command")
+
+
+def _validate(command: str, *, check: bool) -> Result | None:
+    if credential_input(command):
+        return _stop("credential_input", "Keep passwords out of commands.", check=check)
+    if _bulk_stop(command):
+        return Result(
+            "Do not stop processes by name. Use only a PID recorded when you started the process.",
+            ok=False,
+            category="invalid",
+        )
+    return _invalid_check(command) if check else None
+
+
 def _prepare(
     root: Path, gate: CommandGate, args: dict[str, Any], key: str, *, check: bool
 ) -> Result | Inventory:
@@ -233,13 +314,7 @@ def _prepare(
             reason="edit_denied",
             command_mode="check" if check else "shell",
         )
-    if _bulk_stop(command):
-        return Result(
-            "Do not stop processes by name. Use only a PID recorded when you started the process.",
-            ok=False,
-            category="invalid",
-        )
-    if check and (invalid := _invalid_check(command)):
+    if invalid := _validate(command, check=check):
         return invalid
 
     journal.check_ready(None if check else key)
@@ -248,6 +323,7 @@ def _prepare(
     if not _approved(gate, args):
         _blocked(gate, key, check=check)
         return Result("Command refused. Do not work around it.", ok=False, category="denied")
+    gate.on_phase("Scanning project")
     old = inventory(root)
     journal.begin("run_command", digest((key + old.key).encode()) if check else key)
     if not gate.allowed():
@@ -259,16 +335,15 @@ def _prepare(
 def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: str) -> Result:
     check = result.command_mode == "check"
     new = inventory(root)
-    changed = sorted(
-        path
-        for path in old.files.keys() | new.files.keys()
-        if old.files.get(path) != new.files.get(path)
-    )
+    paths = old.files.keys() | new.files.keys()
+    if old.cut or new.cut:
+        paths = old.files.keys() & new.files.keys()
+    changed = sorted(path for path in paths if old.files.get(path) != new.files.get(path))
     gaps = old.incomplete or new.incomplete or len(changed) > _MAX_PATHS
     journal.actions[-1].update(changed=changed[:_MAX_PATHS], incomplete=gaps)
     status = "uncertain" if result.uncertain else ("ok" if result.ok else "failed")
     journal.finish(status)
-    if check and result.ok:
+    if check and result.ok and not (old.cut or new.cut):
         journal.builds.update(_outputs(old, new))
     if check:
         verdict = (

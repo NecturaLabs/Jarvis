@@ -778,7 +778,9 @@ def test_turn_starts_below_input_with_pinned_draft(
 ) -> None:
     output = Terminal()
     monkeypatch.setattr(activity, "create_output", lambda **_kwargs: output)
-    display = activity.Activity(lambda: (preview, "⠋ Thinking…", "2s", "draft"), lambda _: None)
+    display = activity.Activity(
+        lambda: (preview, "⠋ Thinking…", "2s · 120 tokens · ~60 TPS", "draft"), lambda _: None
+    )
     rows: list[str] = []
 
     def capture() -> bool:
@@ -798,6 +800,8 @@ def test_turn_starts_below_input_with_pinned_draft(
         assert not rows[1]
     else:
         assert "2s" in rows[0]
+        assert "120 tokens" in rows[0]
+        assert "~60 TPS" in rows[0]
 
 
 @pytest.mark.parametrize(

@@ -33,7 +33,7 @@ from rich.text import Text
 from jarvis import __version__
 from jarvis.client import build_info
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
-from jarvis.tui.frames import PROMPT_ROWS, FrameOutput
+from jarvis.tui.frames import PROMPT_ROWS, FrameOutput, windows_terminal
 from jarvis.tui.transcript import Turn, print_prompt
 
 if TYPE_CHECKING:
@@ -508,6 +508,11 @@ class PromptViewport:
     def show_reply(self, reply: RenderableType) -> None:
         """Commit once. Kitty reflows full-width padding into otherwise empty rows."""
         frames = self.console.frames
+        if not frames and self.console.is_tty and windows_terminal():
+            # Rich batches long native Windows writes and handles non-VT consoles.
+            self.console.rich.print(reply, width=min(104, self._width()))
+            self.console.rich.print()
+            return
         timing = ""
         if frames and frames.transcript is not None and isinstance(reply, Turn) and reply.timing:
             # Store the footer as one logical row. FrameOutput wraps it to the current width.

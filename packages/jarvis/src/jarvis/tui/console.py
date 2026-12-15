@@ -14,7 +14,7 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 from rich.theme import Theme
 
-from jarvis.tui.frames import PROMPT_ROWS, SYNC_BEGIN, SYNC_END, FrameOutput
+from jarvis.tui.frames import PROMPT_ROWS, SYNC_BEGIN, SYNC_END, FrameOutput, windows_terminal
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -131,11 +131,24 @@ class TuiConsole:
         """Whether the output stream is an interactive terminal."""
         return bool(self.rich.is_terminal)
 
+    @property
+    def content_width(self) -> int:
+        """Use the editor's right margin for tool output and conversation turns."""
+        if not self.is_tty or not windows_terminal():
+            return self.rich.width
+        if self.frames:
+            return self.frames.get_size().columns
+        # Rich already leaves the last cell free on legacy Windows consoles.
+        return max(1, self.rich.width - int(not self.rich.legacy_windows))
+
     @contextlib.contextmanager
     def sync_frame(self) -> Generator[None]:
         """Bracket terminal output with DEC 2026 synchronized update sequences when on a TTY."""
         use_sync = (
-            self.is_tty and not no_color_enabled() and not (self.frames and self.frames.pending)
+            self.is_tty
+            and sys.platform != "win32"
+            and not no_color_enabled()
+            and not (self.frames and self.frames.pending)
         )
         if use_sync:
             with contextlib.suppress(OSError):
@@ -152,10 +165,10 @@ class TuiConsole:
         """Write permanently to native terminal scrollback inside a synchronized frame."""
         with self.sync_frame():
             if not self.frames:
-                self.rich.print(*renderables)
+                self.rich.print(*renderables, width=self.content_width)
                 return
             with self.transcript.capture() as capture:
-                self.transcript.print(*renderables)
+                self.transcript.print(*renderables, width=self.content_width)
             self.commit(capture.get())
 
     def commit(self, text: str) -> None:

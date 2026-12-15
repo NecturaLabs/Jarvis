@@ -654,6 +654,8 @@ class AgentSteps(AgentCalls):
             hooks.hush()
             turn.answered = True
             return ""
+        if turn.client and (closing := _closing_reply(turn, results)):
+            return closing
         self._show_looks(turn)
         return None
 

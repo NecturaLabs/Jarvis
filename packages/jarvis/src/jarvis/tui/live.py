@@ -20,6 +20,7 @@ from jarvis.client.gate import MAX_READ_BYTES, project_path, run_local_command
 from jarvis.tui.activity import Activity, Frame
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.followups import FollowUps
+from jarvis.tui.frames import windows_terminal
 from jarvis.tui.media import owner_words
 from jarvis.tui.tool_output import (
     SUMMARY_WIDTH,
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 
 __all__ = ["SUMMARY_WIDTH", "TurnResult", "TurnRunner", "format_tool_block", "tool_badge"]
 
+_QUIET_SECONDS = 10
 _FRAMES: Final = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
@@ -62,7 +64,9 @@ class TurnResult:
 class _LiveState:
     started: float = field(default_factory=time.monotonic)
     clock: str = ""
-    phase: str = "Thinking"
+    phase: str = "Waiting for model"
+    changed: float = field(default_factory=time.monotonic)
+    step: int = 0
     tokens: int = 0
     rate: float = 0.0
     thought: str = ""
@@ -140,6 +144,17 @@ class TurnRunner:
         self._on_context_pct = on_context_pct
         self._active: _LiveState | None = None
         self.checkpoint: Callable[[dict[str, object]], None] | None = None
+
+    def command_phase(self, phase: str) -> None:
+        """Show local work immediately, before its finished receipt arrives."""
+        if state := self._active:
+            with state.lock:
+                state.phase = phase
+                state.preview = ""
+                state.changed = time.monotonic()
+                state.tokens = 0
+                state.rate = 0.0
+            state.notify()
 
     def next_message(self) -> str | PastedMessage | None:
         """Return the next submitted follow-up, never a command or unfinished draft."""
@@ -350,12 +365,16 @@ class TurnRunner:
                 state.snapshots[call.digest] = snapshot
             with state.lock:
                 state.phase = activity_label(call)
+                state.changed = time.monotonic()
                 state.preview = ""
         else:
             # Client writes can arrive as completion-only events.
             with state.lock:
                 state.preview = ""
-                state.phase = "Thinking"
+                state.phase = "Waiting for model"
+                state.changed = time.monotonic()
+                state.tokens = 0
+                state.rate = 0.0
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
             if call.change is not None:
@@ -372,6 +391,9 @@ class TurnRunner:
                     state.phase = "Writing"
                 else:
                     state.phase = f"Calling {prog.doing}"
+                if (prog.step, prog.tokens) != (state.step, state.tokens):
+                    state.changed = time.monotonic()
+                state.step = prog.step
                 state.tokens = prog.tokens
                 state.rate = prog.rate
 
@@ -430,7 +452,8 @@ class TurnRunner:
                     expanded=expanded,
                     diff_before=before,
                     diff_after=after,
-                    width=self.console.rich.width,
+                    width=self.console.content_width,
+                    windows=self.console.is_tty and windows_terminal(),
                     on_detail=self.status.steps.append if self.status else None,
                 )
             )
@@ -438,13 +461,19 @@ class TurnRunner:
     @staticmethod
     def _frame(state: _LiveState) -> Frame:
         elapsed = time.monotonic() - state.started
-        spinner = _FRAMES[int(elapsed * 10) % len(_FRAMES)]
+        frames = "|/-\\" if windows_terminal() else _FRAMES
+        spinner = frames[int(elapsed * 10) % len(frames)]
         minutes, seconds = divmod(round(elapsed), 60)
         meta = [f"{minutes}m {seconds}s" if minutes else f"{seconds}s"]
         with state.lock:
+            quiet = round(time.monotonic() - state.changed)
+            if quiet >= _QUIET_SECONDS:
+                meta.append(f"no update for {quiet}s")
+            if state.step:
+                meta.append(f"step {state.step}")
             if state.tokens:
                 meta.append(f"{state.tokens} tokens")
-            if label := rate_label(state.rate):
+            if quiet < _QUIET_SECONDS and (label := rate_label(state.rate)):
                 meta.append(label)
             if state.expanded:
                 meta.append("expanded")

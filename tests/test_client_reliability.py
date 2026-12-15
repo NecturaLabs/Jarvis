@@ -31,14 +31,16 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis.tui.app import TuiOptions, run_tui
+from jarvis.tui.console import TuiConsole
 from jarvis.tui.modes import PermissionMode, next_mode
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from jarvis.agent.hooks import CallShown
-from jarvis.client import creds, project, trust
+from jarvis.client import checks, creds, project, trust
 from jarvis.client.gate import CommandGate, file_operations
 from jarvis.client.runtime import (
     RuntimeOptions,
@@ -2102,7 +2104,7 @@ def test_preview_resolves_entry_and_reports_missing_build(
     assert factory.call_args.args[1] == runtime.folder
 
 
-def test_bulk_stops_and_chained_checks_never_launch(
+def test_bulk_stops_and_invalid_check_stages_never_launch(
     runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = Mock(return_value=Result("launched"))
@@ -2113,7 +2115,7 @@ def test_bulk_stops_and_chained_checks_never_launch(
     for mode in ("shell", "check"):
         for value in ("pkill -f example", "killall example", "echo done && pkill example"):
             assert not command.run({"command": value, "mode": mode}).ok
-    result = command.run({"command": "true && pwd", "mode": "check"})
+    result = command.run({"command": "true && pwd | cat", "mode": "check"})
     assert not result.ok
     assert "separate" in result.text
     run.assert_not_called()
@@ -2894,7 +2896,7 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, ba
     extra = {
         "id": "2",
         "type": "function",
-        "function": {"name": "run_command", "arguments": '{"command":"echo later"}'},
+        "function": {"name": "run_command", "arguments": '{"mode":"check","command":"echo later"}'},
     }
     runtime.model.chat = Mock(
         side_effect=[
@@ -2924,6 +2926,8 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, ba
     receipts = [event for event in events if event["event"] == "tool_outcome"]
     assert len(receipts) == 1 + int(batch)
     assert not any(event["started"] for event in receipts)
+    if batch:
+        assert receipts[-1]["mode"] == "check"
     receipt = receipts[0]
     assert not receipt["started"]
     assert receipt["reason"] == ("shell_check" if status == "shell_check" else "unresolved_action")
@@ -2947,3 +2951,112 @@ def test_command_storage_error_preserves_dispatch_state(
     assert result.reason == ("receipt_failed" if after else "recovery_unavailable")
     assert "private detail" not in result.text
     assert len(runtime.gate.journal.actions) == int(after)
+
+
+def test_inventory_limits_slow_filesystems_and_shows_progress(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    stamps = iter(range(100))
+    monkeypatch.setattr(checks, "monotonic", lambda: next(stamps))
+    phases: list[str] = []
+    runtime.gate.on_phase = phases.append
+    runtime.gate.yolo = True
+    op = runtime.registry.get("run_command")
+    assert op
+    result = op.run({"command": "echo sample"})
+    assert result.ok
+    assert result.incomplete
+    assert result.changes == 0
+    assert "Inventory incomplete" in result.note
+    assert phases == ["Scanning project", "Running command", "Checking changes"]
+
+
+def test_chain_runs_direct_steps_with_one_exact_approval(
+    runtime: ClientRuntime, host_program: Callable[..., Path]
+) -> None:
+    host_program("pwd")
+    confirm = Mock(return_value="y")
+    runtime.gate.confirm_command = confirm
+    op = runtime.registry.get("run_command")
+    assert op
+    result = op.run({"command": "true && pwd", "mode": "check"})
+    assert result.ok
+    assert result.exit_code == 0
+    assert "2/2" in result.text
+    assert str(runtime.folder) in result.text
+    assert result.command_mode == "check"
+    confirm.assert_called_once_with("true && pwd")
+    result = op.run({"command": 'echo "a && b" && false && echo never', "mode": "check"})
+    assert not result.ok
+    assert result.exit_code == 1
+    assert "2/3" in result.text
+    assert "a && b" in result.text
+    assert "never" not in result.text
+    assert runtime.gate.journal.actions[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("mode", ["shell", "check"])
+def test_credential_input_never_reaches_a_command_or_approval(
+    runtime: ClientRuntime, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    confirm = Mock(return_value="y")
+    runtime.gate.confirm_command = confirm
+    run = Mock(return_value=Result("unexpected"))
+    monkeypatch.setattr("jarvis.client.gate._run_command", run)
+    op = runtime.registry.get("run_command")
+    assert op
+    args = {"command": "echo private-fixture | sudo -S true", "mode": mode}
+    result = op.run(args)
+    assert not result.ok
+    assert result.reason == "credential_input"
+    assert "private-fixture" not in result.text
+    confirm.assert_not_called()
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["cmd.exe", 'powershell.exe -Command "$example"'])
+def test_terminal_check_stop_before_truncated_call(runtime: ClientRuntime, name: str) -> None:
+    command = {"name": "run_command", "arguments": json.dumps({"command": name, "mode": "check"})}
+    calls = [
+        {"id": "1", "type": "function", "function": command},
+        {"id": "2", "type": "function", "function": {"name": "read_file", "arguments": "{"}},
+    ]
+    runtime.model.chat = Mock(
+        side_effect=[
+            {"role": "assistant", "content": "", "tool_calls": calls, "finish_reason": "length"},
+            {"role": "assistant", "content": "I will retry automatically."},
+        ]
+    )
+    reply = runtime.agent.handle("Inspect the project", Hooks())
+    assert "No automatic retry" in reply
+    assert runtime.model.chat.call_count == 1
+
+
+def test_cli_exits_cleanly_when_recovery_stays_full(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stream = io.StringIO()
+    monkeypatch.setattr("jarvis.tui.app.build_tester_runtime", lambda *_a, **_kw: runtime)
+    runtime.gate.yolo = True
+    messages = iter(["Check the sample", "/exit"])
+    call = {"name": "run_command", "arguments": '{"command":"echo sample"}'}
+    runtime.model.chat = Mock(
+        return_value={
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "1", "type": "function", "function": call}],
+        }
+    )
+    monkeypatch.setattr("jarvis.client.recovery.MAX_STATE", 650)
+    opts = TuiOptions(
+        folder=runtime.folder,
+        state_dir=runtime.folder.parent,
+        console=TuiConsole(file=stream),
+        yolo=True,
+        no_voice=True,
+        prompt_fn=lambda _: next(messages),
+    )
+    assert run_tui(opts) == 1
+    assert "recovery" in stream.getvalue().lower()
+    assert "Traceback" not in stream.getvalue()

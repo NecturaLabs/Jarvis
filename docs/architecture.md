@@ -44,7 +44,7 @@ Paths under `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_ho
 - `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
   `viewport.py`, `media.py`, `pointer.py` and `slash.py`. Turns use `live.py`, `activity.py`
   and `followups.py`. Output uses `frames.py`, `console.py`, `transcript.py`, `tool_output.py`
-  and `diff.py`. `monitor.py` checks projects via `client/gate.py`. `sessions.py` saves chats.
+  and `diff.py`. `monitor.py` uses `client/gate.py` and `windows_metrics.py`. `sessions.py` saves chats.
   `modes.py` tracks approvals.
 - `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
   `ws.py` streams it and `tts.py` plays replies.

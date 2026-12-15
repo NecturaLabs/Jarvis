@@ -17,6 +17,7 @@ from jarvis import config
 from jarvis.client import coding, trust
 from jarvis.client.client import GatewayError, Transport
 from jarvis.client.gate import run_local_command
+from jarvis.client.recovery import RecoveryBlockedError
 from jarvis.client.runtime import (
     RuntimeOptions,
     TesterNotSignedInError,
@@ -242,6 +243,8 @@ class _Interactive:
             status=self.status,
             on_context_pct=lambda pct: setattr(self.status, "context_pct", pct),
         )
+
+        self.runtime.gate.on_phase = self.runner.command_phase
 
     @cached_property
     def composer(self) -> Composer:
@@ -499,7 +502,16 @@ class _Interactive:
             )
         try:
             self._loop()
+        except RecoveryBlockedError as exc:
+            self.console.warn(str(exc))
+            return 1
+        except OSError:
+            self.console.warn(
+                "Local storage or terminal unavailable. Check recovery before retrying."
+            )
+            return 1
         finally:
+            self.console.flush_warnings()
             self._titles.shutdown()
             self.runtime.agent.release_operations()
             if monitor:

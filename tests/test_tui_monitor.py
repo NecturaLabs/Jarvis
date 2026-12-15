@@ -17,7 +17,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from jarvis.client import build_info, client, gate, trust
 from jarvis.launch import Installation
-from jarvis.tui import monitor
+from jarvis.tui import monitor, windows_metrics
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import banner_lines
@@ -382,3 +382,47 @@ def _check_target(install: Mock, binary: Path, site: Installation) -> Path:
     assert (options["cwd"].parent / "update.lock").stat().st_mode & 0o077 == 0
     assert not options["cwd"].exists()
     return dest
+
+
+def test_fractional_memory_survives_footer_compaction(tmp_path: Path) -> None:
+    (tmp_path / "meminfo").write_text("MemTotal: 8388608 kB\nMemAvailable: 7801405 kB\n")
+    status = StatusInfo("work", resources=monitor.Sampler(tmp_path, tmp_path).read())
+    assert status.resource_line(80) == "RAM 0.6/8 GB (7%)"
+    for width in range(40):
+        line = status.resource_line(width)
+        assert len(line) <= width
+        assert line in {"", "RAM  7%", "RAM 0.6/8 GB (7%)"}
+    assert ("dim", "0.6/8 GB (7%)") in status.session_line(80)
+
+
+def test_windows_samples_use_total_cpu_time_and_available_ram() -> None:
+    sample = Mock()
+    sample.times.side_effect = [(100, 120, 50), (160, 190, 80), None, (30, 20, 10)]
+    sample.physical.return_value = (8 * 1024**3, 6 * 1024**3)
+    sample.graphics.return_value = (None, None)
+    sampler = monitor.WindowsSampler(sample)
+    assert dict(sampler.read()) == {"RAM": monitor.Memory(2, 8, 25)}
+    assert dict(sampler.read()) == {"CPU": 40, "RAM": monitor.Memory(2, 8, 25)}
+    sample.physical.return_value = (1, 2)
+    assert sampler.read() == ()
+    assert sampler.read() == ()
+    assert windows_metrics.busiest({}) is None
+
+
+def test_windows_gpu_counts_processes_on_the_same_engine_only() -> None:
+    key = "luid_0x00000000_0x00000012_phys_0"
+    values = {
+        f"pid_1_{key}_eng_0_engtype_3D": 35.5,
+        f"pid_2_{key}_eng_0_engtype_3D": 25.5,
+        f"pid_2_{key}_eng_1_engtype_Copy": 30,
+        "pid_3_luid_0x00000000_0x00000034_phys_0_eng_0_engtype_3D": 51,
+        "broken": 100,
+    }
+    assert windows_metrics.busiest(values) == 61
+    assert windows_metrics.busiest(values, "luid_0x00000000_0x00000034") == 51
+
+
+def test_wsl_guest_memory_is_labeled(tmp_path: Path) -> None:
+    (tmp_path / "meminfo").write_text("MemTotal: 8388608 kB\nMemAvailable: 7801405 kB\n")
+    values = monitor.Sampler(tmp_path, tmp_path, wsl=True).read()
+    assert StatusInfo("work", resources=values).resource_line(80) == "WSL RAM 0.6/8 GB (7%)"

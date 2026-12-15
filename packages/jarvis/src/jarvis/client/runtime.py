@@ -175,7 +175,8 @@ def _project_guidance(registry: Registry) -> list[str]:
         )
     if registry.get("run_command"):
         guidance.append(
-            "Use mode=check for one executable. Exclude shells and built-ins. A rejected check "
+            "Use mode=check for executables joined by && or alone. Exclude shells, built-ins "
+            "and passwords. A rejected check "
             "says nothing about shell health or permissions. Never promise automatic retries. "
             "Confirm tests ran, inspect failures "
             "and review the final diff before claiming success. Inspect package scripts "

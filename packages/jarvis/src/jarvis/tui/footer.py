@@ -36,7 +36,7 @@ def metric_parts(line: str) -> list[tuple[str, str]]:
     """Color each complete reading by its percentage, leaving labels and padding neutral."""
     parts: list[tuple[str, str]] = []
     start = 0
-    pattern = r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(\d+/\d+ GB \((\d+)%\)|(\d+)%)"
+    pattern = r"\b(?:CTX|CPU|RAM|GPU|VRAM) +(\d+(?:\.\d+)?/\d+ GB \((\d+)%\)|(\d+)%)"
     for match in re.finditer(pattern, line):
         reading, memory_pct, plain_pct = match.groups()
         style = usage_color(int(memory_pct or plain_pct)) or "dim"

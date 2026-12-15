@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Windows Terminal uses narrower rows and simpler status marks. Native Windows
+  reads system counters and WSL labels guest readings. The live line shows
+  command phases, model progress and time since the last update.
+- Direct checks accept `&&` sequences and stop at the first failure. The CLI
+  masks commands that feed a password to sudo. Project scans have a time budget.
+- CLI updates check compatibility with the installed launcher. The terminal
+  reports a full recovery record before it exits.
+
 - Manual and automatic CLI updates check a separate installation before the
   next launch switches to it. An interruption leaves a complete build available.
 

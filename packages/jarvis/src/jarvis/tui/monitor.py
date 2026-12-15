@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import platform
 import re
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from jarvis.client import client, gate
 from jarvis.tui.console import sanitize_terminal
+from jarvis.tui.windows_metrics import Counters
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -19,6 +22,7 @@ if TYPE_CHECKING:
 
 
 _FULL_PERCENT = 100
+_ROUNDING_ERROR_PCT = 2
 _GIB = 1024**3
 
 
@@ -26,7 +30,7 @@ _GIB = 1024**3
 class Memory:
     """Keep only the displayed precision so small changes don't trigger a redraw."""
 
-    used_gb: int
+    used_gb: int | float
     total_gb: int
     percent: int
 
@@ -41,7 +45,13 @@ def _memory(used: int, total: int) -> Memory | int | None:
     total_gb = round(total / _GIB)
     if not total_gb:
         return percent
-    return Memory(round(used / _GIB), total_gb, percent)
+    whole = round(used / _GIB)
+    shown = (
+        round(used / _GIB, 1)
+        if abs(100 * whole / total_gb - percent) > _ROUNDING_ERROR_PCT
+        else whole
+    )
+    return Memory(shown, total_gb, percent)
 
 
 def _number(path: Path) -> int | None:
@@ -54,9 +64,10 @@ def _number(path: Path) -> int | None:
 class Sampler:
     """Use CPU deltas and available memory. Omit missing devices and unsupported counters."""
 
-    def __init__(self, proc: Path, drm: Path) -> None:
+    def __init__(self, proc: Path, drm: Path, *, wsl: bool = False) -> None:
         """Choose the GPU with the largest dedicated memory pool once."""
         self.proc = proc
+        self.scope = "WSL " if wsl else ""
         self.previous: tuple[int, int] | None = None
         self.gpu: Path | None = None
         self.vram = 0
@@ -98,10 +109,55 @@ class Sampler:
             if used is not None:
                 values["VRAM"] = _memory(used, self.vram)
         return tuple(
-            (k, v)
+            (self.scope + k, v)
             for k, v in values.items()
             if isinstance(v, Memory) or (v is not None and 0 <= v <= _FULL_PERCENT)
         )
+
+    def close(self) -> None:
+        """No persistent file handles are held on Linux."""
+
+
+class WindowsSampler:
+    """Convert Windows cumulative CPU counters and byte counts into footer readings."""
+
+    def __init__(self, counters: Counters) -> None:
+        """Capture the counter provider for the monitor lifetime."""
+        self.counters = counters
+        self.previous: tuple[int, int, int] | None = None
+
+    def read(self) -> Resources:
+        """Leave missing readings out until enough valid samples arrive."""
+        values: list[tuple[str, int | Memory]] = []
+        prior, self.previous = self.previous, self.counters.times()
+        if prior and self.previous:
+            idle, kernel, user = (a - b for a, b in zip(self.previous, prior, strict=True))
+            total = kernel + user
+            if total > 0 and 0 <= idle <= kernel and user >= 0:
+                values.append(("CPU", round(100 * (total - idle) / total)))
+        physical = self.counters.physical()
+        if physical:
+            total, available = physical
+            if (ram := _memory(total - available, total)) is not None:
+                values.append(("RAM", ram))
+        load, dedicated = self.counters.graphics()
+        if load is not None:
+            values.append(("GPU", load))
+        if dedicated and (vram := _memory(*dedicated)) is not None:
+            values.append(("VRAM", vram))
+        return tuple(values)
+
+    def close(self) -> None:
+        """Release the performance query."""
+        self.counters.close()
+
+
+def system_sampler() -> Sampler | WindowsSampler:
+    """Label WSL guest counters separately from native Windows system counters."""
+    if sys.platform == "win32":
+        return WindowsSampler(Counters())
+    wsl = sys.platform == "linux" and "microsoft" in platform.release().lower()
+    return Sampler(Path("/proc"), Path("/sys/class/drm"), wsl=wsl)
 
 
 def ci_state(raw: str | None) -> str:
@@ -233,13 +289,16 @@ class Monitor:
         return self.pending is None or gate.install_cli_update(self.pending, self.folder)
 
     def _resources(self) -> None:
-        sampler = Sampler(Path("/proc"), Path("/sys/class/drm"))
-        while not self.stop.is_set():
-            values = sampler.read()
-            if values != self.status.resources:
-                self.status.resources = values
-                self.refresh()
-            self.stop.wait(2)
+        sampler = system_sampler()
+        try:
+            while not self.stop.is_set():
+                values = sampler.read()
+                if values != self.status.resources:
+                    self.status.resources = values
+                    self.refresh()
+                self.stop.wait(2)
+        finally:
+            sampler.close()
 
     def _project(self) -> None:
         tick = 0

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from typing import TextIO
 
     from prompt_toolkit.application import Application
+    from prompt_toolkit.data_structures import Size
     from prompt_toolkit.input.vt100 import Vt100Input
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
@@ -49,6 +50,13 @@ NEWLINE = {
     "\x1b[27;3;13~",
     *(f"\x1b[13;{mask + mod}u" for mask in _LOCKS for mod in (2, 3)),
 }
+
+
+def windows_terminal() -> bool:
+    """Recognize Windows and Windows Terminal under WSL, except inside Kitty."""
+    return os.environ.get("TERM") != "xterm-kitty" and (
+        sys.platform == "win32" or bool(os.environ.get("WT_SESSION"))
+    )
 
 
 def _kitty_key(code: int, modifier: int) -> Keys:
@@ -163,6 +171,14 @@ class FrameOutput(Vt100_Output):
     input_rows: list[tuple[int, bool]]
     wrap_width = 0
     wrapped_count = 0
+
+    @override
+    def get_size(self) -> Size:
+        """Match prompt_toolkit's native Windows right margin in WSL."""
+        size = super().get_size()
+        if windows_terminal():
+            return size._replace(columns=max(1, size.columns - 1))
+        return size
 
     @override
     def get_default_color_depth(self) -> ColorDepth:

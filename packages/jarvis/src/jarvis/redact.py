@@ -30,6 +30,16 @@ _BEARER = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/-]{16,}=*)")
 _URL_PASSWORD = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)([^\s/@]+)(@)")
 
 
+_PASSWORD_INPUT = re.compile(
+    r"(?:^|[|;&\n])\s*(?:[^\s|;&]*/)?sudo\b[^\n|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)"
+)
+
+
+def credential_input(text: str) -> bool:
+    """Detect commands requesting password input through standard input."""
+    return bool(_PASSWORD_INPUT.search(text))
+
+
 def _mask(token: str) -> str:
     if len(token) < _KEEP_FROM:
         return MARK
@@ -40,6 +50,8 @@ def redact(text: str) -> str:
     """Return `text` with every token-shaped secret in it masked; other text is unchanged."""
     if not text:
         return text
+    if credential_input(text):
+        return MARK
     text = _KEY_BLOCK.sub(f"{MARK} private key", text)
     text = _TOKEN.sub(lambda m: _mask(m.group()), text)
     text = _BEARER.sub(lambda m: m.group(1) + _mask(m.group(2)), text)

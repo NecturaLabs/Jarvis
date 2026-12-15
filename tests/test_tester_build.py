@@ -18,6 +18,7 @@ from jarvis.client import build_info, client
 from jarvis.client import creds as creds_mod
 from jarvis.client.gate import CommandGate, shell_operation
 from jarvis.client.recovery import Journal
+from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
 
@@ -401,6 +402,11 @@ def install(command, cwd, env):
         os._exit(41)
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(dest)
+    if mode == 'skew':
+        with (dest/'jarvis/launch.py').open('a') as f:
+            print('NEW_API = 1', file=f)
+        with (dest/'jarvis/cli/__init__.py').open('a') as f:
+            print('from jarvis.launch import NEW_API', file=f)
     return True
 gate._run_install = install
 original = os.replace
@@ -433,8 +439,27 @@ assert build_info.BUILD_NUMBER == 90
         assert done.returncode == code, done.stderr
         return int(done.stdout)
 
-    for mode, code in (("stop", 41), ("bad", 0), ("before", 42)):
+    for mode, code in (("stop", 41), ("bad", 0), ("skew", 0), ("before", 42)):
         assert launch(mode, code) == 90
         assert launch("read") == 90
     assert launch("after", 43) == 90
     assert launch("read") == 91
+
+
+def test_platform_monitor_reads_native_windows_counters() -> None:
+    sampler = monitor.system_sampler()
+    if sys.platform == "win32":
+        assert isinstance(sampler, monitor.WindowsSampler)
+        try:
+            first = dict(sampler.read())
+            assert isinstance(first["RAM"], monitor.Memory)
+            time.sleep(0.3)
+            second = dict(sampler.read())
+            assert isinstance(second["CPU"], int)
+            assert 0 <= second["CPU"] <= 100
+            assert isinstance(second["RAM"], monitor.Memory)
+            assert second["RAM"].total_gb > 0
+        finally:
+            sampler.close()
+    else:
+        assert isinstance(sampler, monitor.Sampler)

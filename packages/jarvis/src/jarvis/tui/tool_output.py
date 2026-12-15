@@ -96,6 +96,7 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
     diff_before: str | None = None,
     diff_after: str | None = None,
     width: int = 100,
+    windows: bool = False,
     on_detail: Callable[[Text], None] | None = None,
 ) -> Text:
     """Format one completed tool call for permanent terminal scrollback."""
@@ -111,7 +112,7 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
         )
     if on_detail:
         on_detail(_step_detail(call, diff.plain if diff else body))
-    out = _heading(call, expanded=expanded, width=width)
+    out = _heading(call, expanded=expanded, width=width, windows=windows)
 
     if diff is not None:
         if expanded:
@@ -130,11 +131,12 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
         )
     ):
         return out
-    _append_output(out, call, body, expanded=expanded, width=width)
+    out.append_text(_output(call, body, expanded=expanded, width=width, windows=windows))
     return out
 
 
-def _append_output(out: Text, call: CallShown, body: str, *, expanded: bool, width: int) -> None:
+def _output(call: CallShown, body: str, *, expanded: bool, width: int, windows: bool) -> Text:
+    out = Text()
     if (
         not expanded
         and not call.ok
@@ -143,13 +145,14 @@ def _append_output(out: Text, call: CallShown, body: str, *, expanded: bool, wid
         and '"measurements"' in body
     ):
         body = "Preview unverified. See /steps for observations."
+    branch = "  - " if windows else "  └ "
     lines = body.splitlines()
     if not expanded and call.ok and (note := _summary(call, body)):
-        out.append("\n  └ " + fit(note, width - 5), style="jarvis.muted")
+        out.append("\n" + branch + fit(note, width - 5), style="jarvis.muted")
     else:
         limit = 80 if expanded else _COMPACT_LINES
         for index, line in enumerate(lines[:limit]):
-            prefix = "  └ " if index == 0 else "    "
+            prefix = branch if index == 0 else "    "
             clean = line if expanded or not call.ok else fit(line, min(_COMPACT_CHARS, width - 5))
             if not call.ok:
                 wrapped = Text(clean).wrap(Console(), max(1, width - 5))
@@ -157,11 +160,13 @@ def _append_output(out: Text, call: CallShown, body: str, *, expanded: bool, wid
             out.append(f"\n{prefix}{clean}", style="jarvis.muted")
         if len(lines) > limit:
             out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
+    return out
 
 
-def _heading(call: CallShown, *, expanded: bool, width: int) -> Text:
+def _heading(call: CallShown, *, expanded: bool, width: int, windows: bool) -> Text:
     title, summary = tool_badge(call)
-    marker = "✓ " if call.ok else "\u00d7 Failed · "
+    success, failure = ("OK ", "Failed · ") if windows else ("✓ ", "\u00d7 Failed · ")
+    marker = success if call.ok else failure
     out = Text()
     out.append("Cancelled · " if call.cancelled else marker, style=_marker_style(call))
     summary = redact(summary)

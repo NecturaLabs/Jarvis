@@ -770,3 +770,13 @@ def test_serve_keeps_model_instructions_out_of_the_compact_chat() -> None:
 def test_direct_check_is_labeled_separately_from_shell() -> None:
     call = CallShown("run_command", {"mode": "check", "command": "cmd"}, "id", "Rejected", ok=False)
     assert "Failed · Check" in format_tool_block(call).plain
+
+
+def test_private_command_input_is_hidden_in_history_and_details() -> None:
+    args = {"command": "echo private-fixture | sudo -S true"}
+    call = CallShown("run_command", args, "id", "Command refused.", ok=False)
+    for expanded in (False, True):
+        details = []
+        row = format_tool_block(call, expanded=expanded, on_detail=details.append)
+        assert "private-fixture" not in row.plain
+        assert "private-fixture" not in details[0].plain

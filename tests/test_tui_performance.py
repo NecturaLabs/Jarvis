@@ -309,3 +309,78 @@ def test_worker_redraw_only_ignores_a_retired_loop(
     monkeypatch.setattr(Application, "invalidate", invalidate)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         display.display(io.StringIO(), lambda: False)
+
+
+def test_native_windows_matches_editor_margin_and_avoids_raw_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TERM", raising=False)
+    stream = io.StringIO()
+    console = TuiConsole(file=stream, force_terminal=True)
+    console.rich.width = 12
+    console.print(Text("123456789012"))
+    assert stream.getvalue() == "12345678901\n2\n"
+
+
+def test_windows_terminal_uses_one_margin_for_history_and_live_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WT_SESSION", "fixture")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    stream = io.StringIO()
+    console = TuiConsole(file=stream, force_terminal=True)
+    size = Size(rows=20, columns=24)
+    frames = FrameOutput(stream, lambda: size, term="xterm-256color")
+    console.frames = frames
+    frames.start_chat(StatusInfo("project"))
+    assert frames.get_size().columns == console.content_width == 23
+    console.print(Text("界" * 12))
+    assert frames.transcript == ["界" * 11 + "\n", "界\n"]
+    size = Size(rows=20, columns=17)
+    frames.show_history(10)
+    assert frames.wrap_width == console.content_width == 16
+    size = Size(rows=20, columns=1)
+    assert frames.get_size().columns == console.content_width == 1
+
+
+def test_kitty_preserves_full_width_and_sync_with_inherited_windows_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WT_SESSION", "fixture")
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    stream = io.StringIO()
+    console = TuiConsole(file=stream, force_terminal=True)
+    console.rich.width = 12
+    console.print(Text("123456789012"))
+    assert stream.getvalue() == "\x1b[?2026h123456789012\n\x1b[?2026l"
+
+
+def test_windows_tool_markers_leave_room_for_duration_and_indent_results() -> None:
+    call = CallShown("read_file", {"path": "界" * 30}, "id", "hello", seconds=1.5)
+    rows = tool_output.format_tool_block(call, width=27, windows=True).plain.splitlines()
+    assert rows[0].startswith("OK Read (")
+    assert rows[0].endswith(")  1.5s")
+    assert Text(rows[0]).cell_len <= 27
+    assert rows[1] == "  - Read 1 line"
+    assert tool_output.format_tool_block(call).plain.startswith("✓ Read (")
+
+
+def test_native_windows_sends_long_replies_through_rich_in_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = io.StringIO()
+    console = TuiConsole(file=stream, force_terminal=True)
+    session = Mock()
+    session.app.output.get_size.return_value = Size(rows=20, columns=70)
+    view = viewport.PromptViewport(session, StatusInfo("test"), console)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("rich.console.WINDOWS", True)
+    monkeypatch.delenv("TERM", raising=False)
+    with patch.object(stream, "write", wraps=stream.write) as writes:
+        view.show_reply(Text("line of output\n" * 3000 + "done"))
+    assert stream.getvalue() == "line of output\n" * 3000 + "done\n\n"
+    assert max(len(call.args[0]) for call in writes.call_args_list) < 32768

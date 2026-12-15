@@ -501,7 +501,8 @@ class AgentGate(AgentWords):
             truncated=result.truncated,
         )
         if not admitted and hooks.call_shown:
-            hooks.call_shown(CallShown(op, {}, "", result.text, ok=False, seconds=elapsed))
+            safe = {"mode": result.command_mode} if op == "run_command" else {}
+            hooks.call_shown(CallShown(op, safe, "", result.text, ok=False, seconds=elapsed))
 
     def _admitted(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState

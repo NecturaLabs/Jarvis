@@ -159,6 +159,7 @@ class CommandGate:
     stream: TextIO | None = None
     audit: AuditLog | None = None
     on_output: Callable[[str], None] | None = None
+    on_phase: Callable[[str], None] = lambda _: None
 
     def _record(self, event: str, command: str, **extra: object) -> None:
         if self.audit is not None:
@@ -505,8 +506,8 @@ def shell_operation(
     return Operation(
         name="run_command",
         description=(
-            "Run on the local machine, outside a sandbox. Use mode check for a single direct "
-            "executable per call. Use separate checks. Do not chain with && or |."
+            "Run on the local machine, outside a sandbox. Use check for direct executables "
+            "or an && sequence. Stop on failure. Shell pipelines do not verify individual exits."
         ),
         parameters={
             "type": "object",

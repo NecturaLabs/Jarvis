@@ -144,6 +144,9 @@ class AgentCalls(AgentGate):
                 continue
             for call in group:
                 if self._registry.client:
+                    if call_name(call) == "run_command":
+                        mode = obj(self._arguments(obj(call.get("function")))).get("mode")
+                        waits = replace(waits, command_mode="check" if mode == "check" else "shell")
                     self._terminal(call_name(call), waits, hooks, time.monotonic())
                 results.append(self._record(call, waits, turn, tried=False))
         # A repeat is told to use the result it already has, and the request goes on; a model that

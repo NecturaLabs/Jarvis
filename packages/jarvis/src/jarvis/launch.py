@@ -69,13 +69,24 @@ def smoke_command(directory: Path, update: CliUpdate, source: str) -> list[str]:
     code = """
 import sys
 from pathlib import Path
+from importlib.metadata import version as installed_version
 folder, version, build, source = sys.argv[1:]
-sys.path.insert(0, folder)
+# Import the stable launcher exactly as a future invocation will. Only the
+# candidate application modules and dependencies may come from the new release.
+sys.path.insert(0, str(Path(folder).parents[2]))
 import jarvis
+if jarvis.installation is None:
+    raise SystemExit(1)
+if jarvis.installation.active:
+    sys.path.remove(str(jarvis.installation.root / jarvis.installation.active))
+sys.path.insert(0, folder)
+jarvis.__path__[:] = [str(Path(folder) / "jarvis")]
+jarvis.__version__ = installed_version("jarvis")
 from jarvis.cli import main
 from jarvis.client import build_info as info
 valid = (
     Path(info.__file__).resolve() == Path(folder).resolve() / 'jarvis/client/build_info.py'
+    and Path(jarvis.__file__).resolve().parent == Path(folder).resolve().parents[1]
     and jarvis.__version__ == version
     and info.TESTER_BUILD and info.BUILD_NUMBER == int(build)
     and info.UPDATE_SOURCE == source

@@ -17,7 +17,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.footer import key_parts, metric_parts
-from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
+from jarvis.tui.frames import FrameOutput, bind_history, configure_escape, windows_terminal
 from jarvis.tui.transcript import local_clock, preview_lines
 from jarvis.tui.viewport import (
     RULE_HEIGHT,
@@ -92,8 +92,12 @@ class Activity:
         if available <= 0:
             return FormattedText()
         if not preview:
-            elapsed = details.partition(" · ")[0]
-            return FormattedText([("dim", fit(phase + "  " + elapsed, size.columns))])
+            gap = (
+                "\n"
+                if windows_terminal() and self.status and self.status.steps and available > 1
+                else ""
+            )
+            return FormattedText([("dim", gap + fit(phase + "  " + details, size.columns))])
         if self.rendered != (preview, size.columns):
             self.lines = preview_lines(preview, size.columns, self.clock)
             self.rendered = preview, size.columns
