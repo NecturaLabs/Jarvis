@@ -82,7 +82,10 @@ def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ClientRuntime:
 
 
 def drive(
-    runtime: ClientRuntime, *calls: Call, prompt: str = "Repair the component"
+    runtime: ClientRuntime,
+    *calls: Call,
+    prompt: str = "Repair the component",
+    final: str = "Finished.",
 ) -> list[CallShown]:
     messages = [
         {
@@ -98,12 +101,18 @@ def drive(
         }
         for i, (name, args) in enumerate(calls)
     ]
-    runtime.model.chat = Mock(
-        side_effect=[*messages, {"role": "assistant", "content": "Finished."}]
-    )
+    runtime.model.chat = Mock(side_effect=[*messages, {"role": "assistant", "content": final}])
     shown: list[CallShown] = []
     runtime.agent.handle(prompt, Hooks(call_shown=shown.append))
     return shown
+
+
+def test_completion_lead_does_not_double_count_a_write(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    drive(runtime, READ, EDIT, READ, final="Done. I edited widget.py and read it back.")
+    assert (runtime.folder / "widget.py").read_bytes() == b"new\r\nkeep\r\n"
+    assert isinstance(runtime.model.chat, Mock)
+    assert runtime.model.chat.call_count == 4
 
 
 @pytest.mark.parametrize("mode", ["ask", "auto", "yolo"])

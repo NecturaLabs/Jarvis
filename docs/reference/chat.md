@@ -56,6 +56,8 @@ A chevron marks your input and a dot marks the reply. Wrapped text, lists and
 code have a two-space indent. The local time appears once beside the reply statistics.
 A blank line separates the Thinking indicator from the previous action.
 Progress messages stay in the conversation when the next action starts.
+After a successful action, an opening “Done” and the description of that
+action count as one result.
 Long replies keep streaming past 4,000 characters and reflow on resize.
 Scrolling preserves your place even between paragraphs as a reply finishes.
 A blank line separates
