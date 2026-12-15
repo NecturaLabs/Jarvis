@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI now tracks multi-step work and prompts Jarvis to continue after a
+  status update when tasks remain. When the CLI blocks an action because the
+  action or its target came from external content, the message names the source
+  and explains that you need to request the action explicitly.
+
 - Windows shell commands preserve quoted PowerShell text. The terminal separates
   the banner from the conversation and identifies blocked and duplicate calls.
   Context usage stays visible during work. Project file errors omit the absolute path.

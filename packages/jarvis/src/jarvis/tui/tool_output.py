@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.text import Text
 
 from jarvis import calc
+from jarvis.agent.hooks import blocked_action
 from jarvis.redact import redact
 from jarvis.tui.console import sanitize_terminal
 from jarvis.tui.diff import render_unified_diff
@@ -70,7 +71,7 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         )
     if op.startswith("workspace_"):
         return "Workspace", f"{op.removeprefix('workspace_')} {args.get('path', '')}".strip()
-    return op, ""
+    return ("Plan" if op == "todo_write" else op), ""
 
 
 def activity_label(call: CallShown) -> str:
@@ -229,11 +230,7 @@ def _body(call: CallShown) -> str:
     if call.reason == "shell_check":
         return "A shell interpreter cannot run as a direct check."
     if call.reason in {"outside_target", "outside_effect"}:
-        source = {"shell": "command output", "file": "a file", "web": "a web page"}.get(
-            call.source, "external content"
-        )
-        subject = "The target" if call.reason == "outside_target" else "The action"
-        return f"{subject} came from {source}. This action needs your explicit request."
+        return blocked_action(call.reason, call.source)
     if call.reason == "edit_denied":
         return "An edit was denied. Commands and checks are blocked for this request."
     raw = (call.text or "").strip()

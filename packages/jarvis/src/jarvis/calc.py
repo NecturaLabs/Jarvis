@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 MAX_CHARS = 300  # a spoken sum is far shorter
 # No digits in it: a refusal that repeated a number would be read as its source.
 UNSOURCED = (
-    "the numbers in that sum are not in what the owner said or wrote, in a tool result or earlier"
-    " in the conversation. If the owner said them in words or showed them in a picture, make the"
+    "the numbers in that sum are not in what the user said or wrote, in a tool result or earlier"
+    " in the conversation. If the user said them in words or showed them in a picture, make the"
     " same call again; if not, don't work out numbers you made up"
 )
 MAX_NODES = 200  # numbers, signs and calls in one expression
@@ -572,8 +572,8 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
     return [
         Operation(
             "calculate",
-            "Exact arithmetic, only for a sum the owner asked for or on numbers a tool returned;"
-            " never numbers you made up. Write it as an expression, numbers without commas:"
+            "Exact arithmetic, only for a sum the user requested or numbers a tool returned."
+            " Never use invented numbers. Write it as an expression, numbers without commas:"
             " 48 * 31; 30 / 120 * 100 for a percentage; 15% * 80; 100 * (1 - 20%) for 20 percent"
             " off. n% is a percentage; use mod for the remainder. Has // ** ! mod sqrt"
             " round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",

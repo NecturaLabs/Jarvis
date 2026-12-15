@@ -106,7 +106,7 @@ def _status(value: object) -> Status:
         raise OperationError(msg) from None
 
 
-def operation(todos: TodoList) -> Operation:
+def operation(todos: TodoList | None) -> Operation:
     """Return `todo_write`: the model's way to keep the conversation's todo list.
 
     The call replaces the list; at most `MAX_ITEMS` tasks and at most one in progress. Its text is
@@ -127,12 +127,21 @@ def operation(todos: TodoList) -> Operation:
                 "it again with one."
             )
             raise OperationError(msg)
+        if todos is None:
+            # The CLI keeps the rows on the current turn, with no separate window.
+            completed = sum(item.status is Status.COMPLETED for item in items)
+            return Result(f"{completed}/{len(items)} complete" if items else "Plan cleared")
         todos.replace(items)
         return Result(progress(items))
 
     return Operation(
         "todo_write",
-        ABOUT,
+        ABOUT
+        if todos is not None
+        else (
+            "Update the plan for this request. Send every task each time, with at most one "
+            "in progress. Mark tasks complete only after doing the work."
+        ),
         {
             "type": "object",
             "properties": {

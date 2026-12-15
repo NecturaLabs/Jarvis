@@ -137,6 +137,13 @@ result. A full recovery record (`recovery_full`) needs a new session. For
 `receipt_failed` command started but Jarvis could not record the result.
 Inspect changes before repeating any work.
 
+For multi-step work, the CLI gives Jarvis a task list. **Plan** shows how many
+tasks are complete. If Jarvis answers with a status update while tasks are open,
+the CLI prompts it to continue once. If Jarvis answers again without using a tool,
+the CLI shows that answer. After another tool call, the CLI can prompt Jarvis
+again, up to five times per request. Reminders grant no extra access and do
+not retry blocked commands.
+
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,
 read a complete file and propose an exact edit. A stale read can be refreshed.

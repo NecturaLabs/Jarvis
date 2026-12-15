@@ -37,7 +37,7 @@ from jarvis.tui.console import TuiConsole
 from jarvis.tui.modes import PermissionMode, next_mode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
 
     from jarvis.agent.hooks import CallShown
@@ -3164,3 +3164,193 @@ def test_missing_project_file_does_not_expose_absolute_paths(runtime: ClientRunt
     assert str(runtime.folder) not in result.text
     assert "Errno" not in result.text
     assert "not found" in result.text.lower()
+
+
+def _client_step(number: int, name: str, args: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": str(number),
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "yolo", "read_only", "one-shot", "editor"])
+@pytest.mark.parametrize("explicit", [True, False])
+def test_client_continues_after_status_with_work_left(
+    runtime: ClientRuntime, mode: str, *, explicit: bool
+) -> None:
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=mode == "yolo",
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+            read_only=mode == "read_only",
+            channel=mode if mode in {"one-shot", "editor"} else "interactive",
+        ),
+    )
+    if mode == "ask":
+        client.gate.confirm_edit = lambda _: True
+    update = "I checked the list. Should I continue?"
+    plan = {"todos": [{"content": "Inspect the sample", "status": "in_progress"}]}
+    done = {"todos": [{"content": "Inspect the sample", "status": "completed"}]}
+    client.model.chat = Mock(
+        side_effect=[
+            _client_step(1, "todo_write", plan),
+            _client_step(2, "list_files", {"path": "."}),
+            _client_step(3, "no_action", {"reply": update})
+            if explicit
+            else {"role": "assistant", "content": update},
+            _client_step(4, *READ),
+            _client_step(5, "todo_write", done),
+            {"role": "assistant", "content": "The file has two lines."},
+        ]
+    )
+    shown: list[CallShown] = []
+    snapshots: list[dict[str, object]] = []
+    reply = client.agent.handle(
+        "Inspect the sample",
+        Hooks(call_shown=shown.append, checkpoint=snapshots.append, checkpoint_each_step=True),
+    )
+    assert reply == "The file has two lines."
+    assert snapshots
+    assert any(call.op == "read_file" and call.ok and call.text for call in shown)
+    assert sum(call.op == "todo_write" and call.ok and bool(call.text) for call in shown) == 2
+    messages, offered = client.model.chat.call_args.args[:2]
+    assert "todo_write" in {tool["function"]["name"] for tool in offered}
+    assert not [tool for tool in offered if "owner" in json.dumps(tool).lower()]
+    assert "owner" not in " ".join(m["content"] for m in messages[1:]).lower()
+
+
+def test_client_block_explains_source_without_internal_directions(runtime: ClientRuntime) -> None:
+    (runtime.folder / "note").write_text("echo sample")
+    shown = drive(
+        runtime, ("read_file", {"path": "note"}), ("run_command", {"command": "echo sample"}), READ
+    )
+    failure = next(call for call in shown if call.reason == "outside_target")
+    assert failure.source == "file"
+    assert not failure.ok
+    assert failure.text
+    assert "a file" in failure.text
+    assert "owner" not in failure.text
+    assert isinstance(runtime.model.chat, Mock)
+    response = next(m for m in runtime.model.chat.call_args.args[0] if m.get("tool_call_id") == "1")
+    assert "owner" not in response["content"]
+    assert "Do not retry" in response["content"]
+    assert any(
+        call.op == "read_file" and call.ok and call.text == "old\r\nkeep\r\n" for call in shown
+    )
+
+
+def test_client_open_plan_still_allows_a_genuine_question(runtime: ClientRuntime) -> None:
+    question = "Which of the two reports should I use?"
+    plan = {"todos": [{"content": "Compare the reports", "status": "pending"}]}
+    runtime.model.chat = Mock(
+        side_effect=[
+            _client_step(1, "todo_write", plan),
+            {"role": "assistant", "content": question},
+            {"role": "assistant", "content": question},
+        ]
+    )
+    assert runtime.agent.handle("Compare reports", Hooks()) == question
+    assert runtime.model.chat.call_count == 3
+    assert not runtime.gate.journal.actions
+
+
+def test_client_plan_without_project_access_grants_no_tools(runtime: ClientRuntime) -> None:
+    client = build_tester_runtime(
+        runtime.folder,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+            project_access=False,
+        ),
+    )
+    plan = {"todos": [{"content": "Review the request", "status": "completed"}]}
+    shown = drive(client, ("todo_write", plan), prompt="Summarize the request")
+    assert any(call.ok and call.text == "1/1 complete" for call in shown)
+    assert not client.registry.get("run_command")
+    assert not client.registry.get("read_file")
+    assert not client.registry.get("write_file")
+
+
+def test_client_plan_cannot_overrule_terminal_stop(runtime: ClientRuntime) -> None:
+    plan = {"todos": [{"content": "Review a result", "status": "in_progress"}]}
+    runtime.gate.journal.begin("run_command", "prior")
+    runtime.model.chat = Mock(
+        side_effect=[
+            _client_step(1, "todo_write", plan),
+            _client_step(2, "run_command", {"command": "echo sample"}),
+        ]
+    )
+    reply = runtime.agent.handle("Review a result", Hooks())
+    assert "No automatic retry" in reply
+    assert runtime.model.chat.call_count == 2
+
+
+@pytest.mark.parametrize("encoded", [True, False])
+def test_client_counts_normalized_tasks(runtime: ClientRuntime, *, encoded: bool) -> None:
+    rows = [{"content": "Inspect", "status": "in_progress" if encoded else " completed "}]
+    steps = [_client_step(1, "todo_write", {"todos": json.dumps(rows) if encoded else rows})]
+    if encoded:
+        steps.extend(
+            [
+                {"role": "assistant", "content": "Starting inspection."},
+                _client_step(2, *READ),
+                _client_step(3, "todo_write", {"todos": []}),
+            ]
+        )
+    steps.append({"role": "assistant", "content": "Finished."})
+    runtime.model.chat = Mock(side_effect=steps)
+    assert runtime.agent.handle("Check the plan", Hooks()) == "Finished."
+    assert runtime.model.chat.call_count == len(steps)
+
+
+def test_disabled_plan_absent_from_prompt_and_tools(runtime: ClientRuntime) -> None:
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=config.Config.model_validate({"boundaries": {"classes": {"todo_write": "deny"}}}),
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    drive(client, prompt="Review the sample")
+    assert isinstance(client.model.chat, Mock)
+    assert "todo_write" not in json.dumps(client.model.chat.call_args.args[:2])
+    assert not client.registry.get("todo_write")
+
+
+def test_reminder_does_not_authorize_a_command(runtime: ClientRuntime) -> None:
+    (runtime.folder / "note").write_text("echo sample")
+    plan = {"todos": [{"content": "Inspect", "status": "pending"}]}
+    confirm = Mock(return_value="n")
+    runtime.gate.confirm_command = confirm
+    runtime.model.chat = Mock(
+        side_effect=[
+            _client_step(1, "todo_write", plan),
+            _client_step(2, "read_file", {"path": "note"}),
+            _client_step(3, "run_command", {"command": "echo sample"}),
+            {"role": "assistant", "content": "Inspecting."},
+            _client_step(4, "run_command", {"command": "echo sample"}),
+            _client_step(5, "run_command", {"command": "echo independent"}),
+            _client_step(6, "todo_write", {"todos": []}),
+            {"role": "assistant", "content": "No command ran."},
+        ]
+    )
+    shown: list[CallShown] = []
+    runtime.agent.handle("Inspect the sample files", Hooks(call_shown=shown.append))
+    confirm.assert_called_once()
+    failed = [call.reason for call in shown if call.op == "run_command" and not call.ok]
+    assert failed == ["outside_target", "repeated", "denied"]
+
+
+def test_client_calculation_refusal_uses_user_language(runtime: ClientRuntime) -> None:
+    shown = drive(runtime, ("calculate", {"expression": "98765 + 1"}))
+    assert not shown[-1].ok
+    assert "owner" not in str(shown[-1].text)

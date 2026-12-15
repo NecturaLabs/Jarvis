@@ -24,7 +24,7 @@ from jarvis.agent.constants import (
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
-from jarvis.agent.hooks import CallShown, Hooks, audit_args
+from jarvis.agent.hooks import CallShown, Hooks, audit_args, blocked_action
 from jarvis.agent.turn import (
     FOUND_ABOVE,
     REMEMBERED,
@@ -527,6 +527,14 @@ class AgentGate(AgentWords):
                 hooks.call_shown(CallShown(item.op.name, item.args, item.digest))
             return replace(item, began=began)
         name = str(obj(call.get("function")).get("name", ""))
+        if item.reason in {"outside_target", "outside_effect"}:
+            text = blocked_action(item.reason, item.source)
+            item = replace(
+                item,
+                text=text,
+                spoken=text,
+                note="Do not retry or redirect this action. Continue independent work.",
+            )
         self._terminal(name, item, hooks, began)
         if item is not REPEATED and (key := turn.asked.get(id(call))) and turn.request:
             target = ""
@@ -1105,7 +1113,9 @@ class AgentGate(AgentWords):
             return _Failed(
                 Result(
                     wording.line(
-                        wording.FAILED, "an internal error stopped it", wording.TELL_OWNER
+                        wording.FAILED,
+                        "an internal error stopped it",
+                        "" if self._registry.client else wording.TELL_OWNER,
                     ),
                     ok=False,
                     category="failed",

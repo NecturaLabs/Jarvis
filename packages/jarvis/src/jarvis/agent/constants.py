@@ -159,16 +159,16 @@ TOO_MANY_STEPS = "That needed too many steps, so I stopped."
 NO_PROGRESS = "I stopped because my last steps made nothing new."
 NO_PROGRESS_REMINDER = (
     "System check: your last {count} model calls made nothing new: no call you had not made "
-    "before worked, and your todo list did not change. No more look-ups or actions now. Answer "
-    "the owner: say plainly what is done, what is left and why you stopped."
+    "before worked, and your todo list did not change. No more look-ups or actions now. "
+    "Say plainly what is done, what is left and why you stopped."
 )
 LAST_STEP_REMINDER = (
-    "That was the last step this request may take, so no more look-ups or actions. Answer the "
-    "owner now from what you found, and say plainly what you could not find."
+    "That was the last step this request may take, so no more look-ups or actions. "
+    "Answer now from what you found, and say plainly what you could not find."
 )
 LOOKED_ENOUGH = (
     "That is as much looking up as one spoken answer takes, so no more look-ups or actions. "
-    "Answer the owner now from what you found, and say plainly what you could not find."
+    "Answer now from what you found, and say plainly what you could not find."
 )
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 # A reply the length cap ends is carried on in further answers, each joined to the last, so a long

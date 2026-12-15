@@ -47,7 +47,7 @@ from jarvis.agent.usage import AgentUsage
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError
-from jarvis.operations import REMEMBERED_ORIGINS, FileReference, Heard, inert
+from jarvis.operations import REMEMBERED_ORIGINS, FileReference, Heard, inert, validate_args
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 
@@ -222,9 +222,13 @@ class AgentLongRun(AgentUsage):
                 del turn.touched[next(iter(turn.touched))]
 
     def _todo_rows(self, call: Mapping[str, Any]) -> list[dict[str, object]]:
-        """Return the rows a `todo_write` call set, as the model wrote them."""
+        """Track the same validated rows that the plan operation accepted."""
+        op = self._registry.get(TODO_WRITE)
+        if op is None:
+            return []
         try:
-            rows = objs(obj(self._arguments(obj(call.get("function")))).get("todos"))
+            args = self._arguments(obj(call.get("function")))
+            rows = objs(validate_args(op, args).get("todos"))
         except ValueError, TypeError, RecursionError:
             return []
         return [

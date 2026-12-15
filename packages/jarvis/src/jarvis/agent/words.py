@@ -82,6 +82,12 @@ class AgentWords(AgentLongRun):
         self._audit.record("carried_on", open_tasks=turn.open_tasks)
         count = turn.open_tasks
         reminder = OPEN_TASKS_REMINDER.format(count=count, s="" if count == 1 else "s")
+        if turn.client:
+            reminder = (
+                f"Open tasks remaining: {count}. Continue authorized work with the next tool "
+                "call. Respect refusals. If blocked, report what remains and why. Ask only "
+                "for a decision or information you need."
+            )
         if not written:
             turn.messages.append({"role": "assistant", "content": text})
         turn.messages.append({"role": "user", "content": reminder})

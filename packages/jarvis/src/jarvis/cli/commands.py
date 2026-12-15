@@ -199,6 +199,7 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     del ctx
     tool_names = [
         "use_tools",
+        "todo_write",
         "list_files",
         "read_guide",
         "preview_open",
@@ -248,6 +249,7 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     if read_only:
         readable = {
             "use_tools",
+            "todo_write",
             "read_guide",
             "list_files",
             "read_file",

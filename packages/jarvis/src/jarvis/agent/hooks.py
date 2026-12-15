@@ -60,6 +60,16 @@ class ContextUse:
 type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended
 
 
+def blocked_action(reason: str, source: str) -> str:
+    """Explain a client refusal without quoting any untrusted content."""
+    origin = {"shell": "command output", "file": "a file", "web": "a web page"}.get(
+        source, "external content"
+    )
+    if reason == "outside_target":
+        return f"The target came from {origin}. This action needs your explicit request."
+    return f"After reading {origin}, I need your explicit request for this action."
+
+
 @dataclass(frozen=True, slots=True)
 class CallShown:
     """A call as the model gave it, for a front end that shows the work in full.

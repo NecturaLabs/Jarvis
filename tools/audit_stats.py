@@ -126,6 +126,7 @@ CLIENT_OPS = frozenset(
         "preview_interact",
         "preview_close",
         "run_command",
+        "todo_write",
     }
 )
 CATEGORIES = frozenset(

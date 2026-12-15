@@ -14,7 +14,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from jarvis import __version__, calc, config, paths
+from jarvis import __version__, calc, config, paths, todos
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.artifacts import ARTIFACTS_DIR, ArtifactOps, artifact_extension, slugify
 from jarvis.audit import AuditLog
@@ -213,6 +213,12 @@ def _research_guidance(registry: Registry) -> str:
 
 def _available_tools(registry: Registry, *, local: bool) -> list[str]:
     capabilities = []
+    if registry.get("todo_write"):
+        capabilities.append(
+            "For multi-step work, start and maintain a task list with todo_write. "
+            "Pair progress updates with the next tool call. Continue authorized work without "
+            "asking whether to proceed. Stop for missing input, a real blocker or completion."
+        )
     if registry.get("use_tools"):
         capabilities.append(
             "Optional groups: " + ", ".join(g.name for g in registry.groups()) + "."
@@ -413,7 +419,8 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
         ):
             project.append(previews.site_operation(bun))
     ops: list[Operation] = [
-        no_action_operation(),
+        no_action_operation(client=True),
+        todos.operation(None),
         *project,
         *calc.operations(),
         *research.operations(session, denied=denied),

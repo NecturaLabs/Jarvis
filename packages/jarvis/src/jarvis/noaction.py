@@ -10,7 +10,7 @@ MAX_REPEATS = 100  # how many times one reply may be said; its length is checked
 
 
 def no_action_operation(
-    max_reply_chars: int = MAX_REPLY_CHARS, *, allow_repeat: bool = False
+    max_reply_chars: int = MAX_REPLY_CHARS, *, allow_repeat: bool = False, client: bool = False
 ) -> Operation:
     """Return the explicit "nothing to do" choice the model makes for questions and chat.
 
@@ -20,7 +20,9 @@ def no_action_operation(
         "reply": {
             "type": "string",
             "maxLength": max_reply_chars,
-            "description": "Your reply to the owner, as they will hear or read it.",
+            "description": "Your final answer."
+            if client
+            else "Your reply to the owner, as they will hear or read it.",
         }
     }
     repetition_limit = min(max_reply_chars, MAX_SPOKEN_CHARS)
@@ -35,6 +37,8 @@ def no_action_operation(
     def answer(args: dict[str, Any]) -> Result:
         reply = str(args.get("reply", ""))
         count = int(args.get("repeat", 1)) if allow_repeat else 1
+        if client:
+            return Result("Reply recorded. No action taken.", spoken=reply)
         if count > 1:
             reply = reply.strip()
             # Past the limit it is said as often as fits, never refused: a refused reply was sent
@@ -53,7 +57,11 @@ def no_action_operation(
     repeat = "repeat playback" if allow_repeat else "repeat"
     return Operation(
         "no_action",
-        "Call this when the request needs no tool (a greeting, chat, or a request you can't do), "
+        "Give the final answer when work is complete or requires user input. "
+        "Keep working after a progress update."
+        if client
+        else "Call this when the request needs no tool "
+        "(a greeting, chat, or a request you can't do), "
         "with your answer in `reply`, or to answer from what earlier tools returned. Never "
         "use it when the owner asks you to play, pause, resume, skip, change volume, shuffle, "
         f"{repeat}, queue or like something, or for the time, the weather or facts you would have "
