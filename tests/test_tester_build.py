@@ -2,11 +2,12 @@
 
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import time
 import zipfile
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import build_user_wheel
 import check_user_package
@@ -21,9 +22,6 @@ from jarvis.client.recovery import Journal
 from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_build_and_isolation_check_pass(tmp_path: Path) -> None:
@@ -465,7 +463,18 @@ def test_platform_monitor_reads_native_windows_counters() -> None:
         assert isinstance(sampler, monitor.Sampler)
 
 
-def test_quoted_shell_write_is_readable_by_the_installed_client(tmp_path: Path) -> None:
+@pytest.fixture
+def shell_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # The test harness clears PATH. Expose only Windows' inbox PowerShell.
+    if sys.platform == "win32":
+        program = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0"
+        assert (program / "powershell.exe").is_file()
+        monkeypatch.setenv("PATH", str(program))
+    return tmp_path
+
+
+def test_quoted_shell_write_is_readable_by_the_installed_client(shell_project: Path) -> None:
+    tmp_path = shell_project
     project = tmp_path / "sample folder"
     project.mkdir()
     gate = CommandGate(yolo=True)
@@ -487,7 +496,8 @@ def test_quoted_shell_write_is_readable_by_the_installed_client(tmp_path: Path) 
     assert created.changes == 1
 
 
-def test_quoted_shell_propagates_nonzero_exit(tmp_path: Path) -> None:
+def test_quoted_shell_propagates_nonzero_exit(shell_project: Path) -> None:
+    tmp_path = shell_project
     gate = CommandGate(yolo=True)
     gate.journal = Journal(tmp_path, tmp_path / "state")
     line = (
