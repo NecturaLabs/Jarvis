@@ -9,7 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - Web searches and page reads share one line. Expand it to see individual
-  results. The footer and `/help` explain which actions need approval.
+  results. Skipped searches do not count. The footer and `/help` explain
+  which actions need approval.
 - The CLI no longer counts “Done” as a second action when reporting a
   successful edit. A failed edit to a second file still prompts a check.
 - Scroll through a live reply without losing your place. Press Ctrl+End to

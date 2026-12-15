@@ -47,7 +47,8 @@ class PermissionMode(StrEnum):
             PermissionMode.READ_ONLY: "Inspect files without editing them or running commands.",
             PermissionMode.ASK: "Approve edits and most commands. Simple reads run automatically.",
             PermissionMode.AUTO_EDIT: (
-                "File edits and simple file commands run automatically. Other commands ask first."
+                "Jarvis edits files and runs simple file commands in approved folders. "
+                "Other commands ask first unless already approved for this session."
             ),
             PermissionMode.PLAN: "Research and suggest steps. Switch modes to make changes.",
             PermissionMode.YOLO: (

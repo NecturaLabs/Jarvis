@@ -315,6 +315,7 @@ class ToolGroup:
 
     def __init__(self, op: str, thought: int = 0) -> None:
         """Start a new burst with the first completed tool."""
+        self.first_op = op
         self.kind = "local" if op in _LOCAL_ACTIONS else op
         if op in _RESEARCH:
             self.kind = "research"
@@ -336,9 +337,10 @@ class ToolGroup:
         """Retain the same bounded, redacted data as the steps panel."""
         self.details.append(detail)
         self.single = compact
-        self.counts[call.op] = self.counts.get(call.op, 0) + 1
-        if not call.ok:
-            label = tool_status(call).lower()
+        label = tool_status(call).lower()
+        if self.kind != "research" or label in {"done", "failed"}:
+            self.counts[call.op] = self.counts.get(call.op, 0) + 1
+        if not call.ok or label != "done":
             self.outcomes[label] = self.outcomes.get(label, 0) + 1
 
     def render(self, *, expanded: bool) -> Text:
@@ -370,7 +372,13 @@ class ToolGroup:
         else:
             label = "Read web sources"
         if sum(self.outcomes.values()) == len(self.details):
-            label = "Web search failed" if searches else "Web read failed"
+            operation = (
+                "Web search"
+                if searches or (not self.counts and self.first_op == "web_search")
+                else "Web read"
+            )
+            status = "failed" if self.counts else next(iter(self.outcomes))
+            label = f"{operation} {status}"
         summary = Text("  " + label, style="jarvis.muted")
         summary.append("  (Ctrl+O)", style="dim")
         return summary

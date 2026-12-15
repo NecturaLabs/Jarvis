@@ -1232,3 +1232,14 @@ def test_scrolled_stream_handoff_preserves_position(
     assert before
     assert output.opening == before[0]
     assert output.offset > 0
+
+
+@pytest.mark.parametrize(("reason", "label"), [("repeated", "skipped"), ("denied", "blocked")])
+def test_withheld_web_search_is_not_counted(reason: str, label: str) -> None:
+    group = ToolGroup("web_search")
+    group.add(CallShown("web_search", {}, "1", "no", ok=False, reason=reason), Text(), Text())
+    assert f"Web search {label}" in group.render(expanded=False).plain
+    group.add(CallShown("web_read", {}, "2", "ok"), Text(), Text())
+    assert "Ran" not in group.render(expanded=False).plain
+    group.add(CallShown("web_search", {}, "3", "ok"), Text(), Text())
+    assert "Ran 1 web search" in group.render(expanded=False).plain
