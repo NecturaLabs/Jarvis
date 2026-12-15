@@ -16,7 +16,7 @@ import pytest
 from jarvis import cli, clock, paths, posixutil
 from jarvis.client import build_info, client
 from jarvis.client import creds as creds_mod
-from jarvis.client.gate import CommandGate, shell_operation
+from jarvis.client.gate import CommandGate, file_operations, shell_operation
 from jarvis.client.recovery import Journal
 from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
@@ -463,3 +463,37 @@ def test_platform_monitor_reads_native_windows_counters() -> None:
             sampler.close()
     else:
         assert isinstance(sampler, monitor.Sampler)
+
+
+def test_quoted_shell_write_is_readable_by_the_installed_client(tmp_path: Path) -> None:
+    project = tmp_path / "sample folder"
+    project.mkdir()
+    gate = CommandGate(yolo=True)
+    gate.journal = Journal(project, tmp_path / "state")
+    command = shell_operation(project, gate)
+    read = next(op for op in file_operations(project, gate=gate) if op.name == "read_file")
+    line = (
+        """powershell -NoProfile -Command "Set-Content """
+        """-Path 'note with spaces.txt' -Value 'sample text' -Encoding ascii" """
+        if sys.platform == "win32"
+        else """printf '%s' "sample text" > 'note with spaces.txt'"""
+    )
+    created = command.run({"mode": "shell", "command": line.strip()})
+    assert created.ok
+    assert created.exit_code == 0
+    saved = read.run({"path": "note with spaces.txt"})
+    assert saved.ok, saved.text
+    assert saved.text.strip() == "sample text"
+    assert created.changes == 1
+
+
+def test_quoted_shell_propagates_nonzero_exit(tmp_path: Path) -> None:
+    gate = CommandGate(yolo=True)
+    gate.journal = Journal(tmp_path, tmp_path / "state")
+    line = (
+        'powershell -NoProfile -Command "exit 5"' if sys.platform == "win32" else 'sh -c "exit 5"'
+    )
+    result = shell_operation(tmp_path, gate).run({"mode": "shell", "command": line})
+    assert result.exit_code == 5
+    assert not result.ok
+    assert gate.journal.actions[-1]["status"] == "failed"
