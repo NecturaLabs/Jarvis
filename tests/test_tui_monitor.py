@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import json
 import sys
@@ -426,3 +427,77 @@ def test_wsl_guest_memory_is_labeled(tmp_path: Path) -> None:
     (tmp_path / "meminfo").write_text("MemTotal: 8388608 kB\nMemAvailable: 7801405 kB\n")
     values = monitor.Sampler(tmp_path, tmp_path, wsl=True).read()
     assert StatusInfo("work", resources=values).resource_line(80) == "WSL RAM 0.6/8 GB (7%)"
+
+
+def test_windows_missing_gpu_and_unavailable_counters(monkeypatch: pytest.MonkeyPatch) -> None:
+    kernel = Mock()
+    kernel.GetSystemTimes.return_value = 0
+    kernel.GlobalMemoryStatusEx.return_value = 0
+    dll = Mock(side_effect=[kernel, OSError("No provider")])
+    monkeypatch.setattr(windows_metrics, "_dll", dll)
+    monkeypatch.setattr(sys, "platform", "win32")
+    sampler = monitor.system_sampler()
+    assert isinstance(sampler, monitor.WindowsSampler)
+    assert sampler.read() == ()
+    sampler.close()
+    assert [call.args[0] for call in dll.call_args_list] == ["kernel32.dll", "pdh.dll"]
+    assert all(call.kwargs == {"winmode": 0x800} for call in dll.call_args_list)
+
+
+def test_windows_native_cpu_and_memory_buffers(monkeypatch: pytest.MonkeyPatch) -> None:
+    kernel = Mock()
+    pdh = Mock()
+    pdh.PdhOpenQueryW.return_value = 1
+    monkeypatch.setattr(windows_metrics, "_dll", Mock(side_effect=[kernel, pdh]))
+    sample = windows_metrics.Counters()
+
+    def times(*outputs: ctypes.c_void_p) -> int:
+        for item, ticks in zip(outputs, (2, 7, 9), strict=True):
+            ctypes.cast(item, ctypes.POINTER(ctypes.c_uint64))[0] = ticks
+        return 1
+
+    def memory(output: ctypes.c_void_p) -> int:
+        assert ctypes.cast(output, ctypes.POINTER(ctypes.c_uint32))[0] == 64
+        data = ctypes.cast(output, ctypes.POINTER(ctypes.c_uint64))
+        data[1], data[2] = 8 * 1024**3, 2 * 1024**3
+        return 1
+
+    kernel.GetSystemTimes.side_effect = times
+    kernel.GlobalMemoryStatusEx.side_effect = memory
+    assert sample.times() == (2, 7, 9)
+    assert sample.physical() == (8 * 1024**3, 2 * 1024**3)
+    assert sample.graphics() == (None, None)
+    sample.close()
+    pdh.PdhCloseQuery.assert_not_called()
+
+
+def test_windows_gpu_disappears_between_counter_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    pdh = Mock()
+    dxgi = Mock()
+    dxgi.CreateDXGIFactory.return_value = 1
+    monkeypatch.setattr(windows_metrics, "_dll", Mock(side_effect=[Mock(), pdh, dxgi]))
+
+    def open_handle(*args: ctypes.c_void_p) -> int:
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p))[0] = 1
+        return 0
+
+    def read(
+        _handle: object, _format: int, size: ctypes.c_void_p, _count: object, buffer: object | None
+    ) -> int:
+        if buffer is None:
+            ctypes.cast(size, ctypes.POINTER(ctypes.c_uint32))[0] = 256
+            return 0x800007D2
+        return 1
+
+    pdh.PdhOpenQueryW.side_effect = open_handle
+    pdh.PdhAddEnglishCounterW.side_effect = open_handle
+    pdh.PdhCollectQueryData.side_effect = [0, 1]
+    pdh.PdhGetFormattedCounterArrayW.side_effect = read
+    counters = windows_metrics.Counters()
+    assert counters.graphics() == (None, None)
+    assert pdh.PdhGetFormattedCounterArrayW.call_count == 4
+    assert counters.graphics() == (None, None)
+    assert pdh.PdhGetFormattedCounterArrayW.call_count == 4
+    counters.close()
+    counters.close()
+    pdh.PdhCloseQuery.assert_called_once()
