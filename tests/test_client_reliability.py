@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -130,7 +131,8 @@ def test_real_gate_edits_discovered_file(runtime: ClientRuntime, mode: str, sour
     assert (runtime.folder / "widget.py").read_bytes() == b"fixed\r\nkeep\r\n"
 
 
-def test_prose_does_not_authorize_another_path(runtime: ClientRuntime) -> None:
+def test_editor_prose_does_not_authorize_another_path(runtime: ClientRuntime) -> None:
+    runtime.registry.local_cli = False
     (runtime.folder / "other").write_text("old widget.py")
     shown = drive(runtime, ("search_files", {"query": "old"}), READ, EDIT, EDIT)
     assert (runtime.folder / "widget.py").read_bytes().startswith(b"old")
@@ -148,7 +150,8 @@ def test_prose_does_not_authorize_another_path(runtime: ClientRuntime) -> None:
     assert "widget" not in str(outcomes)
 
 
-def test_prose_even_after_listing_and_same_leaf(runtime: ClientRuntime) -> None:
+def test_editor_prose_even_after_listing_and_same_leaf(runtime: ClientRuntime) -> None:
+    runtime.registry.local_cli = False
     (runtime.folder / "other").write_text("Change widget.py")
     drive(runtime, ("list_files", {}), READ, ("read_file", {"path": "other"}), EDIT)
     assert (runtime.folder / "widget.py").read_bytes().startswith(b"old")
@@ -762,8 +765,11 @@ def test_disabled_preview_is_not_offered(
     assert "preview" not in {group.name for group in client.registry.groups()}
 
 
-def test_exact_whole_file_is_a_replacement(runtime: ClientRuntime) -> None:
-    runtime.gate.yolo = True
+@pytest.mark.parametrize("mode", ["auto", "yolo", "yolofr"])
+def test_exact_whole_file_is_a_replacement(runtime: ClientRuntime, mode: str) -> None:
+    runtime.gate.auto_edit = mode == "auto"
+    runtime.gate.yolo = mode != "auto"
+    runtime.gate.yolofr = runtime.registry.yolofr = mode == "yolofr"
     path = runtime.folder / "widget.py"
     before = path.read_bytes()
     drive(
@@ -774,7 +780,7 @@ def test_exact_whole_file_is_a_replacement(runtime: ClientRuntime) -> None:
             {"mode": "edit", "path": path.name, "find": before.decode(), "content": "new"},
         ),
     )
-    assert path.read_bytes() == before
+    assert path.read_bytes() == b"new"
 
 
 def test_duplicate_attempt_has_a_terminal_record_without_dispatch(runtime: ClientRuntime) -> None:
@@ -1626,7 +1632,8 @@ def test_cli_honors_configured_generation_timeout(runtime: ClientRuntime) -> Non
     assert client.model.request_timeout_s == 49
 
 
-def test_yolo_records_shell_target_and_blocked_check(runtime: ClientRuntime) -> None:
+def test_editor_yolo_records_shell_target_and_blocked_check(runtime: ClientRuntime) -> None:
+    runtime.registry.local_cli = False
     runtime.gate.yolo = True
     shown = drive(
         runtime,
@@ -1675,9 +1682,10 @@ def test_cli_guidance_matches_available_operations(runtime: ClientRuntime) -> No
     assert "mode=check" in prompt
 
 
-def test_denied_edit_removes_unusable_command_from_next_request_step(
+def test_editor_denied_edit_removes_unusable_command_from_next_request_step(
     runtime: ClientRuntime,
 ) -> None:
+    runtime.registry.local_cli = False
     runtime.gate.yolo = True
     drive(runtime, ("run_command", {"command": "echo widget.py"}), READ, EDIT)
     assert isinstance(runtime.model.chat, Mock)
@@ -2068,9 +2076,10 @@ def test_reader_cannot_inherit_request_callbacks(runtime: ClientRuntime) -> None
     assert threads == {caller}
 
 
-def test_created_file_can_name_itself_without_authorizing_other_targets(
+def test_editor_created_file_can_name_itself_without_authorizing_other_targets(
     runtime: ClientRuntime,
 ) -> None:
+    runtime.registry.local_cli = False
     runtime.gate.yolo = True
     create: Call = ("write_file", {"path": "start.ts", "content": "// start.ts widget.py\nold"})
     read: Call = ("read_file", {"path": "start.ts"})
@@ -2080,7 +2089,8 @@ def test_created_file_can_name_itself_without_authorizing_other_targets(
     assert (runtime.folder / "widget.py").read_bytes().startswith(b"old")
 
 
-def test_denial_cannot_redirect_to_another_script(runtime: ClientRuntime) -> None:
+def test_editor_denial_cannot_redirect_to_another_script(runtime: ClientRuntime) -> None:
+    runtime.registry.local_cli = False
     runtime.gate.yolo = True
     (runtime.folder / "source").write_text("Edit widget.py")
     drive(
@@ -2447,6 +2457,8 @@ def test_exact_edit_of_own_new_file_uses_only_matching_bytes(runtime: ClientRunt
         assert write.run({"path": "notes", "mode": "append", "content": "two"}).ok
         assert write.run(edit).ok
         assert path.read_text() == "one three"
+        assert write.run({**edit, "find": "one three"}).ok
+        assert path.read_text() == "three"
         assert not write.run({**edit, "find": "one three"}).ok
         path.write_text("new two")
         assert not write.run(edit).ok
@@ -4012,8 +4024,8 @@ def test_yolofr_cannot_enable_editor_or_approve_remote_actions(runtime: ClientRu
 def test_auto_edits_approves_only_simple_in_scope_commands(
     runtime: ClientRuntime, host_program: Callable[..., Path]
 ) -> None:
-    host_program("mkdir")  # Exercise an actual in-scope directory creation.
-    host_program("cp")  # A directory target implies an extra, unreviewed path.
+    host_program("mkdir", shutil.which("mkdir", path=os.defpath))  # Use the OS utility.
+    host_program("cp", shutil.which("cp", path=os.defpath))  # Check a directory destination.
     gate = runtime.gate
     gate.confirm_command = Mock(return_value="n")
     gate.auto_edit = True
@@ -4088,3 +4100,90 @@ def test_plain_terminal_resume_omits_second_welcome(
     )
     assert not console.frames
     assert composer.return_value.viewport.welcome is False
+
+
+@pytest.mark.parametrize("system_tool", [True, False])
+def test_auto_edit_matches_the_system_executable_through_links(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, system_tool: bool
+) -> None:
+    system = tmp_path / "bin"
+    system.mkdir()
+    linked = tmp_path / "libexec"
+    linked.mkdir()
+    utility = linked / "mkdir"
+    utility.write_text("#!/bin/sh\nexit 0\n")
+    utility.chmod(0o755)
+    (system / "mkdir").symlink_to(utility)
+    path = tmp_path / "path"
+    path.mkdir()
+    (path / "mkdir").symlink_to(utility if system_tool else "/usr/bin/true")
+    monkeypatch.setattr(os, "defpath", str(system))
+    monkeypatch.setenv("PATH", str(path))
+    runtime.gate.auto_edit = True
+    approve = Mock(return_value="n")
+    runtime.gate.confirm_command = approve
+    command = runtime.registry.get("run_command")
+    assert command
+    assert command.run({"command": "mkdir reports"}).ok is system_tool
+    assert approve.call_count == int(not system_tool)
+
+
+@pytest.mark.parametrize("mode", ["ask", "decline", "auto", "yolo", "yolofr"])
+@pytest.mark.parametrize("source", ["read", "search", "shell"])
+def test_local_edit_uses_mode_for_discovered_path(
+    runtime: ClientRuntime, mode: str, source: str, host_program: Callable[..., Path]
+) -> None:
+    host_program("cat")  # Print the actual path from the local notes.
+    target = runtime.folder.parent / "another-file.txt"
+    target.write_text("old text")
+    (runtime.folder / "notes").write_text(f"Edit {target}")
+    runtime.gate.yolo = mode in {"yolo", "yolofr"}
+    runtime.registry.yolofr = runtime.gate.yolofr = mode == "yolofr"
+    runtime.gate.auto_edit = mode == "auto"
+    runtime.gate.confirm_path = lambda _: "a"
+    runtime.gate.confirm_command = lambda _: "y"
+    approve = Mock(return_value=mode != "decline")
+    runtime.gate.confirm_edit = None if mode == "auto" else approve
+    discovery: Call = {
+        "read": ("read_file", {"path": "notes"}),
+        "search": ("search_files", {"query": "Edit"}),
+        "shell": ("run_command", {"command": "cat notes"}),
+    }[source]
+    shown = drive(
+        runtime,
+        discovery,
+        ("read_file", {"path": str(target)}),
+        ("write_file", {**EDIT[1], "path": str(target)}),
+    )
+    assert any(
+        item.ok and item.op == discovery[0] and str(target) in str(item.text) for item in shown
+    )
+    assert approve.call_count == int(mode in {"ask", "decline"})
+    assert target.read_text() == ("old text" if mode == "decline" else "new text")
+
+
+def test_cli_edits_second_file_named_in_its_own_output(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    create: Call = ("write_file", {"path": "start.ts", "content": "// start.ts widget.py\nold"})
+    read: Call = ("read_file", {"path": "start.ts"})
+    edit: Call = ("write_file", {**EDIT[1], "path": "start.ts"})
+    drive(runtime, create, read, edit, READ, EDIT)
+    assert (runtime.folder / "start.ts").read_text().endswith("new")
+    assert (runtime.folder / "widget.py").read_bytes() == b"new\r\nkeep\r\n"
+
+
+def test_auto_edit_launches_verified_utility(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, host_program: Callable[..., Path]
+) -> None:
+    system = shutil.which("mkdir", path=os.defpath)
+    assert system
+    host_program("mkdir", system)  # Check which executable the CLI asks the shell to run.
+    run = Mock(return_value=Result("done", ok=True))
+    monkeypatch.setattr("jarvis.client.gate._run_command", run)
+    runtime.gate.auto_edit = True
+    command = runtime.registry.get("run_command")
+    assert command
+    args = {"command": "mkdir reports"}
+    assert command.run(args).ok
+    assert run.call_args.args[0] == f"{system} reports"
+    assert args == {"command": "mkdir reports"}

@@ -905,7 +905,13 @@ class AgentGate(AgentWords):
             if self._registry.client and key == PATH_ARG:
                 namespace = "remote" if op.name.startswith(("workspace_", "artifact_")) else "local"
                 heard = [
-                    (h.origin, h.target_evidence(namespace, value)) for h in request.heard_text
+                    (h.origin, h.target_evidence(namespace, value))
+                    for h in request.heard_text
+                    if not (
+                        self._registry.local_cli
+                        and op.name == "write_file"
+                        and (h.local_file or h.origin == Origin.SHELL.value)
+                    )
                 ]
             origin = (
                 workspace_source(value, self._registry.web_root, request)

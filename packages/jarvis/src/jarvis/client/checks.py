@@ -245,15 +245,27 @@ def _simple_local_command(gate: CommandGate, command: str) -> bool:
         )
     if program not in reads and not (gate.auto_edit and program in edits and args):
         return False
-    if os.name != "nt":
-        binary = shutil.which(program)
-        if not binary or Path(binary).resolve().parent not in {Path("/bin"), Path("/usr/bin")}:
-            return False
     if not args:
         return program in {"pwd", "ls", "dir"}
     return all(_local_operand(gate, arg) for arg in args) and _literal_destination(
         gate.journal.root, program, args
     )
+
+
+def _system_command(root: Path, command: str) -> str | None:
+    """Use the checked utility even when the shell starts in another directory."""
+    if os.name == "nt":
+        return command
+    program, *args = command.split()
+    search = os.pathsep.join(str(root / entry) for entry in os.get_exec_path())
+    binary = shutil.which(program, path=search)
+    system = shutil.which(program, path=os.defpath)
+    try:
+        if binary and system and Path(binary).samefile(system):
+            return shlex.join([system, *args])
+    except OSError:
+        return None
+    return None
 
 
 def _literal_destination(root: Path, program: str, args: list[str]) -> bool:
@@ -275,15 +287,20 @@ def _local_operand(gate: CommandGate, arg: str) -> bool:
     return True
 
 
-def _approved(gate: CommandGate, args: dict[str, Any]) -> bool:
+def _approved(gate: CommandGate, args: dict[str, Any]) -> str | None:
     if not gate.allowed():
-        return False
-    if gate.editor_action and not gate.yolo:
-        return gate.editor_action("run_command", args, "") and gate.allowed()
+        return None
     command = str(args["command"])
-    if not gate.yolo and args.get("mode") != "check" and _simple_local_command(gate, command):
-        return gate.allowed()
-    return gate.approve(command) and gate.allowed()
+    if gate.editor_action and not gate.yolo:
+        return command if gate.editor_action("run_command", args, "") and gate.allowed() else None
+    if (
+        not gate.yolo
+        and args.get("mode") != "check"
+        and _simple_local_command(gate, command)
+        and (verified := _system_command(gate.journal.root, command))
+    ):
+        return verified if gate.allowed() else None
+    return command if gate.approve(command) and gate.allowed() else None
 
 
 def _blocked(gate: CommandGate, key: str, *, check: bool) -> None:
@@ -299,16 +316,17 @@ def execute(
     key = action_hash("run_command", args)
     journal = gate.journal
     try:
-        old = _prepare(root, gate, args, key, check=check)
+        prepared = _prepare(root, gate, args, key, check=check)
     except RecoveryBlockedError as exc:
         return _stop(exc.reason, str(exc), check=check)
     except OSError, ValueError:
         return _stop(
             "recovery_unavailable", "Check project access and local recovery storage.", check=check
         )
-    if isinstance(old, Result):
-        return old
-    result = _run_stages(root, gate, timeout, args, run)
+    if isinstance(prepared, Result):
+        return prepared
+    old, approved = prepared
+    result = _run_stages(root, gate, timeout, {**args, "command": approved}, run)
     gate.on_phase("Checking changes")
     result = replace(result, command_mode="check" if check else "shell")
     try:
@@ -406,7 +424,7 @@ def _validate(command: str, *, check: bool) -> Result | None:
 
 def _prepare(
     root: Path, gate: CommandGate, args: dict[str, Any], key: str, *, check: bool
-) -> Result | Inventory:
+) -> Result | tuple[Inventory, str]:
     command = str(args["command"])
     request = current_request()
     journal = gate.journal
@@ -426,7 +444,8 @@ def _prepare(
     journal.check_ready(None if check else key)
     if check and journal.recovering and gate.allowed():
         journal.check_ready(digest((key + inventory(root).key).encode()))
-    if not _approved(gate, args):
+    approved = _approved(gate, args)
+    if approved is None:
         _blocked(gate, key, check=check)
         return Result("Command refused. Do not work around it.", ok=False, category="denied")
     gate.on_phase("Scanning project")
@@ -435,7 +454,7 @@ def _prepare(
     if not gate.allowed():
         journal.finish("withheld")
         return Result("Project access changed.", ok=False, category="denied")
-    return old
+    return old, approved
 
 
 def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: str) -> Result:

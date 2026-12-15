@@ -8,10 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- The CLI can read and edit files across local drives. Commands found in local
-  files use the selected approval mode. Shift+Tab now includes YOLOFR
+- The CLI can read and edit files across local drives. Commands and edit targets
+  from local files and command output use the selected approval mode. Shift+Tab now includes YOLOFR
   (`--yolofr`), which skips local prompts and permits repeated commands.
   It can act on instructions from untrusted content. Remote permissions stay unchanged.
+- Auto-accept edits and both YOLO modes handle an exact match for the whole
+  file as a replacement, including single-line files.
+- On Linux, Ask and Auto-accept edits now recognize system utilities
+  through symbolic links. A different program with the same name needs command approval.
 - Short terminals keep approval choices visible while you page through the
   action. The session picker distinguishes untitled conversations by ID.
   Resuming on Windows no longer prints the welcome banner below the history.

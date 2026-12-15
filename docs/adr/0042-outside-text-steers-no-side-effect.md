@@ -264,11 +264,12 @@ Read-only mode and a disabled command tool still prevent execution.
 
 ## Amendment (2026-12-15): local command sources
 
-The CLI checks commands from local reads, directory listings and file searches
-the same way it checks commands from shell output. Ask and Auto-accept edits allow
+The CLI uses the selected permission mode for local edits and commands.
+A path or command from a local file, listing, search or shell output goes
+through the same review as one the user typed. Ask and Auto-accept edits allow
 simple reads without a prompt. Auto-accept edits also allows simple file changes.
-Previously a matching line in a
-file stopped the command before the user could approve it. Keep the source on
+Previously a matching line in a file could stop an edit or command before
+the user could approve it. Keep the source on
 each result so remote files and pages still receive their own checks.
 
 YOLOFR additionally lets the local shell and file writer act on outside text.

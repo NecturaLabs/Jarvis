@@ -129,10 +129,12 @@ Jarvis keeps the full path in local edit previews and undo records.
 Shift+Tab cycles through Ask, Auto-accept edits, YOLO and YOLOFR. See
 [local permissions](../testers.md#local-permissions) for the differences.
 Both YOLO modes skip the startup trust question. In Ask, Jarvis shows
-the proposed diff before a local edit. A command from a file or an earlier
-command’s output goes through the ordinary command checks. Simple reads
+the proposed diff before a local edit. When a local file or command output names another file or suggests a command,
+Jarvis uses the selected mode for the edit or command. Simple reads
 such as `dir` on Windows or `pwd` and `ls` on Linux can run without approval. Auto-accept edits also handles
 simple file commands such as `mkdir reports` in the working folder.
+On Linux, these shortcuts apply only when the command resolves to the
+system utility, including through a symbolic link.
 Compound commands and shell expansions still ask unless you granted
 session approval or chose a YOLO mode.
 
@@ -179,7 +181,8 @@ Within one request, Jarvis can append to or make an exact edit in a file it
 created without reading it back while the bytes still match. The file can
 mention its own name. Approvals and the 256 KiB limit still apply. For other
 edits Jarvis reads the current text or shows a diff for review. An exact edit
-needs a unique fragment smaller than the file. If a file changes during
+needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
+that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept

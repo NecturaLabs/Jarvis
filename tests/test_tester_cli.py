@@ -2137,12 +2137,21 @@ def test_usage_command_respects_clock_without_changing_raw_resets(
     assert format_local_reset(reset, time_format=settings.time_format) in report
 
 
-def test_one_shot_returns_safe_receipts_for_denied_write(
-    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("before", "after", "reason"), [("old", "new", "ok"), ("old text", "new text", "ok")]
+)
+def test_one_shot_returns_safe_receipts_for_shell_named_write(
+    tmp_path: Path,
+    signed_client: CliContext,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    before: str,
+    after: str,
+    reason: str,
 ) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "widget.py").write_text("old")
+    (root / "widget.py").write_text(before)
     calls = iter(
         [
             ("run_command", {"command": "echo widget.py"}),
@@ -2178,10 +2187,10 @@ def test_one_shot_returns_safe_receipts_for_denied_write(
     dispatch(args, parser, ctx=ctx)
     receipts = args.print_answer["tool_outcomes"]
     assert [r["op"] for r in receipts] == ["run_command", "read_file", "write_file", "run_command"]
-    assert [r["reason"] for r in receipts[-2:]] == ["outside_target", "edit_denied"]
+    assert [r["reason"] for r in receipts[-2:]] == [reason, "ok"]
     assert "sensitive_marker" not in json.dumps(receipts)
     assert "widget.py" not in json.dumps(receipts)
-    assert (root / "widget.py").read_text() == "old"
+    assert (root / "widget.py").read_text() == after
 
 
 def test_yolofr_one_shot_skips_trust_and_names_active_mode(tmp_path: Path) -> None:

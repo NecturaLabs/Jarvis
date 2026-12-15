@@ -455,11 +455,21 @@ def write(
             before = image(path, fd, LIMIT)
             if not os.access(path, os.W_OK):
                 raise ValueError("File is read-only.")
+    automatic = gate.pc_wide and (gate.yolo or gate.auto_edit)
+    if (
+        automatic
+        and before
+        and before.data
+        and args.get("mode") == "edit"
+        and str(args.get("find", "")).encode() == before.data
+    ):
+        args = {**args, "mode": "write"}
+        del args["find"]
     data = _change(
         before,
         {**args, "path": rel.as_posix()},
         gate.journal,
-        automatic=gate.pc_wide and (gate.yolo or gate.auto_edit),
+        automatic=automatic,
     )
     if len(data) > LIMIT or b"\0" in data:
         raise ValueError("Choose UTF-8 text within the write limit.")

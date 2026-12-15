@@ -103,8 +103,8 @@ Shift+Tab cycles through the first four modes. Start Read-only with `--read-only
 | YOLOFR (`--yolofr`) | Skip local prompts and allow repeated local file operations and commands, even when their targets came from outside content. |
 | Read-only | Inspect files without editing them, running commands or changing services. |
 
-Local files and command output can suggest a command. The selected mode decides
-whether to ask. When asked, choose `y` for one command, `a` for all commands this
+Local files and command output can suggest commands and files to edit. The selected mode decides
+whether to ask. At a command prompt, choose `y` for one command, `a` for all commands this
 session or `n` to decline. A program or file can suggest harmful commands.
 YOLOFR can also act on text from websites. Use a disposable environment when
 working with content you don’t trust. Commands run with your OS permissions.
