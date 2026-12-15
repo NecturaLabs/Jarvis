@@ -34,6 +34,7 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 
 Paths under `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/` include
 
+- `launch.py` pins each CLI release ([ADR 0063](adr/0063-stage-cli-updates.md)).
 - Local forms in `document_tools.py`, `documents.py`, `document_create.py`, `forms.py`,
   `pdf.py` and `office.py`.
 - `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,

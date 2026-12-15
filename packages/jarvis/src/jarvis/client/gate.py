@@ -17,6 +17,7 @@ import math
 import os
 import re
 import runpy
+import secrets
 import shutil
 import signal
 import subprocess
@@ -24,7 +25,7 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
+import zipfile
 from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib import metadata
@@ -36,11 +37,13 @@ from urllib.parse import urlsplit
 if __name__ != "__main__":
     from PIL import Image, ImageGrab
 
-    from jarvis import __version__, paths
+    from jarvis import __version__, installation, paths
     from jarvis.client import build_info, checks, project, trust
+    from jarvis.client.creds import lease
     from jarvis.client.instructions import reserved
     from jarvis.client.recovery import Journal
     from jarvis.files import write_atomic_bytes
+    from jarvis.launch import Installation, smoke_command, valid_receipt
     from jarvis.operations import (
         FileReference,
         Operation,
@@ -52,7 +55,6 @@ if __name__ != "__main__":
     )
     from jarvis.pictures import MAX_PIXELS
     from jarvis.policy import Origin
-    from jarvis.posixutil import flock_exclusive
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1109,28 +1111,38 @@ def install_cli_update(update: CliUpdate, folder: Path) -> bool:
         StopIteration,
         subprocess.TimeoutExpired,
         metadata.PackageNotFoundError,
+        zipfile.BadZipFile,
     ):
         return False
 
 
 def _locked_install(update: CliUpdate, folder: Path) -> bool:
-    cache = paths.cache_dir()
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with os.fdopen(os.open(cache / "update.lock", os.O_CREAT | os.O_WRONLY, 0o600), "wb") as lock:
-        flock_exclusive(lock.fileno(), nonblocking=True)
-        # A different session may have replaced this exact package version.
+    if installation is None:
+        return False
+    root = installation.root
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or root.is_junction():
+        return False
+    with os.fdopen(lease(root / "update.lock"), "wb"):
         installed = Path(build_info.__file__).read_text(encoding="utf-8")
-        if metadata.version("jarvis") != __version__ or (
-            f"BUILD_NUMBER: Final[int] = {build_info.BUILD_NUMBER}" not in installed.splitlines()
+        if (
+            installation.current() != installation.active
+            or metadata.version("jarvis") != __version__
+            or (
+                f"BUILD_NUMBER: Final[int] = {build_info.BUILD_NUMBER}"
+                not in installed.splitlines()
+            )
         ):
             return False
-        with tempfile.TemporaryDirectory(dir=cache) as directory:
+        if not valid_receipt():
+            return False
+        with tempfile.TemporaryDirectory(dir=root) as directory:
             wheel = Path(directory) / f"jarvis-{update.version}-py3-none-any.whl"
             write_atomic_bytes(wheel, update.wheel, mode=0o600)
-            return _install_wheel(wheel, folder)
+            return _install_wheel(wheel, folder, update, installation)
 
 
-def _install_wheel(wheel: Path, folder: Path) -> bool:
+def _install_wheel(wheel: Path, folder: Path, update: CliUpdate, site: Installation) -> bool:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "PIP_", "PYTHON"))}
     binary = shutil.which("uv")
     if binary and (
@@ -1141,39 +1153,35 @@ def _install_wheel(wheel: Path, folder: Path) -> bool:
         )
     ):
         binary = None
-    if not binary:
-        return _run_install(
-            [
-                sys.executable,
-                "-I",
-                "-m",
-                "pip",
-                "--isolated",
-                "install",
-                "--only-binary=:all:",
-                "--force-reinstall",
-                str(wheel),
-            ],
-            wheel.parent,
-            env,
-        )
-    root = Path(sys.prefix)
-    command = [binary, "--no-config"]
-    if root.name == "jarvis" and (root / "uv-receipt.toml").is_file():
-        receipt = tomllib.loads((root / "uv-receipt.toml").read_text(encoding="utf-8"))
-        entry = next(item for item in receipt["tool"]["entrypoints"] if item["name"] == "jarvis")
-        script = Path(entry["install-path"])
-        if not script.is_absolute() or script.name not in {"jarvis", "jarvis.exe"}:
-            return False
-        env.update(UV_TOOL_DIR=str(root.parent), UV_TOOL_BIN_DIR=str(script.parent))
-        command.extend(["tool", "install", "--python", "3.14"])
-    else:
-        command.extend(["pip", "install", "--python", sys.executable])
-    command.extend(["--no-build", "--reinstall-package", "jarvis", str(wheel)])
-    # Most updates only change Jarvis. Try the local cache before consulting PyPI.
-    if _run_install([*command, "--offline"], wheel.parent, env):
-        return True
-    return not os.environ.get("UV_OFFLINE") and _run_install(command, wheel.parent, env)
+    with zipfile.ZipFile(wheel) as archive:
+        manifest = json.loads(archive.read("jarvis/_site.json"))
+    if manifest["build"] != update.build:
+        return False
+    command = (
+        [binary, "--no-config", "pip", "install", "--python", sys.executable, "--no-build"]
+        if binary
+        else [sys.executable, "-I", "-m", "pip", "--isolated", "install", "--only-binary=:all:"]
+    )
+    if tuple(manifest["requires"]) == site.requirements:
+        command.append("--no-deps")
+    for offline in (True, False):
+        if not offline and os.environ.get("UV_OFFLINE"):
+            break
+        dest = site.root / ("r-" + secrets.token_hex(8))
+        dest.mkdir(mode=0o700)
+        args = [*command, "--target", str(dest), str(wheel)]
+        if offline:
+            args.append("--offline" if binary else "--no-index")
+        if _run_install(args, wheel.parent, env):
+            if not _run_install(
+                smoke_command(dest, update, build_info.UPDATE_SOURCE), wheel.parent, env
+            ):
+                return False
+            write_atomic_bytes(dest / "ready", b"1", 0o600)
+            write_atomic_bytes(site.root / "current", dest.name.encode("ascii"), 0o600)
+            return True
+        shutil.rmtree(dest)
+    return False
 
 
 def _run_install(command: list[str], cwd: Path, env: dict[str, str]) -> bool:

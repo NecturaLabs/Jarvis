@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import subprocess
+import sys
 import time
 import zipfile
 from typing import TYPE_CHECKING
@@ -360,3 +362,79 @@ def test_blocked_command_explains_recovery_before_approval(
     assert result.category == "blocked"
     assert "not started" in result.text
     assert journal.actions == previous
+
+
+def test_interrupted_update_keeps_the_installed_client(tmp_path: Path) -> None:
+    """Launch independent clients around simulated installer and commit interruptions."""
+    site = "https://example.org"
+    base = tmp_path / "base"
+    base.mkdir()
+    initial = build_user_wheel.build_wheel(tmp_path, update_source=site, build_number=90)
+    with zipfile.ZipFile(initial) as archive:
+        archive.extractall(base)
+    candidate = build_user_wheel.build_wheel(tmp_path, update_source=site, build_number=91)
+    driver = tmp_path / "drive.py"
+    driver.write_text(
+        """
+import os, sys, zipfile
+from pathlib import Path
+base, wheel = map(Path, sys.argv[1:3])
+sys.path.insert(0, str(base))
+from jarvis import __version__, paths
+from jarvis.client import build_info, client, gate
+mode = sys.argv[3]
+paths.cache_dir = lambda: base.parent / 'cache'
+print(build_info.BUILD_NUMBER, flush=True)
+if mode == 'read':
+    sys.exit(0)
+real = gate._run_install
+def install(command, cwd, env):
+    if '-c' in command:
+        if mode == 'bad':
+            return False
+        return real(command, cwd, env)
+    assert '--target' in command
+    dest = Path(command[command.index('--target') + 1])
+    assert dest.is_absolute() and dest != base and dest != Path(sys.prefix)
+    if mode == 'stop':
+        (dest / 'partial').touch()
+        os._exit(41)
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(dest)
+    return True
+gate._run_install = install
+original = os.replace
+def replace(src, dst):
+    if Path(dst).name == 'current':
+        if mode == 'before':
+            os._exit(42)
+        original(src, dst)
+        if mode == 'after':
+            os._exit(43)
+        return
+    original(src, dst)
+os.replace = replace
+update = client.CliUpdate(__version__, wheel.read_bytes(), 91)
+ok = gate.install_cli_update(update, base.parent)
+assert ok == (mode == 'commit')
+assert build_info.BUILD_NUMBER == 90
+""",
+        encoding="utf-8",
+    )
+
+    def launch(mode: str, code: int = 0) -> int:
+        done = subprocess.run(
+            [sys.executable, "-I", str(driver), str(base), str(candidate), mode],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert done.returncode == code, done.stderr
+        return int(done.stdout)
+
+    for mode, code in (("stop", 41), ("bad", 0), ("before", 42)):
+        assert launch(mode, code) == 90
+        assert launch("read") == 90
+    assert launch("after", 43) == 90
+    assert launch("read") == 91

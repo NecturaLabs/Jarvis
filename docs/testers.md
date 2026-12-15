@@ -36,6 +36,12 @@ wheel from Jarvis Web and checks its SHA-256 checksum. When the version line say
 “restart to update” or “restart CLI”, close and reopen Jarvis. Your sign-in and
 conversations stay in place.
 
+Manual and automatic updates install to a separate directory. Jarvis checks the
+candidate in a fresh interpreter before switching the next launch to it. Open
+sessions keep their current build. If interrupted, reopen Jarvis and run
+`jarvis update` to check again. The first upgrade from a client that predates
+this protection still uses that client's installer.
+
 If your client lacks automatic updates, run the current installation command from
 **CLI & ACP** on Jarvis Web once. To change gateways,
 run `jarvis logout` first. If the site does not host an installer, ask the operator for

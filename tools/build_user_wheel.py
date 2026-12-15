@@ -138,6 +138,10 @@ def build_wheel(
     if build_number is None:
         build_number = release_number() if update_source else 0
     files = _collect_sources(_render_build_info(server_url, update_source, build_number))
+    if update_source:
+        files.append(
+            ("jarvis/_site.json", json.dumps({"build": build_number, "requires": deps}).encode())
+        )
     wheel_meta = (
         b"Wheel-Version: 1.0\n"
         b"Generator: jarvis-build-user-wheel\n"

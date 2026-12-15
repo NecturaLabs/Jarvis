@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import threading
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -14,6 +16,7 @@ from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.utils import get_cwidth
 
 from jarvis.client import build_info, client, gate, trust
+from jarvis.launch import Installation
 from jarvis.tui import monitor
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
@@ -311,6 +314,13 @@ def test_update_is_ready_before_exit_and_only_installed_on_exit(
     install.assert_called_once_with(client.CliUpdate("0.2.0", b"wheel", build), tmp_path)
 
 
+def _candidate() -> client.CliUpdate:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as wheel:
+        wheel.writestr("jarvis/_site.json", '{"build":42,"requires":[]}')
+    return client.CliUpdate("0.2.0", data.getvalue(), 42)
+
+
 def test_install_uses_only_verified_tool_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]
 ) -> None:
@@ -328,7 +338,9 @@ def test_install_uses_only_verified_tool_directory(
     monkeypatch.setenv("UV_INDEX_URL", "https://example.com")
     install = Mock(return_value=Mock(returncode=0))
     monkeypatch.setattr("subprocess.run", install)
-    release = client.CliUpdate("0.2.0", b"verified", 42)
+    site = Installation(root / ".releases", "", ())
+    monkeypatch.setattr(gate, "installation", site)
+    release = _candidate()
     folder = tmp_path / "project"
     receipt.write_text('[tool]\nentrypoints = [{name = "jarvis", install-path = "relative"}]')
     assert not gate.install_cli_update(release, folder)
@@ -339,20 +351,34 @@ def test_install_uses_only_verified_tool_directory(
     assert not gate.install_cli_update(release, folder)
     info.write_text(build)
     with monkeypatch.context() as patch:
-        patch.setattr(gate, "flock_exclusive", Mock(side_effect=BlockingIOError))
+        patch.setattr(gate, "lease", Mock(side_effect=BlockingIOError))
         assert not gate.install_cli_update(release, folder)
     install.assert_not_called()
     assert gate.install_cli_update(release, folder)
-    command = install.call_args.args[0]
-    options = install.call_args.kwargs
-    assert command[:4] == [str(binary), "--no-config", "tool", "install"]
+    dest = _check_target(install, binary, site)
+    assert not gate.install_cli_update(release, binary.parent)
+    monkeypatch.setattr(gate, "installation", Installation(site.root, site.current(), ()))
+    assert gate.install_cli_update(release, binary.parent)
+    fallback = install.call_args_list[-2].args[0]
+    assert fallback[:4] == [sys.executable, "-I", "-m", "pip"]
+    assert Path(fallback[fallback.index("--target") + 1]) == site.root / site.current()
+    assert (dest / "ready").is_file()
+
+
+def _check_target(install: Mock, binary: Path, site: Installation) -> Path:
+    command = install.call_args_list[0].args[0]
+    options = install.call_args_list[0].kwargs
+    assert command[:4] == [str(binary), "--no-config", "pip", "install"]
+    dest = Path(command[command.index("--target") + 1])
+    assert dest == site.root / site.current()
+    assert (dest / "ready").is_file()
+    assert install.call_args.args[0][:4] == [sys.executable, "-I", "-B", "-c"]
     assert "--offline" in command
     assert "--no-build" in command
     assert Path(command[-2]).parent == options["cwd"]
-    assert options["env"]["UV_TOOL_DIR"] == str(root.parent)
-    assert options["env"]["UV_TOOL_BIN_DIR"] == str(tmp_path / "bin")
+    assert "UV_TOOL_DIR" not in options["env"]
+    assert "UV_TOOL_BIN_DIR" not in options["env"]
     assert "UV_INDEX_URL" not in options["env"]
     assert (options["cwd"].parent / "update.lock").stat().st_mode & 0o077 == 0
     assert not options["cwd"].exists()
-    assert gate.install_cli_update(release, binary.parent)
-    assert install.call_args.args[0][:4] == [sys.executable, "-I", "-m", "pip"]
+    return dest

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Manual and automatic CLI updates check a separate installation before the
+  next launch switches to it. An interruption leaves a complete build available.
+
 - The CLI distinguishes direct checks from shell commands. It explains when
   recovery blocks a command or a result could not be saved. These stops end
   the request without retrying.
