@@ -98,7 +98,12 @@ def _request(
         return Result("The search server returned no usable text.", origin=Origin.WEB, ok=False)
     if path == _READ_ROUTE and body.get("ok") is False and "web_search" not in denied:
         return _unreadable(session, args, text, denied)
-    return Result(text, origin=Origin.WEB, ok=body.get("ok") is True)
+    ok = body.get("ok") is True
+    reference = ""
+    if ok and path == _READ_ROUTE:
+        address = str(args["url"])
+        reference = address.partition("#")[0].partition("?")[0]
+    return Result(text, origin=Origin.WEB, ok=ok, reference=reference)
 
 
 _REDDIT_PATH = re.compile(

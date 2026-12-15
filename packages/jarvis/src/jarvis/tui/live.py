@@ -19,6 +19,7 @@ from jarvis.agent.constants import MODEL_DOWN
 from jarvis.client.client import GatewayError
 from jarvis.client.gate import MAX_READ_BYTES, project_path, run_local_command
 from jarvis.tui.activity import Activity, Frame
+from jarvis.tui.changes import Changes
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.followups import FollowUps
 from jarvis.tui.frames import windows_terminal
@@ -75,6 +76,7 @@ class _LiveState:
     tokens: int = 0
     rate: float = 0.0
     thinking: float = 0.0
+    changes: Changes = field(default_factory=Changes)
     group: ToolGroup | None = None
     group_index: int = -1
     preview: str = ""
@@ -235,6 +237,7 @@ class TurnRunner:
         state = _LiveState(expanded=self.expanded_tools)
         if self.status:
             self.status.steps.clear()
+            self.status.sources.pages.clear()
         if draft:
             state.draft.insert_text(draft)
         if self.status:
@@ -335,11 +338,18 @@ class TurnRunner:
             ).with_blocked(state.blocked)
             result.timing = reply.timing
             self.publish_reply(reply)
+        self._review(state)
 
         if self.console.is_tty and (
             result.error or (result.cancelled and not result.reply.strip())
         ):
             self.console.print()
+
+    def _review(self, state: _LiveState) -> None:
+        if state.changes.files:
+            self.console.print(state.changes.summary())
+        if self.status and (sources := self.status.sources.summary(state.result.reply)):
+            self.console.print(sources)
 
     def _watch(self, state: _LiveState, thread: threading.Thread) -> None:
         if self._active is state:
@@ -472,6 +482,7 @@ class TurnRunner:
             thought=lambda _chunk: None,
             preview=state.update_preview,
             call_shown=lambda call: self._record_call(state, call),
+            cite=self.status.sources.cite if self.status else None,
             context=_on_context,
         )
 
@@ -494,6 +505,7 @@ class TurnRunner:
                 state.group = None
                 continue
             call, before, after, thinking = event
+            state.changes.record(call)
             details: list[Text] = []
             block = format_tool_block(
                 call,

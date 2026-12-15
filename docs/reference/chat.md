@@ -296,6 +296,25 @@ including during a reply. Only links in user messages and replies open on click.
 tool results. Choose one for numbered detail, limited to 8,192 characters with
 recognizable tokens masked. This view stays in memory and resets with the next turn.
 
+Use `/sources` to choose a read snapshot or `/sources S1` to open a reference
+like `[S1]`. The CLI asks for a separate lookup for each distinct fact. It
+assigns a label to each successful local file or web page read with text.
+File labels include the path, starting line and a revision prefix. Web labels
+omit the query and fragment. Search snippets and failed reads get no label.
+An excerpt shows what the model received at read time, with recognizable
+tokens masked and up to 8,192 characters shown. A reference identifies a
+source. Check the excerpt to see whether it supports the claim. Unknown
+labels are flagged. The list holds up to 64 snapshots and clears on the next
+turn or session change. Opening one never reads the file or fetches the page again.
+
+After a turn with local text edits, **File changes** groups attempts by path.
+It compares the first and last confirmed versions, flags a gap between edits
+and counts denied or unsuccessful attempts separately. The summary limits
+stored versions to two million characters and reports unavailable counts
+when that budget runs out. Check exit codes refer to direct checks run after
+that file’s last edit. They do not establish test coverage. Shell changes
+and shell exit codes stay out of the summary.
+
 The CLI leaves tools set to `deny` in its local `[boundaries.classes]` out of
 `jarvis tools` and model requests in interactive, one-shot and editor sessions.
 The gateway also checks the host’s settings for each research request.

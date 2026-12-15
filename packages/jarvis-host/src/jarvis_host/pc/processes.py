@@ -1075,11 +1075,10 @@ class ProcessOps:
         return [
             Operation(
                 "find_processes",
-                "Find the owner's running programs by the name the owner said, before stopping "
-                "any. Lists each match's PID for stop_process. Several: read them to the owner "
-                "and ask which; never guess. None: say so; never try a wider name. Without a "
-                "name: every running program with its memory and CPU, for what is running or "
-                "using the most.",
+                "Rank programs by CPU or RAM. Set sort explicitly and omit name "
+                "for rankings. To stop a program, use its exact spoken name "
+                "to list PIDs for stop_process. If several match, ask which, never guess. "
+                "If none match, never widen the name.",
                 {
                     "type": "object",
                     "properties": {
@@ -1089,7 +1088,13 @@ class ProcessOps:
                             "maxLength": MAX_NAME,
                             "description": "As the owner said it; leave out to list every program.",
                         },
-                        "sort": {"type": "string", "enum": list(SORTS), "default": "memory"},
+                        "sort": {
+                            "type": "string",
+                            "enum": list(SORTS),
+                            "description": (
+                                "cpu for processor use, memory for RAM, newest for start time."
+                            ),
+                        },
                         "count": {
                             "type": "integer",
                             "minimum": 1,

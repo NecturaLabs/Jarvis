@@ -13,6 +13,7 @@ from prompt_toolkit.utils import get_cwidth
 from jarvis.tui.console import usage_color
 from jarvis.tui.media import MediaDraft
 from jarvis.tui.modes import PermissionMode
+from jarvis.tui.sources import Sources
 from jarvis.tui.viewport import fit
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ class StatusInfo:
     declarations: int | None = None
     tests: str = ""
     steps: deque[Text] = field(default_factory=lambda: deque(maxlen=64))
+    sources: Sources = field(default_factory=Sources)
 
     def resource_line(self, room: int) -> str:
         """Keep the percentages visible before spending spare columns on capacities."""

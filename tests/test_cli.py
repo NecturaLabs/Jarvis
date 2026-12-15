@@ -4989,3 +4989,24 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
 
     assert pinned == [model]
     assert any("cannot tell" in r.getMessage() for r in caplog.records)
+
+
+def test_human_status_separates_machine_memory_and_request_metrics(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = SimpleNamespace(
+        local_metrics=lambda: {
+            "engine": {"max_context": 65536, "drafting": "mtp"},
+            "hardware": {"ram_used": 2**30},
+            "requests": [{"first_engine_token_s": 0.25, "content": "private answer"}],
+        },
+    )
+    monkeypatch.setattr(cli_status, "strata_client", lambda _: client)
+    monkeypatch.setattr(control, "send", lambda _: {"ok": True, "state": "idle", "model": "loaded"})
+    assert main(["status", "--performance"]) == 0
+    out = capsys.readouterr().out
+    assert "Strata context 65,536 tokens, drafting mtp" in out
+    assert "Machine RAM used 1,024 MiB, VRAM used unknown" in out
+    assert "first token 250 ms" in out
+    assert "drafts accepted unknown" in out
+    assert "private answer" not in out

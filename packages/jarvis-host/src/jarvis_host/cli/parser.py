@@ -477,6 +477,9 @@ def build_parser() -> argparse.ArgumentParser:
             "coding model when it has one of its own) rather than the normal mode",
         )
     made["status"].add_argument(
+        "--performance", action="store_true", help="include local Strata timings and memory use"
+    )
+    made["status"].add_argument(
         "--json", action="store_true", help="print one JSON object (for a status bar)"
     )
     if "wake" in made:

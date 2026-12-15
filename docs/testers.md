@@ -147,6 +147,11 @@ without new progress the line shows how long it has been quiet. Use `/steps`
 to inspect completed calls. Jarvis checks the 400 ms scan limit between
 directory entries. If it stops early, it marks the inventory incomplete.
 
+Use `/sources` to inspect the last turn’s file and page excerpts. For example,
+`/sources S1` opens the snapshot cited as `[S1]`. If the file changed after
+the read, the snapshot still shows the earlier version. After a coding turn
+the CLI groups text edits by path and shows direct check exits after each edit.
+
 On Windows the footer shows CPU and RAM usage. When Windows identifies
 the GPU with the most dedicated memory, Jarvis shows its busiest engine.
 Dedicated memory appears when Windows supplies matching usage and capacity. Under WSL the footer labels

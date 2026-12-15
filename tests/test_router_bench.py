@@ -1524,3 +1524,17 @@ def test_client_variants_capture_only_synthetic_preferences(tmp_path: Path) -> N
             (editor["prompt"], ask["tools"]),
             (ask["prompt"], ask["tools"]),
         ]
+
+
+def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:
+    find = router_bench.STUBS["find_processes"]
+    cpu = find({"sort": "cpu", "count": 1})
+    memory = find({"sort": "memory", "count": 1})
+    assert cpu.origin == memory.origin == Origin.PROCESS
+    assert "PID" not in cpu.text
+    assert "None" not in cpu.text
+    assert "encoder" in cpu.text
+    assert "editor" not in cpu.text
+    assert "editor" in memory.text
+    assert "encoder" not in memory.text
+    assert "PID 4242" in find({"name": "editor"}).text

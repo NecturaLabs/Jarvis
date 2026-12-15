@@ -292,6 +292,7 @@ class _Interactive:
         self._reset_shell()
         turns = self.runtime.agent.memory.turns
         self.status.steps.clear()
+        self.status.sources.pages.clear()
         with self._metadata:
             latest = self.sessions.resolve(summary.session_id) or summary
             self.status.title = latest.title
@@ -464,6 +465,7 @@ class _Interactive:
         self._reset_shell()
         self.runtime.agent.forget()
         self.status.steps.clear()
+        self.status.sources.pages.clear()
         with self._metadata:
             self.session_id = new_session_id()
             self.status.title = ""

@@ -1243,3 +1243,79 @@ def test_withheld_web_search_is_not_counted(reason: str, label: str) -> None:
     assert "Ran" not in group.render(expanded=False).plain
     group.add(CallShown("web_search", {}, "3", "ok"), Text(), Text())
     assert "Ran 1 web search" in group.render(expanded=False).plain
+
+
+def test_source_links_only_open_this_turns_read_snapshots(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    ctx = Mock()
+    ctx.console = TuiConsole(file=stream)
+    ctx.status = StatusInfo("work")
+    runner = TurnRunner(ctx.console, tmp_path, status=ctx.status)
+    agent = Mock()
+
+    def act(_prompt: str, hooks: Hooks) -> str:
+        assert hooks.cite
+        assert hooks.cite("https://example.org/a", "An exact \x1b[31mexcerpt") == "S1"
+        return "The claim [S1] and a made-up reference [S9]."
+
+    agent.handle.side_effect = act
+    runner.run(agent, "research")
+    assert "[S1] https://example.org/a" in stream.getvalue()
+    assert "Unavailable" in stream.getvalue()
+    assert "S9" in stream.getvalue()
+    assert handle_slash("/sources S1", ctx)
+    assert "An exact excerpt" in stream.getvalue()
+    assert "\x1b[31m" not in stream.getvalue()
+    agent.handle.side_effect = None
+    agent.handle.return_value = "Done."
+    runner.run(agent, "next")
+    assert handle_slash("/sources S1", ctx)
+    assert "Unavailable" in stream.getvalue().split("Done.")[-1]
+
+
+def test_turn_review_counts_net_edits_and_only_later_direct_checks(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    runner = TurnRunner(TuiConsole(file=stream), tmp_path, status=StatusInfo("work"))
+    agent = Mock()
+
+    def act(_prompt: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        write = "write_file"
+        first = {"path": "a/file"}
+        hooks.call_shown(CallShown(write, first, "1", "OK", change=("old", "mid")))
+        hooks.call_shown(CallShown(write, first, "2", "OK", change=("mid", "last")))
+        hooks.call_shown(CallShown("run_command", {}, "3", "OK", check_exit=0))
+        hooks.call_shown(CallShown(write, {"path": "b/file"}, "4", "OK", change=("", "new")))
+        hooks.call_shown(CallShown("run_command", {"mode": "shell"}, "5", "OK"))
+        hooks.call_shown(CallShown(write, {"path": "c"}, "6", "No", ok=False, reason="denied"))
+        return "Done."
+
+    agent.handle.side_effect = act
+    runner.run(agent, "edit")
+    review = stream.getvalue().split("File changes")[-1]
+    assert review.count("a/file") == 1
+    assert "a/file · +1 -1 · check exit 0" in review
+    assert "b/file · +1 -0 · no later check" in review
+    assert "c · denied" in review
+    assert "verified" not in review
+
+
+def test_turn_review_excludes_intervening_writes_and_keeps_failed_checks(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    runner = TurnRunner(TuiConsole(file=stream), tmp_path, status=StatusInfo("work"))
+    agent = Mock()
+
+    def act(_prompt: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        args = {"path": "data"}
+        hooks.call_shown(CallShown("write_file", args, "1", "OK", change=("old", "mid")))
+        hooks.call_shown(CallShown("write_file", args, "2", "OK", change=("other", "last")))
+        hooks.call_shown(CallShown("run_command", {}, "3", "failed", ok=False, check_exit=1))
+        hooks.call_shown(CallShown("run_command", {}, "4", "OK", check_exit=0))
+        return "Done."
+
+    agent.handle.side_effect = act
+    runner.run(agent, "edit")
+    review = stream.getvalue().split("File changes")[-1]
+    assert "data · intervening change · check exits 1, 0" in review
+    assert "+1" not in review

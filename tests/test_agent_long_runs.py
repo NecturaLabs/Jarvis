@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_agent import Clock
+from test_model import sent_body
 
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks, Limits
 from jarvis.agent.constants import (
@@ -99,6 +100,7 @@ class Worker:
     usage: bool = False
     answers: int = 0
     seen: list[list[dict[str, Any]]] = field(default_factory=list[list[dict[str, Any]]])
+    schemas: list[list[dict[str, Any]]] = field(default_factory=list[list[dict[str, Any]]])
     summaries: list[list[dict[str, Any]]] = field(default_factory=list[list[dict[str, Any]]])
     tries: int = 0
     required: list[bool | str] = field(default_factory=list[bool | str])
@@ -126,6 +128,7 @@ class Worker:
                 msg = "the model is down"
                 raise ModelError(msg)
             return {"role": "assistant", "content": self.summary}
+        self.schemas.append(copy.deepcopy(tools))
         self.answers += 1
         self.seen.append(snapshot)
         self.required.append(require_tool)
@@ -382,6 +385,7 @@ def test_old_call_arguments_are_cut_to_a_marker_that_keeps_the_path_and_the_size
     assert args[0] in cut  # the oldest is cut
     assert len(cut) >= 4
     assert "3001" in args[0]["content"]  # ... with its size, in characters
+    assert args[0]["content"].endswith("A1")
     assert all(len(a["content"]) == 3001 for a in args[-2:])  # the newest are whole
     assert not _events(audit, "request_compacted")  # cutting was enough
 
@@ -909,3 +913,66 @@ def test_client_does_not_count_an_expired_summary_retry() -> None:
     agent.handle("Build it", Hooks())
     assert worker.tries == 1
     assert _events(audit, "request_compacted")[0]["summary_calls"] == 1
+
+
+def test_the_pinned_bytes_survive_tool_turns_compaction_and_new_folder_notes() -> None:
+    prefixes = set()
+    for folder in ("/a", "/b"):
+        bench, worker = Bench(), Worker(_reads(60))
+        agent, audit = _agent(worker, bench, _small())
+        agent.set_folder(folder)
+        agent.handle("build it", Hooks())
+        assert _events(audit, "request_compacted")
+        for messages, tools in zip(worker.seen, worker.schemas, strict=True):
+            body = sent_body(messages, tools)
+            mark = body["strata_prefix"]
+            prefix = body["messages"][0]["content"][: mark["chars"]]
+            prefixes.add(json.dumps([body["tools"], prefix]).encode())
+    assert len(prefixes) == 1
+
+
+@pytest.mark.parametrize("note", ["", "Exit code 1", "n" * 800 + " Exit code 1"])
+def test_shortening_a_result_keeps_both_ends_and_the_note_outside_data(note: str) -> None:
+    worker = Worker(_reads(70))
+    audit = AuditLog(None)
+
+    def read(args: dict[str, Any]) -> Result:
+        page = f"first {args['q']} " + "x" * 1800 + "last"
+        return Result(page, origin=Origin.WEB, note=note)
+
+    op = Operation(
+        "read",
+        "read",
+        {"type": "object", "properties": {"q": {"type": "string"}}},
+        read,
+        side_effect=False,
+    )
+    agent = Agent(
+        worker, Registry([op, no_action_operation()]), "system", audit, {}, limits=_small()
+    )
+    assert agent.handle("Read the pages", Hooks()) == "All done."
+    cleared = [
+        page
+        for messages in worker.seen
+        for page in _texts(messages, "tool")
+        if "cleared to make room" in page
+    ]
+    folded = [
+        item.split("\ncall ", 1)[0]
+        for messages in worker.summaries
+        for item in messages[-1]["content"].split("result: ")[1:]
+    ]
+    assert cleared
+    assert folded
+    for pages, limit in [(cleared, 400), (folded, 700)]:
+        for sample in pages:
+            assert len(sample) <= limit
+            assert sample.startswith('<data origin="web">first')
+            assert "last</data>" in sample
+            if note:
+                assert "Exit code 1" in sample.split("</data>")[1]
+    # Some pages are cleared and folded in the same step, before the next ordinary call.
+    cleared.extend(page for page in folded if "cleared to make room" in page)
+    assert len(set(cleared)) == len(_events(audit, "result_cleared"))
+    assert all(event["chars"] > 400 for event in _events(audit, "result_cleared"))
+    assert all(page.count("cleared to make room") == 1 for page in cleared)

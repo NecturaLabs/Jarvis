@@ -392,17 +392,16 @@ class StatsOps:
         return [
             Operation(
                 "pc_stats",
-                "This PC's specs and how busy it is now: CPU, memory, graphics card and VRAM, "
-                "temperatures, disks, uptime, the busiest programs; never answer from memory. The "
-                "result says first whether anything is near its limit: give that, and the one "
-                "figure the owner asked for, not every figure.",
+                "Whole PC totals, specs, CPU load, RAM, graphics, VRAM, temperatures, disks and "
+                "uptime. For per-program rankings use find_processes. "
+                "Report the verdict and the requested figure, not every figure. Use live data.",
                 {
                     "type": "object",
                     "properties": {
                         "programs": {
                             "type": "boolean",
                             "default": True,
-                            "description": "false: leave out the busiest programs",
+                            "description": "Include a brief program summary.",
                         },
                         "about": {
                             "type": "string",

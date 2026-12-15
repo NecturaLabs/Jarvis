@@ -298,8 +298,12 @@ def test_web_read_marks_outside_text_and_reports_refusals(tmp_path: Path) -> Non
     opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
     op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
     assert op is not None
-    assert op.run({"url": SERVER}).origin == Origin.WEB
-    assert not op.run({"url": SERVER + "/denied"}).ok
+    page = op.run({"url": SERVER})
+    assert page.origin == Origin.WEB
+    assert page.reference == SERVER
+    denied = op.run({"url": SERVER + "/denied"})
+    assert not denied.ok
+    assert not denied.reference
 
 
 @pytest.mark.parametrize(
@@ -630,6 +634,7 @@ def test_dynamic_page_uses_indexed_public_links_without_query(tmp_path: Path) ->
     assert result.ok
     assert result.origin == Origin.WEB
     assert "snippets" in result.text
+    assert not result.reference
     assert "Release notes" in result.text
     assert calls[-1]["query"].startswith("site:example.org/news/update")
     assert "unused" not in str(calls[-1])

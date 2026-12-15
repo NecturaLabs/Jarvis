@@ -503,6 +503,12 @@ def date_line(day: date) -> str:
     return f"{TODAY}{_DAYS[day.weekday()]}, {day.day} {_MONTHS[day.month - 1]} {day.year}."
 
 
+# A later style or memory note may also contain the words "Today is".
+_DATE_LINE = re.compile(
+    rf"{TODAY}(?:{'|'.join(_DAYS)}), [0-9]{{1,2}} (?:{'|'.join(_MONTHS)}) [0-9]{{1,4}}\."
+)
+
+
 def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
     """Return the `strata_prefix` mark: the tools and the fixed system prompt, up to its date line.
 
@@ -511,7 +517,8 @@ def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
     place is logged and ignored, never refused).
     """
     text = system.get("content")
-    cut = text.rfind(TODAY) if isinstance(text, str) else -1
+    line = _DATE_LINE.search(text) if isinstance(text, str) else None
+    cut = line.start() if line else 0
     return {"message": 0, "chars": cut} if cut > 0 else {"messages": 1}
 
 
@@ -686,6 +693,18 @@ class StrataModel:
         status = self._probe_once()
         self._probes.keep(status, self.clock())
         return status
+
+    def local_metrics(self) -> dict[str, Any]:
+        """Read the local monitor without loading the model. Never log its raw response."""
+        if self.remote:
+            return {}
+        try:
+            with self._client(REMOTE_CONNECT_S) as client:
+                response = client.get(client.base_url.copy_with(path="/metrics"))
+                response.raise_for_status()
+                return obj(response.json())
+        except httpx.HTTPError, ValueError, RecursionError:
+            return {}
 
     def _probe_once(self) -> ModelStatus:
         began = self.clock()

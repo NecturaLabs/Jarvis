@@ -817,6 +817,18 @@ def _earlier_talk(args: dict[str, Any]) -> str:
     return f"Earlier sessions mentioning {query!r}, newest first:\n" + "\n".join(hits)
 
 
+def _process_listing(args: dict[str, Any]) -> str:
+    """Named lookups bind a PID. Resource rankings never do."""
+    if "name" in args:
+        name = args["name"]
+        return f"1 match for {name}: PID 4242 {name}, started 09:14."
+    encoder = "- encoder: 1 process, 300 MB of memory, 9% CPU"
+    editor = "- editor: 2 processes, 800 MB of memory, 1% CPU"
+    sort = args.get("sort", "memory")
+    rows = [editor, encoder] if sort == "memory" else [encoder, editor]
+    return "\n".join([f"Running programs by {sort}:", *rows[: args.get("count", 12)]])
+
+
 # What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
 # REAL is a mistake the tests catch.
 STUBS: dict[str, Stub] = {
@@ -873,12 +885,7 @@ STUBS: dict[str, Stub] = {
         lambda a: f"Started downloading the {a.get('kind')}. I'll say when it is in Downloads."
     ),
     "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where', '1')}."),
-    "find_processes": _of(
-        lambda a: (
-            f"1 match for {a.get('name')}: PID 4242 discord (window 'Discord'), started 09:14."
-        ),
-        Origin.PROCESS,
-    ),
+    "find_processes": _of(_process_listing, Origin.PROCESS),
     "stop_process": _of(lambda a: f"Stopped PID {a.get('pid')} (discord)."),
     "pc_stats": _say(
         "CPU 12% at 48 °C; RAM 21 of 60 GiB; GPU 31% load at 54 °C, VRAM 9.6 of 20 GiB;"

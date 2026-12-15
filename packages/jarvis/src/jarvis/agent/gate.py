@@ -1007,6 +1007,7 @@ class AgentGate(AgentWords):
                     cancelled=ran.category == "cancelled",
                     reason=ran.reason or ("" if ran.dispatched or ran.acted else ran.category),
                     source=ran.source,
+                    check_exit=ran.exit_code if ran.command_mode == "check" else None,
                 )
             )
         if isinstance(outcome, _Failed):

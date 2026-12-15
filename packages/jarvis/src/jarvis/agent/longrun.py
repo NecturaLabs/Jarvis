@@ -71,8 +71,34 @@ RESUMED = (
 FRESH = "Nothing of your work was kept: read the request again and begin with the todo list."
 
 
+_CLEAR_NOTE = " (the rest was cleared to make room)"
+
+
+def _excerpt(text: str, limit: int) -> str:
+    """Keep a result's heading and its final status within the character budget."""
+    if len(text) <= limit:
+        return text
+    marker = " … "
+    half = (limit - len(marker)) // 2
+    return text[:half] + marker + text[-half:]
+
+
+def _short_result(text: str, limit: int) -> str:
+    """Keep outside data inside its wrapper and the operation's own note after it."""
+    if len(text) <= limit:
+        return text
+    body, close, note = text.partition("</data>")
+    wrapped = WRAPPED.fullmatch(body + close)
+    if not wrapped:
+        return _excerpt(text, limit)
+    room = limit - len(wrapped["head"]) - len(close)
+    note = _excerpt(note, room // 2)
+    kept = _excerpt(wrapped["body"], room - len(note))
+    return f"{wrapped['head']}{kept}{close}{note}"
+
+
 def _cut_arguments(raw: object) -> str | None:
-    """Return a call's arguments with every long string cut to its start and size, else None."""
+    """Return a call's arguments with every long string cut to its ends and size, else None."""
     if not isinstance(raw, str) or len(raw) <= CUT_ARG_OVER:
         return None
     try:
@@ -84,7 +110,10 @@ def _cut_arguments(raw: object) -> str | None:
     changed = False
     for key, value in args.items():
         if isinstance(value, str) and len(value) > CUT_ARG_OVER:
-            args[key] = f"{value[:CUT_ARG_KEEP]} … [cut to make room: {len(value)} characters]"
+            half = CUT_ARG_KEEP // 2
+            args[key] = (
+                f"{value[:half]} … [cut to make room: {len(value)} characters] … {value[-half:]}"
+            )
             changed = True
     return json.dumps(args, ensure_ascii=False) if changed else None
 
@@ -384,10 +413,10 @@ class AgentLongRun(AgentUsage):
         """Return one message as the line the summary is written from."""
         text = message_text(message).strip()
         if message.get("role") == "tool":
-            return f"result: {text[:SUMMARY_RESULT_CHARS]}"
+            return f"result: {_short_result(text, SUMMARY_RESULT_CHARS)}"
         if message.get("role") == "assistant":
             calls = [
-                f"call {call_name(c)}({_raw_arguments(c)[:SUMMARY_ARG_CHARS]})"
+                f"call {call_name(c)}({_excerpt(_raw_arguments(c), SUMMARY_ARG_CHARS)})"
                 for c in objs(message.get("tool_calls"))
             ]
             return "\n".join(
@@ -500,8 +529,8 @@ class AgentLongRun(AgentUsage):
         """Make the next call fit the window, cutting the oldest of this request's own work first.
 
         In order, and each only while the call does not fit: what old calls carried (a file
-        written, a long command), the oldest tool results (each keeps its start, so the model
-        still sees what it was; enough of them to leave room for the next steps), then the work
+        written, a long command), the oldest tool results (each keeps both ends and leaves
+        room for the next steps), then the work
         so far summarised by the model and the request going on from the summary
         (`_compact_request`); last, the newest results too. `schemas` is what the tool
         definitions of this call take: routed, only those it is offered now.
@@ -533,7 +562,7 @@ class AgentLongRun(AgentUsage):
     def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:
         """Clear the oldest tool results before message `stop` until the call fits; return its size.
 
-        Each keeps its start (`CLEARED_KEEP` characters), so the model still sees what it was.
+        Each keeps both ends, including the closing data tag and any final status.
         """
         for message in turn.messages[turn.first : stop]:
             if used <= limit:
@@ -541,13 +570,8 @@ class AgentLongRun(AgentUsage):
             text = message_text(message)
             if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
                 continue
-            wrapped = WRAPPED.fullmatch(text)
-            kept = (
-                f"{wrapped['head']}{wrapped['body'][:CLEARED_KEEP]}</data>"
-                if wrapped
-                else text[:CLEARED_KEEP]
-            )
-            message["content"] = f"{kept} (the rest was cleared to make room)"
+            kept = _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE))
+            message["content"] = kept + _CLEAR_NOTE
             used -= tokens(text) - tokens(message["content"])
             self._audit.record("result_cleared", chars=len(text))
         return used

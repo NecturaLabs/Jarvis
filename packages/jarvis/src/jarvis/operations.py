@@ -41,6 +41,7 @@ _PROGRESS_ARG = {
 MAX_INTEGER = 2**31 - 1
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
 DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for origin in Origin)
+CITATION_CHARS = 14  # newline, brackets, S and up to ten digits
 
 
 def inert(text: str) -> str:
@@ -631,6 +632,7 @@ class Result:
     command_mode: str = ""
     changes: int | None = None
     incomplete: bool | None = None
+    reference: str = ""  # label from a successful page read, for interactive citations
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""

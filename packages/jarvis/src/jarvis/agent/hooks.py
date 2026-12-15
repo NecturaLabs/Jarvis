@@ -91,6 +91,7 @@ class CallShown:
     cancelled: bool = False
     reason: str = ""
     source: str = ""
+    check_exit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +226,8 @@ class Hooks:
     model_turn: Callable[[], AbstractContextManager[object]] | None = None
     checkpoint: Callable[[dict[str, object]], None] | None = None
     checkpoint_each_step: bool = False
+    # A label and the exact read excerpt go in. Only the local reference ID comes back.
+    cite: Callable[[str, str], str] | None = None
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

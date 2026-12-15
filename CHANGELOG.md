@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis distinguishes overall CPU load from the programs using the most
+  CPU. The tool benchmark now returns ranked programs for unnamed searches.
+- `jarvisctl status --performance` shows local Strata timings, cache reuse,
+  draft acceptance and memory use without sending a prompt.
+- A style note that mentions today no longer moves the prompt cache boundary.
+  When context runs low, earlier tool results keep both ends and their data labels.
+- In the interactive CLI, open a cited file or web excerpt with `/sources S1`.
+  After edits, the CLI groups net line changes and subsequent check exits by file.
 - Web searches and page reads share one line. Expand it to see individual
   results. Skipped searches do not count. The footer and `/help` explain
   which actions need approval.

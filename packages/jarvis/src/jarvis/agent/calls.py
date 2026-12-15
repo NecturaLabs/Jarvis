@@ -37,6 +37,7 @@ from jarvis.grounding import printed_paths, read_path
 from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import (
+    CITATION_CHARS,
     DATA_WRAP_CHARS,
     OperationError,
     OperationStoppedError,
@@ -76,6 +77,12 @@ class _Caught:
         if isinstance(self.outcome, Exception):
             raise self.outcome
         return self.outcome
+
+
+def _citation_hook(turn: TurnState, result: Result, cap: int) -> Callable[[str, str], str] | None:
+    if not turn.hooks or not result.ok or not result.reference or cap <= CITATION_CHARS:
+        return None
+    return turn.hooks.cite if result.origin in {Origin.FILE, Origin.WEB} else None
 
 
 def _replies(calls: list[dict[str, Any]]) -> bool:
@@ -293,6 +300,45 @@ class AgentCalls(AgentGate):
                     del turn.discoveries[next(iter(turn.discoveries))]
             self._web_outcome(call_name(call), result, action, cut=required > len(body))
 
+    def _outside_body(
+        self, turn: TurnState, call: dict[str, Any], result: Result, text: str, cap: int
+    ) -> str:
+        """Keep the provenance and the visible data within the same budget."""
+        # A process listing is remembered as such only when nothing else outside came in,
+        # and text from the PC itself only when nothing came in from off it.
+        if turn.outside in {"", Origin.PROCESS.value} or (
+            turn.outside in ON_THE_PC_VALUES and result.origin not in ON_THE_PC
+        ):
+            turn.outside = result.origin.value
+        if turn.request is not None:
+            self._remember_source(turn.request, call, result, text[:cap], cap)
+        turn.private = turn.private or result.origin in PRIVATE_ORIGINS
+        return wrapped_data(result.origin.value, text, cap)
+
+    def _tool_body(
+        self, turn: TurnState, call: dict[str, Any], op: Operation | None, result: Result, note: str
+    ) -> str:
+        """Make a reference only for outside text that the next model call receives."""
+        text = self._with_look(result, turn)
+        cap = max(0, self._limits.tool_text_chars - len(note))
+        cite = _citation_hook(turn, result, cap)
+        if cite:
+            cap -= CITATION_CHARS
+        body = text[:cap]
+        if result.origin not in TRUSTED_ORIGINS:
+            body = self._outside_body(turn, call, result, text, cap)
+        self._delivered_outcome(turn, call, result, text, body)
+        body += note  # Jarvis's own word about the call, after the data wrapper
+        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
+            given = op.answer_of(body) if op is not None and op.answer_of is not None else body
+            turn.request.sources.stage(given)  # read by the model's next message, not this one
+        if cite:
+            overhead = len(f'<data origin="{result.origin.value}"></data>')
+            page = cut_inert(text, max(0, cap - overhead))
+            if page and (key := cite(result.reference, page)):
+                body += f"\n[{key}]"
+        return body
+
     def _record(
         self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
     ) -> Result:
@@ -336,29 +382,11 @@ class AgentCalls(AgentGate):
             )
             tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
-        text = self._with_look(result, turn)
         cut = self._part_note(name, used=result.ok) if call is turn.part else ""
         note = "".join(
             f"\n{line}" for line in (result.note, self._essentials(op, result), cut) if line
         )
-        cap = max(0, self._limits.tool_text_chars - len(note))
-        body = text[:cap]
-        if result.origin not in TRUSTED_ORIGINS:
-            # A process listing is remembered as such only when nothing else outside came in,
-            # and text from the PC itself only when nothing came in from off it.
-            if turn.outside in {"", Origin.PROCESS.value} or (
-                turn.outside in ON_THE_PC_VALUES and result.origin not in ON_THE_PC
-            ):
-                turn.outside = result.origin.value
-            if turn.request is not None:
-                self._remember_source(turn.request, call, result, body, cap)
-            turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            body = wrapped_data(result.origin.value, text, cap)
-        self._delivered_outcome(turn, call, result, text, body)
-        body += note  # Jarvis's own word about the call, after the data wrapper
-        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
-            given = op.answer_of(body) if op is not None and op.answer_of is not None else body
-            turn.request.sources.stage(given)  # read by the model's next message, not this one
+        body = self._tool_body(turn, call, op, result, note)
         answer = {
             "role": "tool",
             "tool_call_id": str(call.get("id", "")),

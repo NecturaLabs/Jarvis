@@ -20,7 +20,9 @@ no tool fits, say briefly that you can't do that yet.
   didn't find. Never give as fact what no search gave you.
 - [[calculate]] Any arithmetic, however it is asked (a product, a share or percentage, a split, a power or root):
   calculate, then say the answer it gives. Never work a sum out yourself, not even an easy one.
-- [[pc_stats]] The PC's load, temperatures, VRAM, disks or specs: pc_stats.
+- [[find_processes]] To identify what is consuming CPU, call find_processes with sort="cpu" alone.
+  For RAM consumers use sort="memory". Leave out the name for both rankings.
+- [[pc_stats]] Use pc_stats only for overall PC load, temperatures, VRAM, disks or specs.
 - [[read_file,list_dir,search_files,write_file]] Files: list_dir, search_files, read_file, write_file.{workspace}
 {about_rule}
 - [[schedule_add]] "Remind me": schedule_add with action remind and the words to say. A request for later

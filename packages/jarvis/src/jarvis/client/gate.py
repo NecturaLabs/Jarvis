@@ -45,6 +45,7 @@ if __name__ != "__main__":
     from jarvis.files import write_atomic_bytes
     from jarvis.launch import Installation, smoke_command, valid_receipt
     from jarvis.operations import (
+        CITATION_CHARS,
         FileReference,
         Operation,
         Result,
@@ -549,9 +550,10 @@ def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
             raise ValueError("No lines at this position.")
     if start > len(text) or (start and start == len(text)):
         raise ValueError("No text at this position.")
-    page = cut_inert(text[start : start + budget], budget - _RESERVE)
+    page = cut_inert(text[start : start + budget], budget - _RESERVE - CITATION_CHARS)
     if "lines" in args:
         page = "".join(page.splitlines(keepends=True)[: int(args["lines"])])
+    line = text.count("\n", 0, start) + 1
     end = start + len(page)
     more = end < len(text)
     note = f"Local revision {image.revision} for read_file only. " + (
@@ -575,6 +577,7 @@ def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
         origin=Origin.FILE,
         note=note,
         delivered=delivered,
+        reference=f"{rel.as_posix()} · line {line} · revision {image.revision[:12]}",
         truncated=more,
         entries=_self_reference(rel, image),
     )

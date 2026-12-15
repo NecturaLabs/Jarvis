@@ -9,6 +9,7 @@ from jarvis import config, paths, profiles
 from jarvis.audit import AuditLog
 from jarvis_host import control, modes, ramguard, services
 from jarvis_host.app import voice_busy, with_remote_metadata
+from jarvis_host.cli import performance
 from jarvis_host.cli.common import load_config, probe_fields, probe_strata, strata_client
 from jarvis_host.cli.doctor import spotify_login
 from jarvis_host.cli.lifecycle import cmd_logs, load_bar
@@ -159,6 +160,11 @@ def cmd_status(args: argparse.Namespace) -> int:
             shown["error"] = str(reply.get("error", "no answer"))
     shown["running"] = running
     shown |= profiles.status_fields(shown.get("profile"))
+    if getattr(args, "performance", False):
+        data = performance.snapshot(strata_client(cfg).local_metrics())
+        shown["performance"] = data
+        if not args.json:
+            print("\n".join(performance.lines(data)))
     if args.json:  # a status bar reads the state from the JSON, whatever it is
         print(json.dumps(shown))
         return 0

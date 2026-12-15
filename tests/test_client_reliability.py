@@ -4330,3 +4330,47 @@ def test_cli_keeps_partial_call_markup_out_of_previews(runtime: ClientRuntime, t
     runtime.agent.handle("Show an update", Hooks(preview=previews.append))
     assert previews
     assert all("<" not in value for value in previews)
+
+
+def test_file_citations_follow_delivered_pages_and_distinguish_names(
+    runtime: ClientRuntime,
+) -> None:
+    nested = runtime.folder / "other"
+    nested.mkdir()
+    (nested / "widget.py").write_text("third fact\n")
+    model = _script(
+        ("read_file", {"path": "widget.py", "lines": 1}),
+        ("read_file", {"path": "widget.py", "from_line": 2}),
+        ("read_file", {"path": "other/widget.py"}),
+        ("read_file", {"path": "missing"}),
+        final="Three facts [S1] [S2] [S3].",
+    )
+    runtime.model.chat = model
+    sources: list[tuple[str, str]] = []
+
+    def cite(label: str, page: str) -> str:
+        sources.append((label, page))
+        return f"S{len(sources)}"
+
+    runtime.agent.handle("Compare both files", Hooks(cite=cite))
+    assert [page.strip() for _, page in sources] == ["old", "keep", "third fact"]
+    assert "widget.py" in sources[0][0]
+    assert "line 1" in sources[0][0]
+    assert "line 2" in sources[1][0]
+    assert "revision" in sources[1][0]
+    assert "other/widget.py" in sources[2][0]
+    seen = model.call_args.args[0]
+    results = [m["content"] for m in seen if m["role"] == "tool"]
+    for index, result in enumerate(results[:3], 1):
+        assert result.split("</data>")[1].endswith(f"[S{index}]")
+    assert "[S" not in results[3]
+
+
+def test_turn_review_receives_direct_exit_codes_only(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    calls = drive(
+        runtime,
+        ("run_command", {"command": "true", "mode": "shell"}),
+        ("run_command", {"command": "false", "mode": "check"}),
+    )
+    assert [c.check_exit for c in calls if c.text is not None] == [None, 1]

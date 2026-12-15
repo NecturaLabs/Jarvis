@@ -74,6 +74,11 @@ over the control socket as `reload_pc_audio`. Voice and speed changes update the
 
 ### `cli/status.py`
 
+With local Strata, `jarvisctl status --performance` reads the latest request from
+`/metrics` without generating tokens. First token measures the engine, before speech.
+RAM and VRAM cover the machine. Missing figures show as unknown (JSON null).
+The output omits prompts, answers and tool arguments.
+
 **Owns.** `jarvis` alone, `status`, `model`, `pause`, `resume`, `hush` and `unload`. `status` also says the profile (`profile`, and `switching_to` while the voice service has not followed a switch).
 
 **Must not.** Start or stop the voice service.
@@ -297,6 +302,9 @@ failures −32005 and a busy gateway −32006.
 **Must not.** Stand as permission for an action, or add what it holds to the owner's own words.
 
 ### `model.py`
+
+The shared prompt prefix ends at the first formatted date line. Later
+style and memory notes can change without shifting that boundary.
 
 **Owns.** `StrataModel`: the OpenAI-style chat client, plus status, load, warm and unload; each call asks for the request's current `Thinking` (Strata's `reasoning_effort` and `reasoning_budget_tokens`, with `max_tokens` raised by the cap so the reply keeps its room) or switches thinking off, and the words of the streamed thinking (`reasoning_content`) are neither passed on nor kept, only their length; the status is `loading` while a load Jarvis asked for is under way, since Strata reports only loaded or unloaded. A server that cannot be reached while its model file (the run config's `--native`) is missing raises `ModelMissingError` at once (systemd skips Strata then), which the agent speaks as such. `warm` checks the free memory again before every load it sends, not once before its retries. Each request runs on a thread of its own (`_exchange`) that the call waits on until its time limit, so a server slow to connect, or one that stalls or trickles its headers, a whole answer or a stream, ends the call at that limit; the pieces of a streamed answer are passed on on the caller's thread. A call given up on closes its response and client at once, so its thread ends at the server's next byte or httpx's read timeout.
 

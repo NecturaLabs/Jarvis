@@ -62,7 +62,7 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 
 | Command | Own keys |
 |---|---|
-| `status` | `state`, `paused`, `model`, `running`, `profile`, and `switching_to` while the voice service has not followed a switch (as `jarvisctl status --json`) |
+| `status` | `state`, `paused`, `model`, `running`, `profile`, and `switching_to` while the voice service has not followed a switch (as `jarvisctl status --json`). In local mode `--performance` adds `performance` with the last request’s timings, cache and drafting figures, context and machine memory. Missing metrics are null. |
 | `doctor` | `checks` (each `status` `ok` or `fail`, `what`, `fix`), `notes`, `summary` |
 | `tools` | `tools` (each `name`, `setting`, `state`, `shipped`, `changed`, `description` in full); after `tools NAME SETTING`, `tool` |
 | `migrate-paths` | `dry_run`, `copied`, `skipped`, `host_config_dir`, `host_state_dir`, `host_cache_dir`. Preview with `--dry-run`. |

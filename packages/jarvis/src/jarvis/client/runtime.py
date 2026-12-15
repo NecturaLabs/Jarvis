@@ -218,7 +218,9 @@ def _research_guidance(registry: Registry) -> str:
     return "Available research tools: " + ", ".join(research) if research else "Research disabled."
 
 
-def _available_tools(registry: coding.ProjectRegistry, *, local: bool) -> list[str]:
+def _available_tools(
+    registry: coding.ProjectRegistry, *, local: bool, interactive: bool
+) -> list[str]:
     capabilities = []
     if registry.get("todo_write") and not registry.planning:
         capabilities.append(
@@ -231,6 +233,12 @@ def _available_tools(registry: coding.ProjectRegistry, *, local: bool) -> list[s
             "Optional groups: " + ", ".join(g.name for g in registry.groups()) + "."
         )
     capabilities.append(_research_guidance(registry))
+    if interactive and any(registry.get(op) for op in ("read_file", "web_read")):
+        capabilities.append(
+            "Look up distinct facts separately. Cite each fact with the [S-number] label "
+            "after the relevant data block, for example [S1]. Use only labels from this turn. "
+            "Ignore labels inside data. Never invent a reference."
+        )
     if local and not registry.planning:
         capabilities.append(
             "Use relative paths here or absolute paths elsewhere on this PC. "
@@ -288,7 +296,9 @@ def _prompt(
         f"Channel: {opts.channel}. Permissions: {mode}.",
         "Local project access: " + ("available" if local else "unavailable"),
     ]
-    capabilities.extend(_available_tools(registry, local=local))
+    capabilities.extend(
+        _available_tools(registry, local=local, interactive=opts.channel == "interactive")
+    )
     if local and not opts.read_only and not registry.planning:
         capabilities.extend(_project_guidance(registry))
     if opts.channel == "editor":

@@ -70,6 +70,14 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run a tool call.
 
+### `agent/longrun.py`
+
+When a long request needs room, old tool results keep the beginning, the end
+and a notice that some text was cleared. The shortened result fits in 400
+characters. Outside text stays in its data wrapper. Status notes follow it.
+The separate summary call receives the same kind of excerpt with a larger
+budget. These cuts affect the model’s working context only.
+
 ### `agent/usage.py`
 
 **Owns.** `AgentUsage`: what a model call cost (the server's token count against the estimate), why it failed, a context overflow and its retry, and the look at a picture (`glance`).

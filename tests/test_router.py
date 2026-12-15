@@ -205,9 +205,10 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # research and says when a search may go thorough (`depth`).
 # Changed on purpose again (2026-12-13, PR #174): the chat prompt writes research and plans as
 # workspace artifacts (`artifact_create`) by default; voice prompt is unchanged.
+# Both prompts now route CPU and RAM rankings to find_processes.
 _PROMPT_SHA256 = {
-    "voice": "24bd20faa70f359e37781646637123e24770d0f83f49ec3a460d7b6ed31a59b6",
-    "chat": "d43c3976ce3e3983d165bbd29f3dc7a6d498fe5fa604a157ab2c27482a5ff788",
+    "voice": "f22db87cd039fffe00c502f3a9997dc035e1de83216da33c8e008ad569756e6a",
+    "chat": "4dda1a25172dc4dc60e66310bcc2a10e44adda48ab69dbc76c3ab0698adb234e",
 }
 
 

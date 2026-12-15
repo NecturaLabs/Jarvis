@@ -63,6 +63,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
     if cmd in {"/exit", "/quit"}:
         return False
     actions = {
+        "/sources": _sources,
         "/rename": _handle_rename,
         "/resume": _handle_resume,
         "/effort": _handle_effort,
@@ -176,6 +177,26 @@ def _recovery(ctx: SlashContext) -> None:
             style="jarvis.warn",
         )
     )
+
+
+def _sources(arg: str, ctx: SlashContext) -> None:
+    pages = ctx.status.sources.pages
+    if arg:
+        key = arg.strip("[]").upper()
+        ctx.console.print(pages.get(key, Text("Unavailable reference.", style="jarvis.warn")))
+    elif pages:
+        selected = pick_one(
+            "Read snapshots",
+            [Choice(key, detail.plain.splitlines()[0]) for key, detail in pages.items()],
+            status=ctx.status,
+            console=ctx.console,
+            prompt_fn=ctx.prompt_fn,
+            summarize=False,
+        )
+        if selected is not None and selected in pages:
+            ctx.console.print(pages[selected])
+    else:
+        ctx.console.print(Text("No read snapshots in the last turn.", style="jarvis.muted"))
 
 
 def _steps(ctx: SlashContext) -> None:

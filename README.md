@@ -74,7 +74,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
 - **Your PC:** ask how the PC is doing, in any words, for its CPU, graphics card, VRAM, memory,
-  temperatures and disks. Jarvis can list, search and read your files (the whole PC by default, hidden ones under home
+  temperatures and disks. Ask which programs use the most CPU or memory for a ranked list.
+  Jarvis can list, search and read your files (the whole PC by default, hidden ones under home
   only for the desktop's own settings) and create or change text files there, never in a hidden file or folder (`files.read_roots`, `files.write_roots`). It has a workspace folder of its own
   (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
@@ -322,7 +323,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
 | `jarvisctl spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
 | `jarvisctl start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
-| `jarvisctl status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. |
+| `jarvisctl status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. With local Strata, `--performance` adds first-token time, prompt reuse, decode speed, draft acceptance, context and memory use. |
 | `jarvisctl pause` / `resume` | Let go of the microphone and free the model, until `resume` opens the microphone and loads the model again (or the voice service restarts). |
 | `jarvisctl hush` | Stop Jarvis speaking now. |
 | `jarvisctl unload` | Free the model's memory now, for example before a game. |
