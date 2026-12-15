@@ -199,11 +199,12 @@ translation and long values. Include loading, empty, error, retry, disabled and 
 Use native controls and accessible names. Follow the reading order with Tab and restore focus
 when a panel closes. Animate only to clarify a change and honor reduced motion.
 
-When serving a site, serve only public assets. Return 404 for missing assets. Keep the
-server PID and stop only your own process by PID. Return the exact working URL without
-opening the user's browser unless asked. Read rendered_ui to check the result.
-If isolated preview is unavailable, run the project's available checks and list the visual
-and interaction states that still need inspection.""",
+Serve public assets only. Return 404 for missing files. Bind to 127.0.0.1 and let the OS
+pick a free port (Bun.serve with hostname: "127.0.0.1", port: 0, then read server.port).
+Honor a requested port or report it busy. Use relative paths. Record the PID and stop only
+your own server. Check the page at the actual URL. Share it without opening a browser
+unless asked. Follow rendered_ui. If preview is unavailable, run available checks and
+list untested visual and interaction states.""",
     "documentation": """Start with the reader's goal and the relevant existing page. Verify
 commands, defaults and paths against the running code. Use public primary sources for external
 claims when research tools are available. Read the source beyond its search snippet. Flag

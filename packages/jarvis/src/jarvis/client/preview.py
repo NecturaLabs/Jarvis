@@ -158,6 +158,12 @@ class _View:
         raise ValueError("No isolated browser observation. Reopen the preview.")
 
 
+def _validate_measurement(args: dict[str, Any]) -> None:
+    assertion = {"expected", "requirement"}
+    if assertion.intersection(args) and not (assertion | {"metric"}) <= args.keys():
+        raise ValueError("To test a value, supply requirement, metric and expected.")
+
+
 def _build_directory(root: Path, path: str) -> Path:
     build = project_path(root, path)
     if build.name == "index.html" and build != root and build.is_file():
@@ -186,6 +192,8 @@ class Previews:
 
     def _run(self, name: str, args: dict[str, Any]) -> Result:
         try:
+            if name == "inspect":
+                _validate_measurement(args)
             return self._action(name, args)
         except (OSError, ValueError, KeyError) as exc:
             reason = "The isolated browser could not start or respond."
@@ -233,7 +241,7 @@ class Previews:
         )
         if not bound:
             note += " Build unverified. Run a direct build check and reopen its output."
-        if "metric" in args:
+        if "expected" in args:
             values = json.loads(observed)["measurements"]
             row = self.gate.journal.measure(
                 args, values, view.source, view.digest, stale=stale or not bound
@@ -317,7 +325,8 @@ class Previews:
             ),
             Operation(
                 "preview_inspect",
-                "Read controls. To test a value pass requirement, metric and expected.",
+                "Read controls and measurements. To test a value pass requirement, "
+                "metric and expected.",
                 schema(inspect, "handle"),
                 lambda args: self._run("inspect", args),
                 audit_text=False,

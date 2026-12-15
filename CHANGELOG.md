@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI splits oversized file writes automatically and keeps one review per
+  change. Preview measurements can be read without an expected value. The
+  frontend guide recommends an OS-assigned loopback port for local sites.
+
 - The CLI checks for read-only sign-in storage before refreshing and explains
   how to sign in again if the gateway rejects the saved login.
 

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.agent.hooks import CallShown
-from jarvis.client import creds, trust
+from jarvis.client import creds, project, trust
 from jarvis.client.gate import CommandGate, file_operations
 from jarvis.client.runtime import (
     RuntimeOptions,
@@ -2152,9 +2152,10 @@ def test_write_schema_budgets_parts_before_generation(runtime: ClientRuntime) ->
     write = runtime.registry.get("write_file")
     assert write
     assert "append" in write.description
-    assert write.parameters["properties"]["content"]["maxLength"] <= 6000
+    offered = write.tool_schema()["function"]["parameters"]
+    assert offered["properties"]["content"]["maxLength"] <= 3000
     with pytest.raises(ArgumentError, match="too long"):
-        validate_args(write, {"path": "large", "content": "x" * 6001})
+        validate_args(write, {"path": "large", "content": "x" * (256 * 1024 + 1)})
 
 
 def test_append_continuation_rechecks_external_change(runtime: ClientRuntime) -> None:
@@ -2216,3 +2217,83 @@ def test_search_can_target_a_single_file_or_folder(runtime: ClientRuntime) -> No
         assert len(found.text.splitlines()) == count
         assert "src/one.css" in found.text
     assert not search.run({"path": "..", "query": "old"}).ok
+
+
+def test_oversized_complete_call_is_automatically_split_before_publication(
+    runtime: ClientRuntime,
+) -> None:
+    raw = "line\r\n" * 1200 + "🪴" * 7300 + "\nend"
+    review = Mock(return_value=True)
+    runtime.gate.confirm_edit = review
+    calls = drive(runtime, ("write_file", {"path": "notes", "content": raw}))
+    target = runtime.folder / "notes"
+    assert target.read_bytes() == raw.encode()
+    assert all(c.ok for c in calls)
+    assert review.call_count == 1
+    assert len(runtime.gate.journal.actions) == 1
+
+
+def test_preview_observation_needs_no_assertion_and_keeps_usable_handle(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (runtime.folder / "index.html").write_text("hello")
+    monkeypatch.setattr("jarvis.client.preview.launch_preview", lambda *_: Mock(poll=lambda: None))
+    monkeypatch.setattr(
+        "jarvis.client.preview._View.observe",
+        lambda *_: json.dumps({"measurements": {"width": 390}}),
+    )
+    opened = runtime.registry.get("preview_open")
+    inspect = runtime.registry.get("preview_inspect")
+    close = runtime.registry.get("preview_close")
+    assert opened
+    assert inspect
+    assert close
+    try:
+        handle = opened.run({"path": "."}).note.split()[2].strip(".")
+        result = inspect.run({"handle": handle, "metric": "width"})
+        assert result.ok
+        assert not runtime.gate.journal.checks
+        fresh = result.note.split()[2].strip(".")
+        assert fresh != handle
+        malformed = inspect.run({"handle": fresh, "metric": "width", "expected": 390})
+        assert not malformed.ok
+        assert "requirement" in malformed.text
+        assert close.run({"handle": fresh}).ok
+    finally:
+        runtime.agent.release_operations()
+
+
+def test_frontend_guide_requests_loopback_and_port_allocation(runtime: ClientRuntime) -> None:
+    guide = runtime.registry.get("read_guide")
+    assert guide
+    content = guide.run({"id": "frontend_design"}).text
+    assert "127.0.0.1" in content
+    assert "port: 0" in content
+    assert "server.port" in content
+
+
+def test_write_chunks_keep_utf8_and_line_boundaries() -> None:
+    data = ("a" * 2440 + "\r\n" + "x🪴" * 8000 + "end").encode()
+    parts = list(project.chunks(data))
+    assert parts[0].endswith(b"\r\n")
+    assert all(0 < len(part) <= 3000 for part in parts)
+    assert "".join(part.decode() for part in parts) == data.decode()
+
+
+def test_interrupted_chunk_never_publishes_partial_file(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = runtime.folder / "widget.py"
+    original = target.read_bytes()
+    chunks = project.chunks
+
+    def stop_after_one(data: bytes) -> Iterator[bytes]:
+        yield next(chunks(data))
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(project, "chunks", stop_after_one)
+    runtime.gate.yolo = True
+    calls = drive(runtime, READ, ("write_file", {**EDIT[1], "content": "x" * 7500}))
+    assert any(call.text and not call.ok for call in calls)
+    assert target.read_bytes() == original
+    assert not list(runtime.folder.glob(".jarvis-*"))

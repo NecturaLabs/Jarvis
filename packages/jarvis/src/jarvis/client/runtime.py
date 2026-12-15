@@ -129,8 +129,9 @@ def _project_guidance(registry: Registry) -> list[str]:
         guidance.append("Discover paths with " + " and ".join(discovery) + ".")
     if registry.get("write_file") and registry.get("read_file"):
         guidance.append(
-            "Split long files from the start. Send one write_file per turn, aiming for "
-            "3000 characters. Use create then append without repeating earlier chunks. "
+            "Split long files from the start. Write one short section per response, "
+            "about 40 lines or fewer for long lines. Wait for the result. Use create "
+            "then append without repeating earlier chunks. "
             "Paths from shell output can block edits. Read the entire file with read_file "
             "before each mode=edit. Use one unique exact match. Reread stale files. "
             "After a denied edit, stop changes and commands. Report unfinished work."

@@ -65,7 +65,6 @@ DEFAULT_TIMEOUT_S: Final = 180
 MAX_OUTPUT_CHARS: Final = 32_000
 MAX_READ_BYTES: Final = 256 * 1024
 MAX_SCAN_BYTES: Final = 16 * 1024 * 1024
-MAX_WRITE_CHARS: Final = 6000
 MAX_SEARCH_HITS: Final = 100
 _ONE_KB: Final = 1_000
 _ONE_MB: Final = 1_000_000
@@ -809,9 +808,9 @@ def file_operations(
             side_effect=False,
             contained=False,
         ),
-        Operation(
+        project.WriteFile(
             name="write_file",
-            description=f"One chunk per response, at most {MAX_WRITE_CHARS} characters. "
+            description=f"Send one short section per response, under {project.CHUNK} characters. "
             "For a new file use create once, then append only the next chunk to that path. "
             "Read existing files before editing. "
             "Use literal angle brackets in code. For mode=edit set find to a unique exact "
@@ -821,13 +820,13 @@ def file_operations(
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
-                    "content": {"type": "string", "maxLength": MAX_WRITE_CHARS},
+                    "content": {"type": "string", "maxLength": project.LIMIT},
                     "mode": {
                         "type": "string",
                         "enum": ["create", "write", "edit", "append", "restore"],
                     },
                     "reason": {"type": "string", "minLength": 1, "maxLength": 300},
-                    "find": {"type": "string", "minLength": 1, "maxLength": MAX_WRITE_CHARS},
+                    "find": {"type": "string", "minLength": 1, "maxLength": project.LIMIT},
                 },
                 "required": ["path", "content"],
                 "additionalProperties": False,

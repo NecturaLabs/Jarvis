@@ -149,10 +149,10 @@ session has no project guides, local files, commands or previews, even with `--y
 
 Use the optional `path` in `search_files` to limit results to a file or folder.
 
-The default write creates a file. Jarvis writes long new files in chunks of up to
-6,000 characters, creating the first chunk and appending the rest. Each complete
-chunk is saved atomically. If the next call is interrupted, the previous chunks
-remain. During the same request, the CLI can append without reading back a file
+The default write creates a file. Jarvis asks for one section per response,
+up to 3,000 characters, then appends the next section. When a complete call sends
+more, Jarvis splits it at line or UTF-8 boundaries and publishes the whole change
+atomically after review. An incomplete call leaves the previous chunks intact. During the same request, the CLI can append without reading back a file
 it created while the bytes still match. Approvals and the 256 KiB file limit
 still apply. For other edits Jarvis reads the current
 text or shows a diff for review. An exact edit needs a unique fragment smaller than the file. A file created in this
@@ -177,12 +177,18 @@ for inspection but cannot verify the current project. A shell pipeline can hide 
 the files before continuing. Jarvis records which project entries changed and flags
 gaps in the inventory. It cannot see every change outside the project.
 
+The frontend guide recommends binding local sites to loopback and letting the
+OS allocate a port unless the user names one. It asks Jarvis to check the served
+page before sharing the address.
+
 A local preview needs Linux, bubblewrap, an installed `agent-browser` and Chromium
 at `/usr/lib/chromium/chromium`. Jarvis starts a muted browser with a fresh profile
 in a network namespace. Its loopback listener serves a private copy of one static
 build. Supply the directory containing `index.html` or the entry file itself.
 Each observation returns a new handle, a build digest, control references
-and measurements. Use the newest handle. The default lifetime is three minutes,
+and measurements. Reading a metric alone makes no verification claim. To compare
+it, supply a requirement and an expected value. Incomplete comparisons leave
+the handle usable. Use the newest handle. The default lifetime is three minutes,
 up to 15 minutes within the session. Closing a preview discards the copy. If
 isolation is unavailable, rendered checks stay blocked. The client never installs
 a browser or attaches to an existing development server.

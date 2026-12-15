@@ -9,10 +9,10 @@ import secrets
 import stat
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from jarvis.client.recovery import Journal, digest
-from jarvis.operations import Result, current_request, inert
+from jarvis.operations import Operation, Result, current_request, inert
 from jarvis.policy import action_hash
 from jarvis.posixutil import (
     O_DIRECTORY,
@@ -28,9 +28,41 @@ if TYPE_CHECKING:
 
     from jarvis.client.gate import CommandGate
 
+CHUNK = 3000
+_UTF8_CONTINUATION = 0x80
 LIMIT = 256 * 1024
 SCAN = 16 * 1024 * 1024
 STALE = "File or folder changed. Read it again before editing."
+
+
+class WriteFile(Operation):
+    """Offer small chunks, accepting complete larger calls up to the file budget."""
+
+    @override
+    def tool_schema(self) -> dict[str, Any]:
+        """Keep the generation target separate from the total validation ceiling."""
+        schema = super().tool_schema()
+        params = schema["function"]["parameters"]
+        props = params["properties"].copy()
+        for key in ("content", "find"):
+            props[key] = {**props[key], "maxLength": CHUNK}
+        schema["function"]["parameters"] = {**params, "properties": props}
+        return schema
+
+
+def chunks(data: bytes) -> Generator[bytes]:
+    """Split UTF-8 at newlines when possible, including long unbroken lines."""
+    start = 0
+    while start + CHUNK < len(data):
+        end = data.rfind(b"\n", start, start + CHUNK) + 1
+        if end <= start:
+            end = start + CHUNK
+            while data[end] & 0xC0 == _UTF8_CONTINUATION:
+                end -= 1
+        yield data[start:end]
+        start = end
+    if start < len(data):
+        yield data[start:]
 
 
 def identity(path: Path) -> tuple[int, int]:
@@ -267,7 +299,9 @@ class Edit:
             )
             try:
                 with os.fdopen(handle, "wb") as stream:
-                    stream.write(self.data)
+                    for chunk in chunks(self.data):
+                        self.validate()
+                        stream.write(chunk)
                     fchmod_if_supported(stream.fileno(), self.before.mode if self.before else 0o600)
                     stream.flush()
                     os.fsync(stream.fileno())

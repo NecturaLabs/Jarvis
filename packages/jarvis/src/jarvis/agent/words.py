@@ -182,7 +182,8 @@ class AgentWords(AgentLongRun):
         """Return what the model is told about a call of `name` cut off at the length cap."""
         chars = answer_chars(self._limits.reply_tokens)
         op = self._registry.get(name)
-        properties = obj(op.parameters.get("properties")) if op is not None else {}
+        schema = op.tool_schema()["function"]["parameters"] if op else {}
+        properties = obj(schema.get("properties"))
         part = part_chars(self._limits.reply_tokens)
         content_limit = obj(properties.get("content")).get("maxLength")
         if type(content_limit) is int:
