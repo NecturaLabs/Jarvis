@@ -16,7 +16,8 @@ Piper answers by voice (Kokoro is the default voice now). First core feature: Sp
 ## Build status
 
 Details of what is built are in [configuration.md](configuration.md) and
-[models.md](models.md).
+[models.md](models.md). Local coding mode uses the [REA skill](configuration.md#rea)
+through the existing sandboxed `run_command` operation.
 
 | Phase | Status | Built, and where it differs from the text below |
 |---|---|---|

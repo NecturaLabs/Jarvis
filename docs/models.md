@@ -1492,6 +1492,11 @@ loud as the wake word, recall was 71.2 % at 0.76 and 94.5 % at 0.5; 3 dB quieter
 alone never scored above 0.052. The full table and the choice are in
 [ADR 0012](adr/0012-lower-wake-score-while-speaking.md).
 
+## Optional coding tools
+
+[REA](configuration.md#rea) uses `rea-agents` 7.1.0 (MIT) with Node.js.
+The local install omits the optional Frida bindings.
+
 ## Python dependencies
 
 | Package | Version | Licence (package metadata) |

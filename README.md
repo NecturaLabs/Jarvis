@@ -87,7 +87,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default), at once,
   with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
   In coding mode it runs commands in a project folder (`git`, `bun`, tests) in a sandbox that can
-  write only that folder ([`[coding.shell]`](docs/configuration.md)). It can suspend, restart or shut
+  write only that folder ([`[coding.shell]`](docs/configuration.md)). With [REA](docs/configuration.md#rea), it can
+  inspect local builds and compare versions. It can suspend, restart or shut
   down the PC when you ask, ten seconds later, and call it off in that time ([Power](docs/configuration.md)).
   It can read, set, turn up or down and mute the PC's own volume, and play, pause or skip a video or
   another media player (`playerctl` needed), leaving Spotify to its own tools unless you mean everything.

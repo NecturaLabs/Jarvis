@@ -84,7 +84,9 @@ def test_an_owner_skill_is_listed_marked_and_readable(mine: Path) -> None:
 def test_no_owner_folder_means_only_the_shipped_skills(tmp_path: Path) -> None:
     local = tuple(s for s in skills.shipped() if s.name not in {"frontend-design", "rendered-ui"})
     assert skills.available(tmp_path / "missing") == local
-    assert skills.available(tmp_path / "missing", web=True) == skills.shipped()
+    assert skills.available(tmp_path / "missing", web=True) == tuple(
+        s for s in skills.shipped() if s.name != "rea"
+    )
     assert skills.doctor_notes(tmp_path / "missing") == []
 
 
@@ -568,3 +570,16 @@ def test_research_and_rendered_skills_require_their_actual_operations() -> None:
         for s in skills.usable(skills.shipped(), {"browser_preview", "browser_act"}.__contains__)
     }
     assert "rendered-ui" in found
+
+
+def test_rea_is_readable_only_with_the_local_coding_shell(mine: Path) -> None:
+    local = skills.available(mine)
+    enabled = skills.usable(local, {"run_command"}.__contains__)
+    op = skills.skill_operation(enabled)
+    args = {"name": "rea"}
+
+    assert "rea --help" in op.run(validate_args(op, args)).text
+    for found in (skills.usable(local, {"read_file"}.__contains__), skills.guides((), web=True)):
+        assert "  - rea:" not in skills.prompt_section(found)
+        with pytest.raises(ArgumentError):
+            validate_args(skills.skill_operation(found), args)

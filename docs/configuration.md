@@ -736,6 +736,30 @@ or when Jarvis leaves coding mode.
 | `max_background` | `3` | 0 to 10 | Commands that may run in the background at once; `0` offers no background commands and no `stop_command`. |
 | `tool_paths` | `~/.bun/bin` and mise's bun and node installs | up to 16 folders | Tool folders bound read-only and put on `PATH`; one that does not exist is left out. |
 
+<a id="rea"></a>
+**REA**
+
+To inspect local builds with [REA](https://github.com/morluto/rea), install the CLI
+from the Jarvis checkout with Bun and Node.js 22.23.4 or later in the 22 series,
+24.22.1 or later in the 24 series, or 26.12.1 or later.
+
+```sh
+cd tools/rea
+bun install --frozen-lockfile --ignore-scripts --omit=optional
+./rea --version
+pwd -P
+```
+
+Add the absolute folder printed by `pwd -P` to `[coding.shell]`'s `tool_paths`.
+Keep the other tool folders you use. The whole REA folder needs to be visible
+so the launcher can find its packages. Keep it outside the project being inspected.
+In a new local coding session, ask Jarvis to check `rea --version`. It should report 7.1.0.
+
+Jarvis reads the installed command list and each command's schema on demand.
+The sandbox still limits files, devices and network access. Commands that need
+a separate provider, a live desktop or optional Frida bindings can be unavailable.
+Disabling `run_command` hides the guide. Web sessions do not offer it.
+
 **Coding mode with the whole PC.** Coding mode is meant for when nothing else needs the PC: no game, no other
 heavy program. It then does best with most of the graphics card and memory. The model's experts that fit on the
 card are read many times faster than those computed from RAM, and room for the conversation cache saves reading
