@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from argparse import Namespace
 from typing import TYPE_CHECKING, Any
@@ -19,10 +20,17 @@ from jarvis.client.client import GatewayError, RemoteWorkspaceClient, TokenSessi
 from jarvis.client.gate import preview_browser, run_local_command
 from jarvis.client.preview import snapshot
 from jarvis.client.recovery import Journal
-from jarvis.operations import ArgumentError, Result, UncertainOutcomeError, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Result,
+    UncertainOutcomeError,
+    request_scope,
+    validate_args,
+)
 from jarvis.tui.modes import PermissionMode, next_mode
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from jarvis.agent.hooks import CallShown
@@ -1558,3 +1566,471 @@ def test_cli_command_matching_shell_and_web_keeps_web_origin(runtime: ClientRunt
     audit = (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
     rejected = [event for event in map(json.loads, audit) if event["event"] == "tool_rejected"]
     assert [event["origin"] for event in rejected] == ["web"]
+
+
+def test_step_limit_after_read_only_command_is_incomplete(runtime: ClientRuntime) -> None:
+    cfg = config.Config(chat=config.ChatConfig(max_steps=1))
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        yolo=True,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    client.model.chat = Mock(
+        return_value={
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "read",
+                    "type": "function",
+                    "function": {
+                        "name": "run_command",
+                        "arguments": json.dumps({"command": "echo hello"}),
+                    },
+                }
+            ],
+        }
+    )
+    outcomes: list[str] = []
+    reply = client.agent.handle("Inspect the project", Hooks(finished=outcomes.append))
+    assert outcomes == ["failed"]
+    assert "made a change" not in reply
+    assert "command" in reply.lower()
+    assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+
+
+def test_cli_honors_configured_generation_timeout(runtime: ClientRuntime) -> None:
+    cfg = config.Config(coding=config.CodingConfig(request_timeout_s=49))
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    assert client.model.request_timeout_s == 49
+
+
+def test_yolo_records_shell_target_and_blocked_check(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    shown = drive(
+        runtime,
+        ("run_command", {"command": "echo widget.py"}),
+        READ,
+        EDIT,
+        ("run_command", {"command": "echo check", "mode": "check"}),
+    )
+    assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+    assert not shown[-1].ok
+    events = [
+        json.loads(line)
+        for line in (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
+    ]
+    receipts = [e for e in events if e["event"] == "tool_outcome"]
+    assert [r["reason"] for r in receipts[-2:]] == ["outside_target", "edit_denied"]
+    assert receipts[-2]["source"] == "shell"
+    assert not any(r["started"] for r in receipts[-2:])
+    assert any(r["status"] == "blocked" for r in runtime.gate.journal.checks.values())
+
+
+def test_cli_guidance_matches_available_operations(runtime: ClientRuntime) -> None:
+    cfg = config.Config.model_validate(
+        {
+            "boundaries": {
+                "classes": dict.fromkeys(
+                    ("web_read", "web_search", "reddit_search", "reddit_read"), "deny"
+                )
+            }
+        }
+    )
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        yolo=True,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    client.model.chat = Mock(return_value={"role": "assistant", "content": "Ready."})
+    client.agent.handle("Inspect the project", Hooks())
+    prompt = client.model.chat.call_args.args[0][0]["content"]
+    assert all(word not in prompt for word in cfg.boundaries.classes)
+    assert "list_files" in prompt
+    assert "mode=edit" in prompt
+    assert "mode=check" in prompt
+
+
+def test_denied_edit_removes_unusable_command_from_next_request_step(
+    runtime: ClientRuntime,
+) -> None:
+    runtime.gate.yolo = True
+    drive(runtime, ("run_command", {"command": "echo widget.py"}), READ, EDIT)
+    assert isinstance(runtime.model.chat, Mock)
+    offered = runtime.model.chat.call_args.args[1]
+    names = {tool["function"]["name"] for tool in offered}
+    assert "run_command" not in names
+    assert "read_file" in names
+    drive(runtime, ("run_command", {"command": "echo next"}))
+    assert runtime.gate.journal.actions[-1]["status"] == "ok"
+    assert isinstance(runtime.model.chat, Mock)
+    assert "run_command" in {
+        tool["function"]["name"] for tool in runtime.model.chat.call_args_list[0].args[1]
+    }
+
+
+def test_command_exit_does_not_prove_tests_ran(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    command = runtime.registry.get("run_command")
+    assert command
+    result = command.run({"command": "echo 0 tests", "mode": "check"})
+    assert result.exit_code == 0
+    assert "0 project changes" in result.note
+    assert "test" in result.note.lower()
+    assert all(row["kind"] == "exit" for row in runtime.gate.journal.checks.values())
+
+
+def test_tool_limit_reports_failure_even_after_a_successful_read(runtime: ClientRuntime) -> None:
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=config.Config(chat=config.ChatConfig(max_tool_calls=1)),
+        yolo=True,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    calls = [
+        {"id": str(n), "type": "function", "function": {"name": op, "arguments": json.dumps(args)}}
+        for n, (op, args) in enumerate([READ, EDIT])
+    ]
+    client.model.chat = Mock(
+        side_effect=[{"role": "assistant", "content": "", "tool_calls": [call]} for call in calls]
+        + [{"role": "assistant", "content": "The repair is incomplete."}] * 3
+    )
+    outcomes: list[str] = []
+    records: list[dict[str, object]] = []
+    client.agent.handle(
+        "Repair the project", Hooks(finished=outcomes.append, recorded=records.append)
+    )
+    assert all(row["event"] != "model_error" for row in records)
+    assert any(row["event"] == "tool_budget" for row in records)
+    assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+    assert outcomes == ["failed"]
+
+
+def test_late_client_reply_cannot_complete_request(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+
+    def delayed(*_args: object, **_kwargs: object) -> dict[str, str]:
+        nonlocal now
+        now += 3601
+        return {"role": "assistant", "content": "late reply"}
+
+    monkeypatch.setattr(runtime.agent, "_clock", lambda: now)
+    monkeypatch.setattr(runtime.model, "chat", delayed)
+    outcomes: list[str] = []
+    reply = runtime.agent.handle("Inspect this project", Hooks(finished=outcomes.append))
+    assert outcomes == ["failed"]
+    assert "late reply" not in reply
+
+
+def test_cold_gateway_respects_configured_timeout(runtime: ClientRuntime) -> None:
+    waits = []
+
+    def cold(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": []})
+        waits.append(req.extensions["timeout"]["read"])
+        return httpx.Response(
+            200, json={"choices": [{"message": {"role": "assistant", "content": "Ready."}}]}
+        )
+
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=config.Config(coding=config.CodingConfig(request_timeout_s=49)),
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=httpx.MockTransport(cold)
+        ),
+    )
+    client.agent.handle("Hello", Hooks())
+    assert len(waits) == 1
+    assert 0 < waits[0] <= 49
+
+
+def test_summary_retry_uses_remaining_client_time(runtime: ClientRuntime) -> None:
+    runtime.model.chat = Mock(return_value={"role": "assistant", "content": "Ready."})
+    runtime.agent.handle("First message", Hooks())
+    runtime.agent.handle("Second message", Hooks())
+    summary = Mock(return_value={"content": "Summary."})
+    runtime.model.chat = summary
+    for remaining in (0.0, 17.0):
+        with request_scope(foreign=False, time_left=lambda left=remaining: left):
+            assert runtime.agent.compact(everything=True) is (remaining > 0)
+    summary.assert_called_once()
+    assert summary.call_args.kwargs["timeout_s"] == pytest.approx(17.0)
+
+
+def test_cli_omits_disabled_project_operations(runtime: ClientRuntime) -> None:
+    denied = ("list_files", "read_file", "search_files", "write_file", "run_command")
+    cfg = config.Config.model_validate({"boundaries": {"classes": dict.fromkeys(denied, "deny")}})
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        yolo=True,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    client.model.chat = Mock(return_value={"role": "assistant", "content": "Ready."})
+    client.agent.handle("Inspect this project", Hooks())
+    prompt = client.model.chat.call_args.args[0][0]["content"]
+    assert all(word not in prompt for word in (*denied, "mode=edit", "mode=check"))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_gateway_rejects_late_generation_before_delivery(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, *, stream: bool
+) -> None:
+    now = 0.0
+
+    def late(_: httpx.Request) -> httpx.Response:
+        nonlocal now
+        now = 50.0
+        if stream:
+            return httpx.Response(
+                200, text='data: {"choices":[{"delta":{"content":"late"}}]}\n\ndata: [DONE]\n\n'
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "late"}}]})
+
+    monkeypatch.setattr("jarvis.client.client.time", Mock(monotonic=lambda: now))
+    runtime.session.transport = httpx.MockTransport(late)
+    delivered: list[object] = []
+    with pytest.raises(GatewayError, match="deadline"):
+        runtime.model.chat([], [], timeout_s=49, on_delta=delivered.append if stream else None)
+    assert not delivered
+
+
+def test_remote_receipts_distinguish_withheld_reads(runtime: ClientRuntime) -> None:
+    requests = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "test"}]})
+        requests.append(req.url.path)
+        return httpx.Response(200, json={"ok": True, "text": "sample"})
+
+    cfg = config.Config()
+    cfg.boundaries.classes["reddit_read"] = "deny"
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=httpx.MockTransport(handle)
+        ),
+    )
+    drive(
+        client,
+        ("reddit_search", {"query": "coffee"}),
+        ("web_read", {"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}),
+    )
+    assert requests == ["/gateway/v1/reddit/search"]
+    events = [
+        json.loads(line)
+        for line in (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
+    ]
+    receipts = [e for e in events if e["event"] == "tool_outcome"]
+    assert [(r["environment"], r["started"]) for r in receipts] == [
+        ("remote", True),
+        ("remote", False),
+    ]
+
+
+def test_stream_deadline_between_deltas_in_one_event(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+    delivered: list[object] = []
+
+    def slow_callback(delta: object) -> None:
+        nonlocal now
+        delivered.append(delta)
+        now = 50.0
+
+    monkeypatch.setattr("jarvis.client.client.time", Mock(monotonic=lambda: now))
+    event = {"choices": [{"delta": {"reasoning_content": "thinking", "content": "late"}}]}
+    runtime.session.transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+    )
+    with pytest.raises(GatewayError, match="deadline"):
+        runtime.model.chat([], [], timeout_s=49, on_delta=slow_callback)
+    assert len(delivered) == 1
+    assert getattr(delivered[0], "thinking", False)
+
+
+def test_payload_preparation_consumes_request_time(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+
+    def prepare(body: object) -> object:
+        nonlocal now
+        now = 50.0
+        return body
+
+    monkeypatch.setattr("jarvis.client.client.time", Mock(monotonic=lambda: now))
+    monkeypatch.setattr("jarvis.client.client.unbroken_json", prepare)
+    send = Mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "late"}}]})
+    )
+    runtime.session.transport = httpx.MockTransport(send)
+    with pytest.raises(GatewayError, match="deadline"):
+        runtime.model.chat([], [], timeout_s=49)
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_answer_only_step_distinguishes_pending_work(
+    runtime: ClientRuntime, *, blocked: bool
+) -> None:
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=config.Config(chat=config.ChatConfig(max_steps=2)),
+        yolo=True,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    calls = [
+        {"id": str(n), "type": "function", "function": {"name": op, "arguments": json.dumps(args)}}
+        for n, (op, args) in enumerate([READ, EDIT])
+    ]
+    client.model.chat = Mock(
+        side_effect=[
+            {"role": "assistant", "content": "", "tool_calls": calls[:1]},
+            {
+                "role": "assistant",
+                "content": "I read the file.",
+                "tool_calls": calls[1:] if blocked else [],
+            },
+        ]
+    )
+    outcomes: list[str] = []
+    client.agent.handle("Inspect the project", Hooks(finished=outcomes.append))
+    assert outcomes == ["failed" if blocked else "completed"]
+    assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+
+
+def test_stale_continuation_can_restart_from_first_page(runtime: ClientRuntime) -> None:
+    stale: Call = ("read_file", {"path": "widget.py", "offset": 1, "revision": "c" * 64})
+    shown = drive(runtime, READ, stale, READ)
+    assert [event.ok for event in shown if event.text is not None] == [True, False, True]
+
+
+def test_command_receipts_show_mode_and_project_changes(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    drive(
+        runtime,
+        ("run_command", {"command": "echo ok > receipt.txt"}),
+        ("run_command", {"command": "echo ok", "mode": "check"}),
+    )
+    events = map(json.loads, (runtime.folder.parent / "audit.jsonl").read_text().splitlines())
+    rows = [e for e in events if e["event"] == "tool_outcome" and e["op"] == "run_command"]
+    assert [e["exit_code"] for e in rows] == [0, 0]
+    assert [(e["mode"], e["changes"], e["incomplete"]) for e in rows] == [
+        ("shell", 1, False),
+        ("check", 0, False),
+    ]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_no_response_headers_before_deadline(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, *, stream: bool
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def delayed(_: httpx.Request) -> httpx.Response:
+        started.set()
+        release.wait(2)
+        finished.set()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "late"}}]})
+
+    clock = Mock(monotonic=lambda: 50.0 if started.is_set() else 0.0)
+    monkeypatch.setattr("jarvis.client.client.time", clock)
+    runtime.session.transport = httpx.MockTransport(delayed)
+    try:
+        with pytest.raises(GatewayError, match="deadline"):
+            runtime.model.chat([], [], timeout_s=49, on_delta=Mock() if stream else None)
+        assert started.is_set()
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert finished.wait(3)
+
+
+@pytest.mark.parametrize("guide", ["read_guide", "use_tools"])
+def test_guidance_respects_partial_tool_denials(runtime: ClientRuntime, guide: str) -> None:
+    denied = [guide, "web_read", "reddit_read", "reddit_search"]
+    cfg = config.Config.model_validate({"boundaries": {"classes": dict.fromkeys(denied, "deny")}})
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
+    client.model.chat = Mock(return_value={"role": "assistant", "content": "Done."})
+    client.agent.handle("Inspect", Hooks())
+    search = client.registry.get("web_search")
+    assert search
+    prompt = client.model.chat.call_args.args[0][0]["content"]
+    assert all(name not in prompt + search.description + search.first_note for name in denied)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_partial_gateway_body_stops_at_deadline(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, *, stream: bool
+) -> None:
+    waiting = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def body() -> Iterator[bytes]:
+        yield b"data: " if stream else b"{"
+        waiting.set()
+        release.wait(2)
+        finished.set()
+        yield b"late"
+
+    clock = Mock(monotonic=lambda: 50.0 if waiting.is_set() else 0.0)
+    monkeypatch.setattr("jarvis.client.client.time", clock)
+    runtime.session.transport = httpx.MockTransport(lambda _: httpx.Response(200, content=body()))
+    delivered = Mock()
+    try:
+        with pytest.raises(GatewayError, match="deadline"):
+            runtime.model.chat([], [], timeout_s=49, on_delta=delivered if stream else None)
+        assert waiting.is_set()
+        assert not finished.is_set()
+        delivered.assert_not_called()
+    finally:
+        release.set()
+        assert finished.wait(3)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_gateway_joins_bytes_across_reads(runtime: ClientRuntime, *, stream: bool) -> None:
+    data = b'{"choices":[{"message":{"content":"done"}}]}'
+    if stream:
+        data = b'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n'
+    runtime.session.transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, content=iter([data[:10], data[10:]]))
+    )
+    delivered = Mock()
+    answer = runtime.model.chat([], [], timeout_s=5, on_delta=delivered if stream else None)
+    assert answer["content"] == "done"
+    assert delivered.call_count == int(stream)

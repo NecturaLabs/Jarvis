@@ -351,9 +351,11 @@ def _review(
         if request:
             request.refused_files.add(rel.as_posix())
         return Result(
-            "Replacement needs interactive diff review. Use exact edits.",
+            "Replacement needs interactive diff review. Stop editing this file. "
+            "Commands and checks are blocked for this request.",
             ok=False,
             category="blocked",
+            reason="review_required",
         )
     if review and (replace or not gate.yolo):
         if not review(_preview(rel, before, data, str(args.get("reason", "")))):
@@ -371,6 +373,7 @@ def _review(
             "Read this whole file in the current request before editing.",
             ok=False,
             category="stale",
+            reason="read_required",
         )
     return None
 

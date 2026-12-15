@@ -418,6 +418,8 @@ class AgentLongRun(AgentUsage):
             )
             got = None
             for _ in range(2):  # once, and once more
+                if self._summary_timeout() <= 0:
+                    return summary, True, calls
                 calls += 1
                 got = self._summary_call(
                     WORK_SUMMARY_PROMPT.format(words=words), text, tokens=WORK_SUMMARY_TOKENS

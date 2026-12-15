@@ -85,8 +85,31 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
     outcomes: list[str] = []
+    receipts: list[dict[str, object]] = []
+
+    def record(event: dict[str, object]) -> None:
+        if event.get("event") == "tool_outcome" and event.get("version") == 1:
+            fields = (
+                "attempt",
+                "op",
+                "environment",
+                "phase",
+                "source",
+                "outcome",
+                "reason",
+                "mode",
+                "changes",
+                "incomplete",
+                "started",
+                "exit_code",
+                "certain",
+                "elapsed_ms",
+                "truncated",
+            )
+            receipts.append({key: event[key] for key in fields if key in event})
+
     try:
-        reply = runtime.agent.handle(prompt_text, Hooks(finished=outcomes.append))
+        reply = runtime.agent.handle(prompt_text, Hooks(finished=outcomes.append, recorded=record))
     except GatewayError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
@@ -96,6 +119,8 @@ def cmd_print(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         "reply": reply,
         "server": runtime.session.server,
         "checks": list(runtime.gate.journal.checks.values()),
+        "tool_outcomes": receipts,
+        "outcome": outcomes[-1] if outcomes else "unknown",
     }
     if outcomes and outcomes[-1] != "completed":
         args.print_answer["error"] = reply

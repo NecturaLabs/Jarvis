@@ -76,7 +76,13 @@ def _request(
     session: TokenSession, path: str, args: dict[str, Any], *, denied: frozenset[str] = frozenset()
 ) -> Result:
     if path == _READ_ROUTE and "reddit_read" in denied and reddit_thread(args["url"]):
-        return Result("Reddit read disabled.", origin=Origin.WEB, ok=False)
+        return Result(
+            "Reddit read disabled.",
+            origin=Origin.WEB,
+            ok=False,
+            category="denied",
+            reason="tool_disabled",
+        )
     try:
         response = session.request("POST", path, json_body=args)
         if response.is_error:
@@ -152,11 +158,18 @@ def _unreadable(session: TokenSession, args: dict[str, Any], text: str) -> Resul
 
 def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -> list[Operation]:
     """Offer public lookups. The gateway validates the same bounded schemas."""
+
+    def hint(tool: str, text: str) -> str:
+        return "" if tool in denied else text
+
     return [
         Operation(
             "reddit_search",
             "Find Reddit discussions, recommendations and experiences. Optionally limit to a "
-            "subreddit. Use reddit_read with a returned post_id for the post and comments.",
+            "subreddit."
+            + hint(
+                "reddit_read", " Use reddit_read with a returned post_id for the post and comments."
+            ),
             lookup_schema("reddit_search"),
             lambda args: _request(session, _REDDIT_SEARCH, args),
             side_effect=False,
@@ -169,7 +182,8 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
         ),
         Operation(
             "reddit_read",
-            "Read a Reddit post and top comments by post_id from reddit_search, not result number.",
+            "Read a Reddit post and top comments by post_id."
+            + hint("reddit_search", " Use the ID from reddit_search, not the result number."),
             lookup_schema("reddit_read"),
             lambda args: _request(session, _REDDIT_READ, args),
             side_effect=False,
@@ -183,8 +197,9 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
         Operation(
             "web_search",
             "Search the web for current information, news and sources. Use short search terms. "
-            "For Reddit use reddit_search. Use the results before searching "
-            "again. Read a source with web_read by full URL.",
+            "Use the results before searching again."
+            + hint("reddit_search", " For Reddit use reddit_search.")
+            + hint("web_read", " Read a source with web_read by full URL."),
             lookup_schema("web_search"),
             lambda args: _request(session, _SEARCH_ROUTE, args),
             side_effect=False,
@@ -193,8 +208,9 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
             slow=True,
             concurrent=True,
             first_note=(
-                "For a simple lookup, the search is complete. Answer now or web_read a "
-                "relevant URL. Report stale or unrelated results. Search again only for "
+                "For a simple lookup, the search is complete. Answer now"
+                + hint("web_read", " or web_read a relevant URL")
+                + ". Report stale or unrelated results. Search again only for "
                 "a different question or deeper research."
             ),
             hashed=frozenset({"query"}),
@@ -203,7 +219,7 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
         Operation(
             "web_read",
             "Read a public web page by full URL. Optional find selects relevant passages. "
-            "For Reddit post IDs use reddit_read.",
+            + hint("reddit_read", "For Reddit post IDs use reddit_read."),
             lookup_schema("web_read"),
             lambda args: _request(session, _READ_ROUTE, args, denied=denied),
             side_effect=False,

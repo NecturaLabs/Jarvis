@@ -122,6 +122,52 @@ class TesterRuntime:
         self.agent.set_system(_prompt(self.folder, self.registry, self.gate, self.options))
 
 
+def _project_guidance(registry: Registry) -> list[str]:
+    guidance = []
+    discovery = [name for name in ("list_files", "search_files") if registry.get(name)]
+    if discovery:
+        guidance.append("Discover paths with " + " and ".join(discovery) + ".")
+    if registry.get("write_file") and registry.get("read_file"):
+        guidance.append(
+            "Paths from shell output can block edits. Read the entire file with read_file "
+            "before each mode=edit. Use one unique exact match. Reread stale files. "
+            "After a denied edit, stop commands and report the blocker."
+        )
+    if registry.get("run_command"):
+        guidance.append(
+            "Use mode=check for a direct test command. Confirm tests ran, inspect failures "
+            "and review the final diff before claiming success."
+        )
+    return guidance
+
+
+def _research_guidance(registry: Registry) -> str:
+    research = [
+        name
+        for name in ("web_search", "web_read", "reddit_search", "reddit_read")
+        if registry.get(name) is not None
+    ]
+    return "Available research tools: " + ", ".join(research) if research else "Research disabled."
+
+
+def _available_tools(registry: Registry, *, local: bool) -> list[str]:
+    capabilities = []
+    if registry.get("use_tools"):
+        capabilities.append(
+            "Optional groups: " + ", ".join(g.name for g in registry.groups()) + "."
+        )
+    capabilities.append(_research_guidance(registry))
+    if local:
+        capabilities.append("Use relative paths. Review replacements.")
+    if local and registry.get("use_tools") and registry.get("read_guide"):
+        capabilities.append(
+            "For new UI or redesigns, first call "
+            "use_tools with guides and read_guide frontend_design. Use project_repair for "
+            "repairs, rendered_ui for browser checks and documentation for guides."
+        )
+    return capabilities
+
+
 def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
     local = opts.project_access and gate.allowed()
     mode = (
@@ -144,14 +190,10 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
     capabilities = [
         f"Channel: {opts.channel}. Permissions: {mode}.",
         "Local project access: " + ("available" if local else "unavailable"),
-        "Optional groups: " + ", ".join(g.name for g in registry.groups()) + ".",
     ]
-    if local:
-        capabilities.append(
-            "Use relative paths. Review replacements. For new UI or redesigns, first call "
-            "use_tools with guides and read_guide frontend_design. Use project_repair for "
-            "repairs, rendered_ui for browser checks and documentation for guides."
-        )
+    capabilities.extend(_available_tools(registry, local=local))
+    if local and not opts.read_only:
+        capabilities.extend(_project_guidance(registry))
     if opts.channel == "editor":
         capabilities.append(
             "No service changes."
@@ -353,6 +395,7 @@ def build_tester_runtime(
         session,
         on_warning=warn_cb,
         temperature=coding.temperature(active_cfg),
+        request_timeout_s=active_cfg.coding.request_timeout_s or active_cfg.model.request_timeout_s,
     )
     workspace = RemoteWorkspaceClient(session)
     spotify = GatewaySpotifyClient(session)

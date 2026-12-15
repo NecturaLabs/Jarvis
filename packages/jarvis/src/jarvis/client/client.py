@@ -33,6 +33,7 @@ from jarvis.artifacts import (
 )
 from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
+from jarvis.client.exchange import Exchange
 from jarvis.client.timestamps import format_clock
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
@@ -57,7 +58,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
@@ -662,6 +663,8 @@ def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
 
 @dataclass(slots=True)
 class _StreamState:
+    deadline: float
+    on_delta: Callable[[Delta], None]
     content: str = ""
     thinking: str = ""
     calls: dict[int, dict[str, Any]] = field(default_factory=dict)
@@ -669,7 +672,11 @@ class _StreamState:
     usage: dict[str, Any] = field(default_factory=dict)
     timings: dict[str, Any] = field(default_factory=dict)
 
-    def _feed_tool_calls(self, tcalls: list[object], on_delta: Callable[[Delta], None]) -> None:
+    def deliver(self, delta: Delta) -> None:
+        _time_left(self.deadline)
+        self.on_delta(delta)
+
+    def _feed_tool_calls(self, tcalls: list[object]) -> None:
         for piece in tcalls:
             if not isinstance(piece, dict):
                 continue
@@ -689,9 +696,9 @@ class _StreamState:
                 slot["function"]["name"] += name
             if args:
                 slot["function"]["arguments"] += args
-            on_delta(Delta(call=idx, name=name, arguments=args))
+            self.deliver(Delta(call=idx, name=name, arguments=args))
 
-    def feed(self, event: dict[str, Any], on_delta: Callable[[Delta], None]) -> None:
+    def feed(self, event: dict[str, Any]) -> None:
         if isinstance(event.get("usage"), dict):
             self.usage = event["usage"]
         if isinstance(event.get("timings"), dict):
@@ -708,14 +715,14 @@ class _StreamState:
         thought = delta.get("reasoning_content")
         if isinstance(thought, str) and thought:
             self.thinking += thought
-            on_delta(Delta(thinking=True, thought=len(thought)))
+            self.deliver(Delta(thinking=True, thought=len(thought)))
         text = delta.get("content")
         if isinstance(text, str) and text:
             self.content += text
-            on_delta(Delta(text=text))
+            self.deliver(Delta(text=text))
         tcalls = delta.get("tool_calls")
         if isinstance(tcalls, list):
-            self._feed_tool_calls(tcalls, on_delta)
+            self._feed_tool_calls(tcalls)
 
     def message(self) -> dict[str, Any]:
         out: dict[str, Any] = {"role": "assistant", "content": self.content}
@@ -765,6 +772,13 @@ def _generation_error(response: httpx.Response, now: float) -> GatewayError:
     if code == "busy" and before_dispatch and re.fullmatch(r"[0-9]{1,5}", delay):
         error.retry_after = int(delay)
     return error
+
+
+def _time_left(deadline: float) -> float:
+    _cancelled()
+    if (remaining := deadline - time.monotonic()) <= 0:
+        raise GatewayError("The request deadline passed. Check progress.", code="timeout")
+    return remaining
 
 
 class GatewayModel:
@@ -880,13 +894,13 @@ class GatewayModel:
         load_s: float = 0.0,
         thinking: Thinking | None = None,
     ) -> dict[str, Any]:
-        """Send one chat completion to `/gateway/v1/chat/completions`.
-
-        Quota refusals are final.
+        """Send one gateway generation. Quota refusals are final.
 
         Raises:
             GatewayError: the gateway refused or interrupted the generation.
         """
+        cap = self.request_timeout_s + load_s
+        deadline = time.monotonic() + (cap if timeout_s is None else min(cap, timeout_s))
         body: dict[str, Any] = {
             "messages": messages,
             "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
@@ -908,35 +922,30 @@ class GatewayModel:
         if on_delta is not None:
             body["stream"] = True
         payload = cast("dict[str, Any]", unbroken_json(body))
-        base_timeout = self.request_timeout_s + load_s
-        timeout = min(base_timeout, timeout_s or base_timeout)
         try:
-            return self._generate(payload, timeout, on_delta)
+            answer = self._generate(payload, deadline, on_delta)
+            _time_left(deadline)
         except GatewayError as exc:
             if self.on_failure is None:
                 raise
             self.on_failure(exc)
             raise GatewayError("Gateway generation failed.") from None
+        return answer
 
     def _generate(
-        self, payload: dict[str, Any], timeout: float, on_delta: Callable[[Delta], None] | None
+        self, payload: dict[str, Any], deadline: float, on_delta: Callable[[Delta], None] | None
     ) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout
         refreshed = False
         max_waits, max_delay = 2, 10
         waits = 0
         while True:
-            _cancelled()
+            _time_left(deadline)
             cred = self.session.current()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise GatewayError(
-                    "The request deadline passed. Inspect progress before continuing."
-                )
             try:
-                if on_delta is None:
-                    return self._chat_whole(cred, payload, remaining)
-                return self._chat_stream(cred, payload, remaining, on_delta)
+                return self._receive(cred, payload, deadline, on_delta)
+            except (httpx.HTTPError, OSError) as exc:
+                msg = f"Could not reach {cred.server}: {exc}"
+                raise GatewayError(msg, code="network") from exc
             except GatewayError as exc:
                 if exc.status == HTTPStatus.UNAUTHORIZED and not refreshed:
                     refreshed = True
@@ -952,23 +961,45 @@ class GatewayModel:
                     _cancelled()
                     time.sleep(min(left, 0.1))
 
-    def _chat_whole(
-        self, cred: creds_mod.Credentials, payload: dict[str, Any], timeout: float
+    def _receive(
+        self,
+        cred: creds_mod.Credentials,
+        payload: dict[str, Any],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
     ) -> dict[str, Any]:
-        try:
-            with _http_client(
-                cred.server,
-                timeout=timeout,
-                bearer=cred.access_token,
-                transport=self.session.transport,
-            ) as client:
-                resp = client.post("/gateway/v1/chat/completions", json=payload)
-        except httpx.HTTPError as exc:
-            msg = f"Could not reach {cred.server}: {exc}"
-            raise GatewayError(msg, code="network") from exc
-        self._note_warning(resp)
-        if resp.is_error:
-            raise _generation_error(resp, self._clock())
+        @contextlib.contextmanager
+        def send() -> Generator[httpx.Response]:
+            with (
+                _http_client(
+                    cred.server,
+                    timeout=_time_left(deadline),
+                    bearer=cred.access_token,
+                    transport=self.session.transport,
+                ) as client,
+                client.stream("POST", "/gateway/v1/chat/completions", json=payload) as response,
+            ):
+                yield response
+
+        exchange = Exchange(send, lambda: _time_left(deadline), _interrupt)
+        with exchange as source:
+            self._note_warning(source)
+            headers = source.headers.copy()
+            headers.pop("content-encoding", None)
+            resp = httpx.Response(source.status_code, headers=headers, content=exchange.body())
+            if source.is_error or on_delta is None:
+                resp.read()
+                if source.is_error:
+                    raise _generation_error(resp, self._clock())
+                return self._whole(resp)
+            state = _StreamState(deadline, on_delta)
+            self._consume_sse(resp, state)
+            if self.on_failure and state.finish_reason not in {"stop", "tool_calls", "length"}:
+                raise GatewayError("Incomplete gateway reply.")
+            return state.message()
+
+    @staticmethod
+    def _whole(resp: httpx.Response) -> dict[str, Any]:
         try:
             data = resp.json()
             choice = data["choices"][0]
@@ -984,15 +1015,10 @@ class GatewayModel:
             answer["timings"] = data["timings"]
         return answer
 
-    def _consume_sse(
-        self, resp: httpx.Response, state: _StreamState, on_delta: Callable[[Delta], None]
-    ) -> None:
-        self._note_warning(resp)
-        if resp.is_error:
-            resp.read()
-            raise _generation_error(resp, self._clock())
+    @staticmethod
+    def _consume_sse(resp: httpx.Response, state: _StreamState) -> None:
         for line in resp.iter_lines():
-            _cancelled()
+            _time_left(state.deadline)
             if not line.startswith("data:"):
                 continue
             chunk = line.removeprefix("data:").strip()
@@ -1005,35 +1031,9 @@ class GatewayModel:
                 raise GatewayError(msg) from exc
             if not isinstance(event, dict) or "error" in event:
                 raise GatewayError("Gateway reported an invalid or failed stream.")
-            state.feed(event, on_delta)
+            state.feed(event)
         msg = "Gateway closed the stream before the answer finished."
         raise GatewayError(msg)
-
-    def _chat_stream(
-        self,
-        cred: creds_mod.Credentials,
-        payload: dict[str, Any],
-        timeout: float,
-        on_delta: Callable[[Delta], None],
-    ) -> dict[str, Any]:
-        state = _StreamState()
-        try:
-            with (
-                _http_client(
-                    cred.server,
-                    timeout=timeout,
-                    bearer=cred.access_token,
-                    transport=self.session.transport,
-                ) as client,
-                client.stream("POST", "/gateway/v1/chat/completions", json=payload) as resp,
-            ):
-                self._consume_sse(resp, state, on_delta)
-                if self.on_failure and state.finish_reason not in {"stop", "tool_calls", "length"}:
-                    raise GatewayError("Incomplete gateway reply.")
-        except httpx.HTTPError as exc:
-            msg = f"Could not reach {cred.server}: {exc}"
-            raise GatewayError(msg, code="network") from exc
-        return state.message()
 
 
 class RemoteWorkspaceClient:

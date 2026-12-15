@@ -427,6 +427,7 @@ class Agent(AgentSteps):
             started,
             Cues(hooks, self._still_waiting_s),
             limit_s=self._limits.max_seconds,
+            client=self._registry.client,
             first=1 + len(remembered),
             foreign=foreign,
             pc_words=[text] if foreign else [],  # outside text, if the owner takes it over

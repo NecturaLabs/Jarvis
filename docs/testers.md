@@ -85,6 +85,28 @@ Every file it writes is shown with its path and size. `jarvis --yolo` skips the 
 command question, prints a warning and logs each command. Every model call, answer and refusal is kept in the
 tester's local log. A command stops after 180 seconds unless `[coding.shell]` says otherwise.
 
+## Reading CLI results
+
+`jarvis --agent -p` reports how the request ended in `outcome`. Running out of
+time, steps or tool calls fails the request even if earlier commands succeeded.
+Each model call uses `coding.request_timeout_s` (600 seconds by default) within
+the remaining request time. The shell has its own timeout.
+
+Each entry in `tool_outcomes` identifies an attempt by ID and operation. Inspect
+`started`, `outcome`, `source` and `reason` to distinguish a refused operation
+from a process that ran and failed. The receipts omit arguments and output. For commands that ran, `mode` identifies a
+shell or direct check, `changes` counts observed paths and `incomplete` flags gaps in the inventory.
+A verified `exit` in `checks` confirms only the direct process exit code. Check
+that the intended tests ran and covered the change.
+
+A path taken from command output can trigger `outside_target` even with
+`--yolo`. Jarvis can discover files with the project listing and search tools,
+read a complete file and propose an exact edit. A stale read can be refreshed.
+A denied edit blocks commands, including checks, for the rest of the request
+(`edit_denied`). Read-only inspection remains available.
+
+## Remote files
+
 When asking Jarvis to work on remote files, name the remote workspace or document.
 A local refusal never grants permission to write remotely. The CLI creates new
 files without overwriting. For changes and deletions it first reads the complete

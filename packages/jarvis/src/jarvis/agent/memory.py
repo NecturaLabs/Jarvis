@@ -20,7 +20,7 @@ from jarvis.agent.constants import (
 from jarvis.agent.content import message_text
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
 from jarvis.model import ModelCancelledError, Thinking
-from jarvis.operations import REMEMBERED, Result
+from jarvis.operations import REMEMBERED, Result, current_request
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.transcript import new_session_id
 
@@ -229,6 +229,12 @@ class AgentMemory(AgentBase):
         except ModelCancelledError:
             return None  # stopped while it waited for the model's turn: it drops turns instead
 
+    def _summary_timeout(self) -> float:
+        request = current_request()
+        if self._registry.client and request is not None:
+            return min(self._limits.max_seconds, request.time_left())
+        return self._limits.max_seconds
+
     def _summary_call(self, system: str, text: str, *, tokens: int) -> str | None:
         """Ask the model, with no tools, for a summary of `text`; None when it fails.
 
@@ -240,10 +246,13 @@ class AgentMemory(AgentBase):
         self._primed = ""  # the server's cache now holds the summary's prompt
         try:
             with self._model_turn():
+                timeout = self._summary_timeout()
+                if timeout <= 0:
+                    return None
                 message = self._model.chat(
                     [{"role": "system", "content": system}, {"role": "user", "content": text}],
                     [],
-                    timeout_s=self._limits.max_seconds,
+                    timeout_s=timeout,
                     max_tokens=tokens,
                 )
         except ModelCancelledError:
@@ -352,8 +361,8 @@ class AgentMemory(AgentBase):
         """Fold the older turns into the summary once a reply outgrew the budget, else drop them.
 
         It runs after the reply is written, while it plays, and only after a request whose model
-        call returned (so the model is in), on the summary's own time, not the request's; never
-        after a request heard in PC audio (it adds nothing to the conversation) or one stopped.
+        call returned. Clients keep the request deadline. The host takes its own time. Skip
+        a request heard in PC audio (it adds nothing to the conversation) or one stopped.
         """
         if not turn.answered or turn.foreign or hooks.cancelled():
             return

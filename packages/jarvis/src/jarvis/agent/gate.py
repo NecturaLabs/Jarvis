@@ -188,6 +188,7 @@ def _came_from(origin: str, *, target: bool) -> Result:
         ),
         ok=False,
         source=origin,
+        reason="outside_target" if target else "outside_effect",
         spoken=f"That came from {source}, not from you; say it yourself if you want it.",
     )
 
@@ -405,6 +406,11 @@ class AgentGate(AgentWords):
         elif result.category == "stale" and item.op.name.startswith(("workspace_", "artifact_")):
             turn.seen.difference_update(turn.reads | {key})
             turn.reads.clear()
+        elif result.category == "stale" and item.op.name in {"read_file", "list_files"}:
+            path = Path(item.args.get("path", ".")).as_posix()
+            if item.op.name == "read_file":
+                request.inspections.pop(path, None)
+            turn.seen.difference_update(turn.pages.pop(path, set()))
         elif result.category == "stale" and item.op.name == "write_file":
             path = Path(item.args["path"]).as_posix()
             turn.stale[key] = (path, request.inspections.get(path))
@@ -470,7 +476,9 @@ class AgentGate(AgentWords):
         )
         elapsed = max(0.0, time.monotonic() - began)
         place = (
-            "remote" if op.startswith(("workspace_", "artifact_", "spotify_", "web_")) else "local"
+            "remote"
+            if op.startswith(("workspace_", "artifact_", "spotify_", "web_", "reddit_"))
+            else "local"
         )
         self._audit.record(
             "tool_outcome",
@@ -480,6 +488,10 @@ class AgentGate(AgentWords):
             environment=place,
             phase="run" if started else "gate",
             source=result.source or result.origin.value,
+            reason=result.reason or result.category or category,
+            mode=result.command_mode,
+            changes=result.changes,
+            incomplete=result.incomplete,
             authorization="allowed" if started else "withheld",
             started=started,
             outcome=category,
@@ -526,11 +538,13 @@ class AgentGate(AgentWords):
             return self._decided(call, hooks, turn)
         turn.calls += 1
         if turn.calls > self._call_cap(turn):
+            turn.failed = turn.failed or turn.client
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. Tell the owner "
                 "what is left.",
                 ok=False,
+                reason="tool_budget",
             )
         if self._clock() - turn.started > turn.limit_s:
             return Result(
@@ -800,6 +814,9 @@ class AgentGate(AgentWords):
         turn.seen.add(asked_for)
         if not op.side_effect:
             turn.reads.add(asked_for)
+            if turn.client and op.name in {"read_file", "list_files"}:
+                path = Path(args.get("path", ".")).as_posix()
+                turn.pages.setdefault(path, set()).add(asked_for)
         else:
             turn.acted_by[asked_for] = turn.acted  # one more once it ran (`_note_tried`)
             turn.asked[id(call)] = asked_for

@@ -601,6 +601,10 @@ class Result:
     exit_code: int | None = None
     truncated: bool = False
     elapsed: float | None = None
+    reason: str = ""  # Stable receipt code, never command text or a file path.
+    command_mode: str = ""
+    changes: int | None = None
+    incomplete: bool | None = None
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""

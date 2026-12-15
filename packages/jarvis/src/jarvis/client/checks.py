@@ -109,6 +109,11 @@ def _approved(gate: CommandGate, args: dict[str, Any]) -> bool:
     return gate.approve(str(args["command"])) and gate.allowed()
 
 
+def _blocked(gate: CommandGate, key: str, *, check: bool) -> None:
+    if check:
+        gate.journal.observe(key, "exit", "blocked", "not started", "")
+
+
 def execute(
     root: Path, gate: CommandGate, timeout: int, args: dict[str, Any], run: Callable[..., Result]
 ) -> Result:
@@ -116,18 +121,23 @@ def execute(
     command = str(args["command"])
     check = args.get("mode") == "check"
     request = current_request()
+    key = action_hash("run_command", args)
+    journal = gate.journal
     if request and "write_file" in request.blocked:
+        _blocked(gate, key, check=check)
         return Result(
-            "A local edit was denied. Do not bypass it with a command.", ok=False, category="denied"
+            "An edit was denied. Commands and checks are blocked for the rest of this request. "
+            "Report what remains unverified. Do not retry or redirect the action.",
+            ok=False,
+            category="denied",
+            reason="edit_denied",
+            command_mode="check" if check else "shell",
         )
     if check and (invalid := _invalid_check(command)):
         return invalid
-    key = action_hash("run_command", args)
-    journal = gate.journal
 
     if not _approved(gate, args):
-        if check:
-            journal.observe(key, "exit", "blocked", "not started", "")
+        _blocked(gate, key, check=check)
         return Result("Command refused. Do not work around it.", ok=False, category="denied")
     old = inventory(root)
     journal.begin("run_command", digest((key + old.key).encode()) if check else key)
@@ -162,13 +172,20 @@ def execute(
     else:
         journal.observe(key, "shell", "unverified", str(result.exit_code), new.key)
     note = (
-        "Direct process exit only." if check else "Shell exit only. Pipeline stages are unverified."
+        "Direct process exit only. Confirm tests ran and inspect failures."
+        if check
+        else "Shell exit only. Pipeline stages are unverified."
     )
-    if changed or gaps:
-        note += f" {len(changed)} project changes. Shell changes cannot be restored."
+    note += f" {len(changed)} project changes observed. Shell changes cannot be restored."
     if gaps:
         note += " Inventory incomplete."
-    return replace(result, note=f"{result.note} {note}".strip())
+    return replace(
+        result,
+        note=f"{result.note} {note}".strip(),
+        command_mode="check" if check else "shell",
+        changes=len(changed),
+        incomplete=gaps,
+    )
 
 
 def _outputs(old: Inventory, new: Inventory) -> dict[str, str]:

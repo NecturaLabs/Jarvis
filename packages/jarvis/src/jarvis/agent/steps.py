@@ -144,7 +144,7 @@ class AgentSteps(AgentCalls):
 
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         """Let the model work through the request within the step and time limits."""
-        if self._model.is_loaded() is False:
+        if self._model.is_loaded() is False and not turn.client:
             turn.limit_s += COLD_LOAD_S
             turn.cold = True
             turn.cues.start()
@@ -157,7 +157,6 @@ class AgentSteps(AgentCalls):
                     turn.stopped = True
                     return stopped_words(turn, hooks)
                 if self._clock() - turn.started > turn.limit_s:
-                    turn.failed = not turn.succeeded
                     return out_of_time(turn)
                 self._take_steering(turn, hooks)
                 at_lookup_cap = self._lookups_left(turn) == 0
@@ -328,6 +327,8 @@ class AgentSteps(AgentCalls):
         turn.told = False  # no line said about this step's work yet
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
+        if self._registry.client and turn.request and "write_file" in turn.request.blocked:
+            tools = [tool for tool in tools if tool["function"]["name"] != "run_command"]
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         if turn.stopped:  # stopped while the work so far was condensed
             return stopped_words(turn, hooks)
@@ -338,6 +339,9 @@ class AgentSteps(AgentCalls):
         try:
             with self._model_turn():  # other requests may have the model between our calls
                 began = turn.step_began = self._clock()  # our turn came: the call starts now
+                remaining = turn.limit_s - (began - turn.started)
+                if self._registry.client and remaining <= 0:
+                    return out_of_time(turn)
                 message = self._model.chat(
                     turn.messages,
                     tools,
@@ -346,9 +350,11 @@ class AgentSteps(AgentCalls):
                     else (
                         self._limits.require_initial_tool and not only_answer and not turn.actions
                     ),
-                    timeout_s=max(
+                    timeout_s=remaining
+                    if self._registry.client
+                    else max(
                         AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
-                        turn.limit_s - (began - turn.started),
+                        remaining,
                     ),
                     on_delta=on_delta,
                     max_tokens=self._limits.reply_tokens,
@@ -365,6 +371,8 @@ class AgentSteps(AgentCalls):
         cancelled = hooks.cancelled()  # waits while words said over Jarvis are heard out
         if message is None or cancelled:
             return self._unanswered(turn, hooks, stream, cancelled=cancelled)
+        if turn.client and self._clock() - turn.started >= turn.limit_s:
+            return out_of_time(turn)
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)
@@ -382,7 +390,14 @@ class AgentSteps(AgentCalls):
                 mode=str(self._mode),
                 heard=turn.request is not None and Origin.PC_AUDIO.value in turn.request.outside,
             )
-        calls = self._unique(objs(message.get("tool_calls")), hooks, only_answer=only_answer)
+        proposed = objs(message.get("tool_calls"))
+        if (
+            turn.client
+            and only_answer
+            and any(obj(call.get("function")).get("name") != NO_ACTION for call in proposed)
+        ):
+            turn.failed = True
+        calls = self._unique(proposed, hooks, only_answer=only_answer)
         return self._answered(turn, hooks, message, calls)
 
     def _answered(

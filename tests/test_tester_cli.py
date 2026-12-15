@@ -2135,3 +2135,50 @@ def test_usage_command_respects_clock_without_changing_raw_resets(
     reset = args.usage_answer["five_hours"]["resets_at"]
     assert reset == 1_800_000_000
     assert format_local_reset(reset, time_format=settings.time_format) in report
+
+
+def test_one_shot_returns_safe_receipts_for_denied_write(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "widget.py").write_text("old")
+    calls = iter(
+        [
+            ("run_command", {"command": "echo widget.py"}),
+            ("read_file", {"path": "widget.py"}),
+            ("write_file", {"path": "widget.py", "mode": "edit", "find": "old", "content": "new"}),
+            ("run_command", {"command": "echo sensitive_marker", "mode": "check"}),
+        ]
+    )
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "test"}]})
+        item = next(calls, None)
+        message: dict[str, object] = {"role": "assistant", "content": "Stopped."}
+        if item:
+            name, args = item
+            message["content"] = ""
+            message["tool_calls"] = [
+                {
+                    "id": str(len(json.loads(req.content)["messages"])),
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+            ]
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    parser = user_cli.build_parser()
+    args = parser.parse_args(
+        ["--agent", "--yolo", "--folder", str(root), "-p", "Repair the project"]
+    )
+    ctx = CliContext(state_dir=signed_client.state_dir, transport=httpx.MockTransport(respond))
+    dispatch(args, parser, ctx=ctx)
+    receipts = args.print_answer["tool_outcomes"]
+    assert [r["op"] for r in receipts] == ["run_command", "read_file", "write_file", "run_command"]
+    assert [r["reason"] for r in receipts[-2:]] == ["outside_target", "edit_denied"]
+    assert "sensitive_marker" not in json.dumps(receipts)
+    assert "widget.py" not in json.dumps(receipts)
+    assert (root / "widget.py").read_text() == "old"

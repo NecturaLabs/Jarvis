@@ -94,10 +94,13 @@ def outcome_of(turn: TurnState) -> Outcome:
 
 def out_of_time(turn: TurnState) -> str:
     """Say that the request ran out of time, and what it did first if it acted."""
+    turn.failed = turn.failed or turn.client or not turn.succeeded
     if not turn.succeeded:
         said = TOO_LONG
     elif turn.done:
         said = f"{turn.done[-1]} {RAN_OUT}"
+    elif turn.client and turn.won == {"run_command"}:
+        said = f"I ran a command. {RAN_OUT}"
     else:
         said = ACTED_THEN_TOO_LONG
     return f"{said} {MAYBE_FIRST}" if turn.uncertain else said
@@ -114,13 +117,17 @@ def nothing_said(turn: TurnState) -> str:
 
 def too_many_steps(turn: TurnState) -> str:
     """Say that the request took too many steps (or went nowhere), and what it did first."""
+    turn.failed = turn.failed or turn.client
     said = NO_PROGRESS if turn.stalled else TOO_MANY_STEPS
     return after_acting(turn, said) if turn.succeeded or turn.uncertain else said
 
 
 def after_acting(turn: TurnState, said: str) -> str:
     """Put what an action already did, or may have done, before `said`: it is not asked twice."""
-    first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
+    fallback = (
+        "I ran a command first." if turn.client and turn.won == {"run_command"} else ACTED_FIRST
+    )
+    first = [turn.done[-1] if turn.done else fallback] if turn.succeeded else []
     return " ".join([*first, *([MAYBE_FIRST] if turn.uncertain else []), said])
 
 

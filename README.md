@@ -362,6 +362,10 @@ For scripts, add `--agent` to a noninteractive command, or set `JARVIS_AGENT_FOR
 the answer is then one line of JSON with `command`, `ok` and `exit`, plus the command's own keys or its output
 lines. Colour appears only on a terminal, and never with `NO_COLOR` set. The `jarvis-cli` skill lists the keys.
 
+For `jarvis --agent -p`, inspect `outcome`, `tool_outcomes` and `checks` separately.
+A completed request can still contain a refused edit or a failed check.
+[Reading CLI results](docs/testers.md#reading-cli-results) explains the fields.
+
 ## Docs
 
 - [docs/README.md](docs/README.md): the map of every document, and how far to trust each kind

@@ -132,6 +132,24 @@ checks package isolation. It publishes no CLI files.
    terminal attempt counts. The historical call metric excludes ordinary non-OK
    results. Never infer the reason for a refusal from a count.
 
+### Compare CLI builds
+
+1. Pin the installed wheel, engine, weights, context, effort, deadlines and
+   tool limits. Check the delivered task text against the enforced time limit.
+   Stop before inference if they disagree. Disable unavailable operations in
+   the isolated client configuration.
+2. In a disposable workspace, collect a blank submission and a reference change
+   with the same collector as the CLI. Compare the changed files in the workspace,
+   archive and fresh verifier. Cover additions, removals and missing outputs.
+   Keep reference code and tests out of the agent environment.
+3. Save the original CLI JSON, process exit, request timestamps and grader
+   result separately. Count started tools from receipts. Keep refused edits,
+   skipped checks, timeouts, failed patches and grader errors separate.
+4. Wait for the last model request to finish or confirm cancellation before
+   starting another case. Exclude setup errors, overlapping calls, conflicting
+   budgets and invalid grades from comparisons. Keep the raw records intact.
+   Compare only matching cases with complete evidence.
+
 ### CLI routing sample
 
 A local Ask run used the same model, high reasoning effort, 65,536-token context,
