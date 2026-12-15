@@ -3296,6 +3296,14 @@ export function App() {
               setRenameError("");
               setRenamingFile(file);
             }}
+            onUploadDocument={async (body) => {
+              const epoch = sessionEpochRef.current;
+              const current = filesDirReqRef.current;
+              await api("/api/files/create", body);
+              if (epoch === sessionEpochRef.current && current === filesDirReqRef.current) {
+                await loadWorkspaceDir(filesPath);
+              }
+            }}
             onSaveFile={async (file, content) => {
               const updated = (await (
                 await api("/api/files/save", {

@@ -169,6 +169,15 @@ The same device credentials protect the following routes under `/gateway/v1/`.
 
 ### Artifacts and read-only sharing
 
+In Files, use Upload to add a PDF, DOCX or XLSX file of up to 16 MiB to the
+current folder. Uploads go to your server workspace, count toward the upload
+limit and never replace an existing file. Use Ask Jarvis on the file to request
+a separate edited copy. Download it from Files. Both chat modes can make
+simple forms and change fields. The same [format limits](reference/chat.md#local-document-copies)
+apply as in the CLI. PDF pattern removal requires the host's Poppler tools.
+Review the copy for missed values before sharing. Tool cards omit the document
+arguments, but anything typed in chat is still part of the conversation.
+
 Each sandboxed account has an **Artifacts** view backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
 Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
@@ -201,7 +210,7 @@ as curl can use public HTTP and HTTPS through a per-command proxy. The command h
 and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
 programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
-and linters, jq and curl, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
+and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot
 read the PC's hardware details under /proc. A seccomp filter refuses kernel interfaces no command
 needs and kernel exploits keep using: io_uring, the key rings, BPF, userfaultfd, perf events, `AF_VSOCK`

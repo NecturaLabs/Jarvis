@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Web chat can create, edit and redact PDF, Word and Excel copies in Files.
+  The upload button accepts one document up to 16 MiB and keeps existing files.
+
 - The CLI can create simple PDF, Word and Excel forms, change text or fields in
   a separate copy and remove common identifiers locally. A cleared field stays
   empty. Inline redactions use `[REDACTED]`. PDF pattern removal produces flat pages.

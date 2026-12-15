@@ -286,3 +286,13 @@ def test_worker_loads_both_packages_without_importing_the_workspace(
             for path in paths
         )
     assert "-P" in cmd[cmd.index("/jarvis/venv/bin/python") :]
+
+
+def test_profile_includes_pdf_readers_but_excludes_unrelated_programs(tmp_path: Path) -> None:
+    usr, records = _usr(tmp_path)
+    programs = {"pdftoppm", "pdftotext", "pdfimages"}
+    for name in programs | {"pdfunite"}:
+        (usr / "bin" / name).write_text("reader")
+    shown = _shown(usrview.build(usr, records))
+    assert {str(usr / "bin" / name) for name in programs} <= shown
+    assert str(usr / "bin/pdfunite") not in shown

@@ -9,7 +9,6 @@ from jarvis.client import document_create, documents, forms, office
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis.client.gate import CommandGate
     from jarvis.operations import Operation
 
 
@@ -34,7 +33,7 @@ def _edit(data: bytes, ext: str, args: dict[str, Any]) -> tuple[bytes, str]:
     )
 
 
-def operations(root: Path, gate: CommandGate) -> list[Operation]:
+def operations(root: Path, gate: documents.Access) -> list[Operation]:
     """Expose creation and editing independently of automatic field detection."""
     value = {"type": "string", "maxLength": 512}
     number = {"type": "integer", "minimum": 0, "maximum": 14400}

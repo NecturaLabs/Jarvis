@@ -18,7 +18,6 @@ from jarvis.client.document_create import NAMESPACES, SPACE
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis.client.gate import CommandGate
     from jarvis.operations import Operation
 
 _W = "{" + NAMESPACES["w"] + "}"
@@ -331,7 +330,7 @@ def excel(data: bytes, fields: set[str]) -> documents.Conversion:
     return output, units, counts
 
 
-def operations(root: Path, access: CommandGate) -> list[Operation]:
+def operations(root: Path, access: documents.Access) -> list[Operation]:
     """Expose two independent permission classes."""
     return [
         documents.operation(

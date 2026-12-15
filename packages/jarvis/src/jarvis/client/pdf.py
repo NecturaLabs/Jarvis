@@ -176,7 +176,7 @@ def redact(data: bytes, fields: set[str]) -> documents.Conversion:
     return result, len(pages), counts
 
 
-def operation(root: Path, access: gate.CommandGate) -> Operation:
+def operation(root: Path, access: documents.Access) -> Operation:
     """Register isolated PDF redaction."""
     return documents.operation(
         root,

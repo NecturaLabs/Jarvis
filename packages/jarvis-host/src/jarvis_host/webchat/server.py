@@ -105,6 +105,8 @@ LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
+# Base64 of a 16 MiB document plus a bounded path and JSON envelope.
+MAX_DOCUMENT_BODY = 4 * ((16 * 1024 * 1024 + 2) // 3) + 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -775,7 +777,6 @@ class Handler(HttpHandler):
                 if self.path
                 in {
                     "/api/files/save",
-                    "/api/files/create",
                     "/api/artifacts/create",
                     "/api/artifacts/save",
                 }
@@ -797,6 +798,14 @@ class Handler(HttpHandler):
             self._viewer_logout()
         elif self.path == "/api/transcribe":
             self._transcribe()
+        elif self.path == "/api/files/create":
+            if user := self._admitted():
+                try:
+                    body = self._body(max_bytes=MAX_DOCUMENT_BODY)
+                except ValueError, TypeError, TimeoutError:
+                    self._error(HTTPStatus.BAD_REQUEST, "Invalid workspace upload.")
+                else:
+                    self._post_for(user, body)
         elif self.path == "/api/image":
             self._upload_image()
         else:
