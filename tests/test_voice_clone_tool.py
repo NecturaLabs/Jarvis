@@ -354,3 +354,21 @@ def test_bad_fingerprints_fail_before_judging(
     monkeypatch.setattr(voice_clone, "_needs", lambda *_: None)
     monkeypatch.setattr(voice_clone, "Judges", lambda _: object())
     assert voice_clone.main(["eval", "bad", str(wav), "--unchecked"]) == 1
+
+
+@pytest.mark.parametrize("engine", ["bluetts", "pockettts"])
+def test_speech_only_names_missing_detector(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], engine: str
+) -> None:
+    assert voice_clone.main(["build", "demo", "--mic", "--engine", engine, "--speech-only"]) == 1
+    assert str(data_dir / "vad/silero_vad.onnx") in capsys.readouterr().err
+
+
+def test_exact_prompt_refuses_speech_mask(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = data_dir / "prepared.wav"
+    path.touch()
+    args = ["build", "demo", str(path), "--engine", "pockettts", "--exact-prompt", "--speech-only"]
+    assert voice_clone.main(args) == 1
+    assert "without selection or processing" in capsys.readouterr().err

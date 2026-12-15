@@ -26,7 +26,7 @@ from jarvis_host.cloning.judges import (
     unit,
     voiced,
 )
-from jarvis_host.cloning.recordings import at_16k
+from jarvis_host.cloning.recordings import PEAK_LIMIT, at_16k, quiet_cut
 from jarvis_host.cloning.voice import FADE_MS, REF_LEVEL_DB, THREADS, fade_edges
 
 if TYPE_CHECKING:
@@ -45,7 +45,6 @@ MIMI_ENCODER = "mimi_encoder.onnx"
 POCKET_RATE = 24000
 PROMPT_S = 10.0  # default audio prompt duration encoded into voice_embeddings
 PROMPT_GAP_S = 0.12  # natural pause between concatenated prompt clips
-_PEAK_LIMIT = 0.95
 _SPEAKER_CACHE_MAX = 16
 _MIN_CANDIDATE_DELTA_S = 1.5
 _ALT_WINDOW_MIN_CLIPS = 8
@@ -96,9 +95,9 @@ class PocketEncoder:
                 wav = wav.copy()
                 wav *= np.float32(10.0 ** (level_db / 20.0) / rms)
         peak = float(np.abs(wav).max()) if wav.size else 0.0
-        if peak > _PEAK_LIMIT:
+        if peak > PEAK_LIMIT:
             wav = wav.copy()
-            wav *= np.float32(_PEAK_LIMIT / peak)
+            wav *= np.float32(PEAK_LIMIT / peak)
         out = self._session.run(None, {"audio": wav[None, None, :].astype(np.float32)})[0]
         return np.asarray(out, dtype=np.float32)
 
@@ -106,14 +105,15 @@ class PocketEncoder:
     def _fit_segment(
         seg: NDArray[np.float32], total: int, limit: int, gap_len: int, *, has_used: bool
     ) -> NDArray[np.float32] | None:
-        if not has_used:
-            return fade_edges(seg[:limit], POCKET_RATE, FADE_MS) if len(seg) > limit else seg
-        if total + gap_len + len(seg) <= limit:
+        budget = limit - total - (gap_len if has_used else 0)
+        if len(seg) <= budget:
             return seg
-        if total >= int(0.75 * limit):
+        if has_used and (total >= int(0.75 * limit) or budget < POCKET_RATE):
             return None
-        rem = limit - total - gap_len
-        return fade_edges(seg[:rem], POCKET_RATE, FADE_MS) if rem >= POCKET_RATE else None
+        # Leave the next word out when the budget would end part-way through it.
+        earliest = max(POCKET_RATE if has_used else 2 * POCKET_RATE, int(0.75 * budget))
+        cut = quiet_cut(seg[:budget], POCKET_RATE, budget, earliest, budget)
+        return fade_edges(seg[:cut], POCKET_RATE, FADE_MS)
 
     @classmethod
     def build_prompt(

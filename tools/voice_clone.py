@@ -37,6 +37,8 @@ from jarvis import config, paths
 from jarvis.secretfile import private_folder, read_private, write_private
 from jarvis_host import paths as host_paths
 from jarvis_host.audio.clean import CLEANER_MODEL, Cleaner
+from jarvis_host.audio.vad import Vad
+from jarvis_host.cli.common import VAD_MODEL
 from jarvis_host.cli.run import transcribers
 from jarvis_host.cloning import recordings
 from jarvis_host.cloning.fit import (
@@ -181,7 +183,7 @@ def _prepared_prompt(
 
 def _load_clips(
     files: list[Path],
-    cleaner: Cleaner | None,
+    cleaner: Cleaner | recordings.SpeechCleaner | None,
     *,
     do_split: bool,
     strip_pauses: bool = False,
@@ -191,7 +193,11 @@ def _load_clips(
     prepare = recordings.ready_split if do_split else recordings.ready
     for file in files:
         result = prepare(
-            file, cleaner, strip_pauses=strip_pauses, level_db=recordings.REF_LEVEL_DB, keep=keep
+            file,
+            cleaner,
+            strip_pauses=strip_pauses,
+            level_db=recordings.REF_LEVEL_DB,
+            keep=keep,
         )
         clips.extend([result] if isinstance(result, recordings.Clip) else result)
     return [clip for clip in clips if recordings.enough_speech(clip)]
@@ -248,11 +254,29 @@ def _saved_voice(  # ruff: ignore[too-many-parameters] - style, speaker, calibra
     return saved
 
 
+def _detector(args: argparse.Namespace, data_dir: Path) -> Vad | None:
+    if not args.speech_only:
+        return None
+    model = data_dir / VAD_MODEL
+    if not model.is_file():
+        msg = f"missing {model} for --speech-only (run tools/get_models.py)"
+        raise CloneError(msg)
+    return Vad(model)
+
+
+def _cleaner(
+    args: argparse.Namespace, data_dir: Path, detector: Vad | None
+) -> Cleaner | recordings.SpeechCleaner | None:
+    denoise = None if args.no_clean else Cleaner(data_dir / CLEANER_MODEL)
+    return recordings.SpeechCleaner(denoise, detector) if detector is not None else denoise
+
+
 def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-many-locals]
     """Make a Pocket TTS `.npz` voice from recordings and save it."""
     from jarvis_host import pockettts
 
     target = _voice_file(data_dir, args.name, "pockettts")
+    detector = _detector(args, data_dir)
     _needs(
         data_dir,
         f"{POCKETTTS}/{MIMI_ENCODER}",
@@ -260,7 +284,7 @@ def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ig
         *(() if args.no_clean else (CLEANER_MODEL,)),
         *(f"{JUDGES}/{file}" for file in FILES),
     )
-    cleaner = None if args.no_clean else Cleaner(data_dir / CLEANER_MODEL)
+    cleaner = _cleaner(args, data_dir, detector)
     encoder, judges = PocketEncoder(data_dir / POCKETTTS), Judges(data_dir / JUDGES)
     files, digests = _build_inputs(args)
     mark: Mark | None = None
@@ -324,6 +348,7 @@ def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ig
         "seconds": round(recordings.total_seconds(used), 2),
         "source_sha256": digests,
         "exact_prompt": args.exact_prompt,
+        "speech_only": args.speech_only,
         "clean_keep": 1.0 if args.no_clean else args.clean_keep,
         "prompt_frames": int(emb.shape[1]),
         "gain_db": gain_db,
@@ -358,6 +383,7 @@ def _validate_build(args: argparse.Namespace) -> None:
                 args.best,
                 args.split,
                 args.strip_pauses,
+                args.speech_only,
                 args.prompt_seconds is not None,
                 args.clean_keep,
             )
@@ -384,6 +410,7 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
         _build_pocket(args, data_dir)
         return
     target = _voice_file(data_dir, args.name)
+    detector = _detector(args, data_dir)
     _needs(
         data_dir,
         f"{BLUETTS}/{ENCODER}",
@@ -391,7 +418,7 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
         *(f"{JUDGES}/{file}" for file in FILES),
     )
     cfg_schedule = _parse_cfg_schedule(args.cfg_schedule)
-    cleaner = None if args.no_clean else Cleaner(data_dir / CLEANER_MODEL)
+    cleaner = _cleaner(args, data_dir, detector)
     encoder, judges = Encoder(data_dir / BLUETTS), Judges(data_dir / JUDGES)
     espeak_voice = _espeak_voice(args.accent)
     speed = args.speed_scale if args.speed_scale is not None else 1.0
@@ -406,7 +433,11 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
     )
     files, digests = _build_inputs(args)
     loaded = _load_clips(
-        files, cleaner, do_split=args.split, strip_pauses=args.strip_pauses, keep=args.clean_keep
+        files,
+        cleaner,
+        do_split=args.split,
+        strip_pauses=args.strip_pauses,
+        keep=args.clean_keep,
     )
     extra_filter = [
         (lambda c, m=model: m(voiced(c.samples, c.rate)), thr)
@@ -474,6 +505,7 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
         cfg_schedule=cfg_schedule,
     )
     saved["source_sha256"] = digests
+    saved["speech_only"] = args.speech_only
     saved["clean_keep"] = 1.0 if args.no_clean else args.clean_keep
     private_folder(target.parent)
     write_private(target, json.dumps(saved))
@@ -744,6 +776,11 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         "--exact-prompt",
         action="store_true",
         help="encode one prepared Pocket WAV without cleaning, splicing or cropping",
+    )
+    made.add_argument(
+        "--speech-only",
+        action="store_true",
+        help="use Silero to mute sounds outside speech before splitting and levelling",
     )
     cleaning = made.add_mutually_exclusive_group()
     cleaning.add_argument("--no-clean", action="store_true", help="leave the background noise in")

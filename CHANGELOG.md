@@ -13,6 +13,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   mix and compare pitch ranges against a reference over multiple takes. Evaluation rejects
   unchanged copies of the recordings used to build a new voice.
 
+- Voice builds can mute sounds between phrases with `--speech-only`. The splitter and Pocket
+  prompt builder prefer quiet breaks, and reference levelling leaves room for loud peaks.
+
 - The cloning tools use the host settings and skip silence. Clips from one recording stay
   together during validation. BlueTTS keeps the better fitting stage. Both engines apply saved
   gain during evaluation and compare only the frequencies both recordings can contain.

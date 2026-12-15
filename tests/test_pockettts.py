@@ -542,3 +542,21 @@ def test_pocket_candidate_search_judges_the_saved_precision_on_multiple_seeds(
     assert len(seen) == len({seed for _, seed in seen}) * len(DEV_VAL_LINES)
     for prompt, _ in seen:
         np.testing.assert_array_equal(prompt, emb.astype(np.float16).astype(np.float32))
+
+
+@pytest.mark.parametrize("prefix", [0, 3])
+def test_prompt_budget_ends_inside_nearby_pause(tmp_path: Path, prefix: int) -> None:
+    rate = pockettts.SAMPLE_RATE
+    sound = np.concatenate(
+        [
+            np.full(rate * 4, 0.2, np.float32),
+            np.zeros(rate // 10, np.float32),
+            np.full(rate * 2, 0.3, np.float32),
+        ]
+    )
+    clips = [Clip(tmp_path / "line.wav", sound, rate)]
+    if prefix:
+        clips.insert(0, Clip(tmp_path / "first.wav", sound[: prefix * rate], rate))
+    prompt, used = PocketEncoder.build_prompt(clips, max_s=prefix + 5)
+    assert 4.02 <= used[-1].seconds <= 4.08
+    assert np.max(prompt) <= 0.21

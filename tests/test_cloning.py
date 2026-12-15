@@ -653,3 +653,76 @@ def test_cleaning_mix_reaches_both_recording_paths(tmp_path: Path, *, split: boo
     prepare = recordings.ready_split if split else recordings.ready
     prepare(wav, cast("Any", clean), keep=0.5)
     assert seen == [0.5]
+
+
+def test_loud_transient_does_not_clip_a_quiet_reference(tmp_path: Path) -> None:
+    sound = _tone(3.0, peak=0.01)
+    sound[2000] = 0.8
+    path = _wav(tmp_path / "reference.wav", sound)
+    clip = ready(path, None, strip_pauses=False)
+    assert 0.9 <= np.max(np.abs(clip.samples)) <= 0.951
+    assert clip.samples[2000] / clip.samples[2008] == pytest.approx(-80, rel=0.01)
+
+
+def test_long_utterance_prefers_short_quiet_break_over_mid_word_cut() -> None:
+    gap = np.zeros(1600, np.float32)
+    sound = np.concatenate([_tone(4.5), gap, _tone(5.4)])
+    parts = recordings.split_utterances(sound, 16000)
+    assert len(parts) == 2
+    assert 4.52 <= len(parts[0]) / 16000 <= 4.58
+    np.testing.assert_array_equal(np.concatenate(parts), sound)
+
+
+@pytest.mark.parametrize("rate", [16000, 48000])
+def test_speech_mask_keeps_timing_and_fades_at_quiet_boundaries(rate: int) -> None:
+    steps = iter([0.0] * 12 + [0.9] * 26 + [0.0] * 20 + [0.9] * 15 + [0.0] * 20)
+    resets = []
+    detector = SimpleNamespace(
+        reset=lambda: resets.append(True), speech_probability=lambda _: next(steps)
+    )
+    signal = np.full(round(93 * 0.032 * rate), 0.1, np.float32)
+    kept = recordings.speech_only(signal, rate, cast("Any", detector))
+    assert resets == [True]
+    assert kept.shape == signal.shape
+    assert kept[0] == kept[-1] == kept[round(1.5 * rate)] == 0
+    for sec in [0.33, 0.7, 1.26, 2.1]:
+        assert kept[round(sec * rate)] == signal[round(sec * rate)]
+    assert np.max(np.abs(np.diff(kept))) < 0.005
+
+
+def test_speech_mask_drops_non_speech_and_ignores_a_single_false_trigger() -> None:
+    steps = iter([0.0] * 20 + [0.9] + [0.0] * 79)
+    detector = SimpleNamespace(reset=lambda: None, speech_probability=lambda _: next(steps))
+    signal = _tone(3.2)
+    assert not recordings.speech_only(signal, 16000, cast("Any", detector)).any()
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_detector_excludes_effects_after_cleaning(tmp_path: Path, *, split: bool) -> None:
+    seen: list[float] = []
+
+    def clean(pcm: np.ndarray, rate: int, *, to: int, keep: float) -> np.ndarray:
+        assert rate == to == 48000
+        seen.append(keep)
+        return pcm
+
+    detector = SimpleNamespace(reset=lambda: None, speech_probability=lambda _: 0.0)
+    cleaner = recordings.SpeechCleaner(cast("Any", clean), cast("Any", detector))
+    path = _wav(tmp_path / "chime.wav", _tone(3, 48000), 48000)
+    if split:
+        assert not recordings.ready_split(path, cleaner, keep=0.5)
+    else:
+        assert not ready(path, cleaner, keep=0.5).samples.size
+    assert seen == [0.5]
+
+
+def test_speech_mask_preserves_state_across_resampling_blocks(tmp_path: Path) -> None:
+    resets = []
+    detector = SimpleNamespace(reset=lambda: resets.append(True), speech_probability=lambda _: 0.9)
+    cleaner = recordings.SpeechCleaner(None, cast("Any", detector))
+    path = _wav(tmp_path / "long.wav", _tone(8.1))
+    clip = ready(path, cleaner, strip_pauses=False)
+    assert resets == [True]
+    assert clip.rate == 48000
+    assert clip.seconds == pytest.approx(8.1, abs=0.001)
+    assert np.max(np.abs(clip.samples[383900:384100])) > 0.05

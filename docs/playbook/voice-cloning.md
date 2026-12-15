@@ -7,7 +7,8 @@ How Jarvis builds, optimizes, benchmarks and serves local BlueTTS v3 and Pocket 
 ```mermaid
 flowchart LR
     A["Raw 16-bit WAVs"] --> B["Clean (MossFormer2 48 kHz)"]
-    B --> C["Split on pauses (--split), keep natural cadence"]
+    B --> V["Optional Silero speech detection (--speech-only)"]
+    V --> C["Split on pauses (--split), keep natural cadence"]
     C --> D["Consensus speaker filter (Encoder + CAM++ + ResNet34)"]
     D --> E["Curated ranking (quality, speaker centrality, duration)"]
     E --> F["Reference encoding (144 frames = 10.03 s, -20 dBFS, 15 ms fades)"]
@@ -112,6 +113,10 @@ To replay a known prompt, use one prepared 16-bit WAV of at most 30 seconds. Thi
 PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent \
   uv run python tools/voice_clone.py build replay prepared.wav --engine pockettts --exact-prompt
 ```
+
+If the recording includes alerts or music between phrases, try `build --speech-only`. It needs the host's Silero model (`vad/silero_vad.onnx`, installed by `tools/get_models.py`). The detector runs after denoising and before splitting. It mutes sounds outside speech, keeps 120 ms of context on each side with a short fade, and trims silent edges. Pauses between phrases keep their duration unless you request `--strip-pauses` or `--split`. With `--no-clean` only detection runs. The detector can miss soft words, retain sounds that overlap speech and accept other speakers. Compare a sample with the original before choosing a voice. Prepared prompts bypass both steps.
+
+For long utterances, the splitter looks for a quiet break near each cut. Pocket also looks for a break near the end of its prompt budget. Both can still cut through a word in continuous speech. Levelling leaves peak headroom even if a loud transient prevents reaching the target level.
 
 For a normal build, compare the same source with full cleaning (default), `--clean-keep 0.5` (half original signal) and `--no-clean` (bypass). Use a distinct output name for each build. Listen for lost consonants, music, chimes and changes in timbre. With several clean WAVs, `--best` scores distinct prompts at the precision saved to disk, using two seeds per development sentence. It compares pitch range with the source so a flat take and an exaggerated one can both lose.
 
