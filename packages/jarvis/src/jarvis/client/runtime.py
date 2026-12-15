@@ -273,6 +273,11 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
         capabilities.append(
             "Runner history. Recheck current state before acting. " + gate.journal.summary()
         )
+    if gate.journal.unresolved():
+        capabilities.append(
+            "An earlier action has no confirmed outcome. Do not request commands or checks. "
+            "Do not repeat or redirect the action. Report what remains unknown."
+        )
     if gate.journal.recovering:
         capabilities.append(
             "Continuation. Inspect the current files. Do not replay completed or uncertain actions."

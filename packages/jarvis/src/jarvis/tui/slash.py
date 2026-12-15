@@ -75,6 +75,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
         "/context": _context,
         "/compact": _compact,
         "/steps": _steps,
+        "/recovery": _recovery,
         "/config": _handle_settings,
         "/model": _handle_model,
         "/usage": _handle_usage,
@@ -155,6 +156,23 @@ def _context(ctx: SlashContext) -> None:
             f"Memory {usage.memory:,} / {usage.memory_budget:,}  ·  "
             + ("Summarized" if usage.summarized else "No summary"),
             style="jarvis.muted",
+        )
+    )
+
+
+def _recovery(ctx: SlashContext) -> None:
+    missing = ctx.runtime.gate.journal.unresolved()
+    if not missing:
+        ctx.console.print(Text("No unresolved actions in this session.", style="jarvis.muted"))
+        return
+    ctx.console.print(Text("Unconfirmed actions", style="bold"))
+    for label in dict.fromkeys(missing):
+        ctx.console.print(Text(f"  {label}  x{missing.count(label)}"))
+    ctx.console.print(
+        Text(
+            "Pending means the final result is missing. An uncertain action may have run. "
+            "Commands and checks are blocked in this session. Inspect the results independently.",
+            style="jarvis.warn",
         )
     )
 

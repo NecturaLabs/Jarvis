@@ -5,13 +5,54 @@ from __future__ import annotations
 import contextvars
 import queue
 import threading
+import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
     from contextlib import AbstractContextManager
 
 _READERS = threading.BoundedSemaphore(32)
+
+
+@contextmanager
+def reading_response(connect_errors: tuple[type[Exception], ...]) -> Generator[None]:
+    """Classify errors after headers as response failures, even for buffering transports.
+
+    Raises:
+        OSError: the response was interrupted.
+    """
+    try:
+        yield
+    except connect_errors:
+        raise OSError("Response interrupted.") from None
+
+
+class Reconnect:
+    """Budget two short connection retries within the original generation deadline."""
+
+    def __init__(self, deadline: float, phase: Callable[[str], None]) -> None:
+        """Share a deadline across connection attempts."""
+        self.deadline = deadline
+        self.phase = phase
+        self.attempt = 0
+
+    def wait(self, delay: int | None, cancel: Callable[[], None]) -> bool:
+        """Wait only when the failed attempt is known not to have started."""
+        pauses = (0.35, 1.0)
+        max_delay = 10
+        if delay is None or self.attempt >= len(pauses) or delay > max_delay:
+            return False
+        resume = time.monotonic() + max(delay, pauses[self.attempt])
+        if resume >= self.deadline:
+            return False
+        self.attempt += 1
+        self.phase(f"Reconnecting to Jarvis ({self.attempt}/{len(pauses)})")
+        while (left := resume - time.monotonic()) > 0:
+            cancel()
+            time.sleep(min(left, 0.1))
+        return True
 
 
 class Body(Protocol):

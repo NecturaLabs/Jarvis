@@ -137,19 +137,11 @@ class RelayError(ModelError):
     """A call relayed for someone else could not reach the model server, or its stream broke."""
 
 
+class RelayConnectError(RelayError):
+    """The gateway could not open a connection to the model."""
+
+
 NOT_PRIVATE = "host resolves outside your own machine or private network"
-
-
-@contextmanager
-def _answer(
-    client: httpx.Client, method: str, path: str, body: dict[str, Any] | None, *, stream: bool
-) -> Generator[httpx.Response]:
-    """Hold one answer open: read whole, or streamed until the block is left."""
-    if not stream:
-        yield client.request(method, path, json=body)
-        return
-    with client.stream(method, path, json=body) as response:
-        yield response
 
 
 @dataclass(frozen=True, slots=True)
@@ -663,15 +655,22 @@ class StrataModel:
         block closes the answer, which stops a streamed reply on the server's side.
 
         Raises:
+            RelayConnectError: connection setup failed before sending the request.
             RelayError: the server could not be reached, or its stream broke.
         """
+        opened = False
         try:
             with (
                 self._client(self.config.request_timeout_s) as client,
-                _answer(client, method, path, body, stream=stream) as response,
+                client.stream(method, path, json=body) as response,
             ):
+                opened = True
+                if not stream:
+                    response.read()
                 yield Relayed(response)
         except httpx.HTTPError as exc:
+            if not opened and isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+                raise RelayConnectError("Model connection failed.") from exc
             raise RelayError(str(exc)) from exc
 
     def probe(self) -> ModelStatus:

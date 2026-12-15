@@ -20,6 +20,15 @@ if TYPE_CHECKING:
 
     from jarvis.agent import CallShown
 
+_RECOVERY_BLOCKS: Final = frozenset(
+    {
+        "credential_input",
+        "unresolved_action",
+        "recovery_full",
+        "recovery_unavailable",
+        "already_recorded",
+    }
+)
 _COMPACT_LINES: Final = 4
 _COMPACT_CHARS: Final = 240
 
@@ -128,7 +137,7 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             out.append("  " + diff.summary, style="jarvis.muted")
         return out
 
-    if not expanded and call.reason in {"shell_check", "repeated"}:
+    if not expanded and call.reason in _RECOVERY_BLOCKS | {"shell_check", "repeated"}:
         return out
     if not body or (
         call.ok
@@ -211,7 +220,13 @@ def tool_status(call: CallShown) -> str:
         return "Cancelled"
     if call.reason in {"repeated", "shell_check"}:
         return "Skipped"
-    if call.reason in {"outside_target", "outside_effect", "edit_denied", "denied", "blocked"}:
+    if call.reason in _RECOVERY_BLOCKS | {
+        "outside_target",
+        "outside_effect",
+        "edit_denied",
+        "denied",
+        "blocked",
+    }:
         return "Blocked"
     return "Done" if call.ok else "Failed"
 

@@ -105,6 +105,11 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
+If the CLI cannot connect, it retries up to twice within the request
+deadline. The interactive terminal shows each attempt. The gateway can also signal that a model call never
+started. Jarvis does not retry a broken reply stream, a request with unknown
+delivery or a rate limit.
+
 Between requests, use `/compact` to summarize earlier turns in the same session.
 Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
 If it cannot produce a summary, your conversation stays unchanged.
@@ -137,8 +142,11 @@ anything starts. The request counts as failed. If tasks remain open, Jarvis can
 inspect files and report what it could not verify. Otherwise the request ends.
 Jarvis cannot retry the command during this request.
 
-If a command stops with `unresolved_action`, inspect the effects of the earlier
-action before starting a new session. For `already_recorded`, check the existing
+Use `/recovery` to see counts of pending and uncertain actions in this
+session. A pending action has no final receipt. An uncertain action may have
+run. Both block commands and checks (`unresolved_action`). Inspect the
+earlier results independently. Neither `/compact` nor `/recovery` clears
+these records. For `already_recorded`, check the existing
 result. The CLI makes room for new actions by compacting older receipts automatically.
 It retains unresolved actions, protection against repeated work and the latest
 available undo per file. If those records alone fill the storage budget,
@@ -151,8 +159,10 @@ For multi-step work, the CLI gives Jarvis a task list. **Plan** shows how many
 tasks are complete. If Jarvis answers with a status update while tasks are open,
 the CLI prompts it to continue once. If Jarvis answers again without using a tool,
 the CLI shows that answer. After another tool call, the CLI can prompt Jarvis
-again, up to five times per request. Reminders grant no extra access and do
-not retry blocked commands.
+again. A new successful tool call, apart from a plan update, resets the
+five-reminder limit. Reminders grant no extra access and do not retry
+blocked commands. Consecutive duplicate skips share a line in the compact
+view. Open `/steps` to see each attempt.
 
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from jarvis.client.research import ROUTES as WEB_ROUTES
-from jarvis.model import ModelError, RelayError, short_model_name
+from jarvis.model import ModelError, RelayConnectError, RelayError, short_model_name
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
@@ -348,6 +348,13 @@ class Gateway:
                     self._relay_stream(exchange, body, answer, extra, count)
                     return
                 content = answer.content()
+        except RelayConnectError:
+            exchange.answer(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                error("Could not connect to the model server.", "upstream"),
+                (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
+            )
+            return
         except ModelError, OSError:
             LOG.warning("a gateway call could not reach the model server")
             exchange.answer(

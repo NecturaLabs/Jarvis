@@ -3,7 +3,7 @@
 import argparse
 import io
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 from unittest.mock import Mock
 
 import httpx
@@ -17,6 +17,7 @@ from jarvis.client import creds, trust
 from jarvis.client.cli import CliContext, cmd_login, cmd_logout, cmd_usage
 from jarvis.client.client import (
     DeviceStart,
+    EditorTransport,
     GatewayError,
     GatewayModel,
     RemoteWorkspaceClient,
@@ -48,7 +49,7 @@ from jarvis.tui.footer import StatusInfo
 from jarvis.tui.slash import handle_slash
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from jarvis.model import Delta
@@ -524,3 +525,80 @@ def test_expired_grant_without_description_gives_recovery_step() -> None:
     transport = httpx.MockTransport(lambda _: httpx.Response(400, json={"error": "invalid_grant"}))
     with pytest.raises(GatewayError, match="jarvis login"):
         refresh_credentials(SAVED, transport=transport)
+
+
+@pytest.mark.parametrize("kind", ["dns", "connect", "model"])
+def test_generation_reconnects_only_before_dispatch(kind: str) -> None:
+    attempts: list[bytes] = []
+    phases: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.content)
+        if len(attempts) == 1:
+            if kind == "dns":
+                raise httpx.ConnectError("temporary failure")
+            if kind == "connect":
+                raise httpx.ConnectTimeout("no connection")
+            return httpx.Response(
+                503,
+                headers={"Retry-After": "0", "Jarvis-Dispatch": "not-started"},
+                json={"error": {"type": "upstream", "message": "Unavailable"}},
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Ready."}}]})
+
+    model = GatewayModel(session_for(handle))
+    model.on_phase = phases.append
+    result = model.chat([{"role": "user", "content": "Example"}], [])
+    assert result["content"] == "Ready."
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+    assert any("Reconnecting" in phase for phase in phases)
+    assert phases[-1] == "Waiting for model output"
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.WriteError, httpx.RemoteProtocolError])
+def test_transport_after_dispatch_is_never_replayed(error: type[httpx.HTTPError]) -> None:
+    transport = Mock(side_effect=error("private details"))
+    model = GatewayModel(session_for(transport))
+    with pytest.raises(GatewayError) as failure:
+        model.chat([], [], on_delta=lambda _: None)
+    assert failure.value.code == "network"
+    assert "private details" not in str(failure.value)
+    transport.assert_called_once()
+
+
+@pytest.mark.parametrize("editor", [True, False])
+def test_response_body_connect_error_never_replays_partial_stream(*, editor: bool) -> None:
+    class Cut(httpx.SyncByteStream):
+        @override
+        def __iter__(self) -> Iterator[bytes]:
+            yield b'data: {"choices":[{"delta":{"content":"part"}}]}\n\n'
+            raise httpx.ConnectError("already open")
+
+    transport = Mock(return_value=httpx.Response(200, stream=Cut()))
+    session = session_for(transport)
+    if editor:
+        session.transport = EditorTransport(session.transport)
+    model = GatewayModel(session)
+    received: list[str] = []
+    with pytest.raises(GatewayError):
+        model.chat([], [], on_delta=lambda d: received.append(d.text))
+    assert received == ([] if editor else ["part"])
+    transport.assert_called_once()
+
+
+def test_warning_output_error_does_not_interrupt_generation() -> None:
+    warning = Mock(side_effect=OSError("output unavailable"))
+    response = httpx.Response(
+        200,
+        headers={"X-Jarvis-Usage-Warning": "sample at 80%"},
+        content=b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+        b"data: [DONE]\n\n",
+    )
+    send = Mock(return_value=response)
+    model = GatewayModel(session_for(send), on_warning=warning)
+    pieces: list[str] = []
+    assert model.chat([], [], on_delta=lambda d: pieces.append(d.text))["content"] == "ok"
+    assert pieces == ["ok"]
+    send.assert_called_once()
+    warning.assert_called_once()

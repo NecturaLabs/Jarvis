@@ -33,7 +33,7 @@ from jarvis.artifacts import (
 )
 from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
-from jarvis.client.exchange import Exchange
+from jarvis.client.exchange import Exchange, Reconnect, reading_response
 from jarvis.client.timestamps import format_clock
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
@@ -76,6 +76,7 @@ _UNIT_SCALES: Final[dict[str, tuple[tuple[int, str, str], ...]]] = {
 
 _MAX_RESPONSE = 16 * 1024 * 1024
 _READERS = threading.BoundedSemaphore(32)
+_CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
 class EditorTransport(httpx.BaseTransport):
@@ -142,7 +143,7 @@ def _read(
             raise httpx.ReadError("Request stopped.")
         response = client.handle_request(request)
         active.append(response)
-        with contextlib.closing(response):
+        with reading_response(_CONNECT_ERRORS), contextlib.closing(response):
             data = bytearray()
             for chunk in response.iter_bytes():
                 if cancelled() or len(data) + len(chunk) > _MAX_RESPONSE:
@@ -189,17 +190,13 @@ class DeviceStart:
 def _http_client(
     server: str,
     *,
-    timeout: float = 30.0,
+    timeout: float | httpx.Timeout = 30.0,
     bearer: str = "",
     transport: httpx.BaseTransport | None = None,
 ) -> httpx.Client:
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     return httpx.Client(
-        base_url=server,
-        headers=headers,
-        timeout=timeout,
-        trust_env=False,
-        transport=transport,
+        base_url=server, headers=headers, timeout=timeout, trust_env=False, transport=transport
     )
 
 
@@ -771,12 +768,10 @@ def _generation_error(response: httpx.Response, now: float) -> GatewayError:
     code, message = _extract_error(response, now=now)
     error = GatewayError(message, code=code, status=response.status_code)
     delay = response.headers.get("Retry-After", "")
-    # 409 is local to gateway admission. An upstream 503 can carry Retry-After too.
-    before_dispatch = response.status_code == HTTPStatus.CONFLICT or (
-        response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
-        and response.headers.get("Jarvis-Dispatch") == "not-started"
-    )
-    if code == "busy" and before_dispatch and re.fullmatch(r"[0-9]{1,5}", delay):
+    before_dispatch = response.status_code == HTTPStatus.CONFLICT and code == "busy"
+    if response.status_code == HTTPStatus.SERVICE_UNAVAILABLE and code in {"busy", "upstream"}:
+        before_dispatch = response.headers.get("Jarvis-Dispatch") == "not-started"
+    if before_dispatch and re.fullmatch(r"[0-9]{1,5}", delay):
         error.retry_after = int(delay)
     return error
 
@@ -804,6 +799,7 @@ class GatewayModel:
         self.session = session
         self.temperature = temperature
         self.request_timeout_s = request_timeout_s
+        self.on_phase: Callable[[str], None] = lambda _: None
         self._on_warning = on_warning
         self._clock = clock
         self._warned: set[str] = set()
@@ -817,7 +813,8 @@ class GatewayModel:
             return
         self._warned.add(raw)
         if self._on_warning is not None:
-            self._on_warning(f"Usage warning: {raw}")
+            with contextlib.suppress(OSError, ValueError):
+                self._on_warning(f"Usage warning: {raw}")
 
     def available_models(self) -> dict[str, ModelStatus]:
         """Read only public model IDs and their advertised capabilities.
@@ -943,30 +940,26 @@ class GatewayModel:
         self, payload: dict[str, Any], deadline: float, on_delta: Callable[[Delta], None] | None
     ) -> dict[str, Any]:
         refreshed = False
-        max_waits, max_delay = 2, 10
-        waits = 0
+        retry = Reconnect(deadline, self.on_phase)
+        self.on_phase("Connecting to Jarvis")
         while True:
             _time_left(deadline)
             cred = self.session.current()
             try:
                 return self._receive(cred, payload, deadline, on_delta)
+            except _CONNECT_ERRORS as exc:
+                if not retry.wait(0, _cancelled):
+                    raise GatewayError("Could not connect to Jarvis.", code="network") from exc
             except (httpx.HTTPError, OSError) as exc:
-                msg = f"Could not reach {cred.server}: {exc}"
+                msg = "Lost connection to Jarvis. The request may have started, so I did not retry."
                 raise GatewayError(msg, code="network") from exc
             except GatewayError as exc:
                 if exc.status == HTTPStatus.UNAUTHORIZED and not refreshed:
                     refreshed = True
                     self.session.refresh_after_401(cred.access_token)
                     continue
-                if exc.retry_after is None or waits >= max_waits:
+                if not retry.wait(exc.retry_after, _cancelled):
                     raise
-                waits += 1
-                resume = time.monotonic() + max(exc.retry_after, 0.1 * waits)
-                if resume >= deadline or exc.retry_after > max_delay:
-                    raise
-                while (left := resume - time.monotonic()) > 0:
-                    _cancelled()
-                    time.sleep(min(left, 0.1))
 
     def _receive(
         self,
@@ -977,10 +970,12 @@ class GatewayModel:
     ) -> dict[str, Any]:
         @contextlib.contextmanager
         def send() -> Generator[httpx.Response]:
+            left = _time_left(deadline)
+            timeout = httpx.Timeout(left, connect=min(4.0, left))
             with (
                 _http_client(
                     cred.server,
-                    timeout=_time_left(deadline),
+                    timeout=timeout,
                     bearer=cred.access_token,
                     transport=self.session.transport,
                 ) as client,
@@ -989,20 +984,23 @@ class GatewayModel:
                 yield response
 
         exchange = Exchange(send, lambda: _time_left(deadline), _interrupt)
-        with exchange as source:
-            self._note_warning(source)
+        with exchange as source, reading_response(_CONNECT_ERRORS):
             headers = source.headers.copy()
             headers.pop("content-encoding", None)
             resp = httpx.Response(source.status_code, headers=headers, content=exchange.body())
-            if source.is_error or on_delta is None:
+            if source.is_error:
                 resp.read()
-                if source.is_error:
-                    raise _generation_error(resp, self._clock())
+                raise _generation_error(resp, self._clock())
+            self.on_phase("Waiting for model output")
+            if on_delta is None:
+                resp.read()
+                self._note_warning(source)
                 return self._whole(resp)
             state = _StreamState(deadline, on_delta)
             self._consume_sse(resp, state)
             if self.on_failure and state.finish_reason not in {"stop", "tool_calls", "length"}:
                 raise GatewayError("Incomplete gateway reply.")
+            self._note_warning(source)
             return state.message()
 
     @staticmethod

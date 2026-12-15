@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI retries failed connections up to twice when the model request has
+  not started. It shows connection progress and a single error if the
+  connection fails. Use `/recovery` to see which kinds of actions have no
+  confirmed outcome.
+- Jarvis keeps working past five progress updates when it makes progress.
+  The CLI groups repeated skips and delivers usage warnings after the reply.
+
 - Use `/compact` to summarize older turns and keep the latest exchange.
   The CLI now compacts older receipts when the recovery record fills up. If
   Jarvis submits a shell as a direct check while a plan is open, it can

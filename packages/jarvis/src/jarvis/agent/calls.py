@@ -160,7 +160,11 @@ class AgentCalls(AgentGate):
                 results.append(self._record(call, waits, turn, tried=False))
         # A repeat is told to use the result it already has, and the request goes on; a model that
         # only repeats calls again after reading that is stuck, and may only answer.
-        turn.repeated = turn.repeated + 1 if results and all(r is REPEATED for r in results) else 0
+        no_change = results and all(
+            r is REPEATED or (turn.client and r.reason in {"outside_target", "outside_effect"})
+            for r in results
+        )
+        turn.repeated = turn.repeated + 1 if no_change else 0
         turn.stuck = turn.repeated >= MAX_REPEATED_MESSAGES
         return results
 

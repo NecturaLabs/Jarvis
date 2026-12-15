@@ -5,7 +5,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from email.message import Message
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import httpx
 import pytest
@@ -539,3 +539,40 @@ def test_model_list_shares_only_short_family_and_version(
     with served.cli() as cli:
         (entry,) = cli.get(MODELS).json()["data"]
     assert entry == {"id": "owner-model", "object": "model", "display_name": "Example 4"}
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout])
+def test_gateway_distinguishes_a_failed_connection_from_a_lost_reply(
+    served: Served, monkeypatch: pytest.MonkeyPatch, failure: type[httpx.HTTPError]
+) -> None:
+    def unavailable(_self: Strata, _request: httpx.Request) -> httpx.Response:
+        raise failure("private transport details")
+
+    monkeypatch.setattr(Strata, "__call__", unavailable)
+    with served.cli() as cli:
+        answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "Example"}]})
+    assert "private transport details" not in answer.text
+    if failure is httpx.ReadTimeout:
+        assert answer.status_code == 502
+        assert "Jarvis-Dispatch" not in answer.headers
+    else:
+        assert answer.status_code == 503
+        assert answer.headers["Jarvis-Dispatch"] == "not-started"
+        assert int(answer.headers["Retry-After"]) > 0
+        assert answer.json()["error"]["type"] == "upstream"
+
+
+def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class LateFailure(httpx.SyncByteStream):
+        @override
+        def __iter__(self) -> Generator[bytes]:
+            yield b'{"choices":['
+            raise httpx.ConnectError("already connected")
+
+    monkeypatch.setattr(Strata, "__call__", lambda *_: httpx.Response(200, stream=LateFailure()))
+    with served.cli() as cli:
+        answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "Example"}]})
+    assert answer.status_code == 502
+    assert "Jarvis-Dispatch" not in answer.headers

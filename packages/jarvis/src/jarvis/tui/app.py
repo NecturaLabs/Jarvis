@@ -248,6 +248,7 @@ class _Interactive:
         )
 
         self.runtime.gate.on_phase = self.runner.command_phase
+        self.runtime.model.on_phase = self.runner.command_phase
 
     @cached_property
     def composer(self) -> Composer:
@@ -267,7 +268,8 @@ class _Interactive:
             return False
         saved_conv = self.sessions.conversation_path(summary.session_id)
         try:
-            self.runtime.gate.journal.bind(summary.session_id)
+            journal = replace(self.runtime.gate.journal, builds={})
+            journal.bind(summary.session_id)
         except OSError, ValueError, KeyError, TypeError:
             self.console.warn("Cannot verify recovery data. Open a new session.")
             return False
@@ -281,6 +283,7 @@ class _Interactive:
             except DAMAGED:
                 return False
             self.runtime.agent.forget()
+        self.runtime.gate.journal = journal
         self._reset_shell()
         turns = self.runtime.agent.memory.turns
         self.status.steps.clear()

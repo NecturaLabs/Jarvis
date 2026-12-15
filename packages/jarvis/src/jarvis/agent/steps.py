@@ -353,6 +353,8 @@ class AgentSteps(AgentCalls):
                     "create_document",
                 }
             ]
+        elif turn.client and turn.request and "run_command" in turn.request.blocked:
+            tools = [t for t in tools if t["function"]["name"] != "run_command"]
         return tools
 
     def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:

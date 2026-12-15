@@ -207,6 +207,8 @@ class AgentLongRun(AgentUsage):
             if key not in turn.made:
                 turn.made.add(key)
                 turn.progressed = True
+                if turn.client and name != TODO_WRITE:
+                    turn.carried_on = 0
         if self._registry.web_root:
             # The checkpoint already keeps delivered outside data. Do not turn a call's
             # argument echoes into new outside instructions on resumption.

@@ -313,6 +313,15 @@ class Journal:
             if check["status"] == "verified":
                 check["status"] = "unverified"
 
+    def unresolved(self) -> list[str]:
+        """Describe unconfirmed receipts without paths, commands or arbitrary data."""
+        labels = {"run_command": "Command", "write_file": "File edit"}
+        return [
+            f"{labels.get(action['op'], 'Action')} ({action['status']})"
+            for action in self.actions
+            if action["status"] in {"uncertain", "pending"}
+        ]
+
     def check_ready(self, key: str | None, *, path: str = "") -> None:
         """Check before prompting and again when persisting the intent.
 
@@ -331,7 +340,7 @@ class Journal:
                 raise RecoveryBlockedError(
                     "unresolved_action",
                     "An earlier action has no confirmed outcome. "
-                    "Inspect the uncertain action before starting a new session.",
+                    "Check the uncertain action before continuing.",
                 )
             if self.recovering and action["key"] == key and action["status"] == "ok":
                 raise RecoveryBlockedError(

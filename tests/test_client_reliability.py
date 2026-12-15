@@ -3628,3 +3628,92 @@ def test_failed_publication_preserves_previous_undo_after_rollover(
     assert fresh.restore("example", b"B") == b"A"
     with pytest.raises(ValueError, match="matching preimage"):
         fresh.restore("example", b"C")
+
+
+def test_recovery_panel_explains_an_unconfirmed_action_without_replaying_it(
+    runtime: ClientRuntime,
+) -> None:
+    stream = io.StringIO()
+    ctx = Mock(runtime=runtime, console=TuiConsole(file=stream))
+    journal = runtime.gate.journal
+    assert app.handle_slash("/recovery", ctx)
+    assert "No unresolved actions" in stream.getvalue()
+    journal.begin("write_file", "sensitive-key", path="example-private")
+    journal.finish("uncertain")
+    journal.begin("write_file", "other", path="sample-private")
+    before = (journal.directory / "task.json").read_bytes()
+    assert app.handle_slash("/recovery", ctx)
+    output = stream.getvalue()
+    assert "File edit" in output
+    assert "uncertain" in output
+    assert "pending" in output
+    assert "private" not in output
+    assert "sensitive-key" not in output
+    assert (journal.directory / "task.json").read_bytes() == before
+    with pytest.raises(ValueError, match="confirmed outcome"):
+        journal.check_ready("sample")
+    runtime.refresh()
+    runtime.model.chat = Mock(return_value={"role": "assistant", "content": "No action taken."})
+    runtime.agent.handle("Summarize the inspection", Hooks())
+    assert "Do not request commands" in runtime.model.chat.call_args.args[0][0]["content"]
+
+
+def test_long_plan_continues_after_six_independent_steps(runtime: ClientRuntime) -> None:
+    steps = [
+        _client_step(
+            1, "todo_write", {"todos": [{"content": "Inspect samples", "status": "in_progress"}]}
+        )
+    ]
+    for i in range(6):
+        name = f"sample{i}.txt"
+        (runtime.folder / name).write_text("sample")
+        steps.extend(
+            [
+                _client_step(i + 2, "read_file", {"path": name}),
+                {"role": "assistant", "content": "Continuing the review."},
+            ]
+        )
+    steps.extend(
+        [
+            _client_step(10, "todo_write", {"todos": []}),
+            {"role": "assistant", "content": "Review complete."},
+        ]
+    )
+    runtime.model.chat = Mock(side_effect=steps)
+    assert runtime.agent.handle("Review samples", Hooks()) == "Review complete."
+
+
+def test_failed_session_load_keeps_the_current_recovery_view(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = runtime.folder.parent
+    store = app.SessionStore(state / "sessions")
+    store.save_meta("ac1234567890", cwd=runtime.folder, preview="Absent", turns=1)
+    monkeypatch.setattr(app, "build_tester_runtime", lambda *_a, **_kw: runtime)
+    runtime.gate.journal.begin("run_command", "uncertain")
+    output = io.StringIO()
+    commands = iter(["/resume ac1234567890", "/recovery", "/exit"])
+    assert (
+        run_tui(
+            TuiOptions(
+                folder=runtime.folder,
+                state_dir=state,
+                console=TuiConsole(file=output),
+                yolo=True,
+                no_voice=True,
+                prompt_fn=lambda _: next(commands),
+            )
+        )
+        == 0
+    )
+    assert "Command (pending)" in output.getvalue()
+
+
+def test_alternating_denied_commands_and_repeats_do_not_spin(runtime: ClientRuntime) -> None:
+    (runtime.folder / "note").write_text("echo sample")
+    command: Call = ("run_command", {"command": "echo sample"})
+    drive(runtime, ("read_file", {"path": "note"}), command, command, READ)
+    assert isinstance(runtime.model.chat, Mock)
+    offered = runtime.model.chat.call_args_list[2].args[1]
+    assert "run_command" not in {t["function"]["name"] for t in offered}
+    assert "read_file" in {t["function"]["name"] for t in offered}

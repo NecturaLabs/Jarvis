@@ -977,3 +977,60 @@ def test_step_keeps_the_end_of_a_long_command() -> None:
 def test_unknown_command_mode_uses_neutral_title() -> None:
     call = CallShown("run_command", {"mode": ""}, "", "Skipped", ok=False, reason="repeated")
     assert "Skipped · Command" in format_tool_block(call).plain
+
+
+@pytest.mark.parametrize(
+    "reason", ["unresolved_action", "recovery_full", "recovery_unavailable", "already_recorded"]
+)
+def test_recovery_block_has_one_explanation_in_the_transcript(reason: str) -> None:
+    call = CallShown(
+        "run_command",
+        {"mode": "check", "command": "sample"},
+        "id",
+        "Check not started. Inspect changes.",
+        ok=False,
+        seconds=0.001,
+        reason=reason,
+    )
+    details = []
+    summary = format_tool_block(call, windows=True, on_detail=details.append)
+    assert summary.plain.startswith("Blocked · Check")
+    assert "not started" not in summary.plain
+    assert "<0.1s" not in summary.plain
+    assert "Inspect changes." in details[0].plain
+
+
+def test_connection_failure_does_not_blame_the_model_twice(tmp_path: Path) -> None:
+    def fail(_text: str, hooks: Hooks) -> str:
+        logging.getLogger("jarvis").warning(
+            "failed %s", GatewayError("Connection timed out.", code="network")
+        )
+        hooks.finished("failed")
+        return "Changed a file. My model isn't answering right now."
+
+    stream = io.StringIO()
+    agent = Mock()
+    agent.handle.side_effect = fail
+    TurnRunner(TuiConsole(file=stream), tmp_path).run(agent, "repair")
+    assert stream.getvalue().count("Connection timed out.") == 1
+    assert "Changed a file." in stream.getvalue()
+    assert "isn't answering" not in stream.getvalue()
+
+
+def test_duplicate_rows_collapse_without_losing_details(tmp_path: Path) -> None:
+    def act(_text: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        for _ in range(5):
+            hooks.call_shown(
+                CallShown("read_file", {}, "id", "Repeated", ok=False, reason="repeated")
+            )
+        hooks.call_shown(CallShown("read_file", {"path": "other"}, "id", "sample"))
+        return "Read another file."
+
+    agent = Mock()
+    agent.handle.side_effect = act
+    stream = io.StringIO()
+    status = StatusInfo("work")
+    TurnRunner(TuiConsole(file=stream), tmp_path, status=status).run(agent, "review")
+    assert stream.getvalue().count("(duplicate)") == 1
+    assert len(status.steps) == 6

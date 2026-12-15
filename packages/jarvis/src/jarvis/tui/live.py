@@ -15,6 +15,7 @@ from prompt_toolkit.buffer import Buffer
 from rich.text import Text
 
 from jarvis.agent import CallShown, Hooks, Progress
+from jarvis.agent.constants import MODEL_DOWN
 from jarvis.client.client import GatewayError
 from jarvis.client.gate import MAX_READ_BYTES, project_path, run_local_command
 from jarvis.tui.activity import Activity, Frame
@@ -66,6 +67,7 @@ class _LiveState:
     started: float = field(default_factory=time.monotonic)
     clock: str = ""
     blocked: int = 0
+    last_skip: str = ""
     phase: str = "Waiting for model"
     changed: float = field(default_factory=time.monotonic)
     step: int = 0
@@ -277,6 +279,7 @@ class TurnRunner:
         self.console.flush_warnings()
         if result.failed and warnings.error and not result.error:
             result.error = warnings.error
+            result.reply = result.reply.removesuffix(MODEL_DOWN).rstrip()
         if result.cancelled and result.reply.strip():
             self.console.print(Text("· Interrupted · partial reply", style="jarvis.warn"))
         if result.error:
@@ -323,7 +326,7 @@ class TurnRunner:
             while not state.done.is_set():
                 if not ready():
                     display.display(self.console.stream, ready)
-                self._flush_tools(state.completed, expanded=state.expanded)
+                self._flush_tools(state)
                 while not pending.empty():
                     choose, answer = pending.get_nowait()
                     try:
@@ -332,7 +335,7 @@ class TurnRunner:
                         answer.set_exception(exc)
             state.display = None
         thread.join()
-        self._flush_tools(state.completed, expanded=state.expanded)
+        self._flush_tools(state)
 
     def _key(self, state: _LiveState, ch: str) -> None:
         if ch in {"\x1b", "\x03"}:
@@ -437,30 +440,29 @@ class TurnRunner:
             context=_on_context,
         )
 
-    def _flush_tools(
-        self,
-        completed: queue.Queue[tuple[CallShown, str | None, str | None]],
-        *,
-        expanded: bool,
-    ) -> None:
+    def _flush_tools(self, state: _LiveState) -> None:
         while True:
             try:
-                call, before, after = completed.get_nowait()
+                call, before, after = state.completed.get_nowait()
             except queue.Empty:
                 return
-            if self.status and self.status.steps:
-                self.console.print()
-            self.console.print(
-                format_tool_block(
-                    call,
-                    expanded=expanded,
-                    diff_before=before,
-                    diff_after=after,
-                    width=self.console.content_width,
-                    windows=self.console.is_tty and windows_terminal(),
-                    on_detail=self.status.steps.append if self.status else None,
-                )
+            separate = bool(self.status and self.status.steps)
+            block = format_tool_block(
+                call,
+                expanded=state.expanded,
+                diff_before=before,
+                diff_after=after,
+                width=self.console.content_width,
+                windows=self.console.is_tty and windows_terminal(),
+                on_detail=self.status.steps.append if self.status else None,
             )
+            skip = call.op if call.reason == "repeated" and not state.expanded else ""
+            if skip and skip == state.last_skip:
+                continue
+            state.last_skip = skip
+            if separate:
+                self.console.print()
+            self.console.print(block)
 
     @staticmethod
     def _frame(state: _LiveState) -> Frame:
