@@ -503,7 +503,7 @@ def shell_operation(
         name="run_command",
         description=(
             "Run on the local machine, outside a sandbox. Use mode check for a single direct "
-            "executable with arguments and a reliable exit code. Shell pipelines are weak evidence."
+            "executable per call. Use separate checks. Do not chain with && or |."
         ),
         parameters={
             "type": "object",
@@ -564,7 +564,24 @@ def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
             return
         request.inspections[key] = (image.revision, len(text[:end].encode()), request.message)
 
-    return Result(page, origin=Origin.FILE, note=note, delivered=delivered, truncated=more)
+    # Only the exact bytes we created in this request can refer to their own path.
+    # The same text stays external for every other file and command.
+    return Result(
+        page,
+        origin=Origin.FILE,
+        note=note,
+        delivered=delivered,
+        truncated=more,
+        entries=_self_reference(rel, image),
+    )
+
+
+def _self_reference(rel: Path, image: project.Image) -> tuple[FileReference, ...]:
+    request = current_request()
+    key = rel.as_posix()
+    if request and request.created_files.get(key) == hashlib.sha256(image.data).hexdigest():
+        return (FileReference(key, image.revision, "read_file"),)
+    return ()
 
 
 type Row = tuple[str, FileReference, str]
@@ -790,8 +807,9 @@ def file_operations(
         ),
         Operation(
             name="write_file",
-            description="Create by default. Read first. Use literal angle brackets in code. "
-            "For mode=edit set find to a unique exact passage and content to its replacement. "
+            description="Create only new files. Read existing files first. "
+            "Use literal angle brackets in code. For mode=edit set find to a unique exact "
+            "fragment smaller than the file and content to its replacement. "
             "Write needs a reason and review. Restore with empty content.",
             parameters={
                 "type": "object",

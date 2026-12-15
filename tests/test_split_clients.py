@@ -153,7 +153,9 @@ def test_composer_completion_paste_and_git_branch(tmp_path: Path) -> None:
 
 def test_tool_output_is_bounded_and_control_free() -> None:
     call = CallShown("write_file", {"path": "notes.md"}, "id", text="done")
-    block = format_tool_block(call, diff_before="old\n", diff_after="\x1b[2Knew\n").plain
+    block = format_tool_block(
+        call, expanded=True, diff_before="old\n", diff_after="\x1b[2Knew\n"
+    ).plain
     assert "-old" in block
     assert "+new" in block
     assert "\x1b" not in block
@@ -293,7 +295,9 @@ def test_live_turn_reports_context_and_diff(tmp_path: Path) -> None:
     target.write_text("before\n")
     output = io.StringIO()
     context: list[int] = []
-    runner = TurnRunner(TuiConsole(file=output), tmp_path, on_context_pct=context.append)
+    runner = TurnRunner(
+        TuiConsole(file=output), tmp_path, expanded_tools=True, on_context_pct=context.append
+    )
     agent = Mock()
 
     def edit(text: str, hooks: Hooks) -> str:

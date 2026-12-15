@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
+from rich.cells import chop_cells
 from rich.text import Text
 
 from jarvis import calc
@@ -90,8 +91,48 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
 ) -> Text:
     """Format one completed tool call for permanent terminal scrollback."""
     body = _body(call)
+    diff = None
+    if call.ok and call.op == "write_file" and diff_before is not None and diff_after is not None:
+        diff = render_unified_diff(
+            redact(str(call.args.get("path", "file"))),
+            redact(diff_before),
+            redact(diff_after),
+            max_lines=120,
+            width=width,
+        )
     if on_detail:
-        on_detail(_step_detail(call, body))
+        on_detail(_step_detail(call, diff.plain if diff else body))
+    out = _heading(call, expanded=expanded, width=width)
+
+    if diff is not None:
+        if expanded:
+            out.append("\n")
+            out.append_text(diff)
+        else:
+            out.append("  " + diff.summary, style="jarvis.muted")
+        return out
+
+    if not body or (
+        call.ok and not expanded and call.op in {"use_tools", "run_command", "read_guide"}
+    ):
+        return out
+    lines = body.splitlines()
+    if not expanded and call.ok and (note := _summary(call, body)):
+        out.append("\n  └ " + fit(note, width - 5), style="jarvis.muted")
+    else:
+        limit = 80 if expanded else _COMPACT_LINES
+        for index, line in enumerate(lines[:limit]):
+            prefix = "  └ " if index == 0 else "    "
+            clean = line if expanded or not call.ok else fit(line, min(_COMPACT_CHARS, width - 5))
+            if not call.ok:
+                clean = "\n    ".join(chop_cells(clean, max(1, width - 5)))
+            out.append(f"\n{prefix}{clean}", style="jarvis.muted")
+        if len(lines) > limit:
+            out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
+    return out
+
+
+def _heading(call: CallShown, *, expanded: bool, width: int) -> Text:
     title, summary = tool_badge(call)
     marker = "✓ " if call.ok else "\u00d7 Failed · "
     out = Text()
@@ -108,34 +149,6 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             out.append(f" ({short})", style="jarvis.muted")
     out.append(elapsed, style="jarvis.muted")
 
-    if call.ok and call.op == "write_file" and diff_before is not None and diff_after is not None:
-        out.append("\n")
-        out.append_text(
-            render_unified_diff(
-                str(call.args.get("path", "file")),
-                diff_before,
-                diff_after,
-                max_lines=120 if expanded else 30,
-            )
-        )
-        return out
-
-    if not body or (call.ok and call.op == "use_tools" and not expanded):
-        return out
-    lines = body.splitlines()
-    if not expanded and call.ok and (note := _summary(call, body)):
-        out.append("\n  └ " + fit(note, width - 5), style="jarvis.muted")
-    elif not expanded and call.ok and call.op == "read_file":
-        count = len(lines)
-        out.append(f"\n  └ Read {count} {'line' if count == 1 else 'lines'}", style="jarvis.muted")
-    else:
-        limit = 80 if expanded else _COMPACT_LINES
-        for index, line in enumerate(lines[:limit]):
-            prefix = "  └ " if index == 0 else "    "
-            clean = line if expanded or not call.ok else fit(line, min(_COMPACT_CHARS, width - 5))
-            out.append(f"\n{prefix}{clean}", style="jarvis.muted")
-        if len(lines) > limit:
-            out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
     return out
 
 
@@ -161,6 +174,9 @@ def _duration(seconds: float | None) -> str:
 
 
 def _summary(call: CallShown, body: str) -> str:
+    if call.op in {"read_file", "workspace_read", "artifact_read"}:
+        count = len(body.splitlines())
+        return f"Read {count} {'line' if count == 1 else 'lines'}"
     if call.op in {"web_search", "reddit_search"}:
         count = len(re.findall(r"(?m)^ *[0-9]+[.)] +", body))
         if count:
@@ -172,8 +188,6 @@ def _summary(call: CallShown, body: str) -> str:
         count = len(body.splitlines())
         noun = "match" if call.op == "search_files" else "entry"
         return f"{count} {noun if count == 1 else 'matches' if noun == 'match' else 'entries'}"
-    if call.op in {"workspace_read", "artifact_read"}:
-        return f"Read {len(body.splitlines())} lines"
     return ""
 
 

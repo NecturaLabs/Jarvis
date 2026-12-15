@@ -158,6 +158,17 @@ class _View:
         raise ValueError("No isolated browser observation. Reopen the preview.")
 
 
+def _build_directory(root: Path, path: str) -> Path:
+    build = project_path(root, path)
+    if build.name == "index.html" and build != root and build.is_file():
+        build = build.parent
+    if not build.is_dir() or not (build / "index.html").is_file():
+        raise ValueError(
+            "Choose a build directory containing index.html. Use . for the project root."
+        )
+    return build
+
+
 class Previews:
     """Private preview handles live only within one runtime."""
 
@@ -176,10 +187,15 @@ class Previews:
     def _run(self, name: str, args: dict[str, Any]) -> Result:
         try:
             return self._action(name, args)
-        except OSError, ValueError, KeyError:
+        except (OSError, ValueError, KeyError) as exc:
+            reason = "The isolated browser could not start or respond."
+            if isinstance(exc, KeyError):
+                reason = "Use the newest preview handle or reopen the build."
+            elif type(exc) is ValueError:
+                reason = str(exc)
             self.gate.journal.observe("preview", "preview", "blocked", "not observed", "")
             return Result(
-                "Preview blocked. Check the build, handle, controls and isolated browser support.",
+                f"Preview blocked. {reason}",
                 ok=False,
                 category="blocked",
             )
@@ -197,7 +213,7 @@ class Previews:
         if name == "open":
             if len(self.views) >= _MAX_VIEWS:
                 raise ValueError("Close an existing preview.")
-            build = project_path(self.root, args["path"])
+            build = _build_directory(self.root, args["path"])
             view = _View(self.root, build, args.get("lifetime", 180))
             command = ["open"]
         else:
@@ -286,7 +302,8 @@ class Previews:
         return [
             Operation(
                 "preview_open",
-                "Open a muted local build. Always use the newest handle.",
+                "Open a muted build directory containing index.html. Use . for the "
+                "project root. Always use the newest handle.",
                 schema(
                     {
                         "path": {"type": "string", "minLength": 1, "maxLength": 200},

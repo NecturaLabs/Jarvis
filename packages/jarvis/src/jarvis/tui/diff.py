@@ -5,11 +5,18 @@ from __future__ import annotations
 import difflib
 from typing import Final
 
+from rich.cells import chop_cells
 from rich.text import Text
 
 from jarvis.tui.console import sanitize_terminal
 
 DEFAULT_MAX_DIFF_LINES: Final = 60
+
+
+class DiffText(Text):
+    """Rendered excerpt with counts for the whole file."""
+
+    summary: str = "No line changes"
 
 
 def render_unified_diff(
@@ -18,7 +25,8 @@ def render_unified_diff(
     after: str,
     *,
     max_lines: int = DEFAULT_MAX_DIFF_LINES,
-) -> Text:
+    width: int = 100,
+) -> DiffText:
     """Return a Rich `Text` unified diff between `before` and `after`, capped at `max_lines`."""
     raw_lines = list(
         difflib.unified_diff(
@@ -30,16 +38,19 @@ def render_unified_diff(
             n=2,
         )
     )
-    out = Text()
+    out = DiffText()
     if not raw_lines:
         out.append("  (no line changes)", style="jarvis.muted")
         return out
 
+    added = sum(line.startswith("+") for line in raw_lines[2:])
+    removed = sum(line.startswith("-") for line in raw_lines[2:])
+    out.summary = f"+{added} -{removed}"
     shown = raw_lines[:max_lines]
     for index, line in enumerate(shown):
         if index:
             out.append("\n")
-        clean = sanitize_terminal(line)
+        clean = "\n    ".join(chop_cells(sanitize_terminal(line).expandtabs(4), max(1, width - 5)))
         if clean.startswith(("+++", "---")):
             out.append(f"  {clean}", style="bold")
         elif clean.startswith("@@"):

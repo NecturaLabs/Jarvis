@@ -366,8 +366,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         print(f"audit_stats: {exc.strerror or exc}", file=sys.stderr)
         return EXIT_UNREADABLE
-    if args.outcomes:
-        totals = outcomes(events, args.last, args.op)
+    totals = outcomes(events, args.last, args.op)
+    if args.outcomes or (totals and not args.latency and not args.json):
         print(
             json.dumps(totals)
             if args.json

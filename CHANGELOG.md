@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The terminal shows line counts for writes and keeps command output and diffs
+  in `/steps`. Wrapped errors stay indented. Clicking a shortened command no
+  longer opens a browser. A gateway error leaves the partial reply visible.
+- The CLI distinguishes a sign-out from a changed or unreadable login. It can
+  preview a build from its `index.html` and edit a file it just created when
+  the file mentions itself. It rejects bulk process stops by name.
+- The default text audit report uses terminal outcomes when available. The
+  Reddit reader waits before retrying an immediate rate limit and backs off
+  for at least 30 seconds if the retry also hits the limit.
+
 - The CLI reports an unfinished request when it runs out of steps, tool calls
   or time. A command alone no longer makes the timeout message claim a file changed.
   One-shot JSON answers include the outcome and a receipt for each tool attempt.

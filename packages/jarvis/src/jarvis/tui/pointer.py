@@ -64,12 +64,6 @@ def _links(text: str) -> dict[Cell, str]:
         if active:
             for column in range(x, x + get_cwidth(line[start:])):
                 found[y, column] = active
-        if "://" in line:
-            plain = _LINK.sub("", line)
-            for index, url in addresses(plain):
-                left = get_cwidth(plain[:index])
-                for column in range(left, left + get_cwidth(url)):
-                    found.setdefault((y, column), url)
     return found
 
 

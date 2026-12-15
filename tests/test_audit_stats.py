@@ -242,3 +242,17 @@ def test_client_outcomes_count_once_without_mixing_old_metrics(tmp_path: Path) -
     assert counts_by_op["workspace_write"] == counts_by_op["list_files"] == {"ok": 1}
     assert counts_by_op[audit_stats.OTHER] == {"failed": 1}
     assert SECRET not in str(counts_by_op)
+
+
+def test_default_report_shows_terminal_attempts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write_log(
+        tmp_path / "audit.jsonl",
+        [
+            line("tool_call", op="preview_open"),
+            line("tool_outcome", version=1, attempt="a", op="preview_open", outcome="blocked"),
+        ],
+    )
+    assert main([str(path)]) == 0
+    assert "blocked" in capsys.readouterr().out

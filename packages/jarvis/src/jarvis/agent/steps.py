@@ -328,7 +328,11 @@ class AgentSteps(AgentCalls):
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         if self._registry.client and turn.request and "write_file" in turn.request.blocked:
-            tools = [tool for tool in tools if tool["function"]["name"] != "run_command"]
+            tools = [
+                tool
+                for tool in tools
+                if tool["function"]["name"] not in {"run_command", "write_file"}
+            ]
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         if turn.stopped:  # stopped while the work so far was condensed
             return stopped_words(turn, hooks)

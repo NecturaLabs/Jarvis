@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import threading
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from jarvis import calc, config
 from jarvis.agent import CallShown, Progress
+from jarvis.client.client import GatewayError
 from jarvis.client.gate import CommandGate, file_operations, run_local_command
 from jarvis.tui import activity, picker
 from jarvis.tui.composer import Composer
@@ -626,3 +628,66 @@ def test_interrupted_bash_is_distinct_from_failure() -> None:
     assert "Failed" not in block.plain
     assert "Inspect possible changes" in block.plain
     assert details[0].plain.startswith("Cancelled")
+
+
+def test_compact_writes_and_commands_keep_details_out_of_chat() -> None:
+    call = CallShown("write_file", {"path": "site.css"}, "id", "done")
+    details = []
+    compact = format_tool_block(
+        call, diff_before="", diff_after="css\nmore", on_detail=details.append
+    )
+    assert "\n" not in compact.plain
+    assert "+2" in compact.plain
+    assert "+css" in details[0].plain
+    for op in ("run_command", "read_guide"):
+        assert "verbose" not in format_tool_block(CallShown(op, {}, "id", "verbose")).plain
+    failed = CallShown("write_file", {}, "id", "word " * 12, ok=False)
+    rows = format_tool_block(failed, width=24).plain.splitlines()
+    assert len(rows) > 2
+    assert all(row.startswith("    ") for row in rows[2:])
+
+
+def test_gateway_warning_preserves_partial_handoff(tmp_path: Path) -> None:
+
+    def fail(_text: str, hooks: Hooks) -> str:
+        logging.getLogger("jarvis").warning("failure %s", GatewayError("Gateway unavailable"))
+        hooks.finished("failed")
+        return "Changed a file. Checks unfinished."
+
+    stream = io.StringIO()
+    agent = Mock()
+    agent.handle.side_effect = fail
+    TurnRunner(TuiConsole(file=stream), tmp_path).run(agent, "repair")
+    assert "Checks unfinished" in stream.getvalue()
+    assert "Gateway unavailable" in stream.getvalue()
+
+
+def test_other_worker_cannot_replace_this_turn_error(tmp_path: Path) -> None:
+    def fail(_text: str, hooks: Hooks) -> str:
+        def background() -> None:
+            logging.getLogger("jarvis").warning("failed %s", GatewayError("Other session"))
+
+        task = threading.Thread(target=background)
+        task.start()
+        task.join()
+        hooks.finished("failed")
+        return "Request timed out."
+
+    stream = io.StringIO()
+    agent = Mock()
+    agent.handle.side_effect = fail
+    TurnRunner(TuiConsole(file=stream), tmp_path).run(agent, "repair")
+    assert "Other session" not in stream.getvalue()
+    assert "timed out" in stream.getvalue()
+
+
+def test_wrapped_diff_masks_before_splitting_for_display() -> None:
+    call = CallShown("write_file", {"path": "file"}, "id", "done")
+    details = []
+    content = "Bearer " + "q" * 30
+    shown = format_tool_block(
+        call, expanded=True, width=18, diff_before="", diff_after=content, on_detail=details.append
+    )
+    for output in (shown.plain, details[0].plain):
+        assert "q" * 9 not in output
+        assert "redact" in output

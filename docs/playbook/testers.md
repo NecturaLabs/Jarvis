@@ -129,7 +129,8 @@ checks package isolation. It publishes no CLI files.
    expected behavior and confirm the corresponding assertion fails. Check the
    original controls, content and artwork again after the repair.
 4. Use `uv run python tools/audit_stats.py PATH/TO/FIXTURE.jsonl --outcomes --json` on a fixture log for
-   terminal attempt counts. The historical call metric excludes ordinary non-OK
+   terminal attempt counts. The default text report uses these counts when available.
+   Use `--json` alone for historical call health. The historical call metric excludes ordinary non-OK
    results. Never infer the reason for a refusal from a count.
 
 ### Check cancellation

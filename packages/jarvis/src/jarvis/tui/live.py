@@ -106,10 +106,11 @@ class _Warnings(logging.Handler):
     """Stop worker logs overwriting active controls. Gateway errors appear once at turn end."""
 
     error = ""
+    worker: int | None = None
 
     @override
     def emit(self, record: logging.LogRecord) -> None:
-        if isinstance(record.args, tuple):
+        if record.thread == self.worker and isinstance(record.args, tuple):
             for arg in record.args:
                 if isinstance(arg, GatewayError):
                     self.error = str(arg)
@@ -212,6 +213,7 @@ class TurnRunner:
 
         def _worker() -> None:
             logger = logging.getLogger("jarvis")
+            warnings.worker = threading.get_ident()
             logger.addHandler(warnings)
             try:
                 result.reply = (
@@ -256,7 +258,7 @@ class TurnRunner:
         if self.status and self.status.steps:
             self.console.print()
         self.console.flush_warnings()
-        if result.failed and warnings.error:
+        if result.failed and warnings.error and not result.error:
             result.error = warnings.error
         if result.cancelled and result.reply.strip():
             self.console.print(Text("· Interrupted · partial reply", style="jarvis.warn"))
@@ -264,7 +266,7 @@ class TurnRunner:
             self.console.print(
                 Text(f"Error: {sanitize_terminal(result.error)}", style="jarvis.err")
             )
-        elif result.cancelled and not result.reply.strip():
+        if result.cancelled and not result.reply.strip():
             self.console.print(Text("· Cancelled.", style="jarvis.muted"))
         elif result.reply.strip():
             measured = agent.last_rate()

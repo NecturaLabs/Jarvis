@@ -154,6 +154,8 @@ def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
         if mode in {"create", "write"}:
             return data
         raise ValueError("Read an existing file first.")
+    if mode == "create":
+        raise ValueError("File exists. Read it, then use mode=edit with one exact passage.")
     if not old.mode & 0o222:
         raise ValueError("File is read-only.")
     if mode == "restore" and not data:
@@ -163,11 +165,18 @@ def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
         return data
     if mode == "append":
         return old.data + data
+    return _exact_edit(old, args, data)
+
+
+def _exact_edit(old: Image, args: dict[str, Any], data: bytes) -> bytes:
     find = str(args.get("find", "")).encode()
+    if find == old.data and find:
+        raise ValueError(
+            "Choose a smaller passage. Replacement needs mode=write, a reason and review."
+        )
     if (
-        mode != "edit"
+        args.get("mode") != "edit"
         or not find
-        or find == old.data
         or old.data.find(find) < 0
         or old.data.find(find) != old.data.rfind(find)
     ):
@@ -302,6 +311,14 @@ def write(
     """
     path = root / rel
     request = current_request()
+    # A new target after a refusal must never be auto-approved.
+    reviewable = gate.editor_edit or (gate.confirm_edit and not gate.yolo)
+    if request and "write_file" in request.blocked and not reviewable:
+        return Result(
+            "An edit was denied. Stop editing and report unfinished work.",
+            ok=False,
+            category="denied",
+        )
     if request and rel.as_posix() in request.refused_files:
         return Result(
             "Local change refused. Leave this file unchanged.", ok=False, category="denied"
@@ -322,6 +339,8 @@ def write(
         return refusal
     edit = Edit(root, rel, gate, before, chain, data)
     edit.commit(args)
+    if request and (not before or request.created_files.get(rel.as_posix()) == digest(before.data)):
+        request.created_files[rel.as_posix()] = digest(data)
     notify(rel, len(data))
     return Result(
         f"Wrote local {rel.as_posix()} ({len(data)} bytes).",

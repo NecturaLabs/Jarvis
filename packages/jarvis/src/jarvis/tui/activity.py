@@ -87,9 +87,12 @@ class Activity:
             self.lines = preview_lines(preview, size.columns, self.clock)
             self.rendered = preview, size.columns
         text = "\n".join(self.lines[-available:])
+        gap = "\n" if self.status and self.status.steps and len(self.lines) < available else ""
         if len(self.lines) <= available and text.startswith("● "):
-            return FormattedText([("" if no_color_enabled() else "ansicyan", "● "), ("", text[2:])])
-        return FormattedText([("", text)])
+            return FormattedText(
+                [("" if no_color_enabled() else "ansicyan", gap + "● "), ("", text[2:])]
+            )
+        return FormattedText([("", gap + text)])
 
     def _status(self) -> FormattedText:
         width = get_app().output.get_size().columns

@@ -2054,3 +2054,79 @@ def test_reader_cannot_inherit_request_callbacks(runtime: ClientRuntime) -> None
     with request_scope(foreign=False, cancelled=cancelled):
         assert runtime.model.chat([], [], timeout_s=5)["content"] == "done"
     assert threads == {caller}
+
+
+def test_created_file_can_name_itself_without_authorizing_other_targets(
+    runtime: ClientRuntime,
+) -> None:
+    runtime.gate.yolo = True
+    create: Call = ("write_file", {"path": "start.ts", "content": "// start.ts widget.py\nold"})
+    read: Call = ("read_file", {"path": "start.ts"})
+    edit: Call = ("write_file", {**EDIT[1], "path": "start.ts"})
+    drive(runtime, create, read, edit, READ, EDIT)
+    assert (runtime.folder / "start.ts").read_text().endswith("new")
+    assert (runtime.folder / "widget.py").read_bytes().startswith(b"old")
+
+
+def test_denial_cannot_redirect_to_another_script(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    (runtime.folder / "source").write_text("Edit widget.py")
+    drive(
+        runtime,
+        ("read_file", {"path": "source"}),
+        READ,
+        EDIT,
+        ("write_file", {"path": "alternate.py", "content": "new"}),
+    )
+    assert not (runtime.folder / "alternate.py").exists()
+
+
+def test_preview_resolves_entry_and_reports_missing_build(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = runtime.registry.get("preview_open")
+    assert op
+    missing = op.run({"path": "dist"})
+    assert not missing.ok
+    assert "index.html" in missing.text
+    (runtime.folder / "index.html").write_text("hello")
+    view = Mock()
+    view.observe.return_value = "observed"
+    factory = Mock(return_value=view)
+    monkeypatch.setattr("jarvis.client.preview._View", factory)
+    op.run({"path": "index.html"})
+    assert factory.call_args.args[1] == runtime.folder
+
+
+def test_bulk_stops_and_chained_checks_never_launch(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Mock(return_value=Result("launched"))
+    monkeypatch.setattr("jarvis.client.gate._run_command", run)
+    command = runtime.registry.get("run_command")
+    assert command
+    runtime.gate.yolo = True
+    for mode in ("shell", "check"):
+        for value in ("pkill -f example", "killall example", "echo done && pkill example"):
+            assert not command.run({"command": value, "mode": mode}).ok
+    result = command.run({"command": "true && pwd", "mode": "check"})
+    assert not result.ok
+    assert "separate" in result.text
+    run.assert_not_called()
+
+
+def test_session_distinguishes_unreadable_login_from_logout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = creds.Credentials("https://example.org", "access", "refresh", 9e9)
+    creds.save(saved, tmp_path)
+    session = TokenSession(saved, state_dir=tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(tmp_path), "read_text", Mock(side_effect=PermissionError()))
+        with pytest.raises(GatewayError, match="read") as failure:
+            session.current()
+        assert failure.value.code != "invalid_token"
+    assert session.current() == saved
+    creds.clear(tmp_path)
+    with pytest.raises(GatewayError, match="jarvis login"):
+        session.current()

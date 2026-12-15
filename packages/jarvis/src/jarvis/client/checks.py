@@ -77,7 +77,9 @@ def direct(command: str) -> list[str]:
         ValueError: the command is blank or contains shell syntax.
     """
     if any(c in command for c in "|;&<>\n`$"):
-        raise ValueError("Run one executable directly. Shell pipelines cannot verify a check.")
+        raise ValueError(
+            "Run one executable per check. Send separate calls for chained commands or pipelines."
+        )
     argv = shlex.split(command, posix=os.name != "nt")
     if not argv or Path(argv[0]).stem.lower() in {
         "sh",
@@ -91,6 +93,24 @@ def direct(command: str) -> list[str]:
     }:
         raise ValueError("Use a single check executable without a shell.")
     return argv
+
+
+def _bulk_stop(command: str) -> bool:
+    """Catch accidental name-based stops in direct and compound commands."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    try:
+        start = True
+        for word in lexer:
+            if start and Path(word).name.lower() in {"pkill", "killall"}:
+                return True
+            start = word in {"|", "||", "&&", "&", ";", "(", "\n"} or (
+                start and word in {"env", "command", "sudo"}
+            )
+    except ValueError:
+        return False
+    return False
 
 
 def _invalid_check(command: str) -> Result | None:
@@ -132,6 +152,12 @@ def execute(
             category="denied",
             reason="edit_denied",
             command_mode="check" if check else "shell",
+        )
+    if _bulk_stop(command):
+        return Result(
+            "Do not stop processes by name. Use only a PID recorded when you started the process.",
+            ok=False,
+            category="invalid",
         )
     if check and (invalid := _invalid_check(command)):
         return invalid

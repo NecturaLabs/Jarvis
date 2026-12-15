@@ -136,14 +136,26 @@ def write_private_json(path: Path, payload: object) -> None:
 
 def load(state_dir: Path | None = None) -> Credentials | None:
     """Read saved credentials, or None if not signed in or unreadable."""
-    target = auth_path(state_dir)
-    if not target.is_file():
-        return None
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        return read_saved(state_dir)
     except OSError, ValueError:
         return None
-    return Credentials.from_dict(raw)
+
+
+def read_saved(state_dir: Path | None) -> Credentials | None:
+    """Distinguish a signed-out device from an inaccessible login during a turn.
+
+    Raises:
+        ValueError: the stored login cannot be parsed.
+    """
+    try:
+        raw = auth_path(state_dir).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    saved = Credentials.from_dict(json.loads(raw))
+    if saved is None:
+        raise ValueError("Invalid sign-in data.")
+    return saved
 
 
 def lease(path: Path) -> int:

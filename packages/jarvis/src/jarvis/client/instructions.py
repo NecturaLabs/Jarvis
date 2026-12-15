@@ -199,8 +199,11 @@ translation and long values. Include loading, empty, error, retry, disabled and 
 Use native controls and accessible names. Follow the reading order with Tab and restore focus
 when a panel closes. Animate only to clarify a change and honor reduced motion.
 
-Read rendered_ui to check the result. If isolated preview is unavailable, run the project's
-available checks and list the visual and interaction states that still need inspection.""",
+When serving a site, serve only public assets. Return 404 for missing assets. Keep the
+server PID and stop only your own process by PID. Return the exact working URL without
+opening the user's browser unless asked. Read rendered_ui to check the result.
+If isolated preview is unavailable, run the project's available checks and list the visual
+and interaction states that still need inspection.""",
     "documentation": """Start with the reader's goal and the relevant existing page. Verify
 commands, defaults and paths against the running code. Use public primary sources for external
 claims when research tools are available. Read the source beyond its search snippet. Flag
@@ -208,7 +211,7 @@ uncertainty instead of guessing. Explain prerequisites, actions, expected result
 Keep rationale in one place. Lead reports with the outcome. Name concrete changes, checks and
 failures, then any limits. Leave out private details, unsupported praise and filler.""",
     "rendered_ui": """Run the production build with run_command mode check.
-Preview that new output and match its digest.
+Preview the directory containing index.html (dot for the project root) and match its digest.
 Compare equivalent settled states at desktop and phone sizes. Test real controls, both selection
 orders and empty results. Check scrolling, clipping, modal boundaries, focus on every close,
 keyboard, reload, storage failures, network and console errors. Verify preserved content too.

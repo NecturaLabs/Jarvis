@@ -491,10 +491,9 @@ class TokenSession:
     ) -> None:
         """Create a token session initialized with `creds`."""
         self._creds = creds
-        self._persisted = (
-            isinstance(transport, EditorTransport) or creds_mod.load(state_dir) == creds
-        )
-        self._state_dir = state_dir
+        self._state_dir = creds_mod.auth_path(state_dir).parent
+        saved = creds_mod.load(self._state_dir)
+        self._persisted = isinstance(transport, EditorTransport) or saved == creds
         self._clock = clock
         self.transport = transport
         self._lock = threading.Lock()
@@ -504,12 +503,23 @@ class TokenSession:
         """Gateway origin URL."""
         return self._creds.server
 
+    def _active_login(self, expected: creds_mod.Credentials) -> creds_mod.Credentials:
+        try:
+            active = creds_mod.read_saved(self._state_dir)
+        except OSError as exc:
+            raise GatewayError("Cannot read the saved sign-in.", code="storage") from exc
+        except ValueError as exc:
+            msg = "Saved sign-in data is invalid. Run jarvis login."
+            raise GatewayError(msg, code="invalid_token") from exc
+        if active is None:
+            raise GatewayError("This device is signed out. Run jarvis login.", code="invalid_token")
+        if (active.server, active.scope) != (expected.server, expected.scope):
+            raise GatewayError("The sign-in changed. Start a new session.", code="invalid_token")
+        return active
+
     def _check_login(self) -> None:
         if self._persisted:
-            active = creds_mod.load(self._state_dir)
-            if active is None or (active.server, active.scope) != (self.server, self._creds.scope):
-                raise GatewayError("Sign in again.", code="invalid_token")
-            self._creds = active
+            self._creds = self._active_login(self._creds)
 
     def _rotate(
         self,
@@ -519,9 +529,7 @@ class TokenSession:
     ) -> creds_mod.Credentials:
         # Only one process may spend a refresh token. A replay revokes the device grant.
         with creds_mod.locked(creds_mod.auth_path(self._state_dir).with_suffix(".rotate")):
-            active = creds_mod.load(self._state_dir)
-            if active is None or (active.server, active.scope) != (previous.server, previous.scope):
-                raise GatewayError("Sign in again.", code="invalid_token")
+            active = self._active_login(previous)
             if active != previous:
                 return active
             if cancelled():

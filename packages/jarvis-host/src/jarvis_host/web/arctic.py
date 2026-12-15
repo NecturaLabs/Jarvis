@@ -8,6 +8,7 @@ import email.utils
 import json
 import math
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -66,6 +67,7 @@ def _busy_for(headers: httpx.Headers, now: float) -> float:
     Retry-After may also be an HTTP date, counted from `now` (epoch seconds); one that is past
     asks for no wait.
     """
+    waits = []
     for name in ("x-ratelimit-reset", "retry-after"):
         value = headers.get(name, "")
         try:
@@ -76,8 +78,8 @@ def _busy_for(headers: httpx.Headers, now: float) -> float:
                 continue
             seconds = max(0.0, until - now)
         if math.isfinite(seconds) and seconds >= 0:
-            return min(seconds, MAX_BUSY_S)
-    return BUSY_UNSAID_S
+            waits.append(min(seconds, MAX_BUSY_S))
+    return max(waits, default=BUSY_UNSAID_S)
 
 
 def _seconds(headers: httpx.Headers, name: str) -> float | None:
@@ -219,9 +221,14 @@ class ArcticShift:
         """
         status, body, wait = self._fetch(http, path, params)
         busy = status == HTTPStatus.TOO_MANY_REQUESTS
-        if busy and wait <= SHORT_BUSY_S and self._claim(path, wait):
-            self._sleep(wait)  # the wait the archive asked for is the pause before this one
-            status, body, wait = self._fetch(http, path, params, paced=False)
+        if busy and wait <= SHORT_BUSY_S:
+            # A reset of zero can mean many callers are about to retry together.
+            wait = max(wait, REQUEST_GAP_S + secrets.randbelow(500) / 1000)
+            if self._claim(path, wait):
+                self._sleep(wait)
+                status, body, wait = self._fetch(http, path, params, paced=False)
+                if status == HTTPStatus.TOO_MANY_REQUESTS:
+                    wait = max(wait, BUSY_UNSAID_S)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             raise RedditBusyError(wait)
         if status != HTTPStatus.OK:

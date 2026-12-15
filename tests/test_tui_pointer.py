@@ -241,3 +241,15 @@ def test_copy_notice_preserves_a_full_short_page(
     view.mouse(MouseEventType.MOUSE_UP, 2, y)
     view.paint()
     assert "class:selected" in view.screen.data_buffer[y][1].style
+
+
+def test_tool_text_never_becomes_a_browser_target(
+    view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visit = Mock(return_value=True)
+    monkeypatch.setattr(gate, "open_web_link", visit)
+    view.console.commit("✓ Bash (curl http://127.0.0.1:8000/se…)\n")
+    rows = view.paint()
+    y = next(i for i, row in enumerate(rows) if "http" in row)
+    view.click(rows[y].index("http"), y)
+    visit.assert_not_called()

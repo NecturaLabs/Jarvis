@@ -131,11 +131,11 @@ def _project_guidance(registry: Registry) -> list[str]:
         guidance.append(
             "Paths from shell output can block edits. Read the entire file with read_file "
             "before each mode=edit. Use one unique exact match. Reread stale files. "
-            "After a denied edit, stop commands and report the blocker."
+            "After a denied edit, stop changes and commands. Report unfinished work."
         )
     if registry.get("run_command"):
         guidance.append(
-            "Use mode=check for a direct test command. Confirm tests ran, inspect failures "
+            "Use mode=check for one direct command at a time. Confirm tests ran, inspect failures "
             "and review the final diff before claiming success."
         )
     return guidance

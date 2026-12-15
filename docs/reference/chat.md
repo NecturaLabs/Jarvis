@@ -148,7 +148,8 @@ matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
 The default write creates a file. For an existing file, Jarvis reads the current
-text or shows a diff for review. An exact edit needs one unique match. Whole-file
+text or shows a diff for review. An exact edit needs a unique fragment smaller than the file. A file created in this
+request may mention its own name while its contents still match what Jarvis wrote. Whole-file
 replacement requires an explicit reason and review even in YOLO. Without an
 interactive reviewer, use exact edits. Jarvis checks whole-file replacements for
 lines copied with angle brackets escaped for display. If it finds one, it leaves
@@ -157,6 +158,10 @@ directly. If a file changes during approval, read it
 again. Ask Jarvis to undo its last edit to that file within 24 hours, in the same
 session, if the file still matches. Recovery covers existing text files up to
 256 KiB. Shell changes have no automatic undo.
+
+After a refused edit, Jarvis stops offering writes and commands for that request.
+Local reads remain available. The command runner rejects direct attempts to stop
+processes by name with `pkill` or `killall`.
 
 Direct checks run one executable with arguments. An exit code describes that
 process alone. To check a rendered measurement, run the production build as a
@@ -168,7 +173,8 @@ gaps in the inventory. It cannot see every change outside the project.
 A local preview needs Linux, bubblewrap, an installed `agent-browser` and Chromium
 at `/usr/lib/chromium/chromium`. Jarvis starts a muted browser with a fresh profile
 in a network namespace. Its loopback listener serves a private copy of one static
-build. Each observation returns a new handle, a build digest, control references
+build. Supply the directory containing `index.html` or the entry file itself.
+Each observation returns a new handle, a build digest, control references
 and measurements. Use the newest handle. The default lifetime is three minutes,
 up to 15 minutes within the session. Closing a preview discards the copy. If
 isolation is unavailable, rendered checks stay blocked. The client never installs
@@ -177,12 +183,17 @@ a browser or attaches to an existing development server.
 A busy gateway can ask Jarvis to wait before dispatch. Quota refusals, a broken
 stream and an ambiguous network failure end the request. Resume the conversation
 to inspect prior actions and continue explicitly. Jarvis checks local receipts
-against the project and leaves uncertain actions pending.
+against the project and leaves uncertain actions pending. If a gateway call fails,
+the terminal keeps the partial report alongside the error. An unreadable login,
+a signed-out device and a changed account have separate messages.
+
 ## Tool output
 
 `tui/tool_output.py` formats a supplied tool call, its result and any before and after
 text. It never runs a tool or reads files. The local writer supplies the original and committed text.
-The turn runner in `tui/live.py` decides when to print each result. Ctrl+O during a turn toggles
+The turn runner in `tui/live.py` decides when to print each result. By default, writes
+show line counts. Successful commands and guides keep their output in `/steps`.
+Only links in user messages and replies open on click. Ctrl+O during a turn toggles
 detailed output for subsequent calls. `/steps` shows up to 64 of the last turn’s
 tool results. Choose one for numbered detail, limited to 8,192 characters with
 recognizable tokens masked. This view stays in memory and resets with the next turn.

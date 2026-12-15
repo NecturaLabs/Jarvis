@@ -1812,25 +1812,40 @@ def test_a_busy_archive_is_left_alone_for_as_long_as_it_asks(
         {"retry-after": "Sat, 21 Nov 2026 11:00:00 GMT"},  # already past
     ],
 )
-def test_a_reset_of_zero_is_asked_again_once_without_waiting(headers: dict[str, str]) -> None:
+@pytest.mark.parametrize("jitter", [0, 499])
+def test_zero_reset_backs_off_before_one_retry(
+    headers: dict[str, str], jitter: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("secrets.randbelow", lambda _limit: jitter)
     arctic, clock, answered = _busy_once(headers)
 
     assert "1w4c63y" in arctic.posts(["1w4c63y"])
     assert answered == [429, 200]
-    assert clock.waits == [0.0]
+    assert clock.waits == [0.5 + jitter / 1000]
 
 
-def test_a_reset_of_zero_that_stays_busy_is_not_asked_in_a_loop() -> None:
+def test_a_reset_of_zero_that_stays_busy_is_not_asked_in_a_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("secrets.randbelow", lambda _limit: 250)
     arctic, clock, answered = _busy_once({"x-ratelimit-reset": "0"}, times=2)
 
-    with pytest.raises(RedditBusyError, match="about 1 seconds"):
+    with pytest.raises(RedditBusyError, match="about 30 seconds"):
         arctic.posts(["1w4c63y"])
     with pytest.raises(RedditBusyError):
         arctic.posts(["1w4c63y"])
     assert answered == [429, 429]
-    clock.now += 1
+    clock.now += 30
     assert "1w4c63y" in arctic.posts(["1w4c63y"])
-    assert clock.waits == [0.0]
+    assert clock.waits == [0.75]
+
+
+def test_longer_retry_after_wins_over_zero_reset() -> None:
+    archive, clock, answered = _busy_once({"x-ratelimit-reset": "0", "retry-after": "12"})
+    with pytest.raises(RedditBusyError, match="about 12 seconds"):
+        archive.posts(["1w4c63y"])
+    assert answered == [429]
+    assert not clock.waits
 
 
 def test_a_read_that_comes_during_a_short_wait_is_told_busy_without_a_request() -> None:
@@ -2033,7 +2048,7 @@ def test_two_first_uses_at_once_make_one_web_client(service: str) -> None:
 @pytest.mark.parametrize(
     "asked", [{"Retry-After": "0"}, {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}]
 )
-def test_a_busy_answer_that_asks_no_wait_still_leaves_the_archive_a_second(
+def test_repeated_rate_limit_cools_down_for_thirty_seconds(
     asked: dict[str, str],
 ) -> None:
     arctic, clock, answered = _busy_once(asked, times=2)
@@ -2043,6 +2058,10 @@ def test_a_busy_answer_that_asks_no_wait_still_leaves_the_archive_a_second(
     with pytest.raises(RedditBusyError):
         arctic.posts(["1w4c63y"])
     assert answered == [429, 429]  # the second read was not sent
+    clock.now += 29
+    with pytest.raises(RedditBusyError):
+        arctic.posts(["1w4c63y"])
+    assert answered == [429, 429]
     clock.now += 1
     assert "1w4c63y" in arctic.posts(["1w4c63y"])
 
