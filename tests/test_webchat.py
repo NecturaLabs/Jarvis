@@ -299,6 +299,8 @@ def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
     assert "web_search" in str(coding["tools"])
     assert "coding-workspace" in str(coding["messages"])
     assert "coding-workspace" not in str(regular["messages"])
+    assert "  - rea:" in str(coding["messages"])
+    assert "  - rea:" not in str(regular["messages"])
     assert "pc_power" not in str(coding["tools"])
     # Jarvis switches a chat's mode itself: into coding mode from normal, and back out of it.
     assert '"enum": ["coding"]' in json.dumps(regular["tools"])

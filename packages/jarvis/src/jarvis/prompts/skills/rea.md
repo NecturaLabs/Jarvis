@@ -4,7 +4,7 @@ requires: run_command
 ---
 # Inspect a project with REA
 
-Use run_command in the project folder. Check `rea --version` first. If missing, report
+Use run_command in the project folder or the current Web workspace. Check `rea --version` first. If missing, report
 that the host needs the REA setup in docs/configuration.md. Never run setup, update,
 register an agent or switch shells to get around a missing tool or a refusal.
 

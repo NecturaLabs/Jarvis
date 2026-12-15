@@ -55,6 +55,7 @@ _SHARED_NAMES = """
 SHARED_FOLDERS = frozenset(_SHARED_NAMES.split())
 # The packages whose headers the compilers need: the C library, the kernel's and the compilers'.
 HEADER_PACKAGES = ("glibc", "linux-api-headers", "gcc", "python", "zlib", "libxcrypt")
+REA_PACKAGE = Path(sys.prefix).parent / "tools/rea/node_modules/rea-agents"
 PACKAGE_RECORDS = Path("/var/lib/pacman/local")
 # Files that describe the PC's hardware and kernel rather than the sandbox: unreadable.
 HOST_PROC = (
@@ -233,6 +234,18 @@ def build(usr: Path, records: Path, extra: tuple[Path, ...] = ()) -> tuple[str, 
         *_headers(usr, records),
         *_shared(usr),
     ]
+    # Both the worker and its nested Bash sandbox see this same read-only /usr.
+    entry = REA_PACKAGE / "scripts/rea.mjs"
+    if entry.is_file() and entry.resolve() == entry:
+        destination = usr / "lib/jarvis-rea"
+        shown += [
+            "--ro-bind-try",
+            str(REA_PACKAGE),
+            str(destination),
+            "--symlink",
+            str(destination / "scripts/rea.mjs"),
+            str(usr / "bin/rea"),
+        ]
     return (*shown, "--remount-ro", str(usr))
 
 
@@ -245,6 +258,7 @@ def view() -> tuple[str, ...]:
     watched = (
         *(Path("/usr") / name for name in ("bin", "lib", "include", "share")),
         PACKAGE_RECORDS,
+        REA_PACKAGE / "scripts",
     )
     changed = []
     for folder in watched:

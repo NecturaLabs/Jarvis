@@ -210,6 +210,10 @@ the chosen drive. Its hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`
 last from one command to the next, and before a command runs, at most every 10 minutes, Jarvis
 clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The
 Files tab, edits and downloads leave it out.
+In Coding mode, upload a build to the workspace and ask Jarvis to inspect it with
+[REA](configuration.md#rea). The host provides the CLI read-only. The command runs
+in the same workspace sandbox as other Bash commands.
+
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
 When agent-browser and Chromium are installed, each request can use a headless browser with a
 fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's

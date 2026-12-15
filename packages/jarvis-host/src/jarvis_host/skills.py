@@ -308,7 +308,7 @@ def available(
     way; a name already taken is left out.
     """
     if web:
-        return tuple(s for s in shipped() if s.name != "rea")
+        return shipped()
     local = (s for s in shipped() if s.name not in {"frontend-design", "rendered-ui"})
     found = (*local, *_owner_at(str(owner_folder() if folder is None else folder)))
     taken = {skill.name for skill in found}
@@ -317,7 +317,7 @@ def available(
 
 def guides(extra: tuple[Skill, ...], *, web: bool) -> tuple[Skill, ...]:
     """Web reads only shipped guides. Other channels keep their enabled extensions."""
-    return available(web=True) if web else available(extra=extra)
+    return shipped() if web else available(extra=extra)
 
 
 def filtered(

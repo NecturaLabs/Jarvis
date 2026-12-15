@@ -750,7 +750,11 @@ bun install --frozen-lockfile --ignore-scripts --omit=optional
 pwd -P
 ```
 
-Add the absolute folder printed by `pwd -P` to `[coding.shell]`'s `tool_paths`.
+For Web, install in the checkout that runs the gateway. Coding workers mount only
+the installed REA package read-only. They use the system Node.js and do not inherit
+the local tool paths.
+
+For local coding, add the absolute folder printed by `pwd -P` to `[coding.shell]`'s `tool_paths`.
 Keep the other tool folders you use. The whole REA folder needs to be visible
 so the launcher can find its packages. Keep it outside the project being inspected.
 In a new local coding session, ask Jarvis to check `rea --version`. It should report 7.1.0.
@@ -758,7 +762,7 @@ In a new local coding session, ask Jarvis to check `rea --version`. It should re
 Jarvis reads the installed command list and each command's schema on demand.
 The sandbox still limits files, devices and network access. Commands that need
 a separate provider, a live desktop or optional Frida bindings can be unavailable.
-Disabling `run_command` hides the guide. Web sessions do not offer it.
+The guide appears only when the session offers `run_command`.
 
 **Coding mode with the whole PC.** Coding mode is meant for when nothing else needs the PC: no game, no other
 heavy program. It then does best with most of the graphics card and memory. The model's experts that fit on the

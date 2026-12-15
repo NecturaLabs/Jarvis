@@ -286,3 +286,56 @@ def test_worker_loads_both_packages_without_importing_the_workspace(
             for path in paths
         )
     assert "-P" in cmd[cmd.index("/jarvis/venv/bin/python") :]
+
+
+def test_rea_exposes_only_the_installed_package_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usr, records = _usr(tmp_path)
+    package = tmp_path / "node_modules" / "rea-agents"
+    monkeypatch.setattr(usrview, "REA_PACKAGE", package)
+    assert str(usr / "bin/rea") not in _shown(usrview.build(usr, records))
+    (package / "scripts").mkdir(parents=True)
+    (package / "scripts/rea.mjs").write_text("fixture")
+    view = usrview.build(usr, records)
+    dest = str(usr / "lib/jarvis-rea")
+    at = view.index(dest)
+    assert view[at - 2 : at] == ("--ro-bind-try", str(package))
+    link = view.index(str(usr / "bin/rea"))
+    assert view[link - 2 : link] == ("--symlink", f"{dest}/scripts/rea.mjs")
+    assert link < view.index("--remount-ro")
+    assert str(package.parent) not in view
+    package.rename(tmp_path / "elsewhere")
+    package.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert str(usr / "bin/rea") not in _shown(usrview.build(usr, records))
+
+
+@pytest.mark.local
+def test_rea_reads_a_workspace_file_inside_the_nested_web_shell(tmp_path: Path) -> None:
+    profile, workspace = tmp_path / "profile", tmp_path / "workspace"
+    (profile / "home").mkdir(parents=True)
+    workspace.mkdir()
+    (workspace / "sample build").write_bytes(Path("/usr/bin/true").read_bytes())
+    command = sandbox.worker_command(profile, workspace)
+    script = """
+from jarvis.operations import request_scope
+from jarvis_host.webchat.shell import operation
+
+with request_scope(foreign=False, words="inspect the sample"):
+    result = operation().run({"command": '''
+        test ! -w /usr/lib/jarvis-rea/package.json &&
+        test ! -e /profile &&
+        rea inspect-artifact "$PWD/sample build" --json --filter-output subject.identity,operation
+    '''})
+    print(result.text)
+    assert result.ok
+"""
+    done = subprocess.run(
+        [*command[: command.index("-m")], "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '"format":"elf"' in done.stdout
