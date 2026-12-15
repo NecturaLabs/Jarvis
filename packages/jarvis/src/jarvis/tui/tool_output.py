@@ -27,13 +27,15 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
     """Return `(short_title, compact_arg_summary)` for one tool call."""
     args = call.args
     op = call.op
+    mode = args.get("mode", "shell")
+    command_title = {"check": "Check", "shell": "Shell"}.get(str(mode), "Command")
     fields = {
         "read_file": ("Read", "path", ""),
         "write_file": ("Write", "path", ""),
         "list_files": ("List", "path", "."),
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
-        "run_command": ("Check" if args.get("mode") == "check" else "Shell", "command", ""),
+        "run_command": (command_title, "command", ""),
         "serve_site": ("Serve", "path", ""),
         "create_document": ("Create document", "output", ""),
         "edit_document": ("Edit document", "output", ""),
@@ -50,7 +52,10 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
     }
     if op in fields:
         title, field_name, default = fields[op]
-        return title, str(args.get(field_name, default))
+        value = str(args.get(field_name, default))
+        if field_name == "path":
+            value = re.sub(r"(?i)^[a-z]:[\\/]users[\\/][^\\/]+(?=[\\/]|$)", "~", value)
+        return title, value
     if op == "use_tools":
         return "Load tools", ", ".join(map(str, args.get("groups", [])))
     if op.startswith("spotify_"):
@@ -122,6 +127,8 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             out.append("  " + diff.summary, style="jarvis.muted")
         return out
 
+    if not expanded and call.reason in {"shell_check", "repeated"}:
+        return out
     if not body or (
         call.ok
         and not expanded
@@ -163,15 +170,28 @@ def _output(call: CallShown, body: str, *, expanded: bool, width: int, windows: 
     return out
 
 
+_POWERSHELL = re.compile(r'(?i)(powershell|pwsh)(?:\.exe)?\s+-NoProfile\s+-Command\s+"([^"]*)"\s*')
+
+
 def _heading(call: CallShown, *, expanded: bool, width: int, windows: bool) -> Text:
     title, summary = tool_badge(call)
-    success, failure = ("OK ", "Failed · ") if windows else ("✓ ", "\u00d7 Failed · ")
-    marker = success if call.ok else failure
+    status = tool_status(call)
+    if call.reason == "repeated":
+        summary = "duplicate"
+    marker = ("OK " if windows else "✓ ") if call.ok else f"{status} · "
+    if not windows and status == "Failed":
+        marker = "\u00d7 Failed · "
+    if windows and title == "Shell":
+        if call.ok and (call.text or "").partition("\n")[0] == "exit 0":
+            marker = "Exit 0 · "
+        if not expanded and (match := _POWERSHELL.fullmatch(redact(summary))):
+            title = "PowerShell" if match[1].lower() == "powershell" else "pwsh"
+            summary = match[2]
     out = Text()
-    out.append("Cancelled · " if call.cancelled else marker, style=_marker_style(call))
+    out.append(marker, style=_marker_style(call))
     summary = redact(summary)
     out.append(sanitize_terminal(title), style="jarvis.tool")
-    elapsed = _duration(call.seconds)
+    elapsed = "" if status in {"Skipped", "Blocked"} else _duration(call.seconds)
     if summary:
         room = max(0, width - out.cell_len - len(elapsed) - 3)
         if room:
@@ -184,13 +204,38 @@ def _heading(call: CallShown, *, expanded: bool, width: int, windows: bool) -> T
     return out
 
 
-def _marker_style(call: CallShown) -> str:
+def tool_status(call: CallShown) -> str:
+    """Distinguish an executed failure from a skipped or withheld operation."""
     if call.cancelled:
+        return "Cancelled"
+    if call.reason in {"repeated", "shell_check"}:
+        return "Skipped"
+    if call.reason in {"outside_target", "outside_effect", "edit_denied", "denied", "blocked"}:
+        return "Blocked"
+    return "Done" if call.ok else "Failed"
+
+
+def _marker_style(call: CallShown) -> str:
+    if tool_status(call) in {"Cancelled", "Skipped"}:
         return "jarvis.muted"
+    if tool_status(call) == "Blocked":
+        return "jarvis.warn"
     return "jarvis.ok" if call.ok else "jarvis.err"
 
 
 def _body(call: CallShown) -> str:
+    if call.reason == "repeated":
+        return "This call already has a result."
+    if call.reason == "shell_check":
+        return "A shell interpreter cannot run as a direct check."
+    if call.reason in {"outside_target", "outside_effect"}:
+        source = {"shell": "command output", "file": "a file", "web": "a web page"}.get(
+            call.source, "external content"
+        )
+        subject = "The target" if call.reason == "outside_target" else "The action"
+        return f"{subject} came from {source}. This action needs your explicit request."
+    if call.reason == "edit_denied":
+        return "An edit was denied. Commands and checks are blocked for this request."
     raw = (call.text or "").strip()
     if call.cancelled:
         raw = raw.removeprefix("Command cancelled. ")
@@ -226,8 +271,10 @@ def _summary(call: CallShown, body: str) -> str:
 def _step_detail(call: CallShown, content: str) -> Text:
     """Retain bounded, redacted details in memory for /steps, never raw objects."""
     title, summary = tool_badge(call)
-    status = "Cancelled" if call.cancelled else "Done" if call.ok else "Failed"
-    line = sanitize_terminal(redact(title) + " " + redact(summary))[:180]
+    status = tool_status(call)
+    # A validated command can occupy 4,000 characters. Keep the tail inspectable.
+    cap = 4096 if call.op == "run_command" else 180
+    line = sanitize_terminal(redact(title) + " " + redact(summary))[:cap]
     detail = Text(f"{status} · {line}", style="jarvis.tool")
     limit = 8192
     for n, row in enumerate(content[:limit].splitlines(), 1):

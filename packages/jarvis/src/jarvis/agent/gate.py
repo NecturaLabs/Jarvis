@@ -502,7 +502,18 @@ class AgentGate(AgentWords):
         )
         if not admitted and hooks.call_shown:
             safe = {"mode": result.command_mode} if op == "run_command" else {}
-            hooks.call_shown(CallShown(op, safe, "", result.text, ok=False, seconds=elapsed))
+            hooks.call_shown(
+                CallShown(
+                    op,
+                    safe,
+                    "",
+                    result.text,
+                    ok=False,
+                    seconds=elapsed,
+                    reason=result.reason or category,
+                    source=result.source,
+                )
+            )
 
     def _admitted(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState
@@ -964,6 +975,8 @@ class AgentGate(AgentWords):
                     seconds,
                     change=ran.change,
                     cancelled=ran.category == "cancelled",
+                    reason=ran.reason or ("" if ran.dispatched or ran.acted else ran.category),
+                    source=ran.source,
                 )
             )
         if isinstance(outcome, _Failed):

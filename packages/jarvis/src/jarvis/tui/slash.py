@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application import get_app_session
 from prompt_toolkit.key_binding import KeyBindings
 from rich.table import Table
 from rich.text import Text
@@ -87,7 +89,13 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
             if ctx.console.frames:
                 ctx.console.frames.history_rows = 0
                 ctx.console.frames.opening = None
-            ctx.console.rich.clear(home=True)
+            if sys.platform == "win32":
+                output = get_app_session().output
+                output.erase_screen()
+                output.cursor_goto(0, 0)
+                output.flush()
+            else:
+                ctx.console.rich.clear(home=True)
         else:
             ctx.console.print(Text("· Started a new conversation.", style="jarvis.muted"))
     elif cmd in actions:

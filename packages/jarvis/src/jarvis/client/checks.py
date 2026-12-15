@@ -90,6 +90,20 @@ def _inspect(entry: os.DirEntry[str], root: Path, folders: list[Path], result: I
         result.pages[relative] = info.st_dev, info.st_ino, info.st_size
 
 
+def invocation(command: str, *, check: bool) -> tuple[list[str] | str, str | None]:
+    """Use argv for programs and preserve the exact shell text approved by the user."""
+    if check:
+        return direct(command), None
+    if os.name != "nt":
+        return ["/bin/sh", "-c", command], None
+    # cmd.exe /s strips exactly the outer quotes. Passing a list here would
+    # apply C runtime escaping to the inner quotes, changing the script.
+    shell = os.environ.get("COMSPEC") or str(
+        Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe"
+    )
+    return f'"{shell}" /d /s /c "{command}"', shell
+
+
 class _ShellCheckError(ValueError):
     """A shell cannot supply a direct executable check."""
 

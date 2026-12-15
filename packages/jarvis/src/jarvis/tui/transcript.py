@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from math import floor, isfinite
 from typing import TYPE_CHECKING, ClassVar, override
@@ -145,6 +145,14 @@ class Turn(ConsoleRenderable):
     marker: Text
     body: Text | Markdown
     timing: str = ""
+
+    def with_blocked(self, count: int) -> Turn:
+        """Keep the timing, but acknowledge calls that could not run."""
+        if not self.timing or not count:
+            return self
+        noun = "action" if count == 1 else "actions"
+        timing = f"{count} {noun} blocked · " + self.timing.removeprefix("Done in ")
+        return replace(self, timing=timing)
 
     @override
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:

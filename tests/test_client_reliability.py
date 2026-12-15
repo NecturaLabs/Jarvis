@@ -1531,6 +1531,8 @@ def test_command_output_can_supply_the_next_cli_command(
     assert follow in first.text
     assert approve.call_count == (0 if mode in {"session", "yolo"} else 2)
     assert second.ok == (mode != "decline")
+    if mode == "decline":
+        assert second.reason == "denied"
     if second.ok:
         assert second.text
         assert "project check complete" in second.text
@@ -3151,3 +3153,14 @@ def test_expired_command_budget_never_claims_dispatch(runtime: ClientRuntime) ->
     assert not result.dispatched
     run.assert_not_called()
     assert runtime.gate.journal.actions[-1]["status"] == "withheld"
+
+
+def test_missing_project_file_does_not_expose_absolute_paths(runtime: ClientRuntime) -> None:
+    read = runtime.registry.get("read_file")
+    assert read
+    result = read.run({"path": "missing.txt"})
+    assert not result.ok
+    assert result.origin == Origin.FILE
+    assert str(runtime.folder) not in result.text
+    assert "Errno" not in result.text
+    assert "not found" in result.text.lower()

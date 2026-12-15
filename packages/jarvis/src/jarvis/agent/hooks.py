@@ -79,6 +79,8 @@ class CallShown:
     seconds: float | None = None
     change: tuple[str, str] | None = field(default=None, repr=False)
     cancelled: bool = False
+    reason: str = ""
+    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)

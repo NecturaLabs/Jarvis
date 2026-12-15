@@ -105,6 +105,7 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
+The footer keeps `CTX` visible during a turn once context usage is available.
 While a command runs, the live line shows the current step and elapsed time.
 It distinguishes scanning, running and checking changes. After ten seconds
 without new progress the line shows how long it has been quiet. Use `/steps`
@@ -115,6 +116,11 @@ On Windows the footer shows CPU and RAM usage. When Windows identifies
 the GPU with the most dedicated memory, Jarvis shows its busiest engine.
 Dedicated memory appears when Windows supplies matching usage and capacity. Under WSL the footer labels
 the Linux guest's readings **WSL**. They can differ from Windows Task Manager.
+
+On Windows, `Exit 0` means the shell returned zero. Check the file or other
+expected result before relying on it. Compact PowerShell rows show the inner
+command. Open `/steps` to see the full command. A blocked action never started.
+A skipped call can be a duplicate or a shell submitted as a direct check.
 
 The CLI labels direct executable checks **Check** and shell commands **Shell**.
 Join direct checks with `&&` to run them in order under one approval. The

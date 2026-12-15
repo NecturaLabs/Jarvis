@@ -27,6 +27,7 @@ from jarvis.tui.tool_output import (
     activity_label,
     format_tool_block,
     tool_badge,
+    tool_status,
 )
 from jarvis.tui.transcript import local_clock, rate_label, reply_turn
 
@@ -64,6 +65,7 @@ class TurnResult:
 class _LiveState:
     started: float = field(default_factory=time.monotonic)
     clock: str = ""
+    blocked: int = 0
     phase: str = "Waiting for model"
     changed: float = field(default_factory=time.monotonic)
     step: int = 0
@@ -294,7 +296,7 @@ class TurnRunner:
                 elapsed=None
                 if result.cancelled or result.failed
                 else time.monotonic() - state.started,
-            )
+            ).with_blocked(state.blocked)
             result.timing = reply.timing
             self.publish_reply(reply)
 
@@ -368,6 +370,8 @@ class TurnRunner:
                 state.changed = time.monotonic()
                 state.preview = ""
         else:
+            if tool_status(call) == "Blocked":
+                state.blocked += 1
             # Client writes can arrive as completion-only events.
             with state.lock:
                 state.preview = ""

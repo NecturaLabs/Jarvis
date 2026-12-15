@@ -841,3 +841,139 @@ def test_password_paste_never_becomes_follow_up(key: str) -> None:
     interrupt.assert_not_called()
     assert not pending.steering()
     assert not pending.queued
+
+
+@pytest.mark.parametrize(
+    ("reason", "label"),
+    [("outside_target", "Blocked"), ("repeated", "Skipped"), ("shell_check", "Skipped")],
+)
+def test_terminal_shows_human_status_for_unstarted_calls(reason: str, label: str) -> None:
+    op = "run_command" if reason == "shell_check" else "write_file"
+    call = CallShown(
+        op,
+        {"mode": "check"},
+        "id",
+        "Tell the owner in a few words.",
+        ok=False,
+        seconds=0.01,
+        reason=reason,
+    )
+    details = []
+    block = format_tool_block(call, on_detail=details.append, windows=True, width=63)
+    assert block.plain.startswith(label + " · ")
+    assert details[0].plain.startswith(label + " · ")
+    assert "Tell the owner" not in block.plain + details[0].plain
+    assert "<0.1s" not in block.plain
+    if reason == "shell_check":
+        assert len(block.plain.splitlines()) == 1
+
+
+def test_native_banner_divider_stays_with_banner_after_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WT_SESSION", "fixture")
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("sample"), on_cycle_mode=lambda: PermissionMode.ASK)
+        app = editor.viewport.session.app
+        heading = Mock(wraps=app.print_text)
+        monkeypatch.setattr(app, "print_text", heading)
+        pipe.send_text("hello\r")
+        assert editor.prompt() == "hello"
+        banner = fragment_list_to_text(heading.call_args.args[0])
+        assert "Working Directory" in banner
+        assert banner.splitlines()[-1].startswith("─")
+        assert not editor.viewport.banner_rule
+
+
+def test_windows_shell_heading_reports_only_the_exit_code() -> None:
+    call = CallShown("run_command", {"command": "echo hello"}, "id", "exit 0\nhello", seconds=1.0)
+    line = format_tool_block(call, width=80, windows=True).plain
+    assert line.startswith("Exit 0 · Shell")
+    assert line.count("hello") == 1
+    assert len(line.splitlines()) == 1
+
+
+def test_native_windows_clear_uses_the_active_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
+    ctx = Mock()
+    ctx.console.frames = None
+    ctx.console.is_tty = True
+    ctx.on_new_session.return_value = "fixture"
+    output = Mock(spec=DummyOutput)
+    with create_app_session(output=output):
+        assert handle_slash("/clear", ctx)
+    output.erase_screen.assert_called_once_with()
+    output.cursor_goto.assert_called_once_with(0, 0)
+    output.flush.assert_called_once_with()
+
+
+def test_turn_with_blocked_action_cannot_look_fully_done(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    runner = TurnRunner(TuiConsole(file=stream), tmp_path, status=StatusInfo("sample"))
+    agent = Mock()
+
+    def work(_prompt: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        hooks.call_shown(
+            CallShown(
+                "write_file",
+                {},
+                "",
+                "instruction",
+                ok=False,
+                reason="outside_target",
+                source="file",
+            )
+        )
+        hooks.call_shown(
+            CallShown("write_file", {}, "", "instruction", ok=False, reason="repeated")
+        )
+        hooks.call_shown(CallShown("list_files", {"path": "."}, "", "No entries."))
+        return "The project is empty."
+
+    agent.handle.side_effect = work
+    runner.run(agent, "inspect")
+    text = stream.getvalue()
+    assert "1 action blocked" in text
+    assert "Done in" not in text
+    assert "instruction" not in text
+    assert "Skipped · Write" in text
+    assert "duplicate" in text
+
+
+def test_windows_compact_shell_identifies_the_operation_not_just_the_wrapper() -> None:
+    args = {"command": 'powershell -NoProfile -Command "Write-Output sample"'}
+    call = CallShown("run_command", args, "id", "exit 0\nsample", seconds=0.2)
+    details = []
+    compact = format_tool_block(call, width=52, windows=True, on_detail=details.append)
+    assert "Exit 0 · PowerShell (Write-Output sample)" in compact.plain
+    assert args["command"] in details[0].plain
+    assert args["command"] in format_tool_block(call, expanded=True, windows=True).plain
+
+
+def test_windows_rejected_absolute_path_hides_profile_name() -> None:
+    args = {"path": r"C:\Users\fixture-profile\Documents\demo"}
+    call = CallShown("list_files", args, "id", "Outside the project.", ok=False)
+    details = []
+    row = format_tool_block(call, width=96, windows=True, on_detail=details.append)
+    assert "fixture-profile" not in row.plain + details[0].plain
+    assert "Documents" in row.plain
+
+
+def test_step_keeps_the_end_of_a_long_command() -> None:
+    command = "echo " + "x" * 300 + " end"
+    details = []
+    row = format_tool_block(
+        CallShown("run_command", {"command": command}, "id", "exit 0"),
+        width=56,
+        windows=True,
+        on_detail=details.append,
+    )
+    assert "end" not in row.plain
+    assert command in details[0].plain
+
+
+def test_unknown_command_mode_uses_neutral_title() -> None:
+    call = CallShown("run_command", {"mode": ""}, "", "Skipped", ok=False, reason="repeated")
+    assert "Skipped · Command" in format_tool_block(call).plain

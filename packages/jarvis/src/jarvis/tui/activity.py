@@ -112,28 +112,44 @@ class Activity:
     def _status(self) -> FormattedText:
         width = get_app().output.get_size().columns
         preview, _, details, _ = self.frame()
-        short = "ESC"
+        context = ""
+        if self.status and self.status.context_pct is not None:
+            context = f"CTX {self.status.context_pct}%"
+        if len(context) + 5 > width:
+            context = ""
+        reserved = len(context) + 2 if context else 0
         full = "ESC to interrupt"
-        hint_text = full if width >= len(full) else short
-        meta = " · " + details if preview and len(details) + len(full) + 3 < width else ""
-        if self.followups and self.buffer is not None and self.buffer.text:
-            meta = ""
+        hint_text = full if width >= len(full) + reserved else "ESC"
+        spare = width - get_cwidth(hint_text) - 1
+        meta = ""
+        if preview and not (self.buffer and self.buffer.text):
+            for part in details.split(" · "):
+                if not part or len(meta) + len(part) + 3 > spare - reserved:
+                    break
+                meta += " · " + part
         parts = FormattedText([*key_parts(fit(hint_text, width)), ("dim", meta)])
-        spare = width - get_cwidth(hint_text + meta) - 1
+        spare -= len(meta)
         if self.followups and self.buffer is not None:
-            hint = self.followups.label(self.buffer.text, spare - 2)
+            hint = self.followups.label(self.buffer.text, spare - reserved - 2)
             if hint:
-                parts.extend(key_parts(" " * (spare - get_cwidth(hint)) + hint))
+                pad = spare - get_cwidth(hint) - reserved
+                parts.extend(key_parts(" " * pad + hint))
+                if context:
+                    parts.extend(metric_parts("  " + context))
                 return parts
-        if self.status:
-            ci = f"CI {self.status.ci}" if self.status.ci else ""
-            if len(ci) + 2 > spare:
-                ci = ""
-            metrics = self.status.resource_line(spare - len(ci) - 6)
-            tail = "   ".join(value for value in (ci, metrics) if value)
-            if tail:
-                parts.extend(metric_parts(" " * (spare - get_cwidth(tail)) + tail))
+        if tail := self._metrics(spare, context):
+            parts.extend(metric_parts(" " * (spare - get_cwidth(tail)) + tail))
         return parts
+
+    def _metrics(self, spare: int, context: str) -> str:
+        if not self.status:
+            return context
+        ci = f"CI {self.status.ci}" if self.status.ci else ""
+        if len(ci) + len(context) + 5 > spare:
+            ci = ""
+        head = "   ".join(value for value in (ci, context) if value)
+        room = spare - len(head) - (5 if head else 2)
+        return "   ".join(filter(None, (head, self.status.resource_line(room))))
 
     def _draft(self) -> FormattedText:
         width = get_app().output.get_size().columns

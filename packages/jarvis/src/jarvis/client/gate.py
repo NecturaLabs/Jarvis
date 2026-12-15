@@ -450,11 +450,11 @@ def _run_command(  # ruff: ignore[too-many-parameters] - per-call execution and 
     """Execute on the local machine. The working directory does not sandbox the process."""
     if not command.strip() or cancelled():
         return Result("Empty or cancelled command.", ok=False, category="cancelled")
-    shell = [os.environ.get("COMSPEC", "cmd.exe"), "/c"] if os.name == "nt" else ["/bin/sh", "-c"]
     try:
-        argv = checks.direct(command) if check else [*shell, command]
+        argv, executable = checks.invocation(command, check=check)
         with subprocess.Popen(
             argv,
+            executable=executable,
             env=env,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
@@ -781,7 +781,7 @@ def file_operations(
             return perform(name, args)
         except (OSError, ValueError) as exc:
             return Result(
-                str(exc),
+                project.error_text(exc),
                 ok=False,
                 category="stale" if str(exc) == project.STALE else "invalid",
                 origin=Origin.FILE,

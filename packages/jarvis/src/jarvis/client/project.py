@@ -35,6 +35,17 @@ SCAN = 16 * 1024 * 1024
 STALE = "File or folder changed. Read it again before editing."
 
 
+def error_text(error: OSError | ValueError) -> str:
+    """Keep the absolute location of the project out of tool results."""
+    if isinstance(error, FileNotFoundError):
+        return "File or folder not found in this project."
+    if isinstance(error, PermissionError):
+        return "Permission denied for this file or folder."
+    if isinstance(error, OSError):
+        return "File or folder unavailable."
+    return str(error)
+
+
 class WriteFile(Operation):
     """Offer small chunks, accepting complete larger calls up to the file budget."""
 

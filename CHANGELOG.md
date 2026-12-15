@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Windows shell commands preserve quoted PowerShell text. The terminal separates
+  the banner from the conversation and identifies blocked and duplicate calls.
+  Context usage stays visible during work. Project file errors omit the absolute path.
+
 - Windows Terminal uses narrower rows and simpler status marks. Native Windows
   reads system counters and WSL labels guest readings. The live line shows
   command phases, model progress and time since the last update.

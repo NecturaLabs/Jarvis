@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 from prompt_toolkit.application import Application, create_app_session, get_app
 from prompt_toolkit.application.current import set_app
-from prompt_toolkit.buffer import CompletionState
+from prompt_toolkit.buffer import Buffer, CompletionState
 from prompt_toolkit.completion import Completion
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
@@ -31,6 +31,7 @@ from jarvis.tui import activity
 from jarvis.tui import app as terminal_app
 from jarvis.tui.composer import SLASH_COMMANDS, Composer
 from jarvis.tui.console import TuiConsole
+from jarvis.tui.followups import FollowUps
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput
 from jarvis.tui.live import TurnRunner
@@ -1415,3 +1416,42 @@ def test_scrolling_command_output_does_not_pin_an_unrelated_question(
         output.scroll(2)
         output.show_history(5)
         assert (output.opening or "").splitlines()[0] == ("\u276f !" if entry == "!" else "details")
+
+
+@pytest.mark.parametrize(
+    ("width", "preview", "draft"),
+    [(18, "", ""), (52, "Text", ""), (82, "", "more"), (120, "More", "")],
+)
+def test_busy_context_stays_visible(
+    width: int, preview: str, draft: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = Terminal()
+    output.size = Size(rows=22, columns=width)
+    monkeypatch.setattr(activity, "create_output", lambda **_kwargs: output)
+    status = StatusInfo(
+        "sample", context_pct=37, resources=(("CPU", 28), ("RAM", 57)), ci="running"
+    )
+    buffer = Buffer()
+    buffer.text = draft
+    frame = (preview, "Working", "4s · step 2 · 456 tokens · ~63 TPS", draft)
+    display = activity.Activity(
+        lambda: frame, lambda _: None, status=status, buffer=buffer, followups=FollowUps(status)
+    )
+    seen = []
+
+    def capture() -> bool:
+        screen = get_app().renderer.last_rendered_screen
+        assert screen is not None
+        last = screen.data_buffer[output.size.rows - 1]
+        seen.append("".join(last[x].char for x in range(width)).rstrip())
+        return True
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        display.display(io.StringIO(), capture)
+    assert seen[0].startswith("ESC")
+    assert "CTX 37%" in seen[0]
+    if width == 120:
+        assert "CPU 28%" in seen[0]
+        assert "456 tokens" in seen[0]
+    if draft:
+        assert "ENTER" in seen[0]

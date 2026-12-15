@@ -613,6 +613,9 @@ class PromptViewport:
                 self.console.frames.start_chat(self.status)
             elif self._rows() >= _HEADER_ROWS:
                 heading = _banner(self.status, self._width())
-                self.banner_rule = True
+                self.banner_rule = not windows_terminal()
                 heading.append(("", "\n"))
+                if not self.banner_rule:
+                    color = "" if no_color_enabled() else "ansimagenta dim"
+                    heading.append((color, "─" * max(1, self._width() - 1) + "\n"))
                 self.session.app.print_text(heading)
