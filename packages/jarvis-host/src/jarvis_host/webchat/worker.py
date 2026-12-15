@@ -765,6 +765,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         model_client=model,
         web_found=found,
         web_registry=proof.registry,
+        additional=proof.edits.document_operations(disabled),
         web_checks=proof.guidance,
         web_owner=web_owner,
         coding_only=(operation(),) if workspace_shell else (),

@@ -1956,3 +1956,50 @@ def test_an_unavailable_writer_restricts_the_following_command(
     )
     assert runs == [{"command": "check", "read_only": True}]
     assert not (root / "target.txt").exists()
+
+
+@pytest.mark.parametrize("mode", ["normal", "coding"])
+def test_web_documents_available_in_both_modes(mode: str) -> None:
+    requests: list[dict[str, Any]] = []
+    worker.answer(
+        _model(requests), [], "List available workspace formats.", lambda _t: None, mode=mode
+    )
+    assert {"create_document", "edit_document", "redact_xlsx", "redact_docx"} <= _tools(
+        requests[0]
+    ).keys()
+
+
+def test_web_model_can_request_a_new_workbook_and_reopen_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    monkeypatch.setattr(
+        worker,
+        "web_files",
+        lambda _: config.FilesConfig(
+            workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
+        ),
+    )
+    requests: list[dict[str, Any]] = []
+    agent = _model(
+        requests,
+        (
+            "create_document",
+            {
+                "output": "intake.xlsx",
+                "title": "Intake",
+                "fields": [{"name": "Phone", "value": "212-555-0111"}],
+            },
+        ),
+        ("redact_xlsx", {"path": "intake.xlsx", "output": "clean.xlsx", "fields": ["phone"]}),
+        decision="FILES",
+    )
+    worker.answer(
+        agent,
+        [],
+        "Create intake.xlsx, then remove the phone numbers in a new clean.xlsx.",
+        lambda _t: None,
+    )
+    assert (root / "intake.xlsx").read_bytes().startswith(b"PK")
+    assert (root / "clean.xlsx").read_bytes().startswith(b"PK")

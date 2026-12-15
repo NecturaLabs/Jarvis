@@ -535,3 +535,62 @@ def test_receipt_save_failure_after_append_cannot_certify_a_refusal(
         assert turn.record.pending
         assert _turn(tmp_path, resume=turn.snapshot({})).reconcile
     assert file.read_bytes() == b"first!"
+
+
+def test_web_document_operations_are_bound_to_requested_new_workspace_copies(
+    tmp_path: Path,
+) -> None:
+    turn = _turn(tmp_path)
+    available = {op.name: op for op in turn.edits.document_operations({})}
+    assert {"create_document", "edit_document", "redact_docx", "redact_xlsx"} <= available.keys()
+    create = available["create_document"]
+    source = "forms/example.docx"
+    args: dict[str, Any] = {
+        "title": "Intake",
+        "fields": [{"name": "Phone", "value": "212-555-0120"}],
+        "output": source,
+    }
+    with request_scope(foreign=False, words="Create the form"):
+        assert not create.run(args).ok
+        turn.change_check = lambda _req: "FILES"
+        assert _invoke(turn, create, **args).ok
+        original = (tmp_path / source).read_bytes()
+        assert not _invoke(turn, create, **args).ok
+        redacted = _invoke(
+            turn, available["redact_docx"], path=source, output="clean.docx", fields=["phone"]
+        )
+        assert redacted.ok
+        assert "212" not in redacted.text
+        assert (tmp_path / source).read_bytes() == original
+        assert (tmp_path / "clean.docx").read_bytes() != original
+        assert turn.record.revision
+        assert "212" not in turn.record.model_dump_json()
+        assert not turn.edits.document_operations({"write_file": "deny"})
+
+
+@pytest.mark.parametrize("scope", ["COMMAND", "NONE"])
+def test_web_documents_cannot_escape_read_only_scope(tmp_path: Path, scope: str) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _req: scope
+    create = next(op for op in turn.edits.document_operations({}) if op.name == "create_document")
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError, match="outside"):
+        _invoke(turn, create, title="Example", fields=[{"name": "Code"}], output="visit.pdf")
+    assert not (tmp_path / "visit.pdf").exists()
+
+
+def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    op = Operation(
+        "time_now",
+        "Time",
+        {
+            "type": "object",
+            "properties": {"place": {"type": "string", "maxLength": 4, "description": "Place"}},
+        },
+        lambda _args: Result("ok"),
+        side_effect=False,
+    )
+    bound = turn.registry(Registry([op])).get("time_now")
+    assert bound
+    assert bound.parameters["properties"]["place"] == {"type": "string", "maxLength": 4}
+    assert op.parameters["properties"]["place"]["description"] == "Place"

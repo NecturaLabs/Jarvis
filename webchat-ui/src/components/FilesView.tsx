@@ -16,12 +16,14 @@ import {
   RotateCw,
   Save,
   SquarePen,
+  Upload,
   WrapText,
   X,
 } from "lucide-react";
 import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
+import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
 import { call, formatBytes, formatDiskSize, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -70,6 +72,7 @@ interface FilesViewProps {
   mobileDetailOpen: boolean;
   onDownload: (path: string, format: "raw" | "zip", filename: string) => void;
   onRequestRename: (file: WorkspaceFileData) => void;
+  onUploadDocument: (body: Awaited<ReturnType<typeof documentUpload>>) => Promise<void>;
   onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
   onAskJarvis: (path: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
@@ -94,11 +97,31 @@ export function FilesView({
   mobileDetailOpen,
   onDownload,
   onRequestRename,
+  onUploadDocument,
   onSaveFile,
   onAskJarvis,
   onOpenLightbox,
   onExpandVisual,
 }: FilesViewProps) {
+  const picker = React.useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = React.useState(false);
+  const [uploadMessage, setUploadMessage] = React.useState("");
+  const [uploadError, setUploadError] = React.useState("");
+  const upload = async (file: File) => {
+    setUploading(true);
+    setUploadError("");
+    setUploadMessage("Uploading document…");
+    try {
+      const body = await documentUpload(file, currentPath);
+      await onUploadDocument(body);
+      setUploadMessage("Uploaded " + body.path);
+    } catch (error) {
+      setUploadMessage("");
+      setUploadError(failureText(error, "Could not upload the document."));
+    } finally {
+      setUploading(false);
+    }
+  };
   const [wrapped, setWrapped] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [mdPreview, setMdPreview] = React.useState(false);
@@ -423,6 +446,35 @@ export function FilesView({
             </span>
           ) : null}
 
+          {canEdit ? (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                accept=".pdf,.xlsx,.docx"
+                aria-label="Choose a PDF, Word or Excel document"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file && !uploading) void upload(file);
+                }}
+              />
+              <Button
+                variant="ghost"
+                type="button"
+                size="sm"
+                disabled={uploading || loadingDir}
+                title="Upload a PDF, Word or Excel document up to 16 MB"
+                aria-label="Upload document"
+                onClick={() => picker.current?.click()}
+                className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
+              >
+                <Upload className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Upload</span>
+              </Button>
+            </>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -474,14 +526,20 @@ export function FilesView({
         </div>
       ) : null}
 
+      {uploadError ? (
+        <p role="alert" className="border-b border-border px-4 py-2 text-sm text-error-text break-words">
+          {uploadError}
+        </p>
+      ) : null}
+
       {errorText ? (
         <p role="alert" className="border-b border-border px-4 py-2 text-sm text-error-text break-words">
           {errorText}
         </p>
       ) : null}
 
-      <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && "sr-only")}>
-        {downloadNote}
+      <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && !uploadMessage && "sr-only")}>
+        {downloadNote || uploadMessage}
       </p>
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(14rem,min(19rem,34%))_minmax(0,1fr)]">

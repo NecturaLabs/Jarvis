@@ -739,7 +739,7 @@ or when Jarvis leaves coding mode.
 <a id="rea"></a>
 **REA**
 
-To inspect local builds with [REA](https://github.com/morluto/rea), install the CLI
+To use [REA](https://github.com/morluto/rea) locally or in Web coding sessions, install the CLI
 from the Jarvis checkout with Bun and Node.js 22.23.4 or later in the 22 series,
 24.22.1 or later in the 24 series, or 26.12.1 or later.
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis.artifacts import MAX_ARTIFACT_BYTES, artifact_extension, slugify, validate_artifact_path
+from jarvis.client import document_tools, documents, gate, office, pdf, project
 from jarvis.grounding import workspace_source
 from jarvis.operations import (
     OperationError,
@@ -25,11 +26,14 @@ from jarvis_host.pc.files import MAX_READ_BYTES, PassageError, open_regular
 from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from jarvis.operations import Operation
     from jarvis_host.pc.files import Boundary
 
+DOCUMENTS = frozenset(
+    {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}
+)
 NEXT = re.compile(r"from_line=(\d+)(?:, from_char=(\d+))?")
 MAX_UNDO = 4 * 1024 * 1024
 MAX_FILES = 20000
@@ -194,6 +198,46 @@ class Edits:
     undo: dict[str, tuple[str, bytes]] = field(default_factory=dict)
     reviews: dict[str, str] = field(default_factory=dict)
     appended: set[tuple[str, bytes]] = field(default_factory=set)
+
+    _document_request: object | None = field(default=None, init=False)
+
+    def _granted(self) -> bool:
+        req = current_request()
+        return req is not None and req is self._document_request and not req.cancelled()
+
+    def document_operations(self, classes: Mapping[str, str]) -> list[Operation]:
+        """Offer only converters that have the underlying workspace permissions."""
+        if any(classes.get(key) == "deny" for key in ("read_file", "write_file")):
+            return []
+        access = documents.Workspace(self._granted, self._save_document)
+        ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
+        if gate.pdf_available() and classes.get("run_command") != "deny":
+            ops.append(pdf.operation(self.root, access))
+        return [
+            replace(op, offered=None, description=op.description.replace("local", "workspace"))
+            for op in ops
+            if classes.get(op.name) != "deny"
+        ]
+
+    def _save_document(
+        self, source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]
+    ) -> str:
+        target = self._writable(str(dest))
+        self._check_name(target)
+        if source and self.boundary.readable(str(source)) != self.root / source:
+            raise OperationRefusedError("Use the exact workspace file.")
+
+        def read() -> bytes:
+            if not source:
+                return b""
+            return workspaces.download_file(self.root, str(source), max_bytes=project.SCAN)[1]
+
+        data = read()
+        output, report = convert(data)
+        if not self._granted() or read() != data or len(output) > project.SCAN:
+            raise OperationRefusedError(STALE)
+        workspaces.create_file(self.root, str(dest), output, overwrite=False)
+        return report
 
     def _check_name(self, path: Path) -> None:
         request = current_request()
@@ -370,6 +414,12 @@ class Edits:
             raise UncertainOutcomeError(msg) from exc
 
     def _write(self, op: Operation, args: dict[str, Any]) -> Result:
+        if op.name in DOCUMENTS:
+            self._document_request = current_request()
+            try:
+                return op.run(args)
+            finally:
+                self._document_request = None
         path, mode = self._target(op.name, args)
         rel = str(path.relative_to(self.root))
         content = str(args.get("content", ""))

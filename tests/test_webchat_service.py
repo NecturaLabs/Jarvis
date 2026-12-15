@@ -3716,3 +3716,32 @@ def test_site_offers_one_installer_for_the_gateway_client(tmp_path: Path) -> Non
     for bad in ("https://example.com';echo", "https://example.com/other", "https://a\nls"):
         with pytest.raises(ValueError, match="HTTPS origin"):
             tool["build"](api, tmp_path, page=bad)
+
+
+def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite(
+    tmp_path: Path,
+) -> None:
+    server, origin = _workspace_fixture(tmp_path)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Origin": origin}
+    path = "forms/test.pdf"
+    data = b"%PDF-1.4" + bytes(256 * 1024)
+    body = {
+        "version": 2,
+        "path": path,
+        "encoding": "base64",
+        "content": base64.b64encode(data).decode(),
+    }
+    try:
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            route = "/api/files/create"
+            client.post(
+                "/api/consent", json={"version": TERMS_VERSION}, headers=headers
+            ).raise_for_status()
+            assert client.post(route, json=body, headers=headers).is_success
+            assert client.post(route, json={**body, "content": "AA=="}, headers=headers).is_error
+            assert client.get("/api/download", params={"path": path}).content == data
+    finally:
+        server.shutdown()
+        server.server_close()

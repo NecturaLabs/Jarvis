@@ -22,7 +22,14 @@ from jarvis.operations import (
 )
 from jarvis.transcript import SESSION_ID
 from jarvis_host.web.inspection import EXPECT, Observation
-from jarvis_host.webchat.edits import MAX_COPIES, Edits, ReviewRequiredError, fully_delivered, scan
+from jarvis_host.webchat.edits import (
+    DOCUMENTS,
+    MAX_COPIES,
+    Edits,
+    ReviewRequiredError,
+    fully_delivered,
+    scan,
+)
 from jarvis_host.webchat.steps import CATEGORIES
 
 if TYPE_CHECKING:
@@ -32,7 +39,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Request
     from jarvis_host.pc.files import Boundary
 
-WRITERS = {"write_file", "artifact_create", "artifact_delete", "artifact_update"}
+WRITERS = DOCUMENTS | {"write_file", "artifact_create", "artifact_delete", "artifact_update"}
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
 INTERRUPTED = (
@@ -113,6 +120,106 @@ def _signature(op: Operation, args: dict[str, Any]) -> str:
     if op.name == "run_command" and args.get("read_only"):
         fields["read_only"] = True
     return digest([op.name, fields])
+
+
+# Both Web modes send the entire catalogue. Keep dispatch and validation identical
+# while describing workspace paths once and avoiding desktop or voice examples.
+_WEB_HELP = {
+    "time_now": (
+        "Current local time or date, optionally by place. Never search. Call twice for both."
+    ),
+    "weather": (
+        "Weather here or elsewhere. Local hour, next occurrence by default. Details only if asked."
+    ),
+    "web_search": "Find current facts with keywords and year. Set read to fetch top results.",
+    "web_read": "Read page text by URL or search result.",
+    "reddit_search": (
+        "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
+    ),
+    "reddit_read": "Read post and top comments by result.",
+    "see_pictures": "Inspect images by ID or URL.",
+    "image_search": "Find image IDs for show_image.",
+    "show_image": "Show a found image to the user. Use see_pictures for your own view.",
+    "browser_open": (
+        "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
+    ),
+    "browser_screenshot": "Show one screen of the open page. Part 1 is the top.",
+    "list_dir": "List workspace names first. Use relative paths and . for root.",
+    "calculate": (
+        "Exact arithmetic on supplied or retrieved numbers only. No commas. % means "
+        "percent. Use mod for remainder."
+    ),
+    "read_skill": "Read relevant skill once before work. Continue by part from 1.",
+    "set_persona": (
+        "Only when asked, change style or spoken language until reset. Omit unchanged "
+        "settings. Empty resets. Written language follows request."
+    ),
+    "remember": (
+        "Save lasting instructions about how to respond. Use a short third-person note. "
+        "Remove by latest note number only on request or replacement. Facts go to "
+        "memory_save."
+    ),
+    "memory_save": (
+        "Save one lasting user-provided fact, even in passing. Never store secrets, passing"
+        " moods or duplicates. Correct via replaces. Use remember for preferences."
+    ),
+    "memory_search": (
+        "Search memory if supplied facts are insufficient or user asks. Omit query for newest."
+    ),
+    "memory_forget": "Permanently delete by number only on request. Correct with memory_save.",
+    "search_transcripts": (
+        "Only on explicit reference to past chats or voice sessions. Never mention them "
+        "unprompted. Use a returned tag for session."
+    ),
+    "todo_write": "Show all tasks for multi-step work. Empty clears.",
+    "think_harder": (
+        "Call alone to reconsider a complex or failed task. Higher effort is slower. Avoid "
+        "for simple requests."
+    ),
+    "no_action": (
+        "Answer directly or from results. Use tools first for actions, music, weather, time"
+        " and facts needing lookup."
+    ),
+    "create_document": (
+        "Create PDF text fields, DOCX table or XLSX Sheet1 (title then A/B pairs) in Files."
+    ),
+    "redact_docx": "Remove matches across simple Word text parts into a new Files copy.",
+    "redact_xlsx": "Remove matches across all sheets including hidden ones into a new Files copy.",
+    "redact_pdf": (
+        "Flatten a text PDF without images. New Files copy loses links, text layer and metadata."
+    ),
+}
+_WEB_ARGS = {
+    "set_persona": {
+        "language": "Speech only on request. es fr hi it ja pt-br zh. Empty for English."
+    },
+}
+_BRIEF_ARGS = {
+    "no_action",
+    "time_now",
+    "image_search",
+    "browser_screenshot",
+    "read_skill",
+    "set_persona",
+    "think_harder",
+}
+
+
+def _web_help(op: Operation) -> Operation:
+    if op.name not in _BRIEF_ARGS and op.name not in _WEB_HELP:
+        return op
+    params = op.parameters
+    if op.name in _BRIEF_ARGS:
+        props = {}
+        for key, spec in params["properties"].items():
+            prop = dict(spec)
+            if hint := _WEB_ARGS.get(op.name, {}).get(key):
+                prop["description"] = hint
+            else:
+                prop.pop("description", None)
+            props[key] = prop
+        params = {**params, "properties": props}
+    return replace(op, description=_WEB_HELP.get(op.name, op.description), parameters=params)
 
 
 class Proof:
@@ -251,7 +358,7 @@ class Proof:
         inventory = registry.get("list_dir") is not None
         return registry.with_replaced(
             (
-                self._operation(op, inventory=inventory)
+                _web_help(self._operation(op, inventory=inventory))
                 for name in registry.names()
                 if (op := registry.get(name)) is not None
             ),
@@ -366,6 +473,8 @@ class Proof:
             if scope == "COMMAND" or self.record.write_refused or self.record.reviews:
                 return {**args, "read_only": True}
             return args
+        if name in DOCUMENTS and (self.record.write_refused or self.record.reviews):
+            raise OperationRefusedError("Resolve the refused or pending edit first.")
         if name in WRITERS and scope in {"FILES", "CHANGE"}:
             return args
         if name == "run_command":

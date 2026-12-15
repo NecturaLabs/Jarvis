@@ -578,3 +578,20 @@ def test_terminal_codes_follow_the_action_and_keep_existing_details() -> None:
         ("b", "stale"),
     ]
     assert clean_step({"kind": "tool_detail", "step_id": 2, "category": "untrusted text"}) is None
+
+
+def test_document_call_card_keeps_payloads_out_of_saved_steps() -> None:
+    activity = OperationSteps()
+    args = {
+        "path": "example.docx",
+        "output": "case.docx",
+        "changes": [{"target": "Name", "value": "private mock"}],
+    }
+    activity.call(CallShown("edit_document", args, "edit_document"))
+    row = activity.event(
+        {"event": "tool_call", "op": "edit_document", "args": args, "action": "edit_document"}
+    )
+    assert row
+    assert row["action"] == "write"
+    assert "input" not in row
+    assert "private mock" not in json.dumps(row)

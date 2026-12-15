@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis.client import gate, project
@@ -14,6 +15,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+type Converter = Callable[[bytes, str, dict[str, Any]], tuple[bytes, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class Workspace:
+    """Web workers supply their own request-bound reader and create-only writer."""
+
+    allowed: Callable[[], bool]
+    save: Callable[[Path | None, Path, Callable[[bytes], tuple[bytes, str]]], str]
+
+
+type Access = gate.CommandGate | Workspace
 type Conversion = tuple[bytes, int, dict[str, int]]
 
 PATTERNS = {
@@ -62,7 +75,7 @@ def _read(root: Path, rel: Path) -> project.Image:
 PATH = {"type": "string", "minLength": 1, "maxLength": 512}
 
 
-def _allowed(name: str, access: gate.CommandGate) -> bool:
+def _allowed(name: str, access: Access) -> bool:
     request = current_request()
     return access.allowed() and not (
         request
@@ -109,14 +122,19 @@ def _register(name: str, settings: dict[str, Any]) -> Operation:
             raise ValueError("Unknown document operation.")
 
 
+def _validate_format(ext: str) -> None:
+    if ext not in {"docx", "xlsx", "pdf"}:
+        raise ValueError("Unsupported format.")
+
+
 def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory with shared access checks
     root: Path,
-    access: gate.CommandGate,
+    access: Access,
     name: str,
     description: str,
     props: dict[str, Any],
     *,
-    convert: Callable[[bytes, str, dict[str, Any]], tuple[bytes, str]],
+    convert: Converter,
 ) -> Operation:
     """Bind one document change to the source revision and a new destination."""
 
@@ -129,14 +147,16 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
         )
         dest = gate.project_path(root, args["output"]).relative_to(root)
         ext = dest.suffix.lower().removeprefix(".")
-        if ext not in {"docx", "xlsx", "pdf"}:
-            raise ValueError("Unsupported format.")
+        _validate_format(ext)
         if (
             (root / dest).exists()
             or (source and source.suffix.lower() != dest.suffix.lower())
             or (name.startswith("redact_") and name != "redact_" + ext)
         ):
             return Result("Choose a new output with the same supported extension.", ok=False)
+        if isinstance(access, Workspace):
+            report = access.save(source, dest, lambda data: convert(data, ext, args))
+            return Result("Created in Files. " + report, acted=True, dispatched=True)
         before = _read(root, source) if source else None
         output = project.document_edit(root, dest, access)
         summary = f"{name} {source or ''} into new {dest}. "
@@ -183,7 +203,7 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
 
 def operation(  # ruff: ignore[too-many-parameters] - one converter and report per format
     root: Path,
-    access: gate.CommandGate,
+    access: Access,
     kind: str,
     description: str,
     *,

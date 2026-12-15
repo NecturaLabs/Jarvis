@@ -54,6 +54,11 @@ _LABELS = {
     "browser_preview": ("open_page", "Opening a private preview"),
     "browser_act": ("page", "Testing a preview"),
     "browser_screenshot": ("page", "Capturing a page"),
+    "create_document": ("write", "Create document"),
+    "edit_document": ("write", "Edit document"),
+    "redact_pdf": ("write", "Redact PDF"),
+    "redact_docx": ("write", "Redact Word"),
+    "redact_xlsx": ("write", "Redact Excel"),
     "artifact_create": ("write", "Creating an artifact"),
     "artifact_update": ("write", "Editing an artifact"),
     "artifact_delete": ("write", "Deleting an artifact"),
@@ -83,6 +88,11 @@ _NAMES = {
     "browser_preview": "Preview",
     "browser_act": "Interact",
     "browser_screenshot": "Capture",
+    "create_document": "Create document",
+    "edit_document": "Edit document",
+    "redact_pdf": "Redact PDF",
+    "redact_docx": "Redact Word",
+    "redact_xlsx": "Redact Excel",
     "artifact_create": "Create",
     "artifact_update": "Edit",
     "artifact_delete": "Delete",
@@ -513,6 +523,8 @@ class OperationSteps:
             "step_id": self.count,
             "name": _name(op),
         }
+        if op in {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}:
+            args = None
         if args is not None:
             payload["call"] = shown(_call(args), MAX_CALL)
             payload["input"] = shown(_input(args), MAX_INPUT)
