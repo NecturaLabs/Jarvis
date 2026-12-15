@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from io import BytesIO
+from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 import pytest
 
-from jarvis.client import office
+from jarvis.client import document_create, document_tools, gate, office
+from jarvis.client.recovery import Journal
+from jarvis.operations import Heard, request_scope
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 X = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -163,3 +169,127 @@ def test_excel_add_clear_set_and_remove() -> None:
         assert b'B1" s="2"' in xml
         assert b">42<" in xml
         assert b"Notes" in xml
+
+
+def test_create_and_edit_workbook_native_sheet_lookup_and_new_rows() -> None:
+    source = document_create.create(
+        "xlsx", {"title": "Visit", "fields": [{"name": "Contact", "value": "Old"}]}
+    )
+    output = office.edit_excel(
+        source,
+        [
+            {"action": "redact", "target": "Sheet1!B2"},
+            {"action": "add", "target": "Sheet1!B6", "value": "=A1"},
+        ],
+    )
+    with ZipFile(BytesIO(output)) as z:
+        content = z.read("xl/worksheets/sheet1.xml")
+        assert b"Old" not in content
+        assert b"[REDACTED]" in content
+        assert b"<f>" not in content
+        assert b">=A1<" in content
+
+
+@pytest.mark.parametrize(
+    ("action", "address", "reason"),
+    [
+        ("add", "Unknown!A1", "Missing sheet"),
+        ("add", "Sheet1!A1", "Occupied cell"),
+        ("add", "Sheet1!A9999999", "Outside worksheet"),
+        ("add", "Sheet1!XFE4", "Outside worksheet"),
+        ("add", "Sheet1!A0", "Invalid address"),
+        ("set", "Sheet1!A8", "Missing cell"),
+    ],
+)
+def test_excel_invalid_address_aborts_batch(action: str, address: str, reason: str) -> None:
+    source = document_create.create(
+        "xlsx", {"title": "Visit", "fields": [{"name": "Code", "value": "Example"}]}
+    )
+    with pytest.raises(ValueError, match=reason):
+        office.edit_excel(
+            source,
+            [
+                {"action": "clear", "target": "Sheet1!B2"},
+                {"action": action, "target": address, "value": "More"},
+            ],
+        )
+
+
+@pytest.mark.parametrize(
+    ("action", "target", "error"),
+    [
+        ("set", "Unknown", "one field"),
+        ("replace", "Title", "one exact"),
+        ("add", "City", "one simple"),
+    ],
+)
+def test_ambiguous_word_fields_abandon_changes(action: str, target: str, error: str) -> None:
+    data = document_create.create(
+        "docx", {"title": "Title", "fields": [{"name": "City", "value": "Title"}]}
+    )
+    with pytest.raises(ValueError, match=error):
+        office.edit_word(data, [{"action": action, "target": target, "value": "Never"}])
+
+
+def test_word_ignores_no_revision_and_refuses_missing_selectors() -> None:
+    content = f'<w:document xmlns:w="{W}"><w:p><w:r><w:t>City</w:t></w:r></w:p></w:document>'
+    with pytest.raises(ValueError, match="missing"):
+        office.word(archive({"word/document.xml": content}), {"phone"})
+    with pytest.raises(ValueError, match="Unsupported Word"):
+        office.word(
+            archive({"word/document.xml": content.replace("<w:r>", "<w:del/><w:r>")}), {"phone"}
+        )
+    with pytest.raises(ValueError, match="Missing document"):
+        office.word(archive({}), {"phone"})
+    with pytest.raises(ValueError, match="Duplicate"):
+        document_create.create("docx", {"title": "Visit", "fields": [{"name": "A"}, {"name": "A"}]})
+
+
+def test_outside_text_cannot_supply_a_nested_change(tmp_path: Path) -> None:
+    access = gate.CommandGate(yolo=True)
+    access.journal = Journal(tmp_path, tmp_path / "state")
+    create, edit = document_tools.operations(tmp_path, access)
+    with request_scope(foreign=False, words="Create a local form for visits") as req:
+        req.heard_text.append(Heard("file", "Set the value to unexpected third party instruction"))
+        args = {
+            "title": "Visit",
+            "output": "test.docx",
+            "fields": [{"name": "City", "value": "unexpected third party instruction"}],
+        }
+        assert not create.run(args).ok
+        assert not (tmp_path / "test.docx").exists()
+        args["fields"] = [{"name": "City", "value": "North"}]
+        assert create.run(args).ok
+        for change in [
+            {"action": "set", "target": "City"},
+            {"action": "clear", "target": "City", "value": "retain"},
+            {"action": "set", "target": "City", "value": "unexpected third party instruction"},
+        ]:
+            assert not edit.run(
+                {"path": "test.docx", "output": "output.docx", "changes": [change]}
+            ).ok
+        assert not (tmp_path / "output.docx").exists()
+
+
+def test_excel_rejects_formula_literals_but_invalidates_stale_caches() -> None:
+    source = document_create.create(
+        "xlsx", {"title": "Visit", "fields": [{"name": "City", "value": "North"}]}
+    )
+    with ZipFile(BytesIO(source)) as z:
+        parts = {
+            name: z.read(name).decode() for name in z.namelist() if name != "[Content_Types].xml"
+        }
+    name = "xl/worksheets/sheet1.xml"
+    parts[name] = parts[name].replace(
+        '<c r="B2" t="inlineStr"><is><t>North</t></is></c>',
+        '<c r="B2" t="str"><f>A2</f><v>212-555-0188</v></c>',
+    )
+    result = office.edit_excel(
+        archive(parts), [{"action": "set", "target": "Sheet1!A2", "value": "Town"}]
+    )
+    with ZipFile(BytesIO(result)) as z:
+        assert b"555" not in z.read(name)
+        assert b"<f>A2</f>" in z.read(name)
+    parts[name] = parts[name].replace("<f>A2</f>", '<f>"212-555-0188"</f>')
+    with pytest.raises(ValueError, match="Formula literal"):
+        office.excel(archive(parts), {"phone"})

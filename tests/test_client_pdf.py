@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import subprocess
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -11,7 +12,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject
 
-from jarvis.client import forms, pdf
+from jarvis.client import document_create, forms, pdf
 from jarvis.client.recovery import Journal
 from jarvis.operations import request_scope
 
@@ -158,3 +159,99 @@ def test_pdf_editing_creates_real_fields_and_clears_default_and_appearance() -> 
         widget = item.get_object()
         assert "/DV" not in widget
         assert b"Prior" not in widget["/AP"]["/N"].get_data()
+
+
+def test_fillable_pdf_roundtrip_deletes_label_and_replaces_static_text() -> None:
+    data = document_create.create(
+        "pdf",
+        {
+            "title": "Patient intake",
+            "fields": [
+                {"name": "Contact", "value": "Example"},
+                {"name": "Private", "value": "Old"},
+            ],
+        },
+    )
+    out = forms.edit(
+        data,
+        [
+            {"action": "remove", "target": "Private"},
+            {"action": "redact", "target": "Patient"},
+            {"action": "replace", "target": "intake", "value": "form"},
+        ],
+    )
+    reader = PdfReader(io.BytesIO(out))
+    assert reader.get_form_text_fields() == {"Contact": "Example"}
+    text = reader.pages[0].extract_text()
+    assert "Private" not in text
+    assert "Patient" not in text
+    assert "[REDACTED] form" in text
+
+
+@pytest.mark.parametrize(
+    ("action", "target", "x", "y", "reason"),
+    [
+        ("add", "Next", 233, 656, "overlaps"),
+        ("add", "Next", 590, 60, "outside"),
+        ("add", "Existing", 50, 40, "one form field"),
+        ("remove", "Missing", 50, 40, "one form field"),
+        ("replace", "Missing", 50, 40, "Need one simple text match"),
+        ("redact", "Repeated", 50, 40, "Need one simple text match"),
+    ],
+)
+def test_reject_ambiguous_or_unsafe_pdf_placement(
+    action: str, target: str, x: int, y: int, reason: str
+) -> None:
+    source = document_create.create(
+        "pdf", {"title": "Repeated Repeated", "fields": [{"name": "Existing", "value": "OK"}]}
+    )
+    with pytest.raises(ValueError, match=reason):
+        forms.edit(source, [{"action": action, "target": target, "x": x, "y": y}])
+
+
+@pytest.mark.parametrize(
+    "tsv",
+    [
+        b"1\t1",
+        layout([(10, 10, "212-555-0181")]).replace(b"300", b"9000"),
+        layout([(-3, 10, "212-555-0181")]),
+    ],
+)
+def test_reject_bad_pdf_coordinates(tsv: bytes) -> None:
+    with pytest.raises(ValueError, match=r"layout|page size|coordinates"):
+        pdf.plan(tsv, {"phone"})
+
+
+@pytest.mark.parametrize("issue", ["image", "size", "retained"])
+def test_pdf_disallows_images_misaligned_renders_and_residual_text(
+    monkeypatch: pytest.MonkeyPatch, issue: str
+) -> None:
+    blank = io.BytesIO()
+    Image.new("RGB", (898 if issue == "size" else 900, 1200), "white").save(blank, "PNG")
+    images = b"header\n---\n" + (b"scan\n" if issue == "image" else b"")
+    runner = Mock(
+        side_effect=[images, layout([(10, 30, "212-555-0199")]), blank.getvalue(), b"retained"]
+    )
+    monkeypatch.setattr(pdf.gate, "pdf_filter", runner)
+    with pytest.raises(ValueError, match=r"embedded images|coordinates|Unexpected text"):
+        pdf.redact(b"%PDF-test", {"phone"})
+
+
+def test_pdf_filter_uses_private_bounded_stdin_and_no_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Mock()
+    monkeypatch.setattr("jarvis.client.gate.subprocess.run", run)
+    assert pdf.gate.pdf_filter(b"private input", "render", 3) == b""
+    argv = run.call_args.args[0]
+    assert argv[0] == "/usr/bin/bwrap"
+    assert "--unshare-all" in argv
+    assert "--tmpfs" in argv
+    assert argv[argv.index("-f") + 1] == "3"
+    assert argv[argv.index("-l") + 1] == "3"
+    assert all("private" not in w for w in argv)
+    assert run.call_args.kwargs["input"] == b"private input"
+    assert not run.call_args.kwargs.get("shell")
+    run.side_effect = subprocess.TimeoutExpired("reader", 18)
+    with pytest.raises(ValueError, match="PDF processing failed"):
+        pdf.gate.pdf_filter(b"data", "text")
