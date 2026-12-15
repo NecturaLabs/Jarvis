@@ -5,6 +5,7 @@ a file here is not listed.
 
 | Script | What it does | Run by |
 |---|---|---|
+| `rea/rea` | Launches the local [REA CLI](../docs/configuration.md#rea) pinned by `rea/package.json` and `rea/bun.lock`. | Jarvis in coding mode |
 | `check.sh` | Everything CI runs, in one command, with audio cut. Exits 1 on a failure and 3 when a check could not run: the advisories check without PyPI, the workflow check without `actionlint`, the webchat UI check without `bun`. | you, for CI-equivalent checks |
 | `run_tests.py` | Splits pytest test files into size-balanced shards across CPU cores with audio cut and optional `--coverage` (merging per-shard coverage files into `.coverage`). | `check.sh`, CI, `hooks/` |
 | `memory_bench.py` | Times long-term memory (`MemoryStore`) at 2,000, 10,000, 50,000 and 100,000 invented memories in a scratch folder (never the owner's file): recall for a voice request, a chat request and a 2,000-character paste, `search` and `save`, as p50 and p95 in milliseconds, each call opening the file as a request does. `--json` keeps the numbers and the memories each request found; `--compare` against an earlier run's file says how many requests found the same memories. Starts no service and plays no sound. | the maintainer, before and after a change to `longterm/store.py` ([ADR 0040](../docs/adr/0040-long-term-memory.md)) |

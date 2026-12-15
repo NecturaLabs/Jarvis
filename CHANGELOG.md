@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- In local coding mode, Jarvis can use REA to inspect project files and compare builds.
+
 - The CLI can create simple PDF, Word and Excel forms, change text or fields in
   a separate copy and remove common identifiers locally. A cleared field stays
   empty. Inline redactions use `[REDACTED]`. PDF pattern removal produces flat pages.
