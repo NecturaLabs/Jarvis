@@ -99,6 +99,17 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
+The CLI labels direct executable checks **Check** and shell commands **Shell**.
+A shell interpreter submitted as a direct check stops the request with
+`shell_check` before anything starts. No automatic retry follows.
+
+If a command stops with `unresolved_action`, inspect the effects of the earlier
+action before starting a new session. For `already_recorded`, check the existing
+result. A full recovery record (`recovery_full`) needs a new session. For
+`recovery_unavailable`, check project access and local storage. A
+`receipt_failed` command started but Jarvis could not record the result.
+Inspect changes before repeating any work.
+
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,
 read a complete file and propose an exact edit. A stale read can be refreshed.

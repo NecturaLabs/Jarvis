@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI distinguishes direct checks from shell commands. It explains when
+  recovery blocks a command or a result could not be saved. These stops end
+  the request without retrying.
+
 - Web chat can create, edit and redact PDF, Word and Excel copies in Files.
   The upload button accepts one document up to 16 MiB and keeps existing files.
 

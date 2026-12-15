@@ -125,7 +125,9 @@ class AgentCalls(AgentGate):
                 for call, result in zip(calls, ran, strict=True)
             ]
         for group in self._side_by_side(calls, turn):
-            if hooks.steering() and (hooks.steer_cuts_answer or not _replies(calls)):
+            if turn.client and any(r.ends and not r.ok and r.spoken for r in results):
+                waits = Result("Request ended before this call.", ok=False, category="blocked")
+            elif hooks.steering() and (hooks.steer_cuts_answer or not _replies(calls)):
                 # Words were said while an earlier call ran: these wait for the model to read
                 # them (`Hooks.steering`). They never ran, so they are no actions tried. A typed
                 # steer leaves the reply call alone: its answer is already on the page, and the

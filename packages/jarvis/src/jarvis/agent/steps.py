@@ -56,6 +56,19 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _closing_reply(turn: TurnState, results: list[Result]) -> str:
+    """Use the operation's own explanation for a terminal stop or a hand-off."""
+    for result in results:
+        if not result.ends or not result.spoken:
+            continue
+        if turn.client and not result.ok:
+            turn.failed = True
+            return result.spoken
+        if len(results) == 1 and result.ok:
+            return result.spoken
+    return ""
+
+
 def raw_reply(call: Mapping[str, Any]) -> str | None:
     """Return the `reply` of a `no_action` call as written, spaces and all, even when cut off."""
     arguments = obj(call.get("function")).get("arguments")
@@ -522,9 +535,9 @@ class AgentSteps(AgentCalls):
                 hooks.hush()
             turn.answered = True
             return ""
-        if len(results) == 1 and results[0].ends and results[0].ok and results[0].spoken:
-            self._cut(stream)  # the work went elsewhere: the operation's line is the whole reply
-            return results[0].spoken
+        if closing := _closing_reply(turn, results):
+            self._cut(stream)
+            return closing
         answer = self._no_action_reply(calls, results)
         if answer is None:
             self._cut(stream)  # the model answers again; what it said here was not its reply

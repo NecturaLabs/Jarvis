@@ -566,7 +566,8 @@ class Result:
     `delivered` is told the result as the model got it, cut to the agent's cap (and wrapped, for
     outside text), so an operation can hold to what was really read.
     `ends` closes the request with `spoken` as its reply, without another model call, when
-    the call ran alone in its message (`chat_hand_off`: the work went to the chat). `note` is
+    a client failure stops the remaining calls or the call ran alone
+    (`chat_hand_off`: the work went to the chat). `note` is
     Jarvis's own word to the model about the result (how to read on, what to try next): it
     follows the data wrapper when `text` is outside text, so it is never read as data.
     `uncertain` marks a result for a call that may or may not have taken effect

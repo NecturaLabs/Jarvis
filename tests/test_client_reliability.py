@@ -2877,3 +2877,73 @@ def test_native_document_roundtrip(runtime: ClientRuntime, kind: str) -> None:
     assert edit.run(validate_args(edit, changed)).ok
     assert source == (runtime.folder / name).read_bytes()
     assert source != (runtime.folder / changed["output"]).read_bytes()
+
+
+@pytest.mark.parametrize("status", ["pending", "uncertain", "shell_check"])
+@pytest.mark.parametrize("batch", [False, True])
+def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, batch: bool) -> None:
+    runtime.gate.yolo = True
+    journal = runtime.gate.journal
+    args = {"command": "echo receipt-probe"}
+    if status == "shell_check":
+        args = {"command": "cmd.exe", "mode": "check"}
+    else:
+        journal.begin("run_command", "prior")
+        if status == "uncertain":
+            journal.finish(status)
+    extra = {
+        "id": "2",
+        "type": "function",
+        "function": {"name": "run_command", "arguments": '{"command":"echo later"}'},
+    }
+    runtime.model.chat = Mock(
+        side_effect=[
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "1",
+                        "type": "function",
+                        "function": {"name": "run_command", "arguments": json.dumps(args)},
+                    }
+                ]
+                + ([extra] if batch else []),
+            },
+            {"role": "assistant", "content": "The shell is down. I'll retry automatically."},
+        ]
+    )
+    reply = runtime.agent.handle("Check the project", Hooks())
+    assert "not started" in reply
+    assert "No automatic retry" in reply
+    assert runtime.model.chat.call_count == 1
+    events = [
+        json.loads(line)
+        for line in (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
+    ]
+    receipts = [event for event in events if event["event"] == "tool_outcome"]
+    assert len(receipts) == 1 + int(batch)
+    assert not any(event["started"] for event in receipts)
+    receipt = receipts[0]
+    assert not receipt["started"]
+    assert receipt["reason"] == ("shell_check" if status == "shell_check" else "unresolved_action")
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_command_storage_error_preserves_dispatch_state(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, after: bool
+) -> None:
+    def fail(*_args: object) -> None:
+        raise ValueError("private detail")
+
+    runtime.gate.yolo = True
+    command = runtime.registry.get("run_command")
+    assert command
+    monkeypatch.setattr(Journal, "finish" if after else "save", fail)
+    result = command.run({"command": "echo receipt-probe"})
+    assert not result.ok
+    assert result.dispatched == result.uncertain == result.acted == after
+    assert result.exit_code == (0 if after else None)
+    assert result.reason == ("receipt_failed" if after else "recovery_unavailable")
+    assert "private detail" not in result.text
+    assert len(runtime.gate.journal.actions) == int(after)

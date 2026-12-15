@@ -27,6 +27,15 @@ MAX_ACTIONS = 128
 MAX_CHECKS = 64
 
 
+class RecoveryBlockedError(ValueError):
+    """An expected refusal with a stable code and a public explanation."""
+
+    def __init__(self, reason: str, explanation: str) -> None:
+        """Keep a receipt code separate from the visible reason."""
+        super().__init__(explanation)
+        self.reason = reason
+
+
 def digest(data: bytes) -> str:
     """Return the content ID of a preimage or build."""
     return hashlib.sha256(data).hexdigest()
@@ -173,7 +182,7 @@ class Journal:
         """Atomically store bounded local state.
 
         Raises:
-            ValueError: the recovery record is full.
+            RecoveryBlockedError: the recovery record is full.
         """
         payload = {
             "version": 1,
@@ -184,7 +193,9 @@ class Journal:
             "recovering": self.recovering,
         }
         if len(json.dumps(payload, indent=2)) >= MAX_STATE:
-            raise ValueError("Recovery record is full. Start a new session.")
+            raise RecoveryBlockedError(
+                "recovery_full", "Recovery record is full. Start a new session."
+            )
         with self._saving():
             write_private_json(self.directory / "task.json", payload)
 
@@ -220,6 +231,31 @@ class Journal:
             if check["status"] == "verified":
                 check["status"] = "unverified"
 
+    def check_ready(self, key: str | None, *, path: str = "") -> None:
+        """Check before prompting and again when persisting the intent.
+
+        Raises:
+            RecoveryBlockedError: a prior action or capacity prevents this action.
+        """
+        if len(self.actions) >= MAX_ACTIONS:
+            raise RecoveryBlockedError(
+                "recovery_full", "Recovery record is full. Start a new session."
+            )
+        for action in self.actions:
+            if action["status"] in {"pending", "uncertain"} and (
+                action["path"] == path or not path or not action["path"]
+            ):
+                raise RecoveryBlockedError(
+                    "unresolved_action",
+                    "An earlier action has no confirmed outcome. "
+                    "Inspect the uncertain action before starting a new session.",
+                )
+            if self.recovering and action["key"] == key and action["status"] == "ok":
+                raise RecoveryBlockedError(
+                    "already_recorded",
+                    "Already recorded. Inspect the current result instead of repeating it.",
+                )
+
     def begin(
         self,
         operation: str,
@@ -233,18 +269,9 @@ class Journal:
 
         Raises:
             ValueError: an earlier action needs inspection or the recovery budget is full.
+            OSError: the intent could not be stored.
         """
-        if len(self.actions) >= MAX_ACTIONS:
-            raise ValueError("Recovery is full. Start a new session.")
-        for action in self.actions:
-            if action["status"] in {"pending", "uncertain"} and (
-                action["path"] == path or not path or not action["path"]
-            ):
-                raise ValueError("Inspect the uncertain action before starting a new session.")
-            if self.recovering and action["key"] == key and action["status"] == "ok":
-                raise ValueError(
-                    "Already recorded. Inspect the current result instead of repeating it."
-                )
+        self.check_ready(key, path=path)
         entry = {
             "op": operation,
             "key": key,
@@ -268,7 +295,12 @@ class Journal:
             self.on_intent = None
         self.actions.append(entry)
         self.invalidate()
-        self.save()
+        try:
+            self.save()
+        except ValueError, OSError:
+            # No operation has been dispatched. Do not invent an unfinished action.
+            self.actions.pop()
+            raise
 
     def finish(self, status: str) -> None:
         """Record what happened once the attempted operation returned."""

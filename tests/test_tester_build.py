@@ -319,5 +319,44 @@ def test_direct_check_refuses_shell_before_approval(tmp_path: Path, name: str) -
     result = shell_operation(tmp_path, gate).run({"mode": "check", "command": name})
     assert not result.ok
     assert result.category == "invalid"
+    assert result.reason == "shell_check"
+    assert "not started" in result.text
     assert not result.dispatched
     assert not gate.journal.actions
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("pending", "unresolved_action"),
+        ("uncertain", "unresolved_action"),
+        ("full", "recovery_full"),
+        ("replay", "already_recorded"),
+    ],
+)
+def test_blocked_command_explains_recovery_before_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str
+) -> None:
+    gate = CommandGate()
+    journal = gate.journal = Journal(tmp_path, tmp_path / "state")
+    operation = shell_operation(tmp_path, gate)
+    args = {"mode": "shell", "command": "echo receipt-probe"}
+    if state == "full":
+        monkeypatch.setattr("jarvis.client.recovery.MAX_ACTIONS", 0)
+    elif state == "replay":
+        gate.confirm_command = lambda _: "y"
+        assert operation.run(args).ok
+        journal.recovering = True
+    else:
+        journal.begin("run_command", "prior")
+        if state == "uncertain":
+            journal.finish("uncertain")
+    gate.confirm_command = lambda _: pytest.fail("Must stop before approval")
+    previous = list(journal.actions)
+    result = operation.run(args)
+    assert not result.ok
+    assert not result.dispatched
+    assert result.reason == reason
+    assert result.category == "blocked"
+    assert "not started" in result.text
+    assert journal.actions == previous

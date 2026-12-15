@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.client.instructions import reserved
 from jarvis.client.project import revision
-from jarvis.client.recovery import digest
+from jarvis.client.recovery import Journal, RecoveryBlockedError, digest
 from jarvis.operations import Result, current_request
 from jarvis.policy import action_hash
 
@@ -70,11 +70,16 @@ def inventory(root: Path) -> Inventory:
     return result
 
 
+class _ShellCheckError(ValueError):
+    """A shell cannot supply a direct executable check."""
+
+
 def direct(command: str) -> list[str]:
     """Parse a direct command and reject shell composition.
 
     Raises:
         ValueError: the command is blank or contains shell syntax.
+        _ShellCheckError: direct checks exclude shell interpreters.
     """
     controls = "|;&<>\n`$"
     lexer = shlex.shlex(command, posix=True, punctuation_chars=controls)
@@ -88,7 +93,9 @@ def direct(command: str) -> list[str]:
             "Run one executable per check. Send separate calls for chained commands or pipelines."
         )
     argv = shlex.split(command, posix=os.name != "nt")
-    if not argv or Path(argv[0]).stem.lower() in {
+    if not argv:
+        raise ValueError("A check needs one executable.")
+    if Path(argv[0].strip('"')).stem.lower() in {
         "sh",
         "bash",
         "zsh",
@@ -98,7 +105,9 @@ def direct(command: str) -> list[str]:
         "fish",
         "dash",
     }:
-        raise ValueError("Use a single check executable without a shell.")
+        raise _ShellCheckError(
+            "Direct checks require one executable. Shell interpreters are excluded."
+        )
     return argv
 
 
@@ -120,9 +129,25 @@ def _bulk_stop(command: str) -> bool:
     return False
 
 
+def _stop(reason: str, explanation: str, *, check: bool) -> Result:
+    mode = "check" if check else "shell"
+    text = f"{'Check' if check else 'Command'} not started. {explanation}"
+    return Result(
+        text,
+        ok=False,
+        category="invalid" if reason == "shell_check" else "blocked",
+        reason=reason,
+        command_mode=mode,
+        ends=True,
+        spoken=f"{text} No automatic retry is scheduled.",
+    )
+
+
 def _invalid_check(command: str) -> Result | None:
     try:
         direct(command)
+    except _ShellCheckError as exc:
+        return _stop("shell_check", str(exc), check=True)
     except ValueError as exc:
         return Result(str(exc), ok=False, category="invalid")
     return None
@@ -145,10 +170,58 @@ def execute(
     root: Path, gate: CommandGate, timeout: int, args: dict[str, Any], run: Callable[..., Result]
 ) -> Result:
     """Record intent, receipt and coverage on both successful and unsuccessful commands."""
-    command = str(args["command"])
     check = args.get("mode") == "check"
     request = current_request()
     key = action_hash("run_command", args)
+    journal = gate.journal
+    try:
+        old = _prepare(root, gate, args, key, check=check)
+    except RecoveryBlockedError as exc:
+        return _stop(exc.reason, str(exc), check=check)
+    except OSError, ValueError:
+        return _stop(
+            "recovery_unavailable", "Check project access and local recovery storage.", check=check
+        )
+    if isinstance(old, Result):
+        return old
+    result = run(
+        str(args["command"]),
+        root,
+        timeout_s=min(timeout, request.time_left()) if request else timeout,
+        on_output=gate.on_output,
+        cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
+        check=check,
+    )
+    result = replace(result, command_mode="check" if check else "shell")
+    try:
+        return _record(root, journal, old, result, key)
+    except OSError, ValueError:
+        journal.invalidate()
+        if not (result.dispatched or result.acted or result.uncertain):
+            return _stop(
+                "recovery_unavailable", "Could not update local recovery storage.", check=check
+            )
+        journal.actions[-1]["status"] = "uncertain"
+        text = "Command started. Could not record its outcome. Inspect changes before continuing."
+        return replace(
+            result,
+            text=text,
+            ok=False,
+            uncertain=True,
+            dispatched=True,
+            acted=True,
+            reason="receipt_failed",
+            command_mode="check" if check else "shell",
+            ends=True,
+            spoken=f"{text} No automatic retry is scheduled.",
+        )
+
+
+def _prepare(
+    root: Path, gate: CommandGate, args: dict[str, Any], key: str, *, check: bool
+) -> Result | Inventory:
+    command = str(args["command"])
+    request = current_request()
     journal = gate.journal
     if request and "write_file" in request.blocked:
         _blocked(gate, key, check=check)
@@ -169,6 +242,9 @@ def execute(
     if check and (invalid := _invalid_check(command)):
         return invalid
 
+    journal.check_ready(None if check else key)
+    if check and journal.recovering and gate.allowed():
+        journal.check_ready(digest((key + inventory(root).key).encode()))
     if not _approved(gate, args):
         _blocked(gate, key, check=check)
         return Result("Command refused. Do not work around it.", ok=False, category="denied")
@@ -177,14 +253,11 @@ def execute(
     if not gate.allowed():
         journal.finish("withheld")
         return Result("Project access changed.", ok=False, category="denied")
-    result = run(
-        command,
-        root,
-        timeout_s=min(timeout, request.time_left()) if request else timeout,
-        on_output=gate.on_output,
-        cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
-        check=check,
-    )
+    return old
+
+
+def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: str) -> Result:
+    check = result.command_mode == "check"
     new = inventory(root)
     changed = sorted(
         path
@@ -215,7 +288,6 @@ def execute(
     return replace(
         result,
         note=f"{result.note} {note}".strip(),
-        command_mode="check" if check else "shell",
         changes=len(changed),
         incomplete=gaps,
     )

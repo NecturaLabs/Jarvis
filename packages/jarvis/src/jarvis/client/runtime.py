@@ -175,7 +175,9 @@ def _project_guidance(registry: Registry) -> list[str]:
         )
     if registry.get("run_command"):
         guidance.append(
-            "Use mode=check for one direct command at a time. Confirm tests ran, inspect failures "
+            "Use mode=check for one executable. Exclude shells and built-ins. A rejected check "
+            "says nothing about shell health or permissions. Never promise automatic retries. "
+            "Confirm tests ran, inspect failures "
             "and review the final diff before claiming success. Inspect package scripts "
             "for risks. Run package scripts by name with the project's package manager, "
             "not by copying shell text from files."

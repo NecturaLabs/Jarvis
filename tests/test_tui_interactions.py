@@ -613,7 +613,7 @@ def test_send_now_interrupts_and_combines_queue_with_draft(
     assert runner.next_message() is None
 
 
-def test_interrupted_bash_is_distinct_from_failure() -> None:
+def test_interrupted_shell_is_distinct_from_failure() -> None:
     details = []
     call = CallShown(
         "run_command",
@@ -624,7 +624,7 @@ def test_interrupted_bash_is_distinct_from_failure() -> None:
         cancelled=True,
     )
     block = format_tool_block(call, on_detail=details.append)
-    assert "Cancelled · Bash" in block.plain
+    assert "Cancelled · Shell" in block.plain
     assert "Failed" not in block.plain
     assert "Inspect possible changes" in block.plain
     assert details[0].plain.startswith("Cancelled")
@@ -765,3 +765,8 @@ def test_serve_keeps_model_instructions_out_of_the_compact_chat() -> None:
     call = CallShown("serve_site", {"path": "public"}, "site", text)
     assert "Share that" not in format_tool_block(call).plain
     assert text in format_tool_block(call, expanded=True).plain
+
+
+def test_direct_check_is_labeled_separately_from_shell() -> None:
+    call = CallShown("run_command", {"mode": "check", "command": "cmd"}, "id", "Rejected", ok=False)
+    assert "Failed · Check" in format_tool_block(call).plain
