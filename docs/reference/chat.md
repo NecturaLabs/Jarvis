@@ -16,7 +16,7 @@ Once Jarvis verifies an update, the build and date give way to a restart message
 with the current and new builds, such as `(b1400 > b1401)`.
 Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
 Scrolling up pauses automatic scrolling while Jarvis works. The first line of
-the question stays above its answer, with the same highlight as your other
+the question stays above its answer, with the same dark background as your other
 messages. Scroll to the end or press Ctrl+End to follow the latest output.
 Click an HTTP or HTTPS link to open it in your browser.
 Drag across a reply or your draft to copy the selection. The highlight stays

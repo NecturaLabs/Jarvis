@@ -8,13 +8,14 @@ from unittest.mock import Mock
 
 import pytest
 from prompt_toolkit.application import Application, get_app
-from prompt_toolkit.application.current import set_app
+from prompt_toolkit.application.current import create_app_session, set_app
 from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout import Window
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.output import ColorDepth
 
 from jarvis.client import gate
 from jarvis.tui.console import TuiConsole
@@ -295,12 +296,23 @@ def test_toggle_earlier_groups_keeps_reading_position(view: View) -> None:
     assert view.paint() == before
 
 
-def test_question_band_uses_terminal_palette(view: View) -> None:
+@pytest.mark.parametrize(
+    ("depth", "shade"),
+    [
+        (ColorDepth.TRUE_COLOR, "1e1e2e"),
+        (ColorDepth.DEPTH_8_BIT, "1c1c1c"),
+        (ColorDepth.DEPTH_4_BIT, "ansiblack"),
+    ],
+)
+def test_question_band_stays_dark(view: View, depth: ColorDepth, shade: str) -> None:
+    view.output.default_color_depth = depth
     print_prompt(view.console, "Prompt")
     rows = view.paint()
     row = next(i for i, line in enumerate(rows) if "Prompt" in line)
-    style = input_style().get_attrs_for_style_str(view.screen.data_buffer[row][3].style)
-    assert style.bgcolor == "ansibrightblack"
+    with create_app_session(output=view.output):
+        palette = input_style()
+    style = palette.get_attrs_for_style_str(view.screen.data_buffer[row][3].style)
+    assert style.bgcolor == shade
     assert style.color == "ansiwhite"
 
 

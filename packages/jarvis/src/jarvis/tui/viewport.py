@@ -71,15 +71,17 @@ _INPUT_STYLE = Style.from_dict(
         "prompt": "ansimagenta bold",
         "suggestion": "ansicyan bold noreverse",
         "mark": "ansicyan",
-        "question": "bg:ansibrightblack ansiwhite",
+        "question": "bg:ansiblack ansiwhite",
         "selected": "bg:#5f5f87 #ffffff nodim noreverse",
     }
 )
 
 
+_INDEXED_STYLE = Style([*_INPUT_STYLE.style_rules, ("question", "bg:#1c1c1c")])
 _TRUE_COLOR_STYLE = Style(
     [
         *_INPUT_STYLE.style_rules,
+        ("question", "bg:#1e1e2e"),
         ("selected", "bg:#383354 #eeeaff nodim noreverse"),
     ]
 )
@@ -97,8 +99,11 @@ def input_style() -> Style:
     """Share the same footer palette across the editor and command panels."""
     if no_color_enabled():
         return Style.from_dict({"bottom-toolbar": "noreverse"})
-    if get_app_session().output.get_default_color_depth() == ColorDepth.TRUE_COLOR:
+    depth = get_app_session().output.get_default_color_depth()
+    if depth == ColorDepth.TRUE_COLOR:
         return _TRUE_COLOR_STYLE
+    if depth == ColorDepth.DEPTH_8_BIT:
+        return _INDEXED_STYLE
     return _INPUT_STYLE
 
 

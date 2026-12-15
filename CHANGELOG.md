@@ -13,8 +13,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Scroll through a live reply without losing your place. Press Ctrl+End to
   follow it again. Long previews keep streaming past 4,000 characters.
   Paragraph breaks stay in place when the reply finishes.
-  Replies wrap to the available width and your messages
-  have a subtle background.
+  Replies wrap to the available width. Pinned and earlier prompts use a
+  dark background even when the terminal maps bright black to light gray.
 - Progress messages stay visible. Click an operation summary to see its
   details or press Ctrl+O to expand or collapse all groups.
 - Shift+Tab now includes Plan for research without changes. The footer
