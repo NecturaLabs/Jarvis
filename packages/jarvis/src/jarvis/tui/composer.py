@@ -303,7 +303,6 @@ class Composer:
         if not os.environ.get("SSH_TTY"):
             app.key_processor.after_key_press += escape_delay
         self.viewport = PromptViewport(self._session, self.status, console or TuiConsole())
-        self._session.placeholder = self.viewport.placeholder
         self.viewport.attach()
         buf = self._session.default_buffer
         buf.on_text_changed += self.status.media.discard_removed

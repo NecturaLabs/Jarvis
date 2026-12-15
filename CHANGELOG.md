@@ -8,6 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI no longer shows “Ask Jarvis…” in an empty prompt, even when a menu is open.
 - On Linux and macOS, drag across text in a CLI draft to copy it, then type
   or paste to replace it. The purple highlight stays after copying. Backspace
   and Delete remove the selection. Large pastes appear as a single marker

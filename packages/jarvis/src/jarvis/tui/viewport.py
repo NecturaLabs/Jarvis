@@ -462,7 +462,7 @@ def choice_layout(
 
     def prompt() -> FormattedText:
         style = "bold" if no_color_enabled() else "ansimagenta bold"
-        return FormattedText([(style, "\u276f "), ("dim", "Ask Jarvis…")])
+        return FormattedText([(style, "\u276f ")])
 
     rules = Condition(lambda: _show_rules(rows(), approval=approval))
     panel.dont_extend_height = Always()
@@ -586,12 +586,6 @@ class PromptViewport:
 
     def _footer(self) -> FormattedText:
         return self.status.session_line(self._width())
-
-    def placeholder(self) -> FormattedText:
-        """Keep the first steps visible without expanding the input on narrow windows."""
-        help_text = "Ask Jarvis…"
-        width = self._width() - 3
-        return FormattedText([("dim", help_text if width >= len(help_text) else "")])
 
     def print_welcome(self) -> None:
         """Render the banner with the live chat, with a plain terminal fallback."""

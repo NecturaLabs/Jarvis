@@ -23,6 +23,7 @@ character count appears above the session name for three seconds.
 Hold Shift in Kitty to use the terminal’s own selection.
 On Linux, clipboard support uses `wl-clipboard` on Wayland or `xclip` on X11.
 
+An empty prompt shows only the ❯ marker.
 The input stays between two lines at the bottom of the terminal, even while a reply
 streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
 The status line shows permissions, context usage (CTX) and the readings that fit.

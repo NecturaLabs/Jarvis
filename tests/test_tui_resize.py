@@ -635,8 +635,9 @@ def test_finished_answer_and_prompt_do_not_fill_scrollback_with_blank_rows(
     assert "\n" * 10 not in out.getvalue().replace("\r", "")
 
 
+@pytest.mark.parametrize("prefill", ["draft", ""])
 def test_prompt_pinned_to_the_bottom_of_the_available_area(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefill: str
 ) -> None:
     monkeypatch.setenv("TERM", "xterm")
     output = Terminal()
@@ -650,12 +651,21 @@ def test_prompt_pinned_to_the_bottom_of_the_available_area(
         def capture(current: Application[str]) -> None:
             screen = current.renderer.last_rendered_screen
             if screen and not current.is_done:
-                first.append(screen.get_cursor_position(current.layout.current_window).y)
-                pipe.send_text("\r")
+                point = screen.get_cursor_position(current.layout.current_window)
+                cells = screen.data_buffer[point.y]
+                row = "".join(cells[x].char for x in range(output.size.columns)).rstrip()
+                first.append((point.x, point.y, row))
+                pipe.send_text("\r" if prefill else "draft\r")
 
         composer.viewport.session.app.after_render += capture
-        assert composer.prompt(prefill="draft") == "draft"
-    assert first == [output.get_rows_below_cursor_position() - 3]
+        assert composer.prompt(prefill=prefill) == "draft"
+    assert first == [
+        (
+            2 + len(prefill),
+            output.get_rows_below_cursor_position() - 3,
+            f"\u276f {prefill}".rstrip(),
+        )
+    ]
 
 
 def test_kitty_marks_only_the_live_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -874,10 +884,9 @@ def test_quick_choices_stay_above_prompt(monkeypatch: pytest.MonkeyPatch) -> Non
         assert handle_slash("/effort", ctx)
     visible = output.written.getvalue()
     assert (
-        visible.index("Thinking effort")
-        < visible.index("Design notes")
-        < visible.index("Ask Jarvis")
+        visible.index("Thinking effort") < visible.index("Design notes") < visible.rindex("\u276f")
     )
+    assert "Ask Jarvis" not in visible
     assert "SHIFT+TAB" in visible
     assert "CTX" in visible
     assert title_rule("Title", 72)[0][0] == "ansimagenta dim"
@@ -995,7 +1004,8 @@ def test_short_panel_keeps_usage_shortcuts_above_prompt(monkeypatch: pytest.Monk
     text = output.written.getvalue()
     assert "R" in text
     assert "ESC" in text
-    assert "Ask Jarvis" in text
+    assert "\u276f" in text
+    assert "Ask Jarvis" not in text
     assert "─" not in text
 
 
@@ -1175,7 +1185,7 @@ def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
             assert f"row {last}" in rows
             assert not rows[-5]
             assert "Notes" in rows[-4]
-            assert "Ask Jarvis" in rows[-3]
+            assert rows[-3] == "\u276f"
             assert "Ask" in rows[-1]
     assert output.release_opening().count("row 99") == 1
 
