@@ -649,6 +649,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A terminal turn can finish while its final redraw is being scheduled. The worker now
+  drops that redraw if the terminal event loop has already shut down.
+
 - In terminal chat, `/clear` now restores the welcome screen and resets context usage.
   Prompts and replies have space between them, and `/effort` confirms the selection once.
 

@@ -67,9 +67,20 @@ class Activity:
         self._app: Application[None] | None = None
 
     def invalidate(self) -> None:
-        """Wake the terminal thread for a discrete change between animation frames."""
+        """Wake the terminal thread for a discrete change between animation frames.
+
+        Raises:
+            RuntimeError: The redraw failed while the terminal loop was still available.
+        """
         if app := self._app:
-            app.invalidate()
+            # prompt_toolkit reads its loop again after scheduling the first callback.
+            # The terminal can retire the loop between these two worker-thread calls.
+            try:
+                app.invalidate()
+            except RuntimeError:
+                loop = app.loop
+                if loop is not None and not loop.is_closed():
+                    raise
 
     def _preview(self) -> FormattedText:
         preview, phase, details, _ = self.frame()
