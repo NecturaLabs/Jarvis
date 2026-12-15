@@ -1229,6 +1229,14 @@ the sentences before and after it can.
   `sentencepiece` native dependency). Speaks English only; Hebrew and other languages fall back
   automatically through `voicefallback.py` to `audio.fallback_voice` or a gender-matched BlueTTS
   or Kokoro voice.
+- Pocket keeps decimals and abbreviations together, expands numeric percent signs and leaves room for
+  the last consonant. It trims excess padding around each chunk while keeping pauses within it.
+  The prompt sets the pace. The speed control currently has no effect on Pocket.
+- A local check on 2026-12-15 used ONNX Runtime 1.32.0 on CPU, mixed precision, temperature 0.50
+  and six steps. On 25 English inputs at three seeds each, mean leading silence in the rendered
+  audio fell from 553 to 61 ms. Four renders previously ended with energy above −42 dBFS in
+  the last 30 ms. None did after the change. Mean UTMOS moved from 4.337 to 4.323.
+  The results describe one local voice. Device playback and synthesis latency are separate.
 - Files under `<data_dir>/voices/pockettts/` (213 MB total, fetched by
   `uv run tools/get_speech_tools.py --only pockettts` with pinned sizes and sha256 digests):
   `bundle.json` (24 KB), `bos_before_voice.npy` (4 KB), `tokenizer.model` (59 KB),
@@ -1266,17 +1274,18 @@ licence (OpenRAIL-M) forbids impersonating anyone without their consent and pass
   `36` random mixes of consensus-filtered recordings (encoder plus `CAM++` and `ResNet34`). 10 to 30 s of quiet
   speech recorded at 44.1 or 48 kHz is the best start.
 - `--best` ranks recordings by speech quality, background cleanliness, naturalness, speaker centrality and
-  duration, then uses the share that makes the closest voice.
+  duration, then compares shares on development sentences. Clips from the same source file stay together.
+  Use separate recordings for `eval`, which uses eight different lines and applies the saved gain.
 - `--fit` runs batched two-stage CMA-ES with thread-parallel judges over an orthonormalized on-manifold basis
   (clean mixes, pitch/formant/EQ/loudness perturbations passed through the reference encoder, and orthogonalized
   stock voices) optimizing balanced `CAM++`/`ResNet34` similarity, `UTMOS` mean and floor, `DNSMOS`, `F0` pitch
-  and expressiveness (`F0 IQR`), `HNR` and `80 Hz–14 kHz` spectral match, followed by 50-token gain and 8D
+  and expressiveness (`F0 IQR`), `HNR` and spectral match across shared bands up to 14 kHz, followed by 50-token gain and 8D
   `style_dp` cadence refinement. The independent referee (`ecapa512.onnx`) and held-out clips decide whether the
   fitted voice is kept. On a strictly held-out 12-unseen-sentence × 3-seed benchmark (2026-12-13, Ryzen 7 9800X3D
   CPU), this raised independent `ECAPA512` similarity from `0.806` to `0.864` (per-utterance `0.750 → 0.800`),
   `UTMOS` from `3.84` (min `3.38`) to `4.11` (min `3.59–3.80`), pitch accuracy from `-1.88 st` to `-0.91 st`,
   and pitch expressiveness (`F0 IQR`) from `4.02 st` to `4.73 st`, at `134–181 ms/sentence` (`22–28×` real-time).
-- `say` speaks a sentence 12 times, has Jarvis's speech to text listen, and keeps the closest take without wrong words.
+- `say` speaks a sentence 12 times, has Jarvis's speech to text listen, and keeps the closest take among those with the fewest word errors.
 - Files, fetched by `uv run tools/get_speech_tools.py` into `data_dir` with a pinned size and sha256 each:
   `voices/bluetts/reference_encoder.onnx` (136 MB, MIT, `notmax123/BlueV3-onnx`) and, in `voices/cloning/`,
   `campplus.onnx` (28 MB, Apache-2.0, `FunAudioLLM/CosyVoice2-0.5B`), `resnet34.onnx` and `ecapa512.onnx` (27 and

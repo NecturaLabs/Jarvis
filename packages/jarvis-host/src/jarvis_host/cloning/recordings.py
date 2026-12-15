@@ -2,9 +2,10 @@
 
 import io
 import json
+import math
 import wave
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import numpy as np
 
@@ -98,30 +99,50 @@ def from_library(folders: Sequence[Path], source: Literal["mic", "pc"]) -> list[
     found: list[Path] = []
     for sidecar in sorted(path for folder in folders for path in folder.glob("*/*.json")):
         try:
-            about = cast("dict[str, object]", json.loads(sidecar.read_text(encoding="utf-8")))
+            about: object = json.loads(sidecar.read_text(encoding="utf-8"))
         except OSError, ValueError:
+            continue
+        if not isinstance(about, dict):
             continue
         theirs = about.get("origin") != "owner_speech" or about.get("heard_in_pc_audio")
         if about.get("source") != source or (source == "mic" and theirs):
             continue
         names = [about.get("request_file"), about.get("wake_file")]
-        files = [sidecar.with_name(Path(name).name) for name in names if isinstance(name, str)]
+        files = [
+            sidecar.with_name(Path(name).name)
+            for name in names
+            if isinstance(name, str) and Path(name).name
+        ]
         found += [file for file in files if file.is_file()]
     return found
 
 
-def spoken(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
-    """Return `samples` without their pauses."""
-    step = round(rate * STEP_S)
-    steps = len(samples) // step
-    if steps == 0:
-        return samples[:0]
+def _active(samples: NDArray[np.float32], step: int, steps: int) -> NDArray[np.bool_]:
     power = (samples[: steps * step].reshape(steps, step) ** 2).mean(axis=1)
     level = 10 * np.log10(power + 1e-10)
     loud, quiet = (float(np.percentile(level, share)) for share in (97, 8))
     floor = min(max(loud - LOUD_DB, quiet + QUIET_DB), loud - STEADY_DB)
-    around = np.ones(2 * round(PAD_S / STEP_S) + 1)
-    kept = np.convolve(level > floor, around, "same") > 0
+    return (power > 0) & (level > floor)
+
+
+def enough_speech(clip: Clip) -> bool:
+    """Count active frames before accepting an utterance with padding or pauses."""
+    step = max(1, round(clip.rate * STEP_S))
+    steps = len(clip.samples) // step
+    return clip.seconds >= LEAST_S and bool(
+        np.count_nonzero(_active(clip.samples, step, steps)) * step >= LEAST_S * clip.rate
+    )
+
+
+def spoken(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
+    """Return `samples` without their pauses."""
+    step = max(1, round(rate * STEP_S))
+    steps = len(samples) // step
+    if steps == 0 or not samples.any():
+        return samples[:0]
+    active = _active(samples, step, steps)
+    around = np.ones(min(steps, 2 * round(PAD_S / STEP_S) + 1))
+    kept = np.convolve(active, around, "same") > 0
     return samples[: steps * step][np.repeat(kept, step)]
 
 
@@ -141,15 +162,11 @@ def split_utterances(
     pause_s: float = 0.14,
 ) -> list[NDArray[np.float32]]:
     """Split `samples` on pauses into single-utterance segments between `min_s` and `max_s`."""
-    step = round(rate * STEP_S)
+    step = max(1, round(rate * STEP_S))
     steps = len(samples) // step
-    if steps == 0:
+    if steps == 0 or not samples.any():
         return []
-    power = (samples[: steps * step].reshape(steps, step) ** 2).mean(axis=1)
-    level = 10 * np.log10(power + 1e-10)
-    loud, quiet = (float(np.percentile(level, share)) for share in (97, 8))
-    floor = min(max(loud - LOUD_DB, quiet + QUIET_DB), loud - STEADY_DB)
-    active = level > floor
+    active = _active(samples, step, steps)
     gap_max = max(1, round(pause_s / STEP_S))
     idx = 0
     while idx < steps:
@@ -170,10 +187,12 @@ def split_utterances(
             end = idx
             while end < steps and active[end]:
                 end += 1
-            if min_s <= (end - idx) * STEP_S <= max_s:
-                segments.append(
-                    samples[max(0, (idx - pad) * step) : min(len(samples), (end + pad) * step)]
-                )
+            if (end - idx) * STEP_S >= min_s:
+                start = max(0, (idx - pad) * step)
+                stop = min(len(samples), (end + pad) * step)
+                # Keep continuous speech even when a neighbouring utterance fits on its own.
+                count = math.ceil((stop - start) / (max_s * rate))
+                segments.extend(np.array_split(samples[start:stop], count))
             idx = end
         else:
             idx += 1
@@ -181,25 +200,47 @@ def split_utterances(
 
 
 def ready(
-    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = True, level_db: float = LEVEL_DB
+    path: Path,
+    cleaner: Cleaner | None,
+    *,
+    strip_pauses: bool = True,
+    level_db: float = LEVEL_DB,
+    keep: float = 0.0,
 ) -> Clip:
     """Return the recording at `path` cleaned (unless `cleaner` is None), cut if asked, levelled."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
-        pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
+        pcm = (
+            cleaner(pcm, rate, to=CLEAN_RATE, keep=keep)
+            if keep
+            else cleaner(pcm, rate, to=CLEAN_RATE)
+        )
+        rate = CLEAN_RATE
     raw = pcm.astype(np.float32) / np.float32(32768)
-    samples = spoken(raw, rate) if strip_pauses else raw
+    samples = spoken(raw, rate) if strip_pauses or not raw.any() else raw
     return Clip(path, _level(samples, level_db), rate)
 
 
 def ready_split(
-    path: Path, cleaner: Cleaner | None, *, strip_pauses: bool = False, level_db: float = LEVEL_DB
+    path: Path,
+    cleaner: Cleaner | None,
+    *,
+    strip_pauses: bool = False,
+    level_db: float = LEVEL_DB,
+    keep: float = 0.0,
 ) -> list[Clip]:
     """Return `path` split into cleaned, levelled utterance clips (or one clip if short)."""
     pcm, rate = read_wav(path)
     if cleaner is not None:
-        pcm, rate = cleaner(pcm, rate, to=CLEAN_RATE), CLEAN_RATE
+        pcm = (
+            cleaner(pcm, rate, to=CLEAN_RATE, keep=keep)
+            if keep
+            else cleaner(pcm, rate, to=CLEAN_RATE)
+        )
+        rate = CLEAN_RATE
     samples = pcm.astype(np.float32) / np.float32(32768)
+    if not samples.any():
+        return []
     parts = split_utterances(samples, rate)
     if not parts:
         fallback = spoken(samples, rate) if strip_pauses else samples

@@ -1,19 +1,24 @@
 """`tools/voice_clone.py` and `tools/get_speech_tools.py`: what they refuse, fetch and leave."""
 
 import hashlib
+import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import get_speech_tools
 import httpx
+import numpy as np
 import pytest
 import voice_clone
 from get_singer import Download, DownloadError
 
-from jarvis import config
+from jarvis import config, paths
+from jarvis.secretfile import write_private
 from jarvis_host.audio.clean import CLEANER_MODEL
-from jarvis_host.cloning.judges import FILES, JUDGES
+from jarvis_host.cloning.fit import Report
+from jarvis_host.cloning.judges import FILES, JUDGES, Quality
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -135,3 +140,217 @@ def test_every_download_names_a_pinned_revision() -> None:
         assert item.url.startswith("https://")
         assert len(item.sha256) == 64
         assert not any(part in item.url for part in ("/main/", "/master/", "/latest/"))
+
+
+def test_clone_and_installer_use_host_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    seen: list[str] = []
+    monkeypatch.setattr(voice_clone, "rank", lambda *_: seen.append(paths.app_name()))
+    monkeypatch.setattr(
+        get_speech_tools, "install", lambda *_a, **_kw: seen.append(paths.app_name())
+    )
+    assert voice_clone.main(["rank", "--mic"]) == 0
+    paths.select_app(paths.USER_APP)
+    assert get_speech_tools.main([]) == 0
+    assert seen == [paths.HOST_APP, paths.HOST_APP]
+
+
+def test_best_blue_voice_never_encodes_held_clips(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    clips = [
+        voice_clone.recordings.Clip(Path(str(i)), np.ones(32000, np.float32), 16000)
+        for i in range(12)
+    ]
+    heard, held = clips[:9], clips[9:]
+    encoded: list[Path] = []
+    style = voice_clone.Style(np.ones((1, 2, 4), np.float32), np.ones((1, 2), np.float32))
+
+    def encode(used: list[voice_clone.recordings.Clip]) -> voice_clone.Style:
+        encoded.extend(c.path for c in used)
+        return style
+
+    trial = SimpleNamespace(heard=heard, held=held, mark=lambda _: voice_clone.Mark(1, 1, 4))
+    judge = SimpleNamespace(together=lambda _: np.ones(1))
+    monkeypatch.setattr(voice_clone, "_needs", lambda *_: None)
+    monkeypatch.setattr(voice_clone, "Encoder", lambda _: SimpleNamespace(who=None, voice=encode))
+    monkeypatch.setattr(voice_clone, "Judges", lambda _: SimpleNamespace(match=[judge, judge]))
+    monkeypatch.setattr(voice_clone, "_given", lambda _: [])
+    monkeypatch.setattr(voice_clone, "_load_clips", lambda *_a, **_kw: clips)
+    monkeypatch.setattr(voice_clone.recordings, "of_one_speaker", lambda *_a, **_kw: (clips, None))
+    monkeypatch.setattr(voice_clone, "_speaker_sims", lambda *_: [])
+    monkeypatch.setattr(voice_clone, "split", lambda *_a, **_kw: trial)
+    monkeypatch.setattr(voice_clone, "pick", lambda *_: heard)
+    monkeypatch.setattr(voice_clone, "calibrate_gain_db", lambda *_: 0.0)
+    assert voice_clone.main(["build", "demo", "--no-clean", "--best"]) == 0
+    assert (data_dir / "voices/cloned/demo.json").is_file()
+    assert encoded == [c.path for c in heard]
+
+
+@pytest.mark.parametrize(
+    "flags", [["--fit"], ["--check-words"], ["--prompt-seconds", "nan"], ["--prompt-seconds", "-1"]]
+)
+def test_pocket_refuses_unsupported_build_settings(
+    flags: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called: list[bool] = []
+    monkeypatch.setattr(voice_clone, "_build_pocket", lambda *_: called.append(True))
+    assert voice_clone.main(["build", "demo", "--engine", "pockettts", *flags]) == 1
+    assert not called
+
+
+@pytest.fixture
+def ranked_inputs(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    seen: list[Path] = []
+
+    def quality(clip: voice_clone.recordings.Clip) -> Quality:
+        seen.append(clip.path)
+        return Quality(4, 4, 4, 4, 0, 7000)
+
+    (data_dir / JUDGES).mkdir(parents=True)
+    for name in FILES:
+        (data_dir / JUDGES / name).touch()
+    monkeypatch.setattr(voice_clone, "Judges", lambda _: SimpleNamespace(quality=quality))
+    return seen
+
+
+def test_clone_input_deduplicates_paths_and_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ranked_inputs: list[Path]
+) -> None:
+    wav = tmp_path / "a.wav"
+    voice_clone.recordings.write_wav(wav, np.full(32000, 500, np.int16), 16000)
+    monkeypatch.setattr(voice_clone.recordings, "from_library", lambda *_: [wav])
+    assert voice_clone.main(["rank", str(wav), "--mic"]) == 0
+    assert ranked_inputs == [wav]
+
+
+@pytest.mark.parametrize("engine", ["bluetts", "pockettts"])
+def test_eval_and_say_apply_saved_gain(
+    engine: str, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host import pockettts
+
+    gain = -5.0
+    seen: list[object] = []
+
+    def synth(*_args: object, **options: object) -> object:
+        seen.append(options.get("gain_db"))
+        return lambda *_: np.ones(24000, np.float32)
+
+    name = "demo.npz" if engine == "pockettts" else "demo.json"
+    voice = data_dir / "voices" / "cloned" / name
+    voice.parent.mkdir(parents=True, mode=0o700)
+    if engine == "pockettts":
+        pockettts.save_voice_npz(voice, np.ones((1, 3, 8), np.float32), {"gain_db": gain})
+    else:
+        style = voice_clone.Style(np.ones((1, 2, 4), np.float32), np.ones((1, 2), np.float32))
+        write_private(voice, json.dumps(style.payload() | {"gain_db": gain, "speaker": [1.0]}))
+
+    monkeypatch.setattr(voice_clone, "speaker", synth)
+    monkeypatch.setattr(voice_clone, "pocket_speaker", synth)
+    monkeypatch.setattr(voice_clone, "_needs", lambda *_: None)
+    monkeypatch.setattr(
+        voice_clone, "Judges", lambda _: SimpleNamespace(match=[lambda _: np.ones(1), None])
+    )
+    clip = voice_clone.recordings.Clip(tmp_path / "a.wav", np.ones(32000, np.float32), 16000)
+    monkeypatch.setattr(voice_clone, "_load_clips", lambda *_a, **_kw: [clip])
+    monkeypatch.setattr(voice_clone.recordings, "of_one_speaker", lambda *_a, **_kw: ([clip], None))
+    monkeypatch.setattr(
+        voice_clone, "evaluate", lambda *_a, **_kw: Report(1, 1, 4, -22, 0, None, 1, 1)
+    )
+    assert (
+        voice_clone.main(
+            [
+                "say",
+                "demo",
+                "Hello.",
+                "--out",
+                str(tmp_path / "demo.wav"),
+                "--takes",
+                "1",
+                "--unchecked",
+            ]
+        )
+        == 0
+    )
+    assert voice_clone.main(["eval", "demo", str(clip.path), "--unchecked"]) == 0
+    assert seen == [gain, gain]
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_padding_does_not_make_a_brief_sound_eligible(
+    tmp_path: Path, ranked_inputs: list[Path], *, split: bool
+) -> None:
+    path = tmp_path / "padded.wav"
+    samples = np.zeros(48000, np.int16)
+    samples[16000:19200] = 500
+    voice_clone.recordings.write_wav(path, samples, 16000)
+    flags = ["--split"] if split else []
+    assert voice_clone.main(["rank", str(path), *flags]) == 0
+    assert not ranked_inputs
+
+
+def test_eval_rejects_zero_runs(data_dir: Path) -> None:
+    with pytest.raises(SystemExit) as exc:
+        voice_clone.main(["eval", "demo", str(data_dir), "--runs", "0"])
+    assert exc.value.code == 2
+
+
+def test_eval_accepts_multiple_runs(data_dir: Path) -> None:
+    assert voice_clone.main(["eval", "demo", str(data_dir), "--runs", "3"]) == 1
+
+
+def test_exact_prompt_reaches_the_encoder_unchanged_and_cannot_be_its_own_eval(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host import pockettts
+
+    source = tmp_path / "prepared.wav"
+    samples = np.full(16000 * 3, 1000, np.int16)
+    voice_clone.recordings.write_wav(source, samples, 16000)
+    seen: list[np.ndarray] = []
+
+    def encode(audio: np.ndarray, rate: int) -> np.ndarray:
+        assert rate == 16000
+        seen.append(audio)
+        return np.ones((1, 3, 8), np.float32)
+
+    judge = SimpleNamespace(together=lambda _: np.ones(1))
+    monkeypatch.setattr(voice_clone, "_needs", lambda *_: None)
+    monkeypatch.setattr(voice_clone, "Judges", lambda _: SimpleNamespace(match=[judge, judge]))
+    monkeypatch.setattr(voice_clone, "PocketEncoder", lambda _: SimpleNamespace(encode_wav=encode))
+    monkeypatch.setattr(voice_clone, "calibrate_gain_db", lambda *_a, **_kw: 0.0)
+    assert (
+        voice_clone.main(
+            ["build", "prepared", str(source), "--engine", "pockettts", "--exact-prompt"]
+        )
+        == 0
+    )
+    np.testing.assert_array_equal(seen[0], samples.astype(np.float32) / 32768)
+    _, meta = pockettts.load_voice_npz(data_dir / "voices/cloned/prepared.npz")
+    assert meta["prompt_seconds"] == 3
+    assert str(source) not in json.dumps(meta)
+    copy = tmp_path / "copy.wav"
+    copy.write_bytes(source.read_bytes())
+    assert voice_clone.main(["eval", "prepared", str(copy), "--unchecked"]) == 1
+
+
+@pytest.mark.parametrize("keep", ["-1", "nan", "1.1"])
+def test_cleaning_rejects_invalid_dry_mix(keep: str, data_dir: Path) -> None:
+    assert voice_clone.main(["build", "demo", str(data_dir), "--clean-keep", keep]) == 1
+
+
+def test_bad_fingerprints_fail_before_judging(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host import pockettts
+
+    wav = tmp_path / "ref.wav"
+    voice_clone.recordings.write_wav(wav, np.ones(32000, np.int16), 16000)
+    path = data_dir / "voices/cloned/bad.npz"
+    path.parent.mkdir(parents=True)
+    pockettts.save_voice_npz(path, np.ones((1, 3, 8), np.float32), {"source_sha256": 5})
+    monkeypatch.setattr(voice_clone, "_needs", lambda *_: None)
+    monkeypatch.setattr(voice_clone, "Judges", lambda _: object())
+    assert voice_clone.main(["eval", "bad", str(wav), "--unchecked"]) == 1

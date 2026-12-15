@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Pocket TTS preserves decimals and abbreviations, speaks percentages in full and trims
+  excess silence around each chunk. Cloning can replay a prepared WAV, adjust the cleaning
+  mix and compare pitch ranges against a reference over multiple takes. Evaluation rejects
+  unchanged copies of the recordings used to build a new voice.
+
+- The cloning tools use the host settings and skip silence. Clips from one recording stay
+  together during validation. BlueTTS keeps the better fitting stage. Both engines apply saved
+  gain during evaluation and compare only the frequencies both recordings can contain.
+
 - The CLI splits oversized file writes automatically and keeps one review per
   change. Preview measurements can be read without an expected value. The
   frontend guide recommends an OS-assigned loopback port for local sites.
