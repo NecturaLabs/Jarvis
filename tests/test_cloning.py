@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from jarvis_host.cloning import fit as fitting
-from jarvis_host.cloning import recordings
+from jarvis_host.cloning import judges, recordings
 from jarvis_host.cloning.fit import Mark, Trial, directions, pick, search, split
 from jarvis_host.cloning.judges import Quality, best_first, best_first_curated
 from jarvis_host.cloning.recordings import Clip, find, from_library, of_one_speaker, ready, spoken
@@ -219,8 +219,8 @@ class _Marked(Trial):
     marks: dict[int, float]
 
     @override
-    def mark(self, style: Style) -> Mark:
-        return Mark(self.marks[int(style.dp[0, 0])], 0.0, 4.0)
+    def selection_score(self, style: Style) -> float:
+        return self.marks[int(style.dp[0, 0])]
 
 
 # Stands in for the encoder: a voice is how many recordings it was made from.
@@ -472,3 +472,257 @@ def test_manifold_directions_are_orthogonal_and_decoupled_from_dp() -> None:
 
     dp_ways = fitting.dp_directions(mixes, stock, most=3)
     assert dp_ways.shape == (3, 4)
+
+
+def test_silence_cannot_supply_a_voice(tmp_path: Path) -> None:
+    silent = np.zeros(32000, np.float32)
+    path = _wav(tmp_path / "silence.wav", silent)
+    assert spoken(silent, 16000).size == 0
+    assert recordings.split_utterances(silent, 16000) == []
+    assert not ready(path, None, strip_pauses=False).samples.size
+    assert not recordings.ready_split(path, None)
+
+
+def test_short_sound_keeps_its_own_length() -> None:
+    short = _tone(0.1)
+    np.testing.assert_array_equal(spoken(short, 16000), short)
+
+
+def test_long_utterance_survives_a_short_neighbour() -> None:
+    sound = np.concatenate([_tone(11), np.zeros(16000, np.float32), _tone(2)])
+    parts = recordings.split_utterances(sound, 16000)
+    assert sum(np.count_nonzero(part) for part in parts) == np.count_nonzero(sound)
+    assert all(1.5 <= len(part) / 16000 <= 8 for part in parts)
+
+
+def test_library_skips_unusable_sidecars(tmp_path: Path) -> None:
+    folder = tmp_path / "day"
+    folder.mkdir()
+    (folder / "bad.json").write_text("[]")
+    (folder / "empty.json").write_text('{"source":"pc","request_file":""}')
+    assert from_library([tmp_path], "pc") == []
+
+
+def test_split_keeps_all_utterances_from_a_source_together() -> None:
+    clips = [_clip(str(i // 3)) for i in range(36)]
+    trial = split(clips, RANKING, _speak)
+    assert trial is not None
+    assert {c.path for c in trial.held}.isdisjoint(c.path for c in trial.heard)
+    assert len(trial.held) + len(trial.heard) == len(clips)
+    assert split([clips[0]] * 12, RANKING, _speak) is None
+
+
+def test_word_error_count_uses_minimum_edits() -> None:
+    assert wrong_words("one two three", "three two one") == 2
+
+
+def test_final_evaluation_uses_new_sentences() -> None:
+    spoken_lines: list[str] = []
+
+    def speak(_style: Style, line: str, _seed: int) -> np.ndarray:
+        spoken_lines.append(line)
+        return _tone(1)
+
+    class Model:
+        def __call__(self, _samples: object) -> np.ndarray:
+            return np.ones(1)
+
+        @staticmethod
+        def together(_samples: object) -> np.ndarray:
+            return np.ones(1)
+
+    fake = SimpleNamespace(
+        match=[Model(), Model()],
+        referee=Model(),
+        natural=lambda _: 4.0,
+        noise=lambda _: (3.0, 4.0, 3.5),
+    )
+    fitting.evaluate(_style(0), speak, cast("Judges", fake), [_clip("a", value=0.1)], rate=16000)
+    assert spoken_lines
+    assert set(spoken_lines).isdisjoint(
+        (*fitting.TEST_LINES, *fitting.FIT_LINES, *fitting.DEV_VAL_LINES)
+    )
+
+
+def test_stage_two_cannot_displace_a_stronger_validated_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    encoder = SimpleNamespace(**vars(MIXING), acoustic_tangents=lambda _: [])
+    trial = _Fitted(
+        [_clip("a")], [], cast("Judges", PLEASED), _speak, [Mark(0.5, 0.5, 4), Mark(0.7, 0.7, 4)]
+    )
+    batch = SimpleNamespace(speak_batch=lambda styles, *_a, **_kw: [[styles[0]]])
+    monkeypatch.setattr(fitting, "_target_acoustics", lambda _: SimpleNamespace(f0_iqr_st=0))
+    monkeypatch.setattr(fitting, "cma_search", lambda _fn, size, *_a, **_kw: np.zeros(size))
+    monkeypatch.setattr(fitting, "_stage2_refine", lambda *_a, **_kw: _style(-1))
+    monkeypatch.setattr(
+        fitting,
+        "_score_takes",
+        lambda _, takes, *_rest: dict.fromkeys(
+            ("cam_c", "res_c", "utmos", "utmos_min", "f0_dst", "ltas_dist"),
+            float(takes[0].ttl.mean()),
+        ),
+    )
+    monkeypatch.setattr(fitting, "_rich_objective", lambda metrics, *_: float(metrics["cam_c"]))
+    result = fitting.fit(
+        trial,
+        cast("Encoder", encoder),
+        trial.heard,
+        batched_speak=cast("Any", batch),
+        parallel_judges=cast("Any", object()),
+    )
+    assert np.allclose(result.ttl, 1.1)
+    assert not np.allclose(result.dp, 1.1)
+
+
+def test_spectrum_compares_only_bands_both_recordings_contain() -> None:
+
+    samples = np.random.default_rng(7).standard_normal(48000 * 3).astype(np.float32)
+    narrow = recordings.at_16k(samples, 48000)
+    wide = judges.acoustics(samples, 48000).ltas
+    low = judges.acoustics(narrow, 16000).ltas
+    assert np.sqrt(np.mean((wide[: len(low)] - low) ** 2)) < 1
+    assert 0 < len(low) < len(wide) == 24
+
+
+def test_best_selection_never_uses_the_final_referee() -> None:
+    calls: list[str] = []
+
+    def speak(_style: Style, line: str, _seed: int) -> np.ndarray:
+        calls.append(line)
+        return _tone(1)
+
+    trial = Trial(
+        [_clip(str(i)) for i in range(12)], [_clip("held")], cast("Judges", PLEASED), speak
+    )
+    assert pick(trial, COUNTING)
+    assert set(calls) == set(fitting.DEV_VAL_LINES)
+
+
+def test_multiseed_evaluation_counts_every_take_and_compares_pitch() -> None:
+    class Matcher:
+        def __call__(self, _samples: object) -> np.ndarray:
+            return np.ones(1)
+
+        @staticmethod
+        def together(_samples: object) -> np.ndarray:
+            return np.ones(1)
+
+    fake = SimpleNamespace(
+        match=[Matcher(), Matcher()],
+        referee=Matcher(),
+        natural=lambda _: 4.0,
+        noise=lambda _: (3.0, 4.0, 3.5),
+    )
+    seen: list[tuple[int, str]] = []
+
+    def speak(_style: Style, line: str, seed: int) -> np.ndarray:
+        seen.append((seed, line))
+        return _tone(2, hz=160 + seed * 10)
+
+    clips = [Clip(Path("held"), _tone(2, hz=140), 16000)]
+    result = fitting.evaluate(
+        _style(0), speak, cast("Judges", fake), clips, rate=16000, runs=2, hear=lambda _: ""
+    )
+    assert seen == [(seed, line) for seed in range(2) for line in fitting.EVAL_LINES]
+    assert result.words == result.wrong == 2 * sum(len(line.split()) for line in fitting.EVAL_LINES)
+    assert result.f0_med == pytest.approx(165, abs=1)
+    assert result.reference_f0 == pytest.approx(140, abs=1)
+    assert result.dnsmos == pytest.approx(3.5)
+    assert result.clipped_samples == 0
+    assert result.ref_utt_min == 1
+    assert result.wpm == pytest.approx(60 * result.words / (2 * len(seen)))
+
+
+def test_pitch_range_score_prefers_reference_over_flat_and_exaggerated() -> None:
+    assert fitting.intonation_score(5, 5) > fitting.intonation_score(0, 5)
+    assert fitting.intonation_score(5, 5) > fitting.intonation_score(13, 5)
+    assert fitting.intonation_score(0, 0) == fitting.intonation_score(5, 0) == 0
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_cleaning_mix_reaches_both_recording_paths(tmp_path: Path, *, split: bool) -> None:
+    seen: list[float] = []
+
+    def clean(samples: np.ndarray, _rate: int, *, to: int, keep: float) -> np.ndarray:
+        assert to == 48000
+        seen.append(keep)
+        return samples
+
+    wav = _wav(tmp_path / "source.wav", _tone(2, 48000), 48000)
+    prepare = recordings.ready_split if split else recordings.ready
+    prepare(wav, cast("Any", clean), keep=0.5)
+    assert seen == [0.5]
+
+
+def test_loud_transient_does_not_clip_a_quiet_reference(tmp_path: Path) -> None:
+    sound = _tone(3.0, peak=0.01)
+    sound[2000] = 0.8
+    path = _wav(tmp_path / "reference.wav", sound)
+    clip = ready(path, None, strip_pauses=False)
+    assert 0.9 <= np.max(np.abs(clip.samples)) <= 0.951
+    assert clip.samples[2000] / clip.samples[2008] == pytest.approx(-80, rel=0.01)
+
+
+def test_long_utterance_prefers_short_quiet_break_over_mid_word_cut() -> None:
+    gap = np.zeros(1600, np.float32)
+    sound = np.concatenate([_tone(4.5), gap, _tone(5.4)])
+    parts = recordings.split_utterances(sound, 16000)
+    assert len(parts) == 2
+    assert 4.52 <= len(parts[0]) / 16000 <= 4.58
+    np.testing.assert_array_equal(np.concatenate(parts), sound)
+
+
+@pytest.mark.parametrize("rate", [16000, 48000])
+def test_speech_mask_keeps_timing_and_fades_at_quiet_boundaries(rate: int) -> None:
+    steps = iter([0.0] * 12 + [0.9] * 26 + [0.0] * 20 + [0.9] * 15 + [0.0] * 20)
+    resets = []
+    detector = SimpleNamespace(
+        reset=lambda: resets.append(True), speech_probability=lambda _: next(steps)
+    )
+    signal = np.full(round(93 * 0.032 * rate), 0.1, np.float32)
+    kept = recordings.speech_only(signal, rate, cast("Any", detector))
+    assert resets == [True]
+    assert kept.shape == signal.shape
+    assert kept[0] == kept[-1] == kept[round(1.5 * rate)] == 0
+    for sec in [0.33, 0.7, 1.26, 2.1]:
+        assert kept[round(sec * rate)] == signal[round(sec * rate)]
+    assert np.max(np.abs(np.diff(kept))) < 0.005
+
+
+def test_speech_mask_drops_non_speech_and_ignores_a_single_false_trigger() -> None:
+    steps = iter([0.0] * 20 + [0.9] + [0.0] * 79)
+    detector = SimpleNamespace(reset=lambda: None, speech_probability=lambda _: next(steps))
+    signal = _tone(3.2)
+    assert not recordings.speech_only(signal, 16000, cast("Any", detector)).any()
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_detector_excludes_effects_after_cleaning(tmp_path: Path, *, split: bool) -> None:
+    seen: list[float] = []
+
+    def clean(pcm: np.ndarray, rate: int, *, to: int, keep: float) -> np.ndarray:
+        assert rate == to == 48000
+        seen.append(keep)
+        return pcm
+
+    detector = SimpleNamespace(reset=lambda: None, speech_probability=lambda _: 0.0)
+    cleaner = recordings.SpeechCleaner(cast("Any", clean), cast("Any", detector))
+    path = _wav(tmp_path / "chime.wav", _tone(3, 48000), 48000)
+    if split:
+        assert not recordings.ready_split(path, cleaner, keep=0.5)
+    else:
+        assert not ready(path, cleaner, keep=0.5).samples.size
+    assert seen == [0.5]
+
+
+def test_speech_mask_preserves_state_across_resampling_blocks(tmp_path: Path) -> None:
+    resets = []
+    detector = SimpleNamespace(reset=lambda: resets.append(True), speech_probability=lambda _: 0.9)
+    cleaner = recordings.SpeechCleaner(None, cast("Any", detector))
+    path = _wav(tmp_path / "long.wav", _tone(8.1))
+    clip = ready(path, cleaner, strip_pauses=False)
+    assert resets == [True]
+    assert clip.rate == 48000
+    assert clip.seconds == pytest.approx(8.1, abs=0.001)
+    assert np.max(np.abs(clip.samples[383900:384100])) > 0.05

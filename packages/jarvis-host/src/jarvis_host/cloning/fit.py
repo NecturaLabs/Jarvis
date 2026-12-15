@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -22,6 +23,8 @@ from jarvis_host.cloning.judges import (
     acoustics,
     best_first,
     best_first_curated,
+    mean_spectrum,
+    spectral_distance,
     unit,
     voiced,
 )
@@ -57,6 +60,17 @@ TEST_LINES = (
     "The last train leaves from the central station at a quarter past eleven.",
     "She walked across the old wooden bridge and watched the boats drift by.",
 )
+# Reserved for standalone evaluation, never used by build or gain calibration.
+EVAL_LINES = (
+    "Our guide pointed out a narrow trail just beyond the waterfall.",
+    "Could you bring the blue folder when you come upstairs?",
+    "It started raining at half past seven, but the match went ahead.",
+    "Wait a moment. I think we left the kitchen window open.",
+    "Oh, wonderful! I was hoping you would say that.",
+    "Are you absolutely sure we booked the earlier flight?",
+    "Sorry, I could only find the smaller suitcase.",
+    "I meant the first door on the left, not the last one.",
+)
 FIT_LINES = (
     "The morning bus was late again, so I walked to the office.",
     "Can you tell me which of these two roads is the shorter one?",
@@ -78,6 +92,7 @@ DEV_VAL_LINES = (
     "As expected, the revised sequence completed cleanly on the first attempt.",
 )
 TEST_SEEDS = range(3)
+WORD_CHECKS = tuple((line, 0) for line in TEST_LINES)
 FIT_SEED = 100  # each round's takes differ from the last one's, and from the test's
 NATURAL_WEIGHT, NATURAL_ENOUGH = 0.18, 4.45
 STRAY_WEIGHT = 0.0022  # what it costs to leave the encoder's manifold
@@ -111,7 +126,7 @@ def calibrate_gain_db[V](
 
 
 class Report(NamedTuple):
-    """Single-take live evaluation of a voice on `TEST_LINES`."""
+    """Single-take live evaluation of a voice on `EVAL_LINES`."""
 
     match: float
     referee: float
@@ -126,6 +141,16 @@ class Report(NamedTuple):
     f0_med: float = 0.0
     f0_iqr_st: float = 0.0
     ltas_dist: float = 0.0
+    ref_utt_min: float = 0.0
+    dnsmos: float = 0.0
+    hnr: float = 0.0
+    reference_f0: float = 0.0
+    reference_iqr: float = 0.0
+    wpm: float = 0.0
+    clipped_samples: int = 0
+    words: int = 0
+    cam: float = 0.0
+    resnet: float = 0.0
 
 
 class Mark(NamedTuple):
@@ -144,6 +169,12 @@ class Trial:
     held: list[Clip]
     judges: Judges
     speak: Speak
+
+    def selection_score(self, style: Style) -> float:
+        """Rank candidate shares against the training speaker, leaving the referee out."""
+        takes = [voiced(self.speak(style, line, 0), RATE) for line in DEV_VAL_LINES]
+        real = [voiced(c.samples, c.rate) for c in self.heard[:HEARD]]
+        return float(np.mean([m.together(takes) @ m.together(real) for m in self.judges.match]))
 
     def mark(self, style: Style) -> Mark:
         """Return how `style` does on sentences and recordings it was not made from."""
@@ -175,10 +206,33 @@ def split(
         else best_first(qualities)
     )
     ranked = [clips[i] for i in order]
-    good = np.random.default_rng(3).permutation(len(ranked) // 2)
-    out = {int(i) for i in good[: min(HELD, len(ranked) // 4)]}
-    heard = [clip for i, clip in enumerate(ranked) if i not in out]
-    return Trial(heard, [ranked[i] for i in sorted(out)], judges, speak)
+    heard, held = partition(ranked)
+    return Trial(heard, held, judges, speak) if held else None
+
+
+def partition(ranked: Sequence[Clip]) -> tuple[list[Clip], list[Clip]]:
+    """Keep whole source files together when reserving good clips for validation."""
+    if len(ranked) < LEAST:
+        return list(ranked), []
+    groups = [clip.path.resolve() for clip in ranked]
+    sizes = Counter(groups)
+    order = np.random.default_rng(3).permutation(len(ranked) // 2)
+    reserved = set()
+    remaining = min(HELD, len(ranked) // 4)
+    for i in order:
+        key = groups[int(i)]
+        if key in reserved:
+            continue
+        count = sizes[key]
+        if count <= remaining:
+            reserved.add(key)
+            remaining -= count
+        if not remaining:
+            break
+    heard, held = [], []
+    for clip, source in zip(ranked, groups, strict=True):
+        (held if source in reserved else heard).append(clip)
+    return heard, held
 
 
 def pick(trial: Trial, encoder: Encoder) -> list[Clip]:
@@ -191,9 +245,9 @@ def pick(trial: Trial, encoder: Encoder) -> list[Clip]:
         clips = trial.heard[: max(1, round(len(trial.heard) * share))]
         if tried and sum(clip.seconds for clip in clips) < 3 * REFERENCE_S:
             break  # too little speech left to mix
-        mark = trial.mark(encoder.voice(clips))
-        log.info("best %3.0f%% (%d recordings): %s", share * 100, len(clips), _said(mark))
-        tried.append((mark.match, clips))
+        score = trial.selection_score(encoder.voice(clips))
+        log.info("best %3.0f%% (%d recordings): %.3f", share * 100, len(clips), score)
+        tried.append((score, clips))
     top = max(close for close, _ in tried)
     return next(clips for close, clips in reversed(tried) if close >= top - TIE)
 
@@ -371,15 +425,20 @@ def search(
 
 
 def _wrong_on_test[V](
-    speak: SpeakAny[V], style: V, hear: Hear | None, *, rate: int = RATE
+    speak: SpeakAny[V],
+    style: V,
+    hear: Hear | None,
+    *,
+    rate: int = RATE,
+    cases: Sequence[tuple[str, int]] = WORD_CHECKS,
 ) -> tuple[list[NDArray[np.float32]], int | None, float]:
     t0 = time.perf_counter()
-    takes = [speak(style, line, 0) for line in TEST_LINES]
+    takes = [speak(style, line, seed) for line, seed in cases]
     elapsed = time.perf_counter() - t0
     if hear is None:
         return takes, None, elapsed
     wrong = 0
-    for line, take in zip(TEST_LINES, takes, strict=True):
+    for (line, _seed), take in zip(cases, takes, strict=True):
         pcm = np.rint(np.clip(at_16k(take, rate), -1, 1) * 32767).astype(np.int16)
         wrong += wrong_words(line, hear(pcm))
     return takes, wrong, elapsed
@@ -393,39 +452,57 @@ def evaluate[V](  # ruff: ignore[too-many-locals, too-many-parameters] - collect
     *,
     hear: Hear | None = None,
     rate: int = RATE,
+    runs: int = 1,
 ) -> Report:
-    """Return single-take live quality, likeness, acoustics, loudness and speed for `style`."""
-    takes, wrong, elapsed = _wrong_on_test(speak, style, hear, rate=rate)
+    """Evaluate every sentence at each seed without selecting a preferred take.
+
+    Raises:
+        ValueError: No runs or reference clips were supplied.
+    """
+    if runs < 1 or not held:
+        msg = "evaluation needs at least one run and one reference clip"
+        raise ValueError(msg)
+    cases = [(line, seed) for seed in range(runs) for line in EVAL_LINES]
+    takes, wrong, elapsed = _wrong_on_test(speak, style, hear, rate=rate, cases=cases)
     said = [voiced(take, rate) for take in takes]
     real = [voiced(clip.samples, clip.rate) for clip in held]
     ref_target = judges.referee.together(real)
-    close = [
-        float(model.together(said) @ model.together(real))
-        for model in (*judges.match, judges.referee)
-    ]
-    ref_utts = [float(judges.referee(s) @ ref_target) for s in said]
-    naturals = [judges.natural(at_16k(take, rate)) for take in takes]
+    ref_utts = [judges.referee(s) for s in said]
+    similarities = [float(embedding @ ref_target) for embedding in ref_utts]
+    close = [float(model.together(said) @ model.together(real)) for model in judges.match]
+    heard = [at_16k(take, rate) for take in takes]
+    naturals = [judges.natural(wav) for wav in heard]
+    words = runs * sum(len(line.split()) for line in EVAL_LINES)
     dbfs = float(np.median([speech_dbfs(take, rate) for take in takes]))
     gain_db = round(float(np.clip(TARGET_DBFS - dbfs, -18.0, 12.0)), 2)
     audio_s = sum(len(take) / rate for take in takes)
 
-    ref_acs = [acoustics(c.samples, c.rate) for c in held[:20]]
-    ref_ltas = np.mean([a.ltas for a in ref_acs], axis=0)
+    reference = _target_acoustics(held)
     said_acs = [acoustics(take, rate) for take in takes]
     f0s = [a.f0_med for a in said_acs if a.f0_med > 0]
     iqrs = [a.f0_iqr_st for a in said_acs if a.f0_med > 0]
-    ltas_mean = np.mean([a.ltas for a in said_acs], axis=0)
-    ltas_dist = float(np.sqrt(np.mean((ltas_mean - ref_ltas) ** 2)))
+    ltas_mean = mean_spectrum([a.ltas for a in said_acs])
+    ltas_dist = spectral_distance(ltas_mean, reference.ltas)
     return Report(
-        match=float(np.mean(close[:-1])),
-        referee=close[-1],
+        match=float(np.mean(close)),
+        cam=close[0],
+        resnet=close[1],
+        referee=float(unit(np.mean(ref_utts, axis=0)) @ ref_target),
         natural=float(np.mean(naturals)),
         dbfs=round(dbfs, 2),
         gain_db=gain_db,
         wrong=wrong,
         ms_per_sentence=round(elapsed / len(takes) * 1000, 1),
         rtf=round(audio_s / max(elapsed, 1e-6), 2),
-        ref_utt_mean=round(float(np.mean(ref_utts)), 4),
+        ref_utt_mean=round(float(np.mean(similarities)), 4),
+        ref_utt_min=min(similarities),
+        dnsmos=float(np.mean([judges.noise(wav)[2] for wav in heard])),
+        hnr=float(np.median([a.hnr for a in said_acs])),
+        reference_f0=reference.f0_med,
+        reference_iqr=reference.f0_iqr_st,
+        wpm=60 * words / max(audio_s, 1e-6),
+        words=words,
+        clipped_samples=sum(int(np.count_nonzero(np.abs(t) >= 32767 / 32768)) for t in takes),
         natural_min=round(float(np.min(naturals)), 3),
         f0_med=round(float(np.median(f0s)), 1) if f0s else 0.0,
         f0_iqr_st=round(float(np.median(iqrs)), 2) if iqrs else 0.0,
@@ -473,8 +550,15 @@ def _score_takes(  # ruff: ignore[too-many-locals] - aggregates speaker, MOS and
         "f0_dst": f0_dst,
         "f0_iqr": float(np.median(iqrs)) if iqrs else 0.0,
         "hnr": float(np.median(hnrs)) if hnrs else 0.0,
-        "ltas_dist": float(np.sqrt(np.mean((np.mean(ltass, axis=0) - ref_ac.ltas) ** 2))),
+        "ltas_dist": spectral_distance(mean_spectrum(ltass), ref_ac.ltas),
     }
+
+
+def intonation_score(iqr: float, target: float) -> float:
+    """Prefer the reference pitch spread, without rewarding exaggerated swings."""
+    if target <= 0:
+        return 0.0
+    return -0.012 * min(abs(iqr - target), target)
 
 
 def _rich_objective(m: dict[str, float], target_iqr: float, reg_sq: float) -> float:
@@ -485,7 +569,7 @@ def _rich_objective(m: dict[str, float], target_iqr: float, reg_sq: float) -> fl
         + 0.06 * min(4.15, m["utmos_min"])
         + 0.05 * min(3.75, m["dns_ovr"])
     )
-    expr = 0.012 * min(max(target_iqr, 3.0), m["f0_iqr"]) + 0.015 * min(13.5, m["hnr"])
+    expr = intonation_score(m["f0_iqr"], target_iqr) + 0.015 * min(13.5, m["hnr"])
     f0_pen = 0.020 * (max(0.0, abs(m["f0_dst"]) - 0.25) ** 2)
     ltas_pen = 0.015 * m["ltas_dist"]
     return spk_c + 0.25 * spk_u + nat + expr - f0_pen - ltas_pen - STRAY_WEIGHT * reg_sq
@@ -497,9 +581,9 @@ def _target_acoustics(clips: Sequence[Clip]) -> Acoustics:
     iqr_vals = [a.f0_iqr_st for a in acs if a.f0_med > 0]
     return Acoustics(
         float(np.median(f0_vals)) if f0_vals else 0.0,
-        float(np.median(iqr_vals)) if iqr_vals else 4.5,
+        float(np.median(iqr_vals)) if iqr_vals else 0.0,
         float(np.median([a.hnr for a in acs])) if acs else 0.0,
-        np.mean([a.ltas for a in acs], axis=0),
+        mean_spectrum([a.ltas for a in acs]),
     )
 
 
@@ -584,11 +668,11 @@ def _fit_fast(  # ruff: ignore[too-many-parameters] - two-stage batched CMA-ES
         ttl = (start_ttl + point @ ways).astype(np.float32).reshape(first.ttl.shape)
         return Style(ttl, fixed_dp)
 
-    best_s1_score = -1e9
-    best_s1 = first
+    best_score = -1e9
+    best_style = first
 
     def check_val(style: Style, tag: str) -> None:
-        nonlocal best_s1_score, best_s1
+        nonlocal best_score, best_style
         wavs = batched_speak.speak_batch([style], DEV_VAL_LINES, seed=555)[0]
         m = _score_takes(trial.judges, wavs, target, ref_ac)
         sc = _rich_objective(m, ref_ac.f0_iqr_st, 0.0)
@@ -603,9 +687,9 @@ def _fit_fast(  # ruff: ignore[too-many-parameters] - two-stage batched CMA-ES
             m["f0_dst"],
             m["ltas_dist"],
         )
-        if sc > best_s1_score:
-            best_s1_score = sc
-            best_s1 = style
+        if sc > best_score:
+            best_score = sc
+            best_style = style
 
     def eval_s1(pop: NDArray[np.float64], gen: int) -> list[float]:
         i0 = (gen * 3) % len(FIT_LINES)
@@ -628,10 +712,10 @@ def _fit_fast(  # ruff: ignore[too-many-parameters] - two-stage batched CMA-ES
     )
     check_val(make_s1(mean_s1), "s1_final")
     if stages < _TWO_STAGES:
-        return first, best_s1
+        return first, best_style
 
     refined = _stage2_refine(
-        best_s1,
+        best_style,
         mixes,
         ways,
         encoder,
@@ -642,7 +726,7 @@ def _fit_fast(  # ruff: ignore[too-many-parameters] - two-stage batched CMA-ES
         ref_ac=ref_ac,
     )
     check_val(refined, "s2_final")
-    return first, refined
+    return first, best_style
 
 
 def fit(  # ruff: ignore[too-many-parameters] - supports both unit stubs and batched CMA-ES

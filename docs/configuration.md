@@ -987,7 +987,7 @@ editing these tables.
 | `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
 | `temperature` | automatic | 0 to 2 | Flow sampling temperature. Omit to use the voice file's setting (default `0.50`). |
 | `lsd_steps` | automatic | integer, 1 to 16 | Flow-matching steps per latent frame. Omit to use the voice file's setting (default `6`). |
-| `precision` | automatic | `"mixed"`, `"int8"`, `"fp32"` | ONNX precision mode (`"mixed"` uses `flow_lm_main_int8.onnx` with FP32 flow head and Mimi decoder). Omit to use the voice file's setting (default `"mixed"`). |
+| `precision` | automatic | `"mixed"`, `"int8"`, `"fp32"` | ONNX precision mode (`"mixed"` uses `flow_lm_main_int8.onnx` with FP32 flow head and Mimi decoder). Omit to use the voice file's setting (default `"mixed"`). Each component falls back to its available precision. The standard download has only the mixed combination. |
 
 ### Dictation and meetings
 

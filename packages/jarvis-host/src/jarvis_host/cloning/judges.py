@@ -191,7 +191,9 @@ _HNR_VALID_DB = -100.0
 
 
 def _ltas_24(active: NDArray[np.float32], rate: int) -> NDArray[np.float64]:
-    n_fft, hop = 2048, 512
+    # A fixed time window keeps frequency bins aligned at different sample rates.
+    n_fft = max(4, round(rate * 0.064))
+    hop = n_fft // 4
     padded = np.pad(active, (0, max(0, n_fft - len(active))))
     frames = np.lib.stride_tricks.sliding_window_view(padded, n_fft)[::hop]
     win = np.hanning(n_fft).astype(np.float32)
@@ -202,11 +204,29 @@ def _ltas_24(active: NDArray[np.float32], rate: int) -> NDArray[np.float64]:
         [
             10.0 * math.log10(float(power[(hz >= edges[i]) & (hz < edges[i + 1])].sum()) + 1e-12)
             for i in range(24)
+            if edges[i + 1] <= rate / 2
         ],
         dtype=np.float64,
     )
-    ltas -= ltas.mean()
+    if not ltas.size:
+        msg = "sample rate too low for spectral analysis"
+        raise ValueError(msg)
+    # Use the same low-frequency reference even when the upper bands are unavailable.
+    ltas -= ltas[:16].mean()
     return ltas
+
+
+def mean_spectrum(spectra: Sequence[NDArray[np.float64]]) -> NDArray[np.float64]:
+    """Average only full bands present at every sample rate."""
+    width = min(map(len, spectra))
+    return np.mean([s[:width] for s in spectra], axis=0)
+
+
+def spectral_distance(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+    """Compare spectral shape on the shared bands, independent of overall gain."""
+    width = min(len(a), len(b))
+    delta = a[:width] - b[:width]
+    return float(np.std(delta))
 
 
 def acoustics(samples: NDArray[np.float32], rate: int) -> Acoustics:

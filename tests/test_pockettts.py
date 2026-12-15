@@ -3,7 +3,9 @@
 import argparse
 import stat
 import struct
-from typing import TYPE_CHECKING, Any
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
@@ -14,8 +16,11 @@ from jarvis_host.audio import POCKETTTS_PREFIX, voice_files
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
 from jarvis_host.cli import settings as cli_settings
+from jarvis_host.cloning import pocket
+from jarvis_host.cloning.fit import DEV_VAL_LINES
 from jarvis_host.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
 from jarvis_host.cloning.recordings import Clip
+from jarvis_host.pocket_tone import Tone, spectrum
 from jarvis_host.webchat.profile import change, preferences
 from jarvis_host.webchat.speech import Speech, SpeechError
 
@@ -26,12 +31,12 @@ if TYPE_CHECKING:
 
 class _FakeSession:
     def __init__(self, handler: Callable[[dict[str, Any]], list[np.ndarray]]) -> None:
-        self._handler = handler
+        self.handler = handler
         self.calls: list[dict[str, Any]] = []
 
     def run(self, _outputs: None, feed: dict[str, Any]) -> list[np.ndarray]:
         self.calls.append(feed)
-        return self._handler(feed)
+        return self.handler(feed)
 
 
 def _varint(val: int) -> bytes:
@@ -424,3 +429,205 @@ def test_voice_rejects_wrong_model_width(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
     with pytest.raises(ValueError, match="conditioning"):
         pockettts.PocketTTS(tmp_path, np.ones((1, 6, 7), dtype=np.float32))
+
+
+def test_prompt_counts_only_audio_that_was_encoded(tmp_path: Path) -> None:
+    clip = Clip(tmp_path / "long.wav", np.ones(24000 * 18, np.float32), 24000)
+    prompt, used = PocketEncoder.build_prompt([clip], max_s=10)
+    assert used[0].seconds == len(prompt) / 24000 == 10
+    assert clip.seconds == 18
+
+
+def test_text_conditioning_preserves_inline_punctuation_and_reads_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    tts = pockettts.PocketTTS(tmp_path, np.ones((1, 6, 8), np.float32))
+    for source, expected in [
+        ("Hello 21.5 at 7:05 p.m.", "Hello 21.5 at 7:05 p.m."),
+        ("Hello 83%.", "Hello 83 percent."),
+        ("Hello a.b.b, world!", "Hello a.b.b, world!"),
+    ]:
+        tts.synthesize(source)
+        ids = sessions["text_cond"].calls[-1]["token_ids"][0].tolist()
+        assert ids == bundle.tokenizer.encode(expected)
+
+
+def test_pocket_keeps_quiet_onsets_and_internal_pauses_but_removes_excess_padding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    quiet = np.full(12000, 0.0001, np.float32)
+    onset = np.full(1200, 0.004, np.float32)
+    vowel = np.full(2400, 0.4, np.float32)
+    raw = np.concatenate([quiet, onset, vowel, quiet, vowel, quiet])
+    sessions["mimi_dec"].handler = lambda feed: [raw.copy(), feed["mimi_0"]]
+    tts = pockettts.PocketTTS(tmp_path, np.ones((1, 6, 8), np.float32))
+    pcm = tts.synthesize("Hello.")
+    start = int(np.flatnonzero(pcm > 100)[0])
+    assert 960 <= start <= 1920
+    assert np.count_nonzero(pcm > 100) == len(onset) + 2 * len(vowel)
+    assert np.count_nonzero(pcm > 10000) == 2 * len(vowel)
+    assert np.flatnonzero(pcm > 10000)[-1] - start + 1 == len(onset) + 2 * len(vowel) + len(quiet)
+    assert 3000 <= len(pcm) - np.flatnonzero(pcm > 10000)[-1] <= 5000
+    assert pcm[0] == pcm[-1] == 0
+
+
+def test_boosted_pocket_voice_keeps_headroom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, _ = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    tts = pockettts.PocketTTS(tmp_path, np.ones((1, 6, 8), np.float32), gain_db=12.0)
+    assert 30000 < tts.synthesize("Hello.").max() <= 32767 * pockettts.PEAK_LIMIT
+
+
+def test_alternate_seeds_reuse_the_same_voice_prefill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    speak = pocket_speaker(tmp_path)
+    prompt = np.ones((1, 6, 8), np.float32)
+    noise = []
+    for seed in (0, 1, 0):
+        start = len(sessions["flow_net"].calls)
+        speak(prompt, "Hello.", seed)
+        noise.append(sessions["flow_net"].calls[start]["x"])
+    calls = [f for f in sessions["flow_main"].calls if f["text_embeddings"].shape[1] == 7]
+    assert len(calls) == 1
+    assert not np.array_equal(noise[0], noise[1])
+    np.testing.assert_array_equal(noise[0], noise[2])
+
+
+def test_pocket_allows_the_last_consonant_to_finish_without_a_bundle_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(
+        pockettts, "_bundle", lambda _dir, _prec: replace(bundle, recommended_eos_frames=None)
+    )
+    tts = pockettts.PocketTTS(tmp_path, np.ones((1, 6, 8), np.float32))
+    tts.synthesize("Hello world! Hello world! Hello world!")
+    assert sessions["mimi_dec"].calls[0]["latent"].shape[1] >= 6
+
+
+def test_pocket_candidate_search_judges_the_saved_precision_on_multiple_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    audio = np.sin(np.arange(48000, dtype=np.float32) * 0.05)
+    clips = [Clip(tmp_path / f"{i}.wav", audio, 24000) for i in range(3)]
+    seen: list[tuple[np.ndarray, int]] = []
+    emb = np.full((1, 3, 8), 0.123456, np.float32)
+
+    def speak(prompt: np.ndarray, line: str, seed: int) -> np.ndarray:
+        if line in DEV_VAL_LINES:
+            seen.append((prompt, seed))
+        return audio
+
+    class Matcher:
+        @staticmethod
+        def together(_sounds: object) -> np.ndarray:
+            return np.ones(1)
+
+    m = Matcher()
+    fake = SimpleNamespace(match=[m, m], referee=m, natural=lambda _: 4.0)
+    enc = SimpleNamespace(voice=lambda subset, **_kw: (emb, subset))
+    monkeypatch.setattr(pocket, "pocket_speaker", lambda *_a, **_kw: speak)
+    monkeypatch.setattr(pocket, "_score_pocket_candidate", lambda *_: 1.0)
+    pocket.pick_prompt(clips[:2], clips[2:], cast("Any", enc), cast("Any", fake), tmp_path)
+    assert len({seed for _, seed in seen}) >= 2
+    assert len(seen) == len({seed for _, seed in seen}) * len(DEV_VAL_LINES)
+    for prompt, _ in seen:
+        np.testing.assert_array_equal(prompt, emb.astype(np.float16).astype(np.float32))
+
+
+@pytest.mark.parametrize("prefix", [0, 3])
+def test_prompt_budget_ends_inside_nearby_pause(tmp_path: Path, prefix: int) -> None:
+    rate = pockettts.SAMPLE_RATE
+    sound = np.concatenate(
+        [
+            np.full(rate * 4, 0.2, np.float32),
+            np.zeros(rate // 10, np.float32),
+            np.full(rate * 2, 0.3, np.float32),
+        ]
+    )
+    clips = [Clip(tmp_path / "line.wav", sound, rate)]
+    if prefix:
+        clips.insert(0, Clip(tmp_path / "first.wav", sound[: prefix * rate], rate))
+    prompt, used = PocketEncoder.build_prompt(clips, max_s=prefix + 5)
+    assert 4.02 <= used[-1].seconds <= 4.08
+    assert np.max(prompt) <= 0.21
+
+
+def test_reference_tone_restores_presence_without_turning_up_the_voice() -> None:
+    def two_bands(rate: int, high: float) -> np.ndarray:
+        t = np.arange(rate * 2) / rate
+        return (0.2 * np.sin(t * 1256.64) + high * np.sin(t * 18849.56)).astype(np.float32)
+
+    ref = spectrum(two_bands(48000, 0.20), 48000)
+    dull = two_bands(24000, 0.06)
+    original = spectrum(dull, 24000)
+    tone = Tone.fit([ref], [original], None)
+    assert max(abs(x) for x in tone.bands) <= 5
+    fixed = tone.apply(dull)
+    assert fixed.shape == dull.shape
+    assert np.mean(fixed**2) == pytest.approx(np.mean(dull**2), rel=0.001)
+    assert spectrum(fixed, 24000)[8] > original[8] + 1.0
+
+
+def test_pocket_pause_limit_preserves_short_gaps_and_both_ends() -> None:
+    voice = np.full(24000, 0.1, np.float32)
+    edge = np.zeros(12000, np.float32)
+    short = np.concatenate([edge, voice, edge[:2400], voice, edge])
+    tone = Tone((), 220)
+    np.testing.assert_array_equal(tone.apply(short), short)
+    long = np.concatenate([edge, voice, edge, voice, edge])
+    actual = tone.apply(long)
+    assert len(actual) == len(long) - len(edge) + 5280
+    np.testing.assert_array_equal(actual[:36000], long[:36000])
+    np.testing.assert_array_equal(actual[-36000:], long[-36000:])
+    np.testing.assert_array_equal(Tone().apply(long), long)
+
+
+@pytest.mark.parametrize(
+    "metadata", [{"tone_db": [0.0]}, {"tone_db": [float("nan")] * 13}, {"pause_ms": 0}]
+)
+def test_invalid_voice_tuning_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata: dict[str, Any]
+) -> None:
+    bundle, _ = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    path = tmp_path / "bad-tone.npz"
+    pockettts.save_voice_npz(path, np.ones((1, 6, 8), dtype=np.float32), metadata)
+    with pytest.raises(ValueError, match=r"tone_db|pause_ms"):
+        pockettts.PocketTTS(tmp_path, path)
+
+
+def test_saved_tone_matches_the_clone_evaluation_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    t = np.arange(12000) / 24000
+    vowel = (0.25 * np.sin(1000 * t) + 0.1 * np.sin(19000 * t)).astype(np.float32)
+    wave = np.concatenate([vowel, np.zeros(14400, np.float32), vowel])
+    sessions["mimi_dec"].handler = lambda feed: [wave.copy(), feed["mimi_0"]]
+    path = tmp_path / "tuned.npz"
+    meta = {"tone_db": [-2.0] * 6 + [3.0] * 7, "pause_ms": 240, "gain_db": -1.5}
+    emb = np.ones((1, 6, 8), np.float32)
+    pockettts.save_voice_npz(path, emb, meta)
+    live = pockettts.PocketTTS(tmp_path, path).synthesize("Hello.", seed=7)
+    assert len(live) == 24000 + 5760
+    offline = pocket_speaker(tmp_path, gain_db=-1.5, tone=Tone.read(meta))
+    np.testing.assert_array_equal(offline(emb, "Hello.", 7), live.astype(np.float32) / 32768)
+
+
+def test_tone_rejects_insufficient_bandwidth_and_silence() -> None:
+    with pytest.raises(ValueError, match="24 kHz"):
+        spectrum(np.ones(16000, np.float32), 16000)
+    with pytest.raises(ValueError, match="no speech energy"):
+        spectrum(np.zeros(48000, np.float32), 48000)

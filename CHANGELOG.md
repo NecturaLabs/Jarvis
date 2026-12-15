@@ -12,7 +12,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   a separate copy and remove common identifiers locally. A cleared field stays
   empty. Inline redactions use `[REDACTED]`. PDF pattern removal produces flat pages.
 
-
 - The CLI shows zero entries for empty folders and zero matches for empty
   searches in compact output. Preview controls accept references with or
   without `@`. Previews flag broken fragments, sample links, hidden main content and
@@ -35,6 +34,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the same checks as append mode. Jarvis can make
   an exact edit in a file it just created while the bytes match. A refused edit
   pauses web and Reddit searches for the rest of the request.
+
+- The voice cloning tool can match the frequency balance of a Pocket voice to clean reference
+  recordings and shorten long pauses. `tune` saves a new voice and leaves the original intact.
+
+- Pocket TTS preserves decimals and abbreviations, speaks percentages in full and trims
+  excess silence around each chunk. Cloning can replay a prepared WAV, adjust the cleaning
+  mix and compare pitch ranges against a reference over multiple takes. Evaluation rejects
+  unchanged copies of the recordings used to build a new voice.
+
+- Voice builds can mute sounds between phrases with `--speech-only`. The splitter and Pocket
+  prompt builder prefer quiet breaks, and reference levelling leaves room for loud peaks.
+
+- The cloning tools use the host settings and skip silence. Clips from one recording stay
+  together during validation. BlueTTS keeps the better fitting stage. Both engines apply saved
+  gain during evaluation and compare only the frequencies both recordings can contain.
 
 - The CLI splits oversized file writes automatically and keeps one review per
   change. Preview measurements can be read without an expected value. The
@@ -664,6 +678,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- A terminal turn can finish while its final redraw is being scheduled. The worker now
+  drops that redraw if the terminal event loop has already shut down.
 
 - In terminal chat, `/clear` now restores the welcome screen and resets context usage.
   Prompts and replies have space between them, and `/effort` confirms the selection once.

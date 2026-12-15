@@ -10,9 +10,23 @@ import numpy as np
 import onnxruntime as ort
 
 from jarvis_host.audio.base import quiet_session_options
-from jarvis_host.cloning.fit import DEV_VAL_LINES, HEARD, TEST_LINES, TEST_SEEDS, Mark
-from jarvis_host.cloning.judges import Acoustics, acoustics, unit, voiced
-from jarvis_host.cloning.recordings import at_16k
+from jarvis_host.cloning.fit import (
+    DEV_VAL_LINES,
+    HEARD,
+    TEST_LINES,
+    TEST_SEEDS,
+    Mark,
+    intonation_score,
+)
+from jarvis_host.cloning.judges import (
+    Acoustics,
+    acoustics,
+    mean_spectrum,
+    spectral_distance,
+    unit,
+    voiced,
+)
+from jarvis_host.cloning.recordings import PEAK_LIMIT, at_16k, quiet_cut
 from jarvis_host.cloning.voice import FADE_MS, REF_LEVEL_DB, THREADS, fade_edges
 
 if TYPE_CHECKING:
@@ -23,6 +37,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.cloning.judges import Judges
     from jarvis_host.cloning.recordings import Clip
+    from jarvis_host.pocket_tone import Tone
     from jarvis_host.pockettts import PocketTTS
 
 log = logging.getLogger(__name__)
@@ -31,7 +46,6 @@ MIMI_ENCODER = "mimi_encoder.onnx"
 POCKET_RATE = 24000
 PROMPT_S = 10.0  # default audio prompt duration encoded into voice_embeddings
 PROMPT_GAP_S = 0.12  # natural pause between concatenated prompt clips
-_PEAK_LIMIT = 0.95
 _SPEAKER_CACHE_MAX = 16
 _MIN_CANDIDATE_DELTA_S = 1.5
 _ALT_WINDOW_MIN_CLIPS = 8
@@ -82,9 +96,9 @@ class PocketEncoder:
                 wav = wav.copy()
                 wav *= np.float32(10.0 ** (level_db / 20.0) / rms)
         peak = float(np.abs(wav).max()) if wav.size else 0.0
-        if peak > _PEAK_LIMIT:
+        if peak > PEAK_LIMIT:
             wav = wav.copy()
-            wav *= np.float32(_PEAK_LIMIT / peak)
+            wav *= np.float32(PEAK_LIMIT / peak)
         out = self._session.run(None, {"audio": wav[None, None, :].astype(np.float32)})[0]
         return np.asarray(out, dtype=np.float32)
 
@@ -92,14 +106,15 @@ class PocketEncoder:
     def _fit_segment(
         seg: NDArray[np.float32], total: int, limit: int, gap_len: int, *, has_used: bool
     ) -> NDArray[np.float32] | None:
-        if not has_used:
-            return fade_edges(seg[:limit], POCKET_RATE, FADE_MS) if len(seg) > limit else seg
-        if total + gap_len + len(seg) <= limit:
+        budget = limit - total - (gap_len if has_used else 0)
+        if len(seg) <= budget:
             return seg
-        if total >= int(0.75 * limit):
+        if has_used and (total >= int(0.75 * limit) or budget < POCKET_RATE):
             return None
-        rem = limit - total - gap_len
-        return fade_edges(seg[:rem], POCKET_RATE, FADE_MS) if rem >= POCKET_RATE else None
+        # Leave the next word out when the budget would end part-way through it.
+        earliest = max(POCKET_RATE if has_used else 2 * POCKET_RATE, int(0.75 * budget))
+        cut = quiet_cut(seg[:budget], POCKET_RATE, budget, earliest, budget)
+        return fade_edges(seg[:cut], POCKET_RATE, FADE_MS)
 
     @classmethod
     def build_prompt(
@@ -133,7 +148,7 @@ class PocketEncoder:
                 parts.append(gap)
                 total += len(gap)
             parts.append(seg)
-            used.append(clip)
+            used.append(clip._replace(samples=seg, rate=POCKET_RATE))
             total += len(seg)
             if total >= limit:
                 break
@@ -147,24 +162,27 @@ class PocketEncoder:
     ) -> tuple[NDArray[np.float32], list[Clip]]:
         """Build a prompt from `clips` and return `(voice_embeddings, used_clips)`."""
         wav, used = self.build_prompt(clips, max_s=max_s)
-        return self.encode_wav(wav, POCKET_RATE), used
+        # Quantize before calibration too, so the selected levels survive serialization.
+        emb = self.encode_wav(wav, POCKET_RATE).astype(np.float16).astype(np.float32)
+        return emb, used
 
 
-def pocket_speaker(
+def pocket_speaker(  # ruff: ignore[too-many-parameters] - saved Pocket inference settings
     model_dir: Path,
     *,
     temperature: float | None = None,
     lsd_steps: int | None = None,
     precision: str | None = None,
     gain_db: float | None = None,
+    tone: Tone | None = None,
 ) -> Callable[[NDArray[np.float32], str, int], NDArray[np.float32]]:
     """Return `(voice_embeddings, text, seed) -> float32 24 kHz audio` with cached KV prefill."""
     from jarvis_host.pockettts import PocketTTS
 
-    cache: dict[tuple[tuple[int, ...], bytes, int], PocketTTS] = {}
+    cache: dict[tuple[tuple[int, ...], bytes], PocketTTS] = {}
 
     def speak(emb: NDArray[np.float32], text: str, seed: int) -> NDArray[np.float32]:
-        key = (emb.shape, emb.tobytes(), seed)
+        key = (emb.shape, emb.tobytes())
         tts = cache.get(key)
         if tts is None:
             if len(cache) >= _SPEAKER_CACHE_MAX:
@@ -172,14 +190,14 @@ def pocket_speaker(
             tts = PocketTTS(
                 model_dir,
                 emb,
-                seed=seed,
                 gain_db=gain_db,
+                tone=tone,
                 temperature=temperature,
                 lsd_steps=lsd_steps,
                 precision=precision,
             )
             cache[key] = tts
-        return tts.synthesize(text).astype(np.float32) / np.float32(32768.0)
+        return tts.synthesize(text, seed=seed).astype(np.float32) / np.float32(32768.0)
 
     return speak
 
@@ -212,6 +230,7 @@ def _score_pocket_candidate(  # ruff: ignore[too-many-locals] - speaker, MOS and
     ref_ac: Acoustics,
 ) -> float:
     cam_embs, res_embs, utms, dnss, f0s, hnrs, ltass = [], [], [], [], [], [], []
+    iqrs: list[float] = []
     for take in takes:
         w16 = at_16k(take, POCKET_RATE)
         v16 = voiced(take, POCKET_RATE)
@@ -222,6 +241,7 @@ def _score_pocket_candidate(  # ruff: ignore[too-many-locals] - speaker, MOS and
         ac = acoustics(take, POCKET_RATE)
         if ac.f0_med > 0:
             f0s.append(ac.f0_med)
+            iqrs.append(ac.f0_iqr_st)
         hnrs.append(ac.hnr)
         ltass.append(ac.ltas)
     cam_c = float(unit(np.stack(cam_embs).mean(axis=0)) @ target[0])
@@ -232,11 +252,12 @@ def _score_pocket_candidate(  # ruff: ignore[too-many-locals] - speaker, MOS and
         if ref_ac.f0_med > 0
         else 0.0
     )
-    ltas_dist = float(np.sqrt(np.mean((np.mean(ltass, axis=0) - ref_ac.ltas) ** 2)))
+    ltas_dist = spectral_distance(mean_spectrum(ltass), ref_ac.ltas)
     spk = 0.5 * (cam_c + res_c) + 0.30 * min(cam_c, res_c)
     nat = 0.18 * min(4.45, float(np.mean(utms))) + 0.06 * min(4.15, float(np.min(utms)))
     nat += 0.05 * min(3.75, float(np.mean(dnss)))
     expr = 0.015 * min(13.5, float(np.median(hnrs)))
+    expr += intonation_score(float(np.median(iqrs)) if iqrs else 0.0, ref_ac.f0_iqr_st)
     return spk + nat + expr - 0.02 * (max(0.0, abs(f0_dst) - 0.25) ** 2) - 0.015 * ltas_dist
 
 
@@ -252,7 +273,11 @@ def pick_prompt(  # ruff: ignore[too-many-locals, too-many-parameters] - candida
     lsd_steps: int | None = None,
     precision: str | None = None,
 ) -> tuple[NDArray[np.float32], list[Clip], Mark]:
-    """Select the best Pocket TTS prompt from `heard`, then score it once on `held`."""
+    """Select the best Pocket TTS prompt from `heard`, then score it once on `held`.
+
+    Raises:
+        ValueError: No prompt produced a usable score.
+    """
     tgt_clips = heard[:HEARD]
     real_heard = [voiced(c.samples, c.rate) for c in tgt_clips]
     target = [model.together(real_heard) for model in judges.match]
@@ -261,7 +286,7 @@ def pick_prompt(  # ruff: ignore[too-many-locals, too-many-parameters] - candida
         f0_med=float(np.median([a.f0_med for a in ref_acs if a.f0_med > 0] or [0.0])),
         f0_iqr_st=float(np.median([a.f0_iqr_st for a in ref_acs if a.f0_med > 0] or [0.0])),
         hnr=float(np.median([a.hnr for a in ref_acs])),
-        ltas=np.mean([a.ltas for a in ref_acs], axis=0),
+        ltas=mean_spectrum([a.ltas for a in ref_acs]),
     )
     speak = pocket_speaker(
         model_dir, temperature=temperature, lsd_steps=lsd_steps, precision=precision
@@ -269,16 +294,27 @@ def pick_prompt(  # ruff: ignore[too-many-locals, too-many-parameters] - candida
     best_score = -1e9
     best_emb: NDArray[np.float32] | None = None
     best_used: list[Clip] = []
+    seen: set[bytes] = set()
     for label, subset, dur in _candidate_subsets(heard, prompt_s):
         emb, used = encoder.voice(subset, max_s=dur)
-        takes = [speak(emb, line, 0) for line in DEV_VAL_LINES]
+        # Score exactly what the compact archive will store. Short archives can yield
+        # identical prompts for several window lengths.
+        packed = emb.astype(np.float16)
+        key = packed.tobytes()
+        if key in seen:
+            continue
+        seen.add(key)
+        emb = packed.astype(np.float32)
+        takes = [speak(emb, line, seed) for seed in (100, 101) for line in DEV_VAL_LINES]
         score = _score_pocket_candidate(judges, takes, target, ref_ac)
         log.info("pocket candidate %s (%d clips, %.1fs): obj=%.4f", label, len(used), dur, score)
-        if score > best_score:
+        if math.isfinite(score) and score > best_score:
             best_score = score
             best_emb = emb
             best_used = used
-    assert best_emb is not None  # ruff: ignore[assert] - at least one candidate always runs
+    if best_emb is None:
+        msg = "no prompt produced a finite quality score"
+        raise ValueError(msg)
     takes = [speak(best_emb, line, seed) for seed in TEST_SEEDS for line in TEST_LINES]
     said = [voiced(take, POCKET_RATE) for take in takes]
     real_held = [voiced(c.samples, c.rate) for c in held]

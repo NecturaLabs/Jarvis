@@ -144,7 +144,8 @@ chat's recordings and the sound of videos. The vocabulary hint, with your artist
 inside Tailscale's encrypted link and nowhere else, and is transcribed here when the machine does not answer.
 The service Jarvis ships for it keeps no recording and no transcript ([speech-server.md](speech-server.md)).
 `tools/voice_clone.py` makes a voice from recordings on this PC and sends none of them; what it then speaks goes to
-that machine too, to check its words. The voices it made stay in `<data_dir>/voices/cloned/`, readable only by you,
+that machine too, to check its words. New voice files include SHA-256 fingerprints of source WAVs to detect reuse during evaluation.
+The voices stay in `<data_dir>/voices/cloned/`, readable only by you,
 until you delete them: `jarvis forget` does not ([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)).
 With the Azure wake word on, the audio Jarvis listens to goes to a helper process on the PC that runs
 Microsoft's Speech SDK in a namespace with no network, so neither the audio nor the SDK's telemetry can go

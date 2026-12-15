@@ -19,6 +19,7 @@ import httpx
 from get_singer import TIMEOUT_S, Download, DownloadError, fetch
 
 from jarvis import config
+from jarvis_host import paths as host_paths
 from jarvis_host.audio.clean import CLEANER_MODEL
 from jarvis_host.cloning.judges import JUDGES, NATURAL
 from jarvis_host.cloning.voice import ENCODER
@@ -261,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
         "--only", choices=("clean", "pockettts"), help="fetch only the cleaner or Pocket TTS bundle"
     )
     args = parser.parse_args(argv)
+    host_paths.activate()
     try:
         install(args.data_dir or config.load().data_dir, only=args.only)
     except (DownloadError, OSError) as exc:

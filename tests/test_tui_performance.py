@@ -282,3 +282,30 @@ def test_status_probes_share_one_refresh(tmp_path: Path) -> None:
     saved = creds.load(state_dir=tmp_path)
     assert saved is not None
     assert saved.refresh_token == "rotated"
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_worker_redraw_only_ignores_a_retired_loop(
+    monkeypatch: pytest.MonkeyPatch, *, closing: bool
+) -> None:
+    """A turn can finish while prompt_toolkit schedules its last worker redraw."""
+    display = activity.Activity(lambda: ("", "", "", ""), lambda _: None)
+    monkeypatch.setattr(activity, "create_output", lambda **_: DummyOutput())
+
+    def invalidate(current: Application[None]) -> None:
+        if closing:
+            current.loop = None
+        raise RuntimeError("no running event loop")
+
+    def run(current: Application[None]) -> None:
+        current.loop = Mock(is_closed=lambda: False)
+        if closing:
+            display.invalidate()
+        else:
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                display.invalidate()
+
+    monkeypatch.setattr(Application, "run", run)
+    monkeypatch.setattr(Application, "invalidate", invalidate)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        display.display(io.StringIO(), lambda: False)

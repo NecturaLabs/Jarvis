@@ -2,7 +2,6 @@
 
 import re
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -43,6 +42,7 @@ def speaker(  # ruff: ignore[too-many-parameters] - mirrors BlueTTS per-voice in
     cfg_schedule: Sequence[float] | None = None,
     sway: float | None = None,
     speed: float = 1.0,
+    gain_db: float | None = None,
 ) -> Speak:
     """Return what speaks a sentence in a voice, with BlueTTS's files in `model_dir`."""
     from jarvis_host.bluetts import BlueTTS
@@ -52,6 +52,7 @@ def speaker(  # ruff: ignore[too-many-parameters] - mirrors BlueTTS per-voice in
             model_dir,
             style.payload(),
             speed=speed,
+            gain_db=gain_db,
             language=lambda: language,
             seed=seed,
             espeak_voice=espeak_voice,
@@ -224,8 +225,13 @@ def wrong_words(written: str, heard: str) -> int:
     meant, got = _words(written), _words(heard)
     if "".join(meant) == "".join(got):
         return 0
-    steps = SequenceMatcher(None, meant, got, autojunk=False).get_opcodes()
-    return sum(max(b - a, d - c) for step, a, b, c, d in steps if step != "equal")
+    previous = list(range(len(got) + 1))
+    for i, expected in enumerate(meant, 1):
+        row = [i]
+        for j, actual in enumerate(got, 1):
+            row.append(min(row[-1] + 1, previous[j] + 1, previous[j - 1] + (expected != actual)))
+        previous = row
+    return previous[-1]
 
 
 @dataclass(frozen=True, slots=True)

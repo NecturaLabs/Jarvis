@@ -16,6 +16,7 @@ import functools
 import io
 import json
 import math
+import re
 import struct
 import threading
 import unicodedata
@@ -27,6 +28,8 @@ import numpy as np
 import onnxruntime as ort
 
 from jarvis.files import write_atomic_bytes
+from jarvis.sentences import split_sentences
+from jarvis_host.pocket_tone import Tone
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -42,7 +45,12 @@ VALID_PRECISIONS: frozenset[str] = frozenset({"mixed", "int8", "fp32"})
 _TOKENS_PER_SECOND_ESTIMATE = 3.0
 _GEN_SECONDS_PADDING = 2.0
 _EOS_LOGIT_THRESHOLD = -4.0
-_SHORT_WORD_COUNT = 4
+_DEFAULT_EOS_FRAMES = 5  # 400 ms for the last consonant and decoder tail
+_LEAD_S = 0.060
+_TAIL_S = 0.160
+_ACTIVITY_POWER = 10 ** (-55 / 10)
+_PERCENT = re.compile(r"(?<=\d)\s*%")
+_CLAUSE = re.compile(r"(?<=[,;:])\s+")
 _SHORT_PAD_WORDS = 5
 _FADE_MS = 6.0
 _GAP_S = 0.08
@@ -411,18 +419,18 @@ def save_voice_npz(
     write_atomic_bytes(path, buffer.getvalue(), mode=0o600)
 
 
-def _find_boundaries(tokens: Sequence[int], boundary_tokens: set[int]) -> list[int]:
-    indices = [0]
-    prev_boundary = False
-    for idx, tok in enumerate(tokens):
-        if tok in boundary_tokens:
-            prev_boundary = True
-        else:
-            if prev_boundary:
-                indices.append(idx)
-            prev_boundary = False
-    indices.append(len(tokens))
-    return indices
+def _trim_padding(wav: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
+    """Keep quiet consonants and internal pauses, trimming only the outer padding."""
+    frame = max(1, rate // 200)
+    if len(wav) < frame:
+        return wav
+    power = (wav[: len(wav) // frame * frame].reshape(-1, frame) ** 2).mean(axis=1)
+    active = np.flatnonzero(power > _ACTIVITY_POWER)
+    if not active.size:
+        return wav
+    start = max(0, int(active[0]) * frame - round(_LEAD_S * rate))
+    stop = (int(active[-1]) + 1) * frame + round(_TAIL_S * rate)
+    return wav[start:stop]
 
 
 class PocketTTS:
@@ -439,6 +447,7 @@ class PocketTTS:
         temperature: float | None = None,
         lsd_steps: int | None = None,
         precision: str | None = None,
+        tone: Tone | None = None,
     ) -> None:
         """Load the shared Pocket TTS ONNX bundle and prefill the voice's KV state once.
 
@@ -451,6 +460,7 @@ class PocketTTS:
         else:
             emb = np.asarray(voice, dtype=np.float32)
             meta = {}
+        self._tone = tone if tone is not None else Tone.read(meta)
         raw_prec = precision if precision is not None else meta.get("precision", DEFAULT_PRECISION)
         if not isinstance(raw_prec, str) or raw_prec not in VALID_PRECISIONS:
             allowed = sorted(VALID_PRECISIONS)
@@ -496,66 +506,44 @@ class PocketTTS:
         _update_state(state, out, b.flow_state_manifest, offset=2)
         return state
 
-    def _prepare_prompt(self, text: str) -> tuple[str, int]:
+    def _prepare_prompt(self, text: str) -> str:
         b = self._bundle
         cleaned = " ".join(text.replace("\r", " ").replace("\n", " ").split())
         if not cleaned:
-            return "", 0
+            return ""
         if b.remove_semicolons:
             cleaned = cleaned.replace(";", ",")
         words = len(cleaned.split())
-        eos_guess = 3 if words <= _SHORT_WORD_COUNT else 1
         if not cleaned[0].isupper():
             cleaned = cleaned[0].upper() + cleaned[1:]
         if cleaned[-1].isalnum():
             cleaned += "."
         if b.pad_short and words < _SHORT_PAD_WORDS:
             cleaned = (" " * 8) + cleaned
-        return cleaned, eos_guess
+        return cleaned
 
     def _split_chunks(self, text: str) -> list[str]:
-        b = self._bundle
-        prepared, _ = self._prepare_prompt(text)
-        prepared = prepared.strip()
-        if not prepared:
-            return []
-        tokens = b.tokenizer.encode(prepared)
-        eos_tokens = set(b.tokenizer.encode(".!...?")[1:])
-        bounds = _find_boundaries(tokens, eos_tokens)
-        segments = [
-            (bounds[i + 1] - bounds[i], b.tokenizer.decode(tokens[bounds[i] : bounds[i + 1]]))
-            for i in range(len(bounds) - 1)
-        ]
-        fallback_tokens = set(b.tokenizer.encode(",;:")[1:])
-        refined: list[tuple[int, str]] = []
-        for count, seg in segments:
-            if count <= b.max_tokens_per_chunk:
-                refined.append((count, seg))
-                continue
-            sub_toks = b.tokenizer.encode(seg.strip())
-            sub_bounds = _find_boundaries(sub_toks, fallback_tokens)
-            sub_segs = [
-                (
-                    sub_bounds[i + 1] - sub_bounds[i],
-                    b.tokenizer.decode(sub_toks[sub_bounds[i] : sub_bounds[i + 1]]),
-                )
-                for i in range(len(sub_bounds) - 1)
-            ]
-            refined.extend(sub_segs if len(sub_segs) > 1 else [(count, seg)])
+        # Split the original text. Decoding and rejoining punctuation tokens breaks
+        # decimals, initials and times, and a final percent sign can stop speech early.
+        text = _PERCENT.sub(" percent", text)
         chunks: list[str] = []
-        cur, cur_n = "", 0
-        for count, seg in refined:
-            if not cur:
-                cur, cur_n = seg, count
-            elif cur_n + count > b.max_tokens_per_chunk:
-                chunks.append(cur.strip())
-                cur, cur_n = seg, count
-            else:
-                cur = f"{cur} {seg}"
-                cur_n += count
-        if cur:
-            chunks.append(cur.strip())
-        return [part for chunk in chunks for part in self._bounded_parts(chunk)]
+        current = ""
+        for sentence in split_sentences(text):
+            pieces = [sentence] if self._fits(sentence) else _CLAUSE.split(sentence)
+            for piece in pieces:
+                joined = f"{current} {piece}".strip()
+                if current and not self._fits(joined):
+                    chunks.extend(self._bounded_parts(current))
+                    current = piece
+                else:
+                    current = joined
+        if current:
+            chunks.extend(self._bounded_parts(current))
+        return chunks
+
+    def _fits(self, text: str) -> bool:
+        prompt = self._prepare_prompt(text)
+        return len(self._bundle.tokenizer.encode(prompt)) <= self._bundle.max_tokens_per_chunk
 
     def _bounded_parts(self, chunk: str) -> Iterator[str]:
         """Count the final prompt including padding, even without punctuation.
@@ -563,8 +551,7 @@ class PocketTTS:
         Raises:
             ValueError: The model cannot fit even one character.
         """
-        prompt, _ = self._prepare_prompt(chunk)
-        if len(self._bundle.tokenizer.encode(prompt)) <= self._bundle.max_tokens_per_chunk:
+        if self._fits(chunk):
             yield chunk
             return
         middle = len(chunk) // 2
@@ -580,7 +567,7 @@ class PocketTTS:
         self, chunk: str, rng: np.random.Generator
     ) -> Iterator[NDArray[np.float32]]:
         b = self._bundle
-        prepared, eos_guess = self._prepare_prompt(chunk)
+        prepared = self._prepare_prompt(chunk)
         if not prepared:
             return
         ids = b.tokenizer.encode(prepared)
@@ -600,7 +587,9 @@ class PocketTTS:
         curr = np.full((1, 1, b.latent_dim), np.nan, dtype=np.float32)
         eos_step: int | None = None
         frames_after_eos = (
-            b.recommended_eos_frames if b.recommended_eos_frames is not None else eos_guess + 2
+            b.recommended_eos_frames
+            if b.recommended_eos_frames is not None
+            else _DEFAULT_EOS_FRAMES
         )
         max_frames = math.ceil(
             (text_ids.shape[1] / _TOKENS_PER_SECOND_ESTIMATE + _GEN_SECONDS_PADDING) * b.frame_rate
@@ -645,6 +634,7 @@ class PocketTTS:
             pieces.append(np.asarray(out[0], dtype=np.float32).reshape(-1))
             _update_state(mimi_state, out, b.mimi_state_manifest, offset=1)
         wav = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
+        wav = _trim_padding(wav, b.sample_rate)
         fade_n = int(b.sample_rate * _FADE_MS / 1000.0)
         if fade_n > 1 and wav.size > 2 * fade_n:
             ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
@@ -655,12 +645,12 @@ class PocketTTS:
             wav *= PEAK_LIMIT / peak
         return wav
 
-    def synthesize(self, text: str) -> NDArray[np.int16]:
+    def synthesize(self, text: str, *, seed: int | None = None) -> NDArray[np.int16]:
         """Return `text` spoken as int16 PCM at SAMPLE_RATE (24 kHz)."""
         chunks = self._split_chunks(text)
         if not chunks:
             return np.zeros(0, dtype=np.int16)
-        rng = np.random.default_rng(self._seed)
+        rng = np.random.default_rng(self._seed if seed is None else seed)
         gap = np.zeros(int(self._bundle.sample_rate * _GAP_S), dtype=np.float32)
         parts: list[NDArray[np.float32]] = []
         with self._lock:
@@ -672,5 +662,7 @@ class PocketTTS:
                     parts.append(wav)
         if not parts:
             return np.zeros(0, dtype=np.int16)
-        audio = np.clip(np.concatenate(parts) * self._gain, -1.0, 1.0)
-        return (audio * 32767.0).astype(np.int16)
+        audio = self._tone.apply(np.concatenate(parts))
+        peak = float(np.abs(audio).max())
+        gain = min(self._gain, PEAK_LIMIT / peak) if peak else self._gain
+        return (audio * gain * 32767.0).astype(np.int16)
