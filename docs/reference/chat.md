@@ -147,7 +147,14 @@ audit or documentation. Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
-The default write creates a file. For an existing file, Jarvis reads the current
+Use the optional `path` in `search_files` to limit results to a file or folder.
+
+The default write creates a file. Jarvis writes long new files in chunks of up to
+6,000 characters, creating the first chunk and appending the rest. Each complete
+chunk is saved atomically. If the next call is interrupted, the previous chunks
+remain. During the same request, the CLI can append without reading back a file
+it created while the bytes still match. Approvals and the 256 KiB file limit
+still apply. For other edits Jarvis reads the current
 text or shows a diff for review. An exact edit needs a unique fragment smaller than the file. A file created in this
 request may mention its own name while its contents still match what Jarvis wrote. Whole-file
 replacement requires an explicit reason and review even in YOLO. Without an

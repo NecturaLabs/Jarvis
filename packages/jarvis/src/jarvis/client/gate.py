@@ -65,7 +65,7 @@ DEFAULT_TIMEOUT_S: Final = 180
 MAX_OUTPUT_CHARS: Final = 32_000
 MAX_READ_BYTES: Final = 256 * 1024
 MAX_SCAN_BYTES: Final = 16 * 1024 * 1024
-MAX_WRITE_BYTES: Final = 256 * 1024
+MAX_WRITE_CHARS: Final = 6000
 MAX_SEARCH_HITS: Final = 100
 _ONE_KB: Final = 1_000
 _ONE_MB: Final = 1_000_000
@@ -639,6 +639,7 @@ def _list_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
 
 def _search_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
     query = str(args["query"]).lower()
+    scope = project_path(root, str(args.get("path", ".")))
     for dirpath, dirnames, filenames in os.walk(root):
         directory = Path(dirpath)
         dirnames[:] = [
@@ -651,6 +652,8 @@ def _search_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
         ]
         for name in sorted(filenames):
             file = directory / name
+            if not file.is_relative_to(scope):
+                continue
             rel = file.relative_to(root)
             if reserved(rel) or not str(rel).isprintable() or file.is_symlink() or _protected(file):
                 continue
@@ -790,11 +793,12 @@ def file_operations(
         ),
         Operation(
             name="search_files",
-            description="Search text files inside the trusted project folder for a substring.",
+            description="Search for a substring. Optional path limits results to a file or folder.",
             parameters={
                 "type": "object",
                 "properties": {
                     **_PAGE,
+                    "path": {"type": "string", "minLength": 1, "maxLength": 200},
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
                 },
                 "required": ["query"],
@@ -807,7 +811,9 @@ def file_operations(
         ),
         Operation(
             name="write_file",
-            description="Create only new files. Read existing files first. "
+            description=f"One chunk per response, at most {MAX_WRITE_CHARS} characters. "
+            "For a new file use create once, then append only the next chunk to that path. "
+            "Read existing files before editing. "
             "Use literal angle brackets in code. For mode=edit set find to a unique exact "
             "fragment smaller than the file and content to its replacement. "
             "Write needs a reason and review. Restore with empty content.",
@@ -815,13 +821,13 @@ def file_operations(
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
-                    "content": {"type": "string", "maxLength": MAX_WRITE_BYTES},
+                    "content": {"type": "string", "maxLength": MAX_WRITE_CHARS},
                     "mode": {
                         "type": "string",
                         "enum": ["create", "write", "edit", "append", "restore"],
                     },
                     "reason": {"type": "string", "minLength": 1, "maxLength": 300},
-                    "find": {"type": "string", "minLength": 1, "maxLength": MAX_WRITE_BYTES},
+                    "find": {"type": "string", "minLength": 1, "maxLength": MAX_WRITE_CHARS},
                 },
                 "required": ["path", "content"],
                 "additionalProperties": False,

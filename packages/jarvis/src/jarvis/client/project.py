@@ -349,20 +349,33 @@ def write(
     )
 
 
+def _has_baseline(rel: Path, before: Image | None, mode: str) -> bool:
+    request = current_request()
+    # Only a new file whose bytes we still own can continue across chunks.
+    if (
+        request
+        and before
+        and mode == "append"
+        and request.created_files.get(rel.as_posix()) == digest(before.data)
+    ):
+        return True
+    seen = request.inspections.get(rel.as_posix()) if request else None
+    if not seen:
+        _check_entry(rel, before)
+        return False
+    if not before or not request:
+        return False
+    if seen[0] != before.revision or (mode == "write" and seen[1] != len(before.data)):
+        raise ValueError(STALE)
+    return seen[1] == len(before.data) and request.message > seen[2]
+
+
 def _review(
     rel: Path, before: Image | None, args: dict[str, Any], gate: CommandGate, data: bytes
 ) -> Result | None:
     request = current_request()
-    seen = request.inspections.get(rel.as_posix()) if request else None
-    if not seen:
-        _check_entry(rel, before)
+    ready = _has_baseline(rel, before, args.get("mode", "create"))
     replace = before is not None and args.get("mode") == "write"
-    if (
-        before
-        and seen
-        and (seen[0] != before.revision or (replace and seen[1] != len(before.data)))
-    ):
-        raise ValueError(STALE)
     review = gate.review_edit or gate.confirm_edit if replace else gate.confirm_edit
     if gate.editor_edit:
         return _editor_review(rel, before, args, gate.editor_edit, data)
@@ -383,11 +396,7 @@ def _review(
             return Result(
                 "Local edit refused. Leave the file unchanged.", ok=False, category="denied"
             )
-    elif (
-        before
-        and request
-        and (not seen or seen[1] != len(before.data) or request.message <= seen[2])
-    ):
+    elif before and request and not ready:
         return Result(
             "Read this whole file in the current request before editing.",
             ok=False,

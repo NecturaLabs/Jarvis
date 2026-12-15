@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI asks for long files in chunks from the first write. It can append
+  to a file it just created without rereading every previous chunk. File searches
+  can target a single file or directory.
+
 - The terminal shows line counts for writes and keeps command output and diffs
   in `/steps`. Wrapped errors stay indented. Clicking a shortened command no
   longer opens a browser. A gateway error leaves the partial reply visible.

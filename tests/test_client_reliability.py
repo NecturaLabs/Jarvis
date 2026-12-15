@@ -2130,3 +2130,89 @@ def test_session_distinguishes_unreadable_login_from_logout(
     creds.clear(tmp_path)
     with pytest.raises(GatewayError, match="jarvis login"):
         session.current()
+
+
+def test_long_new_file_appends_exact_chunks_without_reading_back(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    chunks = ["first\n" * 600, "middle\n" * 600, "last\n" * 600]
+    calls: list[Call] = [
+        (
+            "write_file",
+            {"path": "site.css", "content": part, "mode": "create" if not n else "append"},
+        )
+        for n, part in enumerate(chunks)
+    ]
+    shown = drive(runtime, *calls)
+    assert (runtime.folder / "site.css").read_text() == "".join(chunks)
+    assert all(c.ok for c in shown)
+    assert len(runtime.gate.journal.actions) == 3
+
+
+def test_write_schema_budgets_parts_before_generation(runtime: ClientRuntime) -> None:
+    write = runtime.registry.get("write_file")
+    assert write
+    assert "append" in write.description
+    assert write.parameters["properties"]["content"]["maxLength"] <= 6000
+    with pytest.raises(ArgumentError, match="too long"):
+        validate_args(write, {"path": "large", "content": "x" * 6001})
+
+
+def test_append_continuation_rechecks_external_change(runtime: ClientRuntime) -> None:
+    write = runtime.registry.get("write_file")
+    assert write
+    path = runtime.folder / "notes"
+    runtime.gate.yolo = True
+    with request_scope(foreign=False):
+        assert write.run({"path": "notes", "content": "one"}).ok
+        path.write_text("changed")
+        assert not write.run({"path": "notes", "mode": "append", "content": "two"}).ok
+    assert path.read_text() == "changed"
+
+
+def test_append_continuation_does_not_cross_requests(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    drive(runtime, ("write_file", {"path": "notes", "content": "one"}))
+    drive(runtime, ("write_file", {"path": "notes", "mode": "append", "content": "two"}))
+    assert (runtime.folder / "notes").read_text() == "one"
+
+
+def test_chunk_after_inspection_and_append_uses_last_committed_bytes(
+    runtime: ClientRuntime,
+) -> None:
+    runtime.gate.yolo = True
+    drive(
+        runtime,
+        ("write_file", {"path": "notes", "content": "one"}),
+        ("read_file", {"path": "notes"}),
+        ("write_file", {"path": "notes", "mode": "append", "content": "two"}),
+        ("write_file", {"path": "notes", "mode": "append", "content": "three"}),
+    )
+    assert (runtime.folder / "notes").read_text() == "onetwothree"
+
+
+def test_chunk_continuation_still_asks_before_each_edit(runtime: ClientRuntime) -> None:
+    confirm = Mock(side_effect=[True, False])
+    runtime.gate.confirm_edit = confirm
+    drive(
+        runtime,
+        ("write_file", {"path": "notes", "content": "one"}),
+        ("write_file", {"path": "notes", "mode": "append", "content": "two"}),
+    )
+    assert confirm.call_count == 2
+    assert (runtime.folder / "notes").read_text() == "one"
+
+
+def test_search_can_target_a_single_file_or_folder(runtime: ClientRuntime) -> None:
+    folder = runtime.folder / "src"
+    folder.mkdir()
+    (folder / "one.css").write_text("old")
+    (folder / "two.css").write_text("old")
+    search = runtime.registry.get("search_files")
+    assert search
+    for path, count in (("src/one.css", 1), ("src", 2), (".", 3)):
+        args = validate_args(search, {"path": path, "query": "old"})
+        found = search.run(args)
+        assert found.ok
+        assert len(found.text.splitlines()) == count
+        assert "src/one.css" in found.text
+    assert not search.run({"path": "..", "query": "old"}).ok
