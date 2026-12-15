@@ -45,6 +45,8 @@ class SlashContext:
     on_new_session: Callable[[], str]
     on_load_session: Callable[[str], bool]
     on_rename: Callable[[str], None]
+    on_compact: Callable[[], bool]
+    on_save_session: Callable[[], None]
     on_toggle_wake: Callable[[bool], str]
     prompt_fn: Callable[[str], str] | None = None
 
@@ -71,6 +73,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
     handlers = {
         "/help": _show_help,
         "/context": _context,
+        "/compact": _compact,
         "/steps": _steps,
         "/config": _handle_settings,
         "/model": _handle_model,
@@ -105,6 +108,35 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
             Text(f"Unknown command: {sanitize_terminal(cmd)} (try /help)", style="jarvis.warn")
         )
     return True
+
+
+def _compact(ctx: SlashContext) -> None:
+    agent = ctx.runtime.agent
+    before = agent.context_use()
+    if before.turns <= 1:
+        ctx.console.print(
+            Text("Nothing to compact. The latest exchange stays intact.", style="jarvis.muted")
+        )
+        return
+    ctx.console.print(Text("Summarizing earlier turns…", style="jarvis.muted"))
+    if not ctx.on_compact():
+        ctx.console.warn("Could not summarize earlier turns. Conversation unchanged.")
+        return
+    after = agent.context_use()
+    ctx.status.context_pct = min(100, round(100 * after.used / max(1, after.window)))
+    try:
+        ctx.on_save_session()
+    except OSError, ValueError:
+        ctx.console.warn("Compacted in memory. Could not save the session.")
+        return
+    count = before.turns - after.turns
+    ctx.console.print(
+        Text(
+            f"Compacted {count} earlier {'turn' if count == 1 else 'turns'}. "
+            f"Context {before.used:,} → {after.used:,} tokens. Latest exchange kept.",
+            style="jarvis.ok",
+        )
+    )
 
 
 def _context(ctx: SlashContext) -> None:

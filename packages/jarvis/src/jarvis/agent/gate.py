@@ -15,6 +15,7 @@ from jarvis.agent.constants import (
     BY_EFFECT,
     HEARD_NEVER_CHANGES,
     HEARD_READS_BARE,
+    INSPECTION_TOOLS,
     MAX_AUDIT_TEXT,
     NO_ACTION,
     PATH_ARG,
@@ -554,23 +555,30 @@ class AgentGate(AgentWords):
         """
         if hooks.cancelled():
             return Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
-        if str(obj(call.get("function")).get("name")) == NO_ACTION:
+        name = str(obj(call.get("function")).get("name"))
+        if name == NO_ACTION:
             return self._decided(call, hooks, turn)
         turn.calls += 1
         if turn.calls > self._call_cap(turn):
             turn.failed = turn.failed or turn.client
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
-                "Not run: this request already took as many actions as one may. Tell the owner "
-                "what is left.",
+                "Not run: this request already took as many actions as one may. "
+                "Report unfinished work.",
                 ok=False,
                 reason="tool_budget",
             )
         if self._clock() - turn.started > turn.limit_s:
             return Result(
-                "Not run: this request ran out of time. Tell the owner what is left.",
+                "Not run: this request ran out of time. Report unfinished work.",
                 ok=False,
                 category="timeout",
+            )
+        if turn.inspection_only and name not in INSPECTION_TOOLS:
+            return Result(
+                "Only independent file inspection remains after the skipped check.",
+                ok=False,
+                category="blocked",
             )
         return self._decided(call, hooks, turn)
 

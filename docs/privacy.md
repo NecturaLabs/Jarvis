@@ -202,7 +202,11 @@ remove it. Closing a thread alone leaves its saved history in place.
 
 The client keeps private records in `sessions/recovery/` under its state folder.
 They can contain request text, progress, check results, paths of changed files and
-the previous bytes of files Jarvis edited. The per-session budget is 16 MiB.
+the previous bytes of files Jarvis edited. When the active record fills up, the client
+keeps hashes of earlier successful actions and the latest available undo record
+per file. It keeps unresolved actions in full. Once the smaller record is saved,
+Jarvis removes superseded copies that no remaining undo or action uses.
+The per-session budget is 16 MiB.
 The client removes files older than 24 hours when it next opens a runtime.
 `jarvis archive` omits this folder. `jarvis forget --everything` and
 `jarvis uninstall --yes --purge-state` remove it with the sessions.

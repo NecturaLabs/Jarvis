@@ -25,6 +25,27 @@ MAX_AGE = 86400
 MAX_STATE = 512 * 1024
 MAX_ACTIONS = 128
 MAX_CHECKS = 64
+_ROLLED = 2
+_SETTLED = {"ok", "failed", "withheld"}
+
+
+def _fits(payload: object) -> bool:
+    """Allow for the final newline and Windows text mode even on a shared volume."""
+    text = json.dumps(payload, indent=2)
+    return len(text) + text.count("\n") + 2 <= MAX_STATE
+
+
+def _valid_undo(path: str, row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and row.get("status") == "ok"
+        and row.get("path") == path
+        and isinstance(row.get("at"), (int, float))
+        and all(
+            isinstance(row.get(k), str) and re.fullmatch(r"[a-f0-9]{64}", row[k])
+            for k in ("before", "after")
+        )
+    )
 
 
 class RecoveryBlockedError(ValueError):
@@ -72,6 +93,8 @@ class Journal:
     checks: dict[str, dict[str, Any]] = field(default_factory=dict)
     snapshot: dict[str, Any] = field(default_factory=dict)
     recovering: bool = False
+    recorded: set[str] = field(default_factory=set)
+    undo: dict[str, dict[str, Any]] = field(default_factory=dict)
     on_intent: Callable[[], None] | None = None
     available: Callable[[], bool] | None = None
     project: str = field(init=False)
@@ -105,6 +128,8 @@ class Journal:
         self.session = session
         self.builds.clear()
         self.actions = saved.get("actions", [])
+        self.recorded = set(saved.get("recorded", []))
+        self.undo = saved.get("undo", {})
         self.checks = saved.get("checks", {})
         self.snapshot = saved.get("snapshot", {})
         self.recovering = bool(
@@ -134,7 +159,9 @@ class Journal:
         if file.stat().st_size > MAX_STATE or file.stat().st_nlink != 1:
             raise ValueError("Invalid recovery record.")
         saved = obj(json.loads(file.read_bytes()))
-        if saved.get("version") != 1 or saved.get("project") != self.project:
+        if (saved.get("version") != 1 and saved.get("version") != _ROLLED) or saved.get(
+            "project"
+        ) != self.project:
             raise ValueError("Recovery belongs to a different project. Start a new session.")
         if (
             not isinstance(saved.get("actions"), list)
@@ -146,6 +173,21 @@ class Journal:
             )
         ):
             raise ValueError("Invalid recovery record.")
+        if saved["version"] == 1:
+            saved.pop("recorded", None)
+            saved.pop("undo", None)
+        else:
+            recorded = saved.get("recorded")
+            undo = saved.get("undo")
+            if (
+                not isinstance(recorded, list)
+                or not all(
+                    isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key) for key in recorded
+                )
+                or not isinstance(undo, dict)
+                or any(not _valid_undo(path, row) for path, row in undo.items())
+            ):
+                raise ValueError("Invalid recovery history.")
         for action in saved["actions"]:
             if (
                 not isinstance(action, dict)
@@ -178,7 +220,7 @@ class Journal:
         except OSError:
             return
 
-    def save(self) -> None:
+    def save(self, *, compact: bool = False) -> None:
         """Atomically store bounded local state.
 
         Raises:
@@ -192,12 +234,52 @@ class Journal:
             "snapshot": self.snapshot,
             "recovering": self.recovering,
         }
-        if len(json.dumps(payload, indent=2)) >= MAX_STATE:
-            raise RecoveryBlockedError(
-                "recovery_full", "Recovery record is full. Start a new session."
-            )
+        actions, recorded, undo = self.actions, self.recorded, self.undo
+        if recorded or undo:
+            payload.update(version=_ROLLED, recorded=sorted(recorded), undo=undo)
+        previous = set[str]()
+        if compact or len(actions) > MAX_ACTIONS or not _fits(payload):
+            previous = self._preimages()
+            # Keep the live receipt: finish() and the dispatch failure path both update it.
+            # Publish the smaller history only after the atomic write succeeds.
+            actions, recorded, undo = self._rollover()
+            payload.update(version=_ROLLED, actions=actions, recorded=sorted(recorded), undo=undo)
+            if len(actions) > MAX_ACTIONS or not _fits(payload):
+                raise RecoveryBlockedError(
+                    "recovery_full", "Recovery record is full. No receipts can be safely retired."
+                )
         with self._saving():
             write_private_json(self.directory / "task.json", payload)
+            self.actions, self.recorded, self.undo = actions, recorded, undo
+            if previous:
+                for key in previous - self._preimages():
+                    blob = self.directory / key
+                    with contextlib.suppress(OSError):
+                        if not blob.is_symlink() and blob.stat().st_nlink == 1:
+                            blob.unlink()
+
+    def _preimages(self) -> set[str]:
+        return {a["before"] for a in (*self.actions, *self.undo.values()) if a["before"]}
+
+    def _rollover(self) -> tuple[list[dict[str, Any]], set[str], dict[str, dict[str, Any]]]:
+        """Retain replay protection and the latest restorable edit for each path."""
+        recent: list[dict[str, Any]] = []
+        recorded, undo = self.recorded.copy(), self.undo.copy()
+        for action in self.actions[:-1]:
+            if action["status"] not in _SETTLED:
+                recent.append(action)
+                continue
+            if action["status"] == "ok":
+                recorded.add(_key(action["key"]))
+            if action["status"] == "ok" and (path := action["path"]):
+                undo.pop(path, None)
+                if _valid_undo(path, action):
+                    undo[path] = {k: action[k] for k in ("path", "before", "after", "at", "status")}
+        recent.extend(self.actions[-1:])
+        for entry in recent:
+            if entry["status"] == "ok":
+                undo.pop(entry["path"], None)
+        return recent, recorded, undo
 
     def checkpoint(self, snapshot: dict[str, object]) -> None:
         """Keep only bounded request context, separate from receipts."""
@@ -237,9 +319,10 @@ class Journal:
         Raises:
             RecoveryBlockedError: a prior action or capacity prevents this action.
         """
-        if len(self.actions) >= MAX_ACTIONS:
+        if self.recovering and key is not None and _key(key) in self.recorded:
             raise RecoveryBlockedError(
-                "recovery_full", "Recovery record is full. Start a new session."
+                "already_recorded",
+                "Already recorded. Inspect the current result instead of repeating it.",
             )
         for action in self.actions:
             if action["status"] in {"pending", "uncertain"} and (
@@ -255,6 +338,11 @@ class Journal:
                     "already_recorded",
                     "Already recorded. Inspect the current result instead of repeating it.",
                 )
+
+        if sum(a["status"] not in _SETTLED for a in self.actions) >= MAX_ACTIONS:
+            raise RecoveryBlockedError(
+                "recovery_full", "Recovery record is full. No receipts can be safely retired."
+            )
 
     def begin(
         self,
@@ -281,18 +369,13 @@ class Journal:
             "before": digest(before) if before is not None else "",
             "after": digest(after) if after is not None else "",
         }
-        if before is not None:
-            with self._saving():
-                target = self.directory / entry["before"]
-                used = sum(p.stat().st_size for p in self.directory.glob("*") if p.is_file())
-                if used + len(before) + MAX_STATE > MAX_BYTES:
-                    raise ValueError("Recovery limit reached. No file changed.")
-                write_atomic_bytes(target, before, 0o600)
         if operation == "write_file":
             self.observe(key, "behavior", "unverified", "not checked", "")
         if self.on_intent:
             self.on_intent()
             self.on_intent = None
+        if before is not None:
+            self._store_preimage(before)
         self.actions.append(entry)
         self.invalidate()
         try:
@@ -301,6 +384,22 @@ class Journal:
             # No operation has been dispatched. Do not invent an unfinished action.
             self.actions.pop()
             raise
+
+    def _store_preimage(self, before: bytes) -> None:
+        target = self.directory / digest(before)
+        for compact in (False, True):
+            if compact:
+                self.save(compact=True)
+            with self._saving():
+                used = sum(
+                    p.stat().st_size
+                    for p in self.directory.iterdir()
+                    if p.name != "task.json" and p != target and p.is_file()
+                )
+                if used + len(before) + MAX_STATE <= MAX_BYTES:
+                    write_atomic_bytes(target, before, 0o600)
+                    return
+        raise ValueError("Recovery limit reached. No file changed.")
 
     def finish(self, status: str) -> None:
         """Record what happened once the attempted operation returned."""
@@ -313,8 +412,9 @@ class Journal:
         Raises:
             ValueError: the postimage changed or recovery expired.
         """
-        for action in reversed(self.actions):
-            if action["path"] == path:
+        history = [self.undo[path]] if path in self.undo else []
+        for action in reversed([*history, *self.actions]):
+            if action["path"] == path and action["status"] not in {"failed", "withheld"}:
                 if (
                     action["status"] != "ok"
                     or action["after"] != digest(current)

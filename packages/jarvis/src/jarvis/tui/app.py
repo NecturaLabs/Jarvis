@@ -234,6 +234,8 @@ class _Interactive:
             on_new_session=self._new_session,
             on_load_session=self._resume,
             on_rename=self._rename,
+            on_save_session=self._save_session,
+            on_compact=self._compact,
             on_toggle_wake=lambda enabled: self._toggle_wake(enable=enabled),
             prompt_fn=self.opts.prompt_fn,
         )
@@ -634,6 +636,20 @@ class _Interactive:
             self._save_meta(title)
             self.status.title = title
 
+    def _compact(self) -> bool:
+        with self.runner.model_slot:
+            return self.runtime.agent.compact(everything=True)
+
+    def _save_session(self) -> None:
+        memory = self.runtime.agent.memory
+        memory.save(self.sessions.conversation_path(self.session_id))
+        with self._metadata:
+            self.turns_count = len(memory.turns)
+            self.timings = {
+                t.uid: self.timings[t.uid] for t in memory.turns if t.uid in self.timings
+            }
+            self._save_meta(self.status.title)
+
     def _save_meta(self, title: str) -> None:
         self.sessions.save_meta(
             self.session_id,
@@ -706,14 +722,10 @@ class _Interactive:
         memory = self.runtime.agent.memory
         if not memory.turns or memory.turns[-1:] == previous:
             return prefill
-        self.turns_count = len(memory.turns)
         self.first_prompt = self.first_prompt or stripped
-        memory.save(self.sessions.conversation_path(self.session_id))
         if turn.timing:
             self.timings[memory.turns[-1].uid] = turn.timing
-        self.timings = {t.uid: self.timings[t.uid] for t in memory.turns if t.uid in self.timings}
-        with self._metadata:
-            self._save_meta(self.status.title)
+        self._save_session()
         if not turn.failed and not turn.cancelled:
             self.runtime.gate.journal.completed()
             if turn.reply.strip() and not turn.error and not self.runner.followups.queued:

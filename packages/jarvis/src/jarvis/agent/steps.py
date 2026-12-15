@@ -16,6 +16,7 @@ from jarvis.agent.constants import (
     CUT_BEFORE_ARGUMENTS,
     GO_ON,
     HEARD_BEFORE_STEER,
+    INSPECTION_TOOLS,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
@@ -63,6 +64,16 @@ def _closing_reply(turn: TurnState, results: list[Result]) -> str:
             continue
         if turn.client and not result.ok:
             turn.failed = True
+            if result.reason == "shell_check" and turn.open_tasks and not turn.last:
+                turn.inspection_only = True
+                turn.messages.append(
+                    {
+                        "role": "user",
+                        "content": "The check did not run. Do not retry. Finish independent "
+                        "file inspection, then report what remains unverified.",
+                    }
+                )
+                continue
             return result.spoken
         if len(results) == 1 and result.ok:
             return result.spoken
@@ -322,6 +333,28 @@ class AgentSteps(AgentCalls):
         turn.stopped = True
         return spoken or stopped_words(turn, hooks)
 
+    def _step_tools(self, turn: TurnState) -> list[dict[str, Any]]:
+        tools = self._offered(turn.loaded)
+        if turn.inspection_only:
+            tools = [t for t in tools if t["function"]["name"] in INSPECTION_TOOLS]
+        elif self._registry.client and turn.request and "write_file" in turn.request.blocked:
+            tools = [
+                tool
+                for tool in tools
+                if tool["function"]["name"]
+                not in {
+                    "run_command",
+                    "write_file",
+                    "serve_site",
+                    "redact_pdf",
+                    "redact_xlsx",
+                    "redact_docx",
+                    "edit_document",
+                    "create_document",
+                }
+            ]
+        return tools
+
     def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
@@ -339,23 +372,7 @@ class AgentSteps(AgentCalls):
         turn.offered = turn.loaded
         turn.told = False  # no line said about this step's work yet
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
-        tools = [] if only_answer and not forced else self._offered(turn.loaded)
-        if self._registry.client and turn.request and "write_file" in turn.request.blocked:
-            tools = [
-                tool
-                for tool in tools
-                if tool["function"]["name"]
-                not in {
-                    "run_command",
-                    "write_file",
-                    "serve_site",
-                    "redact_pdf",
-                    "redact_xlsx",
-                    "redact_docx",
-                    "edit_document",
-                    "create_document",
-                }
-            ]
+        tools = [] if only_answer and not forced else self._step_tools(turn)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         if turn.stopped:  # stopped while the work so far was condensed
             return stopped_words(turn, hooks)

@@ -32,7 +32,9 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis.tui import app
 from jarvis.tui.app import TuiOptions, run_tui
+from jarvis.tui.composer import SLASH_COMMANDS
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.modes import PermissionMode, next_mode
 
@@ -3354,3 +3356,275 @@ def test_client_calculation_refusal_uses_user_language(runtime: ClientRuntime) -
     shown = drive(runtime, ("calculate", {"expression": "98765 + 1"}))
     assert not shown[-1].ok
     assert "owner" not in str(shown[-1].text)
+
+
+def test_full_recovery_rolls_over_without_replaying_or_losing_undo(runtime: ClientRuntime) -> None:
+    journal = runtime.gate.journal
+    journal.begin("write_file", "edit", path="sample", before=b"old", after=b"new")
+    journal.finish("ok")
+    for index in range(127):
+        journal.begin("run_command", f"step-{index}")
+        journal.finish("ok")
+    journal.checkpoint({"words": "Review examples"})
+    journal.interrupted()
+    resumed = Journal(runtime.folder, runtime.folder.parent)
+    resumed.bind(journal.session)
+    with pytest.raises(ValueError, match="Already recorded"):
+        resumed.check_ready("step-0")
+    resumed.begin("run_command", "next")
+    resumed.finish("ok")
+    assert len(resumed.actions) <= 128
+    assert resumed.actions[-1]["key"] == "next"
+    again = Journal(runtime.folder, runtime.folder.parent)
+    again.bind(journal.session)
+    assert again.restore("sample", b"new") == b"old"
+    assert again.snapshot == {"words": "Review examples"}
+    with pytest.raises(ValueError, match="Already recorded"):
+        again.check_ready("step-0")
+    again.completed()
+    again.check_ready("step-0")
+
+
+def test_rollover_preserves_unresolved_and_latest_edit(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.client.recovery.MAX_ACTIONS", 2)
+    journal = runtime.gate.journal
+    journal.begin("write_file", "open", path="pending")
+    for index in range(5):
+        journal.begin(
+            "write_file", str(index), path="sample", before=str(index).encode(), after=b"new"
+        )
+        journal.finish("ok")
+    journal.begin("write_file", "another", path="other")
+    journal.finish("ok")
+    resumed = Journal(runtime.folder, runtime.folder.parent)
+    resumed.bind(journal.session)
+    assert resumed.restore("sample", b"new") == b"4"
+    with pytest.raises(ValueError, match="confirmed outcome"):
+        resumed.check_ready("script")
+    with pytest.raises(ValueError, match="Already recorded"):
+        resumed.check_ready("1", path="sample")
+
+
+def test_compact_session_saves_summary_and_latest_turn(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "/compact" in dict(SLASH_COMMANDS)
+    stream = io.StringIO()
+    monkeypatch.setattr("jarvis.tui.app.build_tester_runtime", lambda *_a, **_kw: runtime)
+    locked: list[bool] = []
+    original = runtime.agent.compact
+
+    make_runner = app.TurnRunner
+
+    def capture(
+        console: TuiConsole,
+        folder: Path,
+        *,
+        status: app.StatusInfo,
+        on_context_pct: Callable[[int], None],
+    ) -> app.TurnRunner:
+        runner = make_runner(console, folder, status=status, on_context_pct=on_context_pct)
+
+        def compact(*, everything: bool) -> bool:
+            locked.append(runner.model_slot.locked())
+            return original(everything=everything)
+
+        monkeypatch.setattr(runtime.agent, "compact", compact)
+
+        return runner
+
+    monkeypatch.setattr(app, "infer_title", lambda *_: "Sample")
+    monkeypatch.setattr(app, "TurnRunner", capture)
+    runtime.model.chat = Mock(
+        side_effect=[
+            {"role": "assistant", "content": "First response."},
+            {"role": "assistant", "content": "Latest response."},
+            {"role": "assistant", "content": ""},
+            {"role": "assistant", "content": "Earlier summary."},
+        ]
+    )
+    lines = iter(
+        [
+            "/compact",
+            "First question",
+            "/compact",
+            "Second question",
+            "/compact",
+            "/compact",
+            "/context",
+            "/exit",
+        ]
+    )
+    opts = TuiOptions(
+        folder=runtime.folder,
+        state_dir=runtime.folder.parent,
+        console=TuiConsole(file=stream),
+        yolo=True,
+        no_voice=True,
+        prompt_fn=lambda _: next(lines),
+    )
+    assert run_tui(opts) == 0
+    assert runtime.model.chat.call_count == 4
+    assert "Nothing to compact" in stream.getvalue()
+    assert "Conversation unchanged" in stream.getvalue()
+    assert "Compacted" in stream.getvalue()
+    assert locked == [True, True]
+    assert "Summarized" in stream.getvalue()
+    assert runtime.agent.memory.summary == "Earlier summary."
+    assert len(runtime.agent.memory.turns) == 1
+    store = app.SessionStore(runtime.folder.parent / "sessions")
+    (saved,) = store.list_sessions(cwd=runtime.folder)
+    assert saved.turns == 1
+    assert runtime.agent.resume(store.conversation_path(saved.session_id))
+    assert runtime.agent.memory.summary == "Earlier summary."
+    assert runtime.agent.memory.turns[-1].reply == "Latest response."
+
+
+def test_open_plan_can_inspect_after_invalid_check_without_command_retry(
+    runtime: ClientRuntime,
+) -> None:
+    confirm = Mock(return_value="n")
+    runtime.gate.confirm_command = confirm
+    runtime.model.chat = Mock(
+        side_effect=[
+            _client_step(
+                1, "todo_write", {"todos": [{"content": "Check sample", "status": "in_progress"}]}
+            ),
+            _client_step(2, "run_command", {"command": "cmd /c exit 5", "mode": "check"}),
+            _client_step(3, "run_command", {"command": "echo later", "mode": "shell"}),
+            _client_step(4, *READ),
+            _client_step(5, "list_files", {"path": "."}),
+            _client_step(6, "search_files", {"query": "old"}),
+            _client_step(7, *EDIT),
+            _client_step(8, "todo_write", {"todos": []}),
+            {"role": "assistant", "content": "I read the file. The check did not run."},
+        ]
+    )
+    shown: list[CallShown] = []
+    reply = runtime.agent.handle("Check and inspect the sample.", Hooks(call_shown=shown.append))
+    assert "I read the file" in reply
+    assert (runtime.folder / "widget.py").read_bytes() == b"old\r\nkeep\r\n"
+    assert {c.op for c in shown if c.ok and c.text} >= {"read_file", "list_files", "search_files"}
+    events = [
+        json.loads(row) for row in (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
+    ]
+    refused = [
+        row for row in events if row["event"] == "tool_outcome" and row["outcome"] == "blocked"
+    ]
+    assert [row["op"] for row in refused] == ["run_command", "write_file"]
+    assert not any(row["started"] for row in refused)
+    assert any(c.op == "read_file" and c.ok and c.text for c in shown)
+    confirm.assert_not_called()
+    assert not runtime.gate.journal.actions
+    assert "run_command" not in {
+        t["function"]["name"] for t in runtime.model.chat.call_args.args[1]
+    }
+
+
+def test_receipt_rollover_is_atomic_if_storage_fails(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = runtime.gate.journal
+    monkeypatch.setattr("jarvis.client.recovery.MAX_ACTIONS", 1)
+    journal.begin("run_command", "earlier")
+    journal.finish("ok")
+    journal.interrupted()
+    original = (journal.directory / "task.json").read_bytes()
+    write = Mock(side_effect=OSError("storage unavailable"))
+    monkeypatch.setattr("jarvis.client.recovery.write_private_json", write)
+    with pytest.raises(OSError, match="storage unavailable"):
+        journal.begin("run_command", "later")
+    assert (journal.directory / "task.json").read_bytes() == original
+    assert [a["key"] for a in journal.actions] == ["earlier"]
+    assert not journal.recorded
+    with pytest.raises(ValueError, match="Already recorded"):
+        journal.check_ready("earlier")
+
+
+def test_receipt_size_pressure_keeps_uncertain_result_and_failed_check(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = runtime.gate.journal
+    journal.begin("run_command", "earlier")
+    journal.actions[-1]["changed"] = ["x" * 4000]
+    journal.finish("ok")
+    journal.observe("known", "exit", "failed", "1", "source")
+    monkeypatch.setattr("jarvis.client.recovery.MAX_STATE", 2500)
+    journal.begin("run_command", "unfinished")
+    journal.finish("uncertain")
+    fresh = Journal(runtime.folder, runtime.folder.parent)
+    fresh.bind(journal.session)
+    assert fresh.checks["known"]["status"] == "failed"
+    assert [action["status"] for action in fresh.actions] == ["uncertain"]
+    with pytest.raises(ValueError, match="confirmed outcome"):
+        fresh.check_ready("new")
+    state = fresh.directory / "task.json"
+    data = json.loads(state.read_bytes())
+    data["undo"] = {"sample": {"before": "invalid"}}
+    state.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Invalid recovery history"):
+        Journal(runtime.folder, runtime.folder.parent).bind(journal.session)
+
+
+def test_recovery_rotates_superseded_blobs_and_counts_shared_bytes_once(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = runtime.gate.journal
+    monkeypatch.setattr("jarvis.client.recovery.MAX_BYTES", 512 * 1024 + 3 * 4096)
+    original = b"a" * 4096
+    for path in ("one", "two"):
+        journal.begin("write_file", path, path=path, before=original, after=b"new")
+        journal.finish("ok")
+    current = b"new"
+    for i in range(9):
+        previous = current
+        current = bytes([i]) * 4096
+        journal.begin("write_file", str(i), path="two", before=previous, after=current)
+        journal.finish("ok")
+    fresh = Journal(runtime.folder, runtime.folder.parent)
+    fresh.bind(journal.session)
+    assert fresh.restore("one", b"new") == original
+    assert fresh.restore("two", current) == previous
+    assert (
+        sum(p.stat().st_size for p in journal.directory.iterdir() if p.name != "task.json")
+        <= 3 * 4096
+    )
+
+
+def test_recovery_counts_windows_newlines(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = runtime.gate.journal
+    journal.begin("run_command", "one")
+    journal.finish("ok")
+    journal.begin("run_command", "two")
+    journal.finish("ok")
+    path = journal.directory / "task.json"
+    size = len(path.read_text().replace("\n", "\r\n").encode())
+    monkeypatch.setattr("jarvis.client.recovery.MAX_STATE", size - 1)
+    journal.save()
+    assert len(path.read_text().replace("\n", "\r\n").encode()) < size
+    restored = Journal(runtime.folder, runtime.folder.parent)
+    restored.bind(journal.session)
+    assert restored.actions[-1]["key"] == "two"
+
+
+def test_failed_publication_preserves_previous_undo_after_rollover(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.client.recovery.MAX_ACTIONS", 2)
+    journal = runtime.gate.journal
+    journal.begin("write_file", "edit", path="example", before=b"A", after=b"B")
+    journal.finish("ok")
+    journal.begin("write_file", "aborted", path="example", before=b"B", after=b"C")
+    journal.finish("failed")
+    assert journal.restore("example", b"B") == b"A"
+    journal.begin("run_command", "new")
+    journal.finish("ok")
+    fresh = Journal(runtime.folder, runtime.folder.parent)
+    fresh.bind(journal.session)
+    assert fresh.restore("example", b"B") == b"A"
+    with pytest.raises(ValueError, match="matching preimage"):
+        fresh.restore("example", b"C")

@@ -128,9 +128,7 @@ def direct(command: str) -> list[str]:
         "fish",
         "dash",
     }:
-        raise _ShellCheckError(
-            "Direct checks require one executable. Shell interpreters are excluded."
-        )
+        raise _ShellCheckError("A shell interpreter cannot run as a direct check.")
     controls = "|;&<>\n`$"
     lexer = shlex.shlex(command, posix=True, punctuation_chars=controls)
     lexer.commenters = ""

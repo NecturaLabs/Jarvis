@@ -156,6 +156,7 @@ STOPPED_REPLY = "Stopped."
 STOPPED_AFTER_LOOKING = "Stopped. I had only looked things up so far, so nothing was changed."
 MAX_DONE_SHOWN = 5  # the newest actions a stopped request's reply lists
 TOO_MANY_STEPS = "That needed too many steps, so I stopped."
+INSPECTION_TOOLS = frozenset({"no_action", "todo_write", "read_file", "list_files", "search_files"})
 NO_PROGRESS = "I stopped because my last steps made nothing new."
 NO_PROGRESS_REMINDER = (
     "System check: your last {count} model calls made nothing new: no call you had not made "

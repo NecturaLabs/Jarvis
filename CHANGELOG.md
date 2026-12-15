@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Use `/compact` to summarize older turns and keep the latest exchange.
+  The CLI now compacts older receipts when the recovery record fills up. If
+  Jarvis submits a shell as a direct check while a plan is open, it can
+  finish independent file inspection without retrying the command.
+
 - The CLI now tracks multi-step work and prompts Jarvis to continue after a
   status update when tasks remain. When the CLI blocks an action because the
   action or its target came from external content, the message names the source

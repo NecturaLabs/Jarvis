@@ -207,6 +207,7 @@ class AgentMemory(AgentBase):
         if summary is None:
             return False
         memory.fold(folded, summary)
+        self._last_used = 0
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
         return self._save_memory()  # the other side's newer conversation took the fold's place
 

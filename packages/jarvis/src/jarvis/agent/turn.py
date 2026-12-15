@@ -155,6 +155,7 @@ class TurnState:
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
     client: bool = False  # client automation needs to distinguish partial work from completion
+    inspection_only: bool = False
     failed: bool = False  # model failure or an exhausted request
     estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer

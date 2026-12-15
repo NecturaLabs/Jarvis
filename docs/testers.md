@@ -105,6 +105,11 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
+Between requests, use `/compact` to summarize earlier turns in the same session.
+Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
+If it cannot produce a summary, your conversation stays unchanged.
+Use `/context` to see the current token estimate.
+
 The footer keeps `CTX` visible during a turn once context usage is available.
 While a command runs, the live line shows the current step and elapsed time.
 It distinguishes scanning, running and checking changes. After ten seconds
@@ -127,12 +132,17 @@ Join direct checks with `&&` to run them in order under one approval. The
 first failed step stops the sequence. Shell pipelines provide a shell exit
 status only. Jarvis blocks password input to sudo in tool calls and `!` commands.
 Keep passwords out of commands and chat.
-A shell interpreter submitted as a direct check stops the request with
-`shell_check` before anything starts. No automatic retry follows.
+A shell interpreter submitted as a direct check returns `shell_check` before
+anything starts. The request counts as failed. If tasks remain open, Jarvis can
+inspect files and report what it could not verify. Otherwise the request ends.
+Jarvis cannot retry the command during this request.
 
 If a command stops with `unresolved_action`, inspect the effects of the earlier
 action before starting a new session. For `already_recorded`, check the existing
-result. A full recovery record (`recovery_full`) needs a new session. For
+result. The CLI makes room for new actions by compacting older receipts automatically.
+It retains unresolved actions, protection against repeated work and the latest
+available undo per file. If those records alone fill the storage budget,
+`recovery_full` stops new actions. For
 `recovery_unavailable`, check project access and local storage. A
 `receipt_failed` command started but Jarvis could not record the result.
 Inspect changes before repeating any work.

@@ -66,6 +66,7 @@ SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("/trust", "List trusted project folders"),
     ("/status", "Session and connection details"),
     ("/steps", "Inspect results from the last turn"),
+    ("/compact", "Summarize older turns and keep the latest exchange"),
     ("/context", "Show context usage and conversation size"),
     ("/followups", "Set Enter while working (steer or queue)"),
     ("/time-format", "Set the clock for all timestamps (12h or 24h)"),
