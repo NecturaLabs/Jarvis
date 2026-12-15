@@ -26,6 +26,7 @@ from jarvis.client.runtime import (
 )
 from jarvis.client.timestamps import format_timing
 from jarvis.memory import DAMAGED, Conversation
+from jarvis.redact import credential_input
 from jarvis.tui.composer import Composer, StatusInfo, parse_shell_escape, read_git_branch
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.frames import terminal
@@ -608,6 +609,9 @@ class _Interactive:
         if self.opts.read_only or not self.runtime.gate.allowed():
             self.console.warn("Commands unavailable for this project.")
             return ""
+        if credential_input(shell_cmd):
+            self.console.print(Text("Keep passwords out of commands.", style="jarvis.err"))
+            return ""
         if self.runtime.gate.approve(shell_cmd):
             if self.console.is_tty and self.opts.prompt_fn is None:
                 return self.runner.shell(
@@ -685,6 +689,9 @@ class _Interactive:
     def _turn(
         self, stripped: str, *, spoken: bool, draft: str = "", pictures: tuple[Picture, ...] = ()
     ) -> str:
+        if credential_input(stripped):
+            self.console.print(Text("Keep passwords out of chat.", style="jarvis.err"))
+            return draft
         self._checkpoint(stripped)
         previous = self.runtime.agent.memory.turns[-1:]
         self.runtime.agent.set_thinking(coding.settings(self.cfg, self.status.effort))
@@ -700,8 +707,7 @@ class _Interactive:
         if not memory.turns or memory.turns[-1:] == previous:
             return prefill
         self.turns_count = len(memory.turns)
-        if not self.first_prompt:
-            self.first_prompt = stripped
+        self.first_prompt = self.first_prompt or stripped
         memory.save(self.sessions.conversation_path(self.session_id))
         if turn.timing:
             self.timings[memory.turns[-1].uid] = turn.timing

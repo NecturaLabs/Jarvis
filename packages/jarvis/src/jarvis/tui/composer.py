@@ -22,6 +22,7 @@ from prompt_toolkit.keys import Keys
 
 from jarvis import paths
 from jarvis.client.instructions import reserved
+from jarvis.redact import MARK, credential_input
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import NEWLINE, SEND_NOW, FrameOutput, bind_history, configure_escape
@@ -184,6 +185,8 @@ class _DraftHistory(FileHistory):
         if re.search(r"\[(?:Image|Video) #\d+", string):
             return
         expanded = self.pastes.expand(string)
+        if credential_input(expanded):
+            return
         self.temporary = expanded != string
         super().append_string(expanded)
 
@@ -423,8 +426,8 @@ class Composer:
             return ""
         if isinstance(output := self._session.app.output, FrameOutput):
             output.offset = 0
-        self.viewport.commit_input(raw)
         expanded = self.pastes.expand(raw)
+        self.viewport.commit_input(MARK if credential_input(expanded) else raw)
         self.pastes.clear()
         self.status.media.items.clear()
         return expanded

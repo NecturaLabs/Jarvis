@@ -16,7 +16,7 @@ from jarvis.client.instructions import reserved
 from jarvis.client.project import revision
 from jarvis.client.recovery import Journal, RecoveryBlockedError, digest
 from jarvis.operations import Result, current_request
-from jarvis.policy import action_hash
+from jarvis.policy import Origin, action_hash
 from jarvis.redact import credential_input
 
 if TYPE_CHECKING:
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 MAX_FILES = 10000
 _SCAN_SECONDS = 0.4
 _MAX_PATHS = 50
+_CHAIN_LIMIT = 32000
 
 
 @dataclass(slots=True)
@@ -50,6 +51,9 @@ def inventory(root: Path) -> Inventory:
     deadline = monotonic() + _SCAN_SECONDS
     folders = [root]
     while folders:
+        if monotonic() >= deadline:
+            result.cut = result.incomplete = True
+            return result
         folder = folders.pop()
         try:
             with os.scandir(folder) as entries:
@@ -121,7 +125,9 @@ def direct(command: str) -> list[str]:
     if any(c in command for c in "`$\n") or any(
         token and all(char in controls for char in token) for token in lexer
     ):
-        raise ValueError("Pipelines cannot verify each exit. Use separate direct checks.")
+        raise ValueError(
+            "Use separate direct checks or join executables with &&. Shell syntax is unsupported."
+        )
     return argv
 
 
@@ -249,7 +255,7 @@ def _run_stages(
     request = current_request()
     deadline = monotonic() + timeout
     output = []
-    limit = 32000
+    limit = _CHAIN_LIMIT
     truncated = False
     for index, stage in enumerate(stages, 1):
         phase = "Running check" if check else "Running command"
@@ -259,7 +265,9 @@ def _run_stages(
         if request:
             remaining = min(remaining, request.time_left())
         if remaining <= 0:
-            result = Result("Time limit reached.", ok=False, category="timeout")
+            result = Result(
+                "Time limit reached.", ok=False, category="timeout" if index > 1 else "blocked"
+            )
         else:
             result = run(
                 stage,
@@ -272,17 +280,26 @@ def _run_stages(
         if len(stages) == 1:
             return result
         line = f"Check {part} · {result.text}"
-        truncated |= result.truncated or len(line) > limit
-        output.append(line[:limit])
-        limit = max(0, limit - len(line))
+        truncated |= result.truncated
         if not result.ok or index == len(stages):
+            # Keep the terminal status visible even if earlier output filled the budget.
+            combined = (
+                "\n".join([line, *output])
+                if not result.ok or len(line) > limit
+                else "\n".join([*output, line])
+            )
             return replace(
                 result,
-                text="\n".join(output),
+                text=combined[:_CHAIN_LIMIT],
+                origin=Origin.SHELL,
                 dispatched=result.dispatched or index > 1,
                 acted=result.acted or (index > 1 and not result.ok),
-                truncated=truncated,
+                truncated=truncated or len(combined) > _CHAIN_LIMIT,
             )
+        truncated |= len(line) >= limit
+        if limit:
+            output.append(line[:limit])
+            limit = max(0, limit - len(line) - 1)
     raise AssertionError("Missing command")
 
 
@@ -342,6 +359,8 @@ def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: s
     gaps = old.incomplete or new.incomplete or len(changed) > _MAX_PATHS
     journal.actions[-1].update(changed=changed[:_MAX_PATHS], incomplete=gaps)
     status = "uncertain" if result.uncertain else ("ok" if result.ok else "failed")
+    if not (result.dispatched or result.acted or result.uncertain or result.ok):
+        status = "withheld"
     journal.finish(status)
     if check and result.ok and not (old.cut or new.cut):
         journal.builds.update(_outputs(old, new))

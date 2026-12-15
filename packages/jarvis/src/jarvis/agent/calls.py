@@ -105,6 +105,16 @@ def _caught(
 class AgentCalls(AgentGate):
     """Running the calls of one model message and recording what each did."""
 
+    def _skipped_mode(self, call: dict[str, Any]) -> str:
+        try:
+            args = self._arguments(obj(call.get("function")))
+        except ValueError, RecursionError:
+            return ""
+        if not isinstance(args, dict):
+            return ""
+        mode = args.get("mode", "shell")
+        return mode if isinstance(mode, str) and mode in {"check", "shell"} else ""
+
     def _run_calls(
         self, calls: list[dict[str, Any]], hooks: Hooks, turn: TurnState, *, cut: bool = False
     ) -> list[Result]:
@@ -145,8 +155,7 @@ class AgentCalls(AgentGate):
             for call in group:
                 if self._registry.client:
                     if call_name(call) == "run_command":
-                        mode = obj(self._arguments(obj(call.get("function")))).get("mode")
-                        waits = replace(waits, command_mode="check" if mode == "check" else "shell")
+                        waits = replace(waits, command_mode=self._skipped_mode(call))
                     self._terminal(call_name(call), waits, hooks, time.monotonic())
                 results.append(self._record(call, waits, turn, tried=False))
         # A repeat is told to use the result it already has, and the request goes on; a model that

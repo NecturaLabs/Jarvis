@@ -31,6 +31,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.modes import PermissionMode, next_mode
@@ -2882,8 +2883,8 @@ def test_native_document_roundtrip(runtime: ClientRuntime, kind: str) -> None:
 
 
 @pytest.mark.parametrize("status", ["pending", "uncertain", "shell_check"])
-@pytest.mark.parametrize("batch", [False, True])
-def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, batch: bool) -> None:
+@pytest.mark.parametrize("batch", ["none", "check", "malformed", "array"])
+def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, batch: str) -> None:
     runtime.gate.yolo = True
     journal = runtime.gate.journal
     args = {"command": "echo receipt-probe"}
@@ -2896,7 +2897,12 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, ba
     extra = {
         "id": "2",
         "type": "function",
-        "function": {"name": "run_command", "arguments": '{"mode":"check","command":"echo later"}'},
+        "function": {
+            "name": "run_command",
+            "arguments": {"malformed": "{", "array": "[]"}.get(
+                batch, '{"mode":"check","command":"echo later"}'
+            ),
+        },
     }
     runtime.model.chat = Mock(
         side_effect=[
@@ -2910,7 +2916,7 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, ba
                         "function": {"name": "run_command", "arguments": json.dumps(args)},
                     }
                 ]
-                + ([extra] if batch else []),
+                + ([extra] if batch != "none" else []),
             },
             {"role": "assistant", "content": "The shell is down. I'll retry automatically."},
         ]
@@ -2924,10 +2930,10 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, *, ba
         for line in (runtime.folder.parent / "audit.jsonl").read_text().splitlines()
     ]
     receipts = [event for event in events if event["event"] == "tool_outcome"]
-    assert len(receipts) == 1 + int(batch)
+    assert len(receipts) == 1 + int(batch != "none")
     assert not any(event["started"] for event in receipts)
-    if batch:
-        assert receipts[-1]["mode"] == "check"
+    if batch != "none":
+        assert receipts[-1]["mode"] == ("check" if batch == "check" else "")
     receipt = receipts[0]
     assert not receipt["started"]
     assert receipt["reason"] == ("shell_check" if status == "shell_check" else "unresolved_action")
@@ -3060,3 +3066,88 @@ def test_cli_exits_cleanly_when_recovery_stays_full(
     assert run_tui(opts) == 1
     assert "recovery" in stream.getvalue().lower()
     assert "Traceback" not in stream.getvalue()
+
+
+def test_chain_output_stays_untrusted_after_timeout(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime.gate.yolo = True
+    clock = Mock(return_value=0.0)
+    monkeypatch.setattr(checks, "monotonic", clock)
+
+    def first(*_args: object, **_kwargs: object) -> Result:
+        clock.return_value += 1000
+        return Result("fixture output", origin=Origin.SHELL, dispatched=True, exit_code=0)
+
+    run = Mock(side_effect=first)
+    args = {"mode": "check", "command": "echo first && echo second"}
+    result = checks.execute(runtime.folder, runtime.gate, 1, args, run)
+    assert result.category == "timeout"
+    assert "fixture output" in result.text
+    assert result.origin == Origin.SHELL
+    assert result.dispatched
+    run.assert_called_once()
+
+
+def test_scan_deadline_also_bounds_empty_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for i in range(5):
+        (tmp_path / str(i)).mkdir()
+    monkeypatch.setattr(checks, "monotonic", Mock(side_effect=[0.0] * 7 + [1.0]))
+    assert checks.inventory(tmp_path).cut
+
+
+def test_interactive_password_input_stops_before_approval(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stream = io.StringIO()
+    monkeypatch.setattr("jarvis.tui.app.build_tester_runtime", lambda *_a, **_kw: runtime)
+    approve = Mock(return_value=True)
+    run = Mock(return_value=Result("unexpected"))
+    monkeypatch.setattr(CommandGate, "approve", approve)
+    monkeypatch.setattr("jarvis.tui.app.run_local_command", run)
+    runtime.model.chat = Mock(return_value={"role": "assistant", "content": "unexpected"})
+    lines = iter(
+        ["!echo private-fixture | sudo -S true", "echo private-fixture | sudo -S true", "/exit"]
+    )
+    opts = TuiOptions(
+        folder=runtime.folder,
+        state_dir=runtime.folder.parent,
+        console=TuiConsole(file=stream),
+        yolo=True,
+        no_voice=True,
+        prompt_fn=lambda _: next(lines),
+    )
+    assert run_tui(opts) == 0
+    runtime.model.chat.assert_not_called()
+    approve.assert_not_called()
+    run.assert_not_called()
+    assert "password" in stream.getvalue().lower()
+    assert "private-fixture" not in stream.getvalue()
+
+
+def test_chain_keeps_last_failure_with_large_earlier_output(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    run = Mock(
+        side_effect=[
+            Result("x" * 32000, origin=Origin.SHELL, dispatched=True, exit_code=0),
+            Result("exit 1", ok=False, origin=Origin.SHELL, dispatched=True, exit_code=1),
+        ]
+    )
+    args = {"mode": "check", "command": "echo first && false"}
+    result = checks.execute(runtime.folder, runtime.gate, 30, args, run)
+    assert result.truncated
+    assert result.exit_code == 1
+    assert "Check 2/2 · exit 1" in result.text.splitlines()[0]
+    assert len(result.text) <= 32000
+
+
+def test_expired_command_budget_never_claims_dispatch(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    run = Mock()
+    result = checks.execute(runtime.folder, runtime.gate, 0, {"command": "echo fixture"}, run)
+    assert result.category == "blocked"
+    assert not result.dispatched
+    run.assert_not_called()
+    assert runtime.gate.journal.actions[-1]["status"] == "withheld"

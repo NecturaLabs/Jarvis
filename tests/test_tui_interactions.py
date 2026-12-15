@@ -11,13 +11,16 @@ from unittest.mock import Mock
 
 import pytest
 from prompt_toolkit.application import create_app_session, get_app
+from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.input.typeahead import store_typeahead
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
+from rich.text import Text
 
 from jarvis import calc, config
 from jarvis.agent import CallShown, Progress
@@ -26,6 +29,7 @@ from jarvis.client.gate import CommandGate, file_operations, run_local_command
 from jarvis.tui import activity, picker
 from jarvis.tui.composer import Composer
 from jarvis.tui.console import TuiConsole
+from jarvis.tui.followups import FollowUps
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput
 from jarvis.tui.live import TurnRunner, format_tool_block
@@ -772,11 +776,68 @@ def test_direct_check_is_labeled_separately_from_shell() -> None:
     assert "Failed · Check" in format_tool_block(call).plain
 
 
-def test_private_command_input_is_hidden_in_history_and_details() -> None:
-    args = {"command": "echo private-fixture | sudo -S true"}
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo private-fixture | sudo -S true",
+        "sudo -S echo private-fixture",
+        "!sudo -S echo private-fixture",
+    ],
+)
+def test_private_command_input_is_hidden_in_history_and_details(command: str) -> None:
+    args = {"command": command}
+    prompt = user_turn(command)
+    assert isinstance(prompt.body, Text)
+    assert "private-fixture" not in prompt.body.plain
     call = CallShown("run_command", args, "id", "Command refused.", ok=False)
     for expanded in (False, True):
         details = []
         row = format_tool_block(call, expanded=expanded, on_detail=details.append)
         assert "private-fixture" not in row.plain
         assert "private-fixture" not in details[0].plain
+
+
+def test_sensitive_command_skips_editor_history(tmp_path: Path) -> None:
+    history = tmp_path / "history"
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(
+            tmp_path,
+            StatusInfo("work"),
+            history_file=history,
+            on_cycle_mode=lambda: PermissionMode.ASK,
+        )
+        pipe.send_text("first\r")
+        assert editor.prompt() == "first"
+        pipe.send_text("!echo private-fixture | sudo -S true\r")
+        editor.prompt()
+        assert "private-fixture" not in history.read_text()
+
+
+def test_collapsed_password_input_is_masked_before_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        editor = Composer(tmp_path, StatusInfo("work"), on_cycle_mode=lambda: PermissionMode.ASK)
+        commit = Mock()
+        editor.viewport.commit_input = commit
+        suffix = "| sudo -S true\n" + "sample\n" * 6
+        pipe.send_text("!echo private-fixture \x1b[200~" + suffix + "\x1b[201~\r")
+        assert editor.prompt() == "!echo private-fixture " + suffix
+        commit.assert_called_once_with("[redacted]")
+
+
+@pytest.mark.parametrize("key", ["c-m", "c-q", "c-s", "c-x c-s"])
+def test_password_paste_never_becomes_follow_up(key: str) -> None:
+    pending = FollowUps()
+    draft = Buffer()
+    keys = KeyBindings()
+    interrupt = Mock()
+    pending.bind(keys, draft, interrupt)
+    draft.insert_text("echo private-fixture " + pending.pastes.collapse("| sudo -S true\n" * 6))
+    assert "private-fixture" not in pending.label(draft.text, 100)
+    binding = next(item for item in keys.bindings if item.keys == tuple(key.split()))
+    binding.handler(Mock(key_sequence=[Mock(key=key)]))
+    interrupt.assert_not_called()
+    assert not pending.steering()
+    assert not pending.queued

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.keys import Keys
 
+from jarvis.redact import credential_input
 from jarvis.tui.frames import NEWLINE, SEND_NOW
 from jarvis.tui.media import PastedMessage, PasteStore
 from jarvis.tui.viewport import fit
@@ -69,6 +70,8 @@ class FollowUps:
                 text = "Steering · " + str(self.pending[-1])
             elif self.queued:
                 text = f"Queued {len(self.queued)} · " + str(self.queued[0])
+            elif credential_input(self.pastes.expand(draft)):
+                text = "Keep passwords out of chat"
             elif self.pastes.expand(draft).lstrip().startswith(("/", "!")):
                 text = "Command draft · send when idle"
             elif draft:
@@ -83,6 +86,7 @@ class FollowUps:
     def _chat(self, text: str) -> bool:
         return bool(
             text
+            and not credential_input(self.pastes.expand(text))
             and not self.pastes.expand(text).lstrip().startswith(("/", "!"))
             and not (self.status and self.status.media.selected(text))
         )

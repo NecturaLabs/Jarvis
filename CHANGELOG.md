@@ -12,9 +12,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   reads system counters and WSL labels guest readings. The live line shows
   command phases, model progress and time since the last update.
 - Direct checks accept `&&` sequences and stop at the first failure. The CLI
-  masks commands that feed a password to sudo. Project scans have a time budget.
-- CLI updates check compatibility with the installed launcher. The terminal
-  reports a full recovery record before it exits.
+  masks password input to sudo and blocks it in direct terminal commands too.
+  Project scans have a time budget, including scans of empty folders.
+- CLI updates check compatibility with the installed launcher. The CLI
+  warns when the recovery record is full.
 
 - Manual and automatic CLI updates check a separate installation before the
   next launch switches to it. An interruption leaves a complete build available.

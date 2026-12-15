@@ -18,6 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from jarvis.client.timestamps import format_clock
+from jarvis.redact import MARK, credential_input
 from jarvis.tui.console import sanitize_terminal
 from jarvis.tui.pointer import addresses
 
@@ -181,7 +182,7 @@ def print_prompt(console: TuiConsole, raw: str, *, question: bool = True) -> Non
 
 def user_turn(raw: str) -> Turn:
     """Echo the input as it appeared at the prompt."""
-    body = Text(sanitize_terminal(raw))
+    body = Text(MARK if credential_input(raw) else sanitize_terminal(raw))
     for index, url in addresses(body.plain):
         body.stylize(Style(link=url, underline=True), index, index + len(url))
     return Turn(Text("\u276f ", style="bold magenta"), body)

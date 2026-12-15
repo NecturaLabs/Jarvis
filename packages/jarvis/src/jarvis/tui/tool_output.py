@@ -227,7 +227,7 @@ def _step_detail(call: CallShown, content: str) -> Text:
     """Retain bounded, redacted details in memory for /steps, never raw objects."""
     title, summary = tool_badge(call)
     status = "Cancelled" if call.cancelled else "Done" if call.ok else "Failed"
-    line = sanitize_terminal(redact(title + " " + summary))[:180]
+    line = sanitize_terminal(redact(title) + " " + redact(summary))[:180]
     detail = Text(f"{status} · {line}", style="jarvis.tool")
     limit = 8192
     for n, row in enumerate(content[:limit].splitlines(), 1):
