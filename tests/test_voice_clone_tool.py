@@ -372,3 +372,38 @@ def test_exact_prompt_refuses_speech_mask(
     args = ["build", "demo", str(path), "--engine", "pockettts", "--exact-prompt", "--speech-only"]
     assert voice_clone.main(args) == 1
     assert "without selection or processing" in capsys.readouterr().err
+
+
+def test_tune_keeps_the_source_archive_and_tracks_references(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host import pockettts
+
+    source = data_dir / "voices/cloned/demo.npz"
+    source.parent.mkdir(parents=True, mode=0o700)
+    embeddings = np.ones((1, 3, 8), np.float32)
+    meta = {"gain_db": -3.0, "source_sha256": ["a" * 64]}
+    pockettts.save_voice_npz(source, embeddings, meta)
+    original = source.read_bytes()
+    t = np.arange(2 * 24000) / 24000
+    samples = (0.1 * np.sin(t * 1200)).astype(np.float32)
+    monkeypatch.setattr(voice_clone, "pocket_speaker", lambda *_a, **_kw: lambda *_args: samples)
+    checksums = []
+    for n in range(3):
+        pcm = np.rint((samples + 0.1 * np.sin(t * (18000 + n))) * 32767).astype(np.int16)
+        wav = tmp_path / f"clip{n}.wav"
+        voice_clone.recordings.write_wav(wav, pcm, 24000)
+        checksums.append(hashlib.sha256(wav.read_bytes()).hexdigest())
+    args = ["tune", "demo", "clear", *(str(tmp_path / f"clip{i}.wav") for i in range(3))]
+    assert voice_clone.main([*args, "--pause-ms", "240"]) == 0
+    path = source.with_name("clear.npz")
+    result, info = pockettts.load_voice_npz(path)
+    np.testing.assert_array_equal(result, embeddings)
+    assert source.read_bytes() == original
+    assert info["pause_ms"] == 240
+    assert info["gain_db"] == meta["gain_db"]
+    assert info["source_sha256"] == ["a" * 64, *checksums]
+    assert len(info["tone_db"]) == 13
+    assert str(tmp_path) not in json.dumps(info)
+    assert voice_clone.main(args) == 1
+    assert voice_clone.main(["tune", "demo", "new", str(wav), str(wav), str(wav)]) == 1

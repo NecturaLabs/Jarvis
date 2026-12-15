@@ -62,7 +62,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
-| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `vendor/renikud_onnx.py` | Kokoro, BlueTTS v3, and Pocket TTS ONNX speech. | Play audio; download. |
+| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `vendor/renikud_onnx.py` | ONNX synthesis and voice EQ. | Play audio; download. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |

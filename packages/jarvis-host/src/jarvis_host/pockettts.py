@@ -29,6 +29,7 @@ import onnxruntime as ort
 
 from jarvis.files import write_atomic_bytes
 from jarvis.sentences import split_sentences
+from jarvis_host.pocket_tone import Tone
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -446,6 +447,7 @@ class PocketTTS:
         temperature: float | None = None,
         lsd_steps: int | None = None,
         precision: str | None = None,
+        tone: Tone | None = None,
     ) -> None:
         """Load the shared Pocket TTS ONNX bundle and prefill the voice's KV state once.
 
@@ -458,6 +460,7 @@ class PocketTTS:
         else:
             emb = np.asarray(voice, dtype=np.float32)
             meta = {}
+        self._tone = tone if tone is not None else Tone.read(meta)
         raw_prec = precision if precision is not None else meta.get("precision", DEFAULT_PRECISION)
         if not isinstance(raw_prec, str) or raw_prec not in VALID_PRECISIONS:
             allowed = sorted(VALID_PRECISIONS)
@@ -659,7 +662,7 @@ class PocketTTS:
                     parts.append(wav)
         if not parts:
             return np.zeros(0, dtype=np.int16)
-        audio = np.concatenate(parts)
+        audio = self._tone.apply(np.concatenate(parts))
         peak = float(np.abs(audio).max())
         gain = min(self._gain, PEAK_LIMIT / peak) if peak else self._gain
         return (audio * gain * 32767.0).astype(np.int16)

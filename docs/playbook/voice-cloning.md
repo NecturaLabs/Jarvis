@@ -138,6 +138,21 @@ PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent \
 
 `eval` and `say` auto-detect `.npz` vs `.json` voices (or take `--engine pockettts`). Register `.npz` voices under `[audio.pockettts.voices.<name>]` in `config.toml` (see [configuration.md](../configuration.md#custom-pocket-tts-voices)). Pocket TTS runs at `~6.6–7.0×` real-time on CPU (`24 kHz`, English-only; Hebrew replies fall back to BlueTTS automatically).
 
+### Match tone and shorten long pauses
+
+If a Pocket clone sounds muffled, compare it with clean speech from the person who made the recording. Use at least three distinct, single-speaker 16-bit WAVs at 24 kHz or above. Keep the original sample rate. Use training clips for tuning and keep evaluation recordings separate.
+
+```sh
+PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent \
+  uv run python tools/voice_clone.py tune myvoice-pocket myvoice-clear /path/to/clean-training --pause-ms 240
+```
+
+This writes a new Pocket archive. It leaves the source archive and the selected voice alone. The tool compares median energy across 13 bands in the reference clips and four generated lines. It stores a smoothed correction of up to 5 dB per band and adds the reference hashes to the evaluation exclusions. Tuning again replaces the previous curve. The correction preserves RMS level before the playback peak limit. It cannot recover missing frequencies or recreate the speaker's pitch contour.
+
+Omit `--pause-ms` to keep all pauses. A limit of 160 to 1000 ms shortens longer quiet intervals inside a render with a 10 ms crossfade. Listen for clipped breaths and rushed transitions. Compare the same lines, seeds and level before registering the new voice.
+
+### Check the saved voice
+
 To check the saved voice without playback or transcription, run the following command. The host narration command `jarvisctl say` accepts Kokoro voices only.
 
 ```sh

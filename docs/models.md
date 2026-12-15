@@ -1232,6 +1232,9 @@ the sentences before and after it can.
 - Pocket keeps decimals and abbreviations together, expands numeric percent signs and leaves room for
   the last consonant. It trims excess padding around each chunk while keeping pauses within it.
   The prompt sets the pace. The speed control currently has no effect on Pocket.
+  [Optional voice tuning](playbook/voice-cloning.md#match-tone-and-shorten-long-pauses)
+  saves a broad equalization curve and an optional pause limit with a new archive. The host,
+  web playback, sample export and evaluation apply the same settings. Output stays at 24 kHz.
 - A local check on 2026-12-15 used ONNX Runtime 1.32.0 on CPU, mixed precision, temperature 0.50
   and six steps. On 25 English inputs at three seeds each, mean leading silence in the rendered
   audio fell from 553 to 61 ms. Four renders previously ended with energy above −42 dBFS in

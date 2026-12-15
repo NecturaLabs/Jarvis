@@ -20,6 +20,7 @@ from jarvis_host.cloning import pocket
 from jarvis_host.cloning.fit import DEV_VAL_LINES
 from jarvis_host.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
 from jarvis_host.cloning.recordings import Clip
+from jarvis_host.pocket_tone import Tone, spectrum
 from jarvis_host.webchat.profile import change, preferences
 from jarvis_host.webchat.speech import Speech, SpeechError
 
@@ -560,3 +561,73 @@ def test_prompt_budget_ends_inside_nearby_pause(tmp_path: Path, prefix: int) -> 
     prompt, used = PocketEncoder.build_prompt(clips, max_s=prefix + 5)
     assert 4.02 <= used[-1].seconds <= 4.08
     assert np.max(prompt) <= 0.21
+
+
+def test_reference_tone_restores_presence_without_turning_up_the_voice() -> None:
+    def two_bands(rate: int, high: float) -> np.ndarray:
+        t = np.arange(rate * 2) / rate
+        return (0.2 * np.sin(t * 1256.64) + high * np.sin(t * 18849.56)).astype(np.float32)
+
+    ref = spectrum(two_bands(48000, 0.20), 48000)
+    dull = two_bands(24000, 0.06)
+    original = spectrum(dull, 24000)
+    tone = Tone.fit([ref], [original], None)
+    assert max(abs(x) for x in tone.bands) <= 5
+    fixed = tone.apply(dull)
+    assert fixed.shape == dull.shape
+    assert np.mean(fixed**2) == pytest.approx(np.mean(dull**2), rel=0.001)
+    assert spectrum(fixed, 24000)[8] > original[8] + 1.0
+
+
+def test_pocket_pause_limit_preserves_short_gaps_and_both_ends() -> None:
+    voice = np.full(24000, 0.1, np.float32)
+    edge = np.zeros(12000, np.float32)
+    short = np.concatenate([edge, voice, edge[:2400], voice, edge])
+    tone = Tone((), 220)
+    np.testing.assert_array_equal(tone.apply(short), short)
+    long = np.concatenate([edge, voice, edge, voice, edge])
+    actual = tone.apply(long)
+    assert len(actual) == len(long) - len(edge) + 5280
+    np.testing.assert_array_equal(actual[:36000], long[:36000])
+    np.testing.assert_array_equal(actual[-36000:], long[-36000:])
+    np.testing.assert_array_equal(Tone().apply(long), long)
+
+
+@pytest.mark.parametrize(
+    "metadata", [{"tone_db": [0.0]}, {"tone_db": [float("nan")] * 13}, {"pause_ms": 0}]
+)
+def test_invalid_voice_tuning_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata: dict[str, Any]
+) -> None:
+    bundle, _ = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    path = tmp_path / "bad-tone.npz"
+    pockettts.save_voice_npz(path, np.ones((1, 6, 8), dtype=np.float32), metadata)
+    with pytest.raises(ValueError, match=r"tone_db|pause_ms"):
+        pockettts.PocketTTS(tmp_path, path)
+
+
+def test_saved_tone_matches_the_clone_evaluation_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, sessions = _fake_bundle(tmp_path)
+    monkeypatch.setattr(pockettts, "_bundle", lambda _dir, _prec: bundle)
+    t = np.arange(12000) / 24000
+    vowel = (0.25 * np.sin(1000 * t) + 0.1 * np.sin(19000 * t)).astype(np.float32)
+    wave = np.concatenate([vowel, np.zeros(14400, np.float32), vowel])
+    sessions["mimi_dec"].handler = lambda feed: [wave.copy(), feed["mimi_0"]]
+    path = tmp_path / "tuned.npz"
+    meta = {"tone_db": [-2.0] * 6 + [3.0] * 7, "pause_ms": 240, "gain_db": -1.5}
+    emb = np.ones((1, 6, 8), np.float32)
+    pockettts.save_voice_npz(path, emb, meta)
+    live = pockettts.PocketTTS(tmp_path, path).synthesize("Hello.", seed=7)
+    assert len(live) == 24000 + 5760
+    offline = pocket_speaker(tmp_path, gain_db=-1.5, tone=Tone.read(meta))
+    np.testing.assert_array_equal(offline(emb, "Hello.", 7), live.astype(np.float32) / 32768)
+
+
+def test_tone_rejects_insufficient_bandwidth_and_silence() -> None:
+    with pytest.raises(ValueError, match="24 kHz"):
+        spectrum(np.ones(16000, np.float32), 16000)
+    with pytest.raises(ValueError, match="no speech energy"):
+        spectrum(np.zeros(48000, np.float32), 48000)

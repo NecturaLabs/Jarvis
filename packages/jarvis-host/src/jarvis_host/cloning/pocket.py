@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.cloning.judges import Judges
     from jarvis_host.cloning.recordings import Clip
+    from jarvis_host.pocket_tone import Tone
     from jarvis_host.pockettts import PocketTTS
 
 log = logging.getLogger(__name__)
@@ -166,13 +167,14 @@ class PocketEncoder:
         return emb, used
 
 
-def pocket_speaker(
+def pocket_speaker(  # ruff: ignore[too-many-parameters] - saved Pocket inference settings
     model_dir: Path,
     *,
     temperature: float | None = None,
     lsd_steps: int | None = None,
     precision: str | None = None,
     gain_db: float | None = None,
+    tone: Tone | None = None,
 ) -> Callable[[NDArray[np.float32], str, int], NDArray[np.float32]]:
     """Return `(voice_embeddings, text, seed) -> float32 24 kHz audio` with cached KV prefill."""
     from jarvis_host.pockettts import PocketTTS
@@ -189,6 +191,7 @@ def pocket_speaker(
                 model_dir,
                 emb,
                 gain_db=gain_db,
+                tone=tone,
                 temperature=temperature,
                 lsd_steps=lsd_steps,
                 precision=precision,

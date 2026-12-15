@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The voice cloning tool can match the frequency balance of a Pocket voice to clean reference
+  recordings and shorten long pauses. `tune` saves a new voice and leaves the original intact.
+
 - Pocket TTS preserves decimals and abbreviations, speaks percentages in full and trims
   excess silence around each chunk. Cloning can replay a prepared WAV, adjust the cleaning
   mix and compare pitch ranges against a reference over multiple takes. Evaluation rejects

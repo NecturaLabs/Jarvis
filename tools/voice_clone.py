@@ -43,6 +43,7 @@ from jarvis_host.cli.run import transcribers
 from jarvis_host.cloning import recordings
 from jarvis_host.cloning.fit import (
     HEARD,
+    TEST_LINES,
     Mark,
     calibrate_gain_db,
     evaluate,
@@ -78,6 +79,7 @@ from jarvis_host.cloning.voice import (
     enough,
     read_style,
 )
+from jarvis_host.pocket_tone import Tone, spectrum
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -90,6 +92,7 @@ _ACCENTS: dict[str, str] = {"us": "en-us", "gb": "en-gb-x-rp", "british": "en-gb
 _CONSENSUS_THRESHOLDS: tuple[float, ...] = (0.72, 0.68)  # CAM++ and ResNet34 minimum agreement
 _MIN_SCHEDULE_LEN = 2
 _MIN_PROMPT_S = 2.0
+_MIN_TONE_FILES = 3
 _MAX_PREPARED_S = 30.0
 
 
@@ -512,6 +515,59 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
     print(f"wrote {target}, clips used: {len(used)} (gain_db={gain_db:+.2f})")
 
 
+def _tone_targets(files: list[Path]) -> list[NDArray[np.float64]]:
+    targets = []
+    for path in files:
+        clip = recordings.ready(path, None, strip_pauses=False)
+        if not recordings.enough_speech(clip):
+            msg = f"too little speech for tone matching in {path}"
+            raise CloneError(msg)
+        targets.append(spectrum(clip.samples, clip.rate))
+    if len(targets) < _MIN_TONE_FILES:
+        msg = "tune needs at least three distinct clean reference WAVs"
+        raise CloneError(msg)
+    return targets
+
+
+def tune(args: argparse.Namespace, data_dir: Path) -> None:
+    """Match a Pocket voice to clean training audio, keeping the original archive.
+
+    Raises:
+        CloneError: The output exists or the original source list is malformed.
+    """
+    from jarvis_host import pockettts
+
+    source = _voice_file(data_dir, args.name, "pockettts")
+    target = _voice_file(data_dir, args.output, "pockettts")
+    if target.exists():
+        msg = f"voice already exists: {args.output}"
+        raise CloneError(msg)
+    emb, meta = pockettts.load_voice_npz(source)
+    previous = meta.get("source_sha256", [])
+    if not isinstance(previous, list) or not all(isinstance(item, str) for item in previous):
+        msg = "invalid source fingerprints in voice file"
+        raise CloneError(msg)
+    files, hashes = _build_inputs(args)
+    reference = _tone_targets(files)
+    # Always measure the unfiltered decoder. Re-tuning replaces the old curve.
+    speak = pocket_speaker(
+        data_dir / POCKETTTS,
+        temperature=meta.get("temperature"),
+        lsd_steps=meta.get("lsd_steps"),
+        precision=meta.get("precision"),
+        gain_db=meta.get("gain_db"),
+    )
+    rendered = [spectrum(speak(emb, line, 0), POCKET_RATE) for line in TEST_LINES]
+    tone = Tone.fit(reference, rendered, args.pause_ms)
+    meta.update(
+        tone_db=list(tone.bands),
+        pause_ms=tone.pause_ms,
+        source_sha256=list(dict.fromkeys([*previous, *hashes])),
+    )
+    pockettts.save_voice_npz(target, emb, meta)
+    print(f"wrote {target}, tone matched to {len(files)} recordings")
+
+
 def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-many-locals]
     """Speak each sentence in the voice and write them as one WAV file.
 
@@ -540,6 +596,7 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-m
             lsd_steps=args.lsd_steps if args.lsd_steps is not None else meta.get("lsd_steps"),
             precision=args.precision if args.precision is not None else meta.get("precision"),
             gain_db=meta.get("gain_db"),
+            tone=Tone.read(meta),
         )
         booth = Booth(
             speak_fn,
@@ -657,6 +714,7 @@ def eval_voice(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignor
             lsd_steps=args.lsd_steps if args.lsd_steps is not None else meta.get("lsd_steps"),
             precision=args.precision if args.precision is not None else meta.get("precision"),
             gain_db=meta.get("gain_db"),
+            tone=Tone.read(meta),
         )
         report = evaluate(emb, speak_fn, judges, clips, hear=hear, rate=POCKET_RATE, runs=args.runs)
     else:
@@ -797,6 +855,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     )
     _add_inference_flags(made)
     made.set_defaults(run=build)
+    tuned = sub.add_parser("tune", help="match Pocket tone to clean training WAVs in a new voice")
+    tuned.add_argument("name", help="existing Pocket voice")
+    tuned.add_argument("output", help="new Pocket voice name")
+    tuned.add_argument("recordings", nargs="+", type=Path, help="clean reference WAVs or folders")
+    tuned.add_argument("--pause-ms", type=int, help="limit long internal pauses to 160 to 1000 ms")
+    tuned.set_defaults(run=tune, mic=False, pc=False)
     ranked = sub.add_parser("rank", help="list recordings, the best sounding first")
     ranked.set_defaults(run=rank)
     checked = sub.add_parser("eval", help="score a built voice in live single-take mode")
