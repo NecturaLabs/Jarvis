@@ -412,7 +412,7 @@ class AgentWords(AgentLongRun):
         deed in two clauses.
         """
         missed = missed_actions(turn)
-        deeds = claimed_deeds(reply, worked=self._registry.client and turn.worked and not missed)
+        deeds = claimed_deeds(reply, worked=self._registry.client and turn.worked and not turn.lost)
         if not deeds or (not missed and deeds <= turn.wins):
             return reply
         if turn.nudged:

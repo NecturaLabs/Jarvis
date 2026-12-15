@@ -133,6 +133,23 @@ def test_completion_lead_cannot_hide_a_failed_command(runtime: ClientRuntime) ->
     assert runtime.model.chat.call_count == 5
 
 
+def test_completion_lead_cannot_hide_a_second_failed_edit(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    other = runtime.folder / "other.py"
+    other.write_text("different")
+    second: Call = ("write_file", {**EDIT[1], "path": "other.py"})
+    final = "Done. I edited other.py."
+    correction = "The second edit failed."
+    runtime.model.chat = _script(
+        READ, EDIT, ("read_file", {"path": "other.py"}), second, final=final, correction=correction
+    )
+    assert runtime.agent.handle("Repair both files", Hooks()) == correction
+    assert (runtime.folder / "widget.py").read_bytes() == b"new\r\nkeep\r\n"
+    assert other.read_text() == "different"
+    assert isinstance(runtime.model.chat, Mock)
+    assert runtime.model.chat.call_count == 6
+
+
 @pytest.mark.parametrize("mode", ["ask", "auto", "yolo"])
 @pytest.mark.parametrize("source", ["list", "first", "later", "owner", "read"])
 def test_real_gate_edits_discovered_file(runtime: ClientRuntime, mode: str, source: str) -> None:
