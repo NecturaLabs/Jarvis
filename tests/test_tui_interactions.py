@@ -1105,12 +1105,15 @@ def test_inline_steps_keep_updates_and_fold_by_operation(tmp_path: Path) -> None
     text = frames.opening or ""
     assert text.count("Checking the inputs.") == 1
     assert text.index("Ran 2 shell commands") < text.index("Checking sources.")
-    assert "2 pages" in text
+    assert "Read web sources" in text
+    assert "2 pages" not in text
     assert "echo 1" not in text
     assert len(status.steps) == 4
     frames.toggle_details()
     frames.show_history(35)
     assert "echo 1" in (frames.opening or "")
+    assert "https://example.org/0" in (frames.opening or "")
+    assert "https://example.org/1" in (frames.opening or "")
     frames.toggle_details()
     frames.show_history(35)
     assert frames.opening == text
@@ -1158,6 +1161,17 @@ def test_timed_local_work_summary_preserves_failures_and_boundaries(tmp_path: Pa
     assert "Thought for 3s, 1 directory, 1 shell command · 1 failed" in text
     assert "Ran 1 shell command" in text
     assert "Thought for 2s\n\n● Finished." in text
+
+
+def test_search_and_page_reads_share_one_search_summary() -> None:
+    group = ToolGroup("web_read")
+    for op in ("web_read", "web_search", "web_read", "web_search"):
+        assert group.accepts(op)
+        ok = op == "web_search"
+        group.add(CallShown(op, {}, "id", "result", ok=ok), Text(), Text("hit" if ok else "failed"))
+    assert group.render(expanded=False).plain.strip() == "Ran 2 web searches  (Ctrl+O)"
+    assert group.render(expanded=True).plain.split() == ["failed", "hit", "failed", "hit"]
+    assert not group.accepts("run_command")
 
 
 def test_blocked_group_does_not_claim_execution() -> None:

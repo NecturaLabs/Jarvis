@@ -32,12 +32,32 @@ class PermissionMode(StrEnum):
     def description(self) -> str:
         """Explain the current permissions beside the mode in the footer."""
         return {
-            PermissionMode.READ_ONLY: "Inspect only",
-            PermissionMode.ASK: "Review changes",
-            PermissionMode.AUTO_EDIT: "Review most commands",
-            PermissionMode.PLAN: "Research without changes",
-            PermissionMode.YOLO: "Skip local prompts",
-            PermissionMode.YOLOFR: "No local prompts or repeat limits",
+            PermissionMode.READ_ONLY: "Read files only",
+            PermissionMode.ASK: "Asks before edits and most commands",
+            PermissionMode.AUTO_EDIT: "Edits files, asks before most commands",
+            PermissionMode.PLAN: "Proposes steps, no edits or commands",
+            PermissionMode.YOLO: "No local prompts, skips repeats",
+            PermissionMode.YOLOFR: "No local prompts, allows repeats",
+        }[self]
+
+    @property
+    def help_text(self) -> str:
+        """Show what happens when an action needs permission."""
+        return {
+            PermissionMode.READ_ONLY: "Inspect files without editing them or running commands.",
+            PermissionMode.ASK: "Approve edits and most commands. Simple reads run automatically.",
+            PermissionMode.AUTO_EDIT: (
+                "File edits and simple file commands run automatically. Other commands ask first."
+            ),
+            PermissionMode.PLAN: "Research and suggest steps. Switch modes to make changes.",
+            PermissionMode.YOLO: (
+                "Run local edits and commands without asking. Skip duplicates and check where "
+                "instructions came from."
+            ),
+            PermissionMode.YOLOFR: (
+                "Run local actions without asking, even repeats and instructions from websites. "
+                "Remote permissions stay the same."
+            ),
         }[self]
 
     @property

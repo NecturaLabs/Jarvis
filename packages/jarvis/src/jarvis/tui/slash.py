@@ -212,7 +212,7 @@ def _show_help(ctx: SlashContext) -> None:
     ctx.console.print(table)
     modes = Table.grid(padding=(0, 2))
     for mode in PermissionMode:
-        modes.add_row(Text(mode.label, style=mode.style), Text(mode.description))
+        modes.add_row(Text(mode.label, style=mode.style), Text(mode.help_text))
     ctx.console.print(modes)
     ptt = ctx.status.ptt_key.replace("c-", "CTRL+").upper()
     keys = Text("Keys  ", style="jarvis.muted")

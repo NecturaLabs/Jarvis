@@ -287,8 +287,8 @@ Successful commands, guides, site launches and previews keep their output in `/s
 Unverified previews also keep detailed measurements there.
 Related local reads, searches, directory listings and commands share a summary
 with their counts, time spent thinking and any failures. A progress message
-starts a new group. Writes stay separate. Consecutive reads of web pages
-group together, apart from local work and web searches.
+starts a new group. Writes stay separate. Consecutive web searches and page reads share one summary. It counts
+searches only. Expand it to see the links and any failed reads.
 Click a summary to expand it. Click the first line of the details to collapse it.
 Ctrl+O toggles all details,
 including during a reply. Only links in user messages and replies open on click.

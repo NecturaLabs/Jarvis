@@ -504,3 +504,12 @@ def test_mode_explanation_preserves_test_and_context_readings() -> None:
     line = "".join(part[1] for part in status.session_line(65))
     assert "CTX 45%" in line
     assert "Local 222 passed" in line
+
+
+def test_mode_hints_explain_approval_and_repeats() -> None:
+    assert "edits and most commands" in PermissionMode.ASK.description
+    assert "asks" in PermissionMode.AUTO_EDIT.description.lower()
+    assert "no edits or commands" in PermissionMode.PLAN.description.lower()
+    assert "skips repeats" in PermissionMode.YOLO.description
+    assert "allows repeats" in PermissionMode.YOLOFR.description
+    assert "websites" in PermissionMode.YOLOFR.help_text

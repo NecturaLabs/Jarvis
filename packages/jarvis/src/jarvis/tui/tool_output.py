@@ -303,10 +303,9 @@ _LOCAL_ACTIONS = {
     "read_file": ("read", "file", "files"),
     "run_command": ("ran", "shell command", "shell commands"),
 }
+_RESEARCH = {"web_read", "web_search"}
 _WEB_ACTIONS = {
-    "web_read": ("read", "page", "pages"),
     "reddit_read": ("read", "thread", "threads"),
-    "web_search": ("ran", "web search", "web searches"),
     "reddit_search": ("ran", "Reddit search", "Reddit searches"),
 }
 
@@ -317,6 +316,8 @@ class ToolGroup:
     def __init__(self, op: str, thought: int = 0) -> None:
         """Start a new burst with the first completed tool."""
         self.kind = "local" if op in _LOCAL_ACTIONS else op
+        if op in _RESEARCH:
+            self.kind = "research"
         self.thought = thought if self.kind == "local" else 0
         self.counts: dict[str, int] = {}
         self.outcomes: dict[str, int] = {}
@@ -325,6 +326,8 @@ class ToolGroup:
 
     def accepts(self, op: str) -> bool:
         """Keep writes and unrelated tools separate from investigation and web groups."""
+        if self.kind == "research":
+            return op in _RESEARCH
         return (self.kind == "local" and op in _LOCAL_ACTIONS) or (
             op in _WEB_ACTIONS and self.kind == op
         )
@@ -342,6 +345,8 @@ class ToolGroup:
         """Report attempts and failures without hiding individual outcomes on expansion."""
         if expanded:
             return Text("\n\n").join(self.details)
+        if self.kind == "research":
+            return self._research_summary()
         if self.kind != "local" and len(self.details) == 1:
             return self.single
         actions = _LOCAL_ACTIONS if self.kind == "local" else _WEB_ACTIONS
@@ -354,5 +359,18 @@ class ToolGroup:
         summary = Text("  " + label[:1].upper() + label[1:], style="jarvis.muted")
         for status, count in self.outcomes.items():
             summary.append(f" · {count} {status}", style="not dim red")
+        summary.append("  (Ctrl+O)", style="dim")
+        return summary
+
+    def _research_summary(self) -> Text:
+        """Count searches once across intervening reads. Keep each result in the details."""
+        searches = self.counts.get("web_search", 0)
+        if searches:
+            label = "Ran 1 web search" if searches == 1 else f"Ran {searches} web searches"
+        else:
+            label = "Read web sources"
+        if sum(self.outcomes.values()) == len(self.details):
+            label = "Web search failed" if searches else "Web read failed"
+        summary = Text("  " + label, style="jarvis.muted")
         summary.append("  (Ctrl+O)", style="dim")
         return summary
