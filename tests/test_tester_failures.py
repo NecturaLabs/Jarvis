@@ -602,3 +602,194 @@ def test_warning_output_error_does_not_interrupt_generation() -> None:
     assert pieces == ["ok"]
     send.assert_called_once()
     warning.assert_called_once()
+
+
+def test_dynamic_page_uses_indexed_public_links_without_query(tmp_path: Path) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if request.url.path.endswith("/read"):
+            return httpx.Response(
+                200,
+                json={"ok": False, "text": "This page has no readable text. Try another source."},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "text": "1. Release notes\n   https://example.org/news/update/123\n   Details",
+            },
+        )
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": "https://example.org/news/update?private=unused#fragment"})
+    assert result.ok
+    assert result.origin == Origin.WEB
+    assert "snippets" in result.text
+    assert "Release notes" in result.text
+    assert calls[-1]["query"].startswith("site:example.org/news/update")
+    assert "unused" not in str(calls[-1])
+    assert "fragment" not in str(calls[-1])
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://name@site.example/news",
+        "https://site.example:8443/news",
+        "https://127.0.0.1/news",
+        "https://host.local/news",
+        "https://host.internal/news",
+        "https://site.example/share/token123",
+        "https://site.example/notes/a%2Fb",
+        "https://site.example/news/%2Fhidden",
+        "https://old.reddit.com/r/private/unlisted/",
+    ],
+)
+def test_dynamic_page_does_not_search_private_addresses(tmp_path: Path, address: str) -> None:
+    creds.save(SAVED)
+    send = Mock(
+        return_value=httpx.Response(
+            200, json={"ok": False, "text": "This page has no readable text."}
+        )
+    )
+    opts = RuntimeOptions(transport=httpx.MockTransport(send))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    assert not op.run({"url": address}).ok
+    send.assert_called_once()
+
+
+@pytest.mark.parametrize("disable_search", [True, False])
+def test_dynamic_page_keeps_search_boundaries(tmp_path: Path, *, disable_search: bool) -> None:
+    creds.save(SAVED)
+    cfg = config.Config()
+    if disable_search:
+        cfg.boundaries.classes["web_search"] = "deny"
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if request.url.path.endswith("/read"):
+            return httpx.Response(
+                200, json={"ok": False, "text": "This page has no readable text."}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "text": (
+                    "1. Other site\n   https://example.org.evil.test/news/update/123\n"
+                    "   Wrong site\n2. Other section\n   https://example.org/news/updates/123\n"
+                    "   Wrong path"
+                ),
+            },
+        )
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, cfg=cfg, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": "https://example.org/news/update", "find": "private phrase"})
+    assert not result.ok
+    assert "Wrong" not in result.text
+    assert len(calls) == (1 if disable_search else 2)
+    if not disable_search:
+        assert "private phrase" not in str(calls[-1])
+        assert "after:" in calls[-1]["query"]
+
+
+def test_dynamic_article_keeps_only_its_own_entry(tmp_path: Path) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if request.url.path.endswith("/read"):
+            return httpx.Response(
+                200, json={"ok": False, "text": "This page has no readable text."}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "text": (
+                    "Results for 'query':\n"
+                    "1. Older\n   https://example.org/product/news/update/112/old\n   Wrong item\n"
+                    "2. Release\n   https://example.org/product/news/update/11/name\n   New details"
+                ),
+            },
+        )
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": "https://example.org/product/news/update/11/private-slug"})
+    assert result.ok
+    assert "New details" in result.text
+    assert "Wrong item" not in result.text
+    assert calls[-1]["query"] == "site:example.org/product/news/update/11"
+    assert "private-slug" not in str(calls[-1])
+    assert "after:" not in calls[-1]["query"]
+    assert len(calls) == 2
+
+
+def test_dynamic_page_stops_at_search_limit(tmp_path: Path) -> None:
+    creds.save(SAVED)
+    requests = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path.endswith("/read"):
+            return httpx.Response(
+                200, json={"ok": False, "text": "This page has no readable text."}
+            )
+        return httpx.Response(429, json={"error": {"message": "Usage limit reached"}})
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": "https://example.org/blog"})
+    assert not result.ok
+    assert "Usage limit reached" in result.text
+    assert requests == ["/gateway/v1/web/read", "/gateway/v1/web/search"]
+
+
+def test_dynamic_listing_recovers_when_engines_reject_path_query(tmp_path: Path) -> None:
+    creds.save(SAVED)
+    calls = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        args = json.loads(request.content)
+        calls.append(args)
+        if request.url.path.endswith("/read"):
+            return httpx.Response(
+                200, json={"ok": False, "text": "This page has no readable text."}
+            )
+        if "after:" in args["query"]:
+            return httpx.Response(
+                200, json={"ok": False, "text": "Search is unavailable right now."}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "text": (
+                    "1. Other\n   https://example.org/product/news/other\n   Wrong section\n"
+                    "2. Update\n   https://example.org/product/news/update/5\n   Release notes"
+                ),
+            },
+        )
+
+    opts = RuntimeOptions(transport=httpx.MockTransport(gateway))
+    op = build_tester_runtime(tmp_path, options=opts).registry.get("web_read")
+    assert op
+    result = op.run({"url": "https://example.org/product/news/update?secret=1", "find": "private"})
+    assert result.ok
+    assert "Release notes" in result.text
+    assert "Wrong section" not in result.text
+    assert len(calls) == 3
+    assert calls[-1] == {"query": "site:example.org product news update patch notes", "count": 5}

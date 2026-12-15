@@ -71,13 +71,17 @@ _INPUT_STYLE = Style.from_dict(
         "prompt": "ansimagenta bold",
         "suggestion": "ansicyan bold noreverse",
         "mark": "ansicyan",
+        "question": "bg:ansibrightblack ansiwhite",
         "selected": "bg:#5f5f87 #ffffff nodim noreverse",
     }
 )
 
 
 _TRUE_COLOR_STYLE = Style(
-    [*_INPUT_STYLE.style_rules, ("selected", "bg:#383354 #eeeaff nodim noreverse")]
+    [
+        *_INPUT_STYLE.style_rules,
+        ("selected", "bg:#383354 #eeeaff nodim noreverse"),
+    ]
 )
 
 
@@ -148,13 +152,24 @@ def prompt_top(status: StatusInfo | None) -> HSplit:
         if not isinstance(output, FrameOutput) or not output.status:
             return FormattedText()
         width = output.get_size().columns
+        if output.offset:
+            label = " Jump to bottom (Ctrl+End) ↓ "
+            if width < get_cwidth(label):
+                label = " Ctrl+End ↓ "
+            text = fit(label, width)
+            style = "" if no_color_enabled() else "class:question bold"
+            return FormattedText([("", " " * ((width - get_cwidth(text)) // 2)), (style, text)])
         text = fit(output.pointer.notice(), width - 2)
         if not text:
             return FormattedText()
         return FormattedText([("class:suggestion", " " * (width - get_cwidth(text) - 2) + text)])
 
     def label() -> FormattedText:
-        return title_rule(status.title if status else "", get_app().output.get_size().columns)
+        output = get_app().output
+        title = status.title if status else ""
+        if isinstance(output, FrameOutput) and output.offset:
+            title = output.pointer.notice() or title
+        return title_rule(title, output.get_size().columns)
 
     return HSplit(
         [
@@ -317,7 +332,7 @@ class InlineRows(HSplit):
             if isinstance(output, FrameOutput) and output.opening:
                 if (
                     output.wrapped is None
-                    or len(output.wrapped) < output.view_rows
+                    or output.total_rows < output.view_rows
                     or output.history_gap
                 ):
                     result.append(("", "\n"))
@@ -416,11 +431,16 @@ class InlineRows(HSplit):
         super().write_to_screen(screen, mouse_handlers, area, parent_style, erase_bg, z_index)
         if isinstance(output, FrameOutput) and output.status:
             gap = (
-                output.wrapped is None
-                or len(output.wrapped) < output.view_rows
-                or output.history_gap
+                output.wrapped is None or output.total_rows < output.view_rows or output.history_gap
             )
             top = pos.ypos + (_banner_rows() or int(height >= RULE_HEIGHT)) + int(gap)
+            if offset and not no_color_enabled():
+                for index in output.highlights:
+                    if top + index < area.ypos:
+                        row = screen.data_buffer[top + index]
+                        for column in range(pos.width):
+                            cell = row[column]
+                            row[column] = Char(cell.char, "class:question " + cell.style)
             output.pointer.draw(
                 screen, pos.width, top, output.opening if offset and output.opening else ""
             )
@@ -522,23 +542,24 @@ class PromptViewport:
         frames = self.console.frames
         if not frames and self.console.is_tty and windows_terminal():
             # Rich batches long native Windows writes and handles non-VT consoles.
-            self.console.rich.print(reply, width=min(104, self._width()))
+            self.console.rich.print(reply, width=self._width())
             self.console.rich.print()
             return
-        timing = ""
-        if frames and frames.transcript is not None and isinstance(reply, Turn) and reply.timing:
-            # Store the footer as one logical row. FrameOutput wraps it to the current width.
-            timing = reply.timing
-            reply = replace(reply, timing="")
-        with self.console.transcript.capture() as capture:
-            self.console.transcript.print(reply, width=min(104, self._width()))
-        with self.console.sync_frame():
-            lines = [line.rstrip(" ") for line in capture.get().splitlines()]
-            if timing and frames and frames.transcript is not None:
-                frames.timing_rows[len(frames.transcript) + len(lines)] = timing
+        if frames and frames.transcript is not None and isinstance(reply, Turn):
+            body = replace(reply, timing="")
+            self.console.responsive(lambda: body, from_stream=True)
+            if timing := reply.timing:
+                self.console.commit("\n")
+                frames.timing_rows[len(frames.transcript)] = timing
                 with self.console.transcript.capture() as footer:
                     self.console.transcript.print(Text("  " + timing, style="dim"), soft_wrap=True)
-                lines.append(footer.get().rstrip("\n"))
+                self.console.commit(footer.get())
+            self.console.commit("\n")
+            return
+        with self.console.transcript.capture() as capture:
+            self.console.transcript.print(reply, width=self._width())
+        with self.console.sync_frame():
+            lines = [line.rstrip(" ") for line in capture.get().splitlines()]
             self.console.commit("\n".join(lines) + "\n\n")
 
     def commit_input(self, raw: str) -> None:

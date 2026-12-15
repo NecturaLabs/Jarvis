@@ -32,7 +32,7 @@ from jarvis.client.cli import CliContext
 from jarvis.tui import activity, app, composer, tool_output, viewport
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.footer import StatusInfo
-from jarvis.tui.frames import FrameOutput
+from jarvis.tui.frames import FrameOutput, terminal
 from jarvis.tui.live import TurnRunner
 from jarvis.tui.picker import Choice, Menu
 from jarvis.tui.transcript import preview_lines
@@ -384,3 +384,26 @@ def test_native_windows_sends_long_replies_through_rich_in_batches(
         view.show_reply(Text("line of output\n" * 3000 + "done"))
     assert stream.getvalue() == "line of output\n" * 3000 + "done\n\n"
     assert max(len(call.args[0]) for call in writes.call_args_list) < 32768
+
+
+def test_native_vt_chat_uses_windows_console_for_scroll_and_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+
+    native = Mock(spec=DummyOutput)
+    native.get_size.return_value = Size(rows=20, columns=79)
+    native.vt100_output = Mock()
+    stream = Mock(spec=io.StringIO)
+    stream.isatty.return_value = True
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=native):
+        monkeypatch.setattr(sys, "platform", "win32")
+        with terminal(stream) as output:
+            assert isinstance(output, FrameOutput)
+            output.start_chat(StatusInfo("project"))
+            assert output.get_size().columns == 79
+            output.write_raw("check")
+            output.flush()
+            native.write_raw.assert_called_with("check")
+            native.flush.assert_called()

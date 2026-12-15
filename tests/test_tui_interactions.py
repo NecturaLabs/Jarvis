@@ -25,7 +25,7 @@ from rich.text import Text
 from jarvis import calc, config
 from jarvis.agent import CallShown, Progress
 from jarvis.client.client import GatewayError
-from jarvis.client.gate import CommandGate, file_operations, run_local_command
+from jarvis.client.gate import CommandGate, file_operations, run_local_command, shell_operation
 from jarvis.tui import activity, picker
 from jarvis.tui.composer import Composer
 from jarvis.tui.console import TuiConsole
@@ -36,6 +36,7 @@ from jarvis.tui.live import TurnRunner, format_tool_block
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
+from jarvis.tui.tool_output import ToolGroup
 from jarvis.tui.transcript import duration, preview_lines, rate_label, reply_turn, user_turn
 
 if TYPE_CHECKING:
@@ -510,8 +511,10 @@ def test_compact_turns_reserve_space_for_text_and_share_one_clock() -> None:
     assert (
         rows[0].index("Hello there") == rows[1].index("Welcome") == rows[-1].index("Done in") == 2
     )
-    assert len(rows) == 4
-    assert all(row.startswith("  ") for row in rows[2:])
+    assert len(rows) == 5
+    assert not rows[-2]
+    assert rows[2].startswith("  ")
+    assert rows[-1].startswith("  ")
     assert rows[-1].strip() == "Done in 1.62s · 89.0 TPS · 12:05 PM"
     assert stream.getvalue().count("PM") == 1
 
@@ -1045,3 +1048,173 @@ def test_numeric_operators_survive_markdown() -> None:
 @pytest.mark.parametrize("marker", ["*", "**"])
 def test_emphasized_numeric_operators(expression: str, marker: str) -> None:
     assert preview_lines(f"{marker}Cost: {expression}{marker}", 90, "") == [f"● Cost: {expression}"]
+
+
+def test_full_width_and_timing_gap() -> None:
+    assert len(preview_lines("word " * 26, 150, "")) == 1
+    output = io.StringIO()
+    console = TuiConsole(file=output)
+    console.print(reply_turn("Answer", "", links=False, clock="1 PM", elapsed=3))
+    assert "Answer\n\n  Done" in output.getvalue()
+
+
+def test_live_scroll_keeps_position_and_follows_again() -> None:
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=16, columns=60), term="xterm")
+    output.start_chat(StatusInfo("work"))
+    output.stream_rows = [f"part {i}\n" for i in range(20)]
+    output.show_history(6)
+    output.scroll(1)
+    output.show_history(6)
+    assert output.offset == 1
+    previous = output.opening
+    output.stream_rows.append("another\n")
+    output.show_history(6)
+    assert output.opening == previous
+    output.scroll(-2)
+    output.show_history(6)
+    assert output.offset == 0
+    assert "another" in (output.opening or "")
+
+
+def test_inline_steps_keep_updates_and_fold_by_operation(tmp_path: Path) -> None:
+    status = StatusInfo("work")
+    frames = FrameOutput(io.StringIO(), lambda: Size(rows=32, columns=120), term="xterm")
+    frames.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    console.frames = frames
+    agent = Mock()
+
+    def work(_text: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        assert hooks.preview
+        hooks.preview("Checking the inputs.")
+        for index in range(2):
+            hooks.call_shown(
+                CallShown("run_command", {"command": f"echo {index}"}, str(index), "ok")
+            )
+        hooks.preview("Checking sources.")
+        for index in range(2):
+            hooks.call_shown(
+                CallShown("web_read", {"url": f"https://example.org/{index}"}, str(index), "page")
+            )
+        return "Finished."
+
+    agent.handle.side_effect = work
+    TurnRunner(console, tmp_path, status=status).run(agent, "review")
+    frames.show_history(35)
+    text = frames.opening or ""
+    assert text.count("Checking the inputs.") == 1
+    assert text.index("Ran 2 shell commands") < text.index("Checking sources.")
+    assert "2 pages" in text
+    assert "echo 1" not in text
+    assert len(status.steps) == 4
+    frames.toggle_details()
+    frames.show_history(35)
+    assert "echo 1" in (frames.opening or "")
+    frames.toggle_details()
+    frames.show_history(35)
+    assert frames.opening == text
+
+
+def test_list_follows_its_label_without_an_empty_row() -> None:
+    rows = preview_lines("Intro.\n\n**Links:**\n\n- first\n- second\n\n## More\n\n- last", 95, "")
+    assert "first" in rows[rows.index("  Links:") + 1]
+    assert "last" in rows[rows.index("  More") + 1]
+
+
+def test_missing_executable_is_a_failed_check_not_an_approval(tmp_path: Path) -> None:
+    gate = CommandGate(yolo=True)
+    operation = shell_operation(tmp_path, gate)
+    result = operation.run({"mode": "check", "command": "missing-fixture-tool"})
+    assert not result.ok
+    assert result.category == "failed"
+    assert not result.dispatched
+
+
+def test_timed_local_work_summary_preserves_failures_and_boundaries(tmp_path: Path) -> None:
+    status = StatusInfo("project")
+    frames = FrameOutput(io.StringIO(), lambda: Size(rows=40, columns=120), term="xterm")
+    frames.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    console.frames = frames
+    agent = Mock()
+
+    def work(_text: str, hooks: Hooks) -> str:
+        assert hooks.call_shown
+        assert hooks.progress
+        assert hooks.preview
+        hooks.progress(Progress("thinking", 8, 3))
+        hooks.call_shown(CallShown("list_files", {}, "1", "test"))
+        hooks.call_shown(CallShown("run_command", {"command": "test"}, "2", "failed", ok=False))
+        hooks.preview("One check needs another look.")
+        hooks.call_shown(CallShown("run_command", {"command": "second"}, "3", "ok"))
+        hooks.progress(Progress("thinking", 18, 2))
+        return "Finished."
+
+    agent.handle.side_effect = work
+    TurnRunner(console, tmp_path, status=status).run(agent, "review")
+    frames.show_history(30)
+    text = frames.opening or ""
+    assert "Thought for 3s, 1 directory, 1 shell command · 1 failed" in text
+    assert "Ran 1 shell command" in text
+    assert "Thought for 2s\n\n● Finished." in text
+
+
+def test_blocked_group_does_not_claim_execution() -> None:
+    group = ToolGroup("run_command")
+    group.add(CallShown("run_command", {}, "1", "no", ok=False, reason="denied"), Text(), Text())
+    summary = group.render(expanded=False).plain
+    assert "1 shell command · 1 blocked" in summary
+    assert "Ran" not in summary
+
+
+@pytest.mark.parametrize("handoff", ["read", "done"])
+def test_scrolled_stream_handoff_preserves_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handoff: str
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    status = StatusInfo("work")
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=20, columns=70), term="xterm")
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    console.frames = output
+    runner = TurnRunner(console, tmp_path, status=status)
+    agent = Mock()
+    before: list[str] = []
+    scrolled = threading.Event()
+    advanced = threading.Event()
+    original = output.show_history
+    preview = "\n\n".join(f"Update {i}" for i in range(30))
+
+    def watch(rows: int) -> None:
+        original(rows)
+        if not before and "Update 29" in (output.opening or ""):
+            output.scroll(8)
+            original(rows)
+            before.append(output.opening or "")
+            scrolled.set()
+            assert advanced.wait(3)
+
+    def work(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress
+        assert hooks.preview
+        assert hooks.call_shown
+        hooks.progress(Progress("thinking", 12, 3))
+        hooks.preview(preview)
+        assert scrolled.wait(3)
+        if handoff == "read":
+            hooks.call_shown(CallShown("read_file", {"path": "notes"}, "1"))
+            hooks.call_shown(CallShown("read_file", {"path": "notes"}, "1", "ok"))
+        advanced.set()
+        return preview if handoff == "done" else "Finished."
+
+    monkeypatch.setattr(output, "show_history", watch)
+    agent.handle.side_effect = work
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        result = runner.run(agent, "review")
+    assert not result.error
+    original(output.view_rows)
+    assert before
+    assert output.opening == before[0]
+    assert output.offset > 0

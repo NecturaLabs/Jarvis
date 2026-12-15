@@ -112,7 +112,7 @@ class TesterRuntime:
     """Assembled user CLI runtime: agent, gateway model, session, workspace, and Spotify client."""
 
     agent: Agent
-    registry: Registry
+    registry: coding.ProjectRegistry
     model: GatewayModel
     session: TokenSession
     workspace: RemoteWorkspaceClient
@@ -146,7 +146,7 @@ def _project_guidance(registry: Registry) -> list[str]:
             "Split long files from the start. Write one short section per response, "
             "about 40 lines or fewer for long lines. Wait for the result. Use mode=create "
             "then mode=append without repeating earlier chunks. "
-            "Paths from shell output can block edits. Before mode=edit read the entire file "
+            "Before mode=edit read the entire file "
             "with read_file unless you just created it. Use one unique exact match. "
             "Reread stale files. "
             "After a denied edit, stop changes and commands. Report unfinished work."
@@ -175,7 +175,12 @@ def _project_guidance(registry: Registry) -> list[str]:
             "Use each fresh handle once. No build command is needed for plain HTML."
         )
     if registry.get("run_command"):
+        system = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}.get(
+            sys.platform, sys.platform
+        )
+        shell = "cmd.exe" if sys.platform == "win32" else "/bin/sh"
         guidance.append(
+            f"Local OS: {system}. Command shell: {shell}. Use commands for this OS. "
             "Use mode=check only for direct programs, individually or joined by &&. "
             "Never submit shell interpreters, including PowerShell and cmd, as direct checks. "
             "Keep passwords out of commands. A rejected check "
@@ -213,9 +218,9 @@ def _research_guidance(registry: Registry) -> str:
     return "Available research tools: " + ", ".join(research) if research else "Research disabled."
 
 
-def _available_tools(registry: Registry, *, local: bool) -> list[str]:
+def _available_tools(registry: coding.ProjectRegistry, *, local: bool) -> list[str]:
     capabilities = []
-    if registry.get("todo_write"):
+    if registry.get("todo_write") and not registry.planning:
         capabilities.append(
             "For multi-step work, start and maintain a task list with todo_write. "
             "Pair progress updates with the next tool call. Continue authorized work without "
@@ -226,14 +231,14 @@ def _available_tools(registry: Registry, *, local: bool) -> list[str]:
             "Optional groups: " + ", ".join(g.name for g in registry.groups()) + "."
         )
     capabilities.append(_research_guidance(registry))
-    if local:
+    if local and not registry.planning:
         capabilities.append(
             "Use relative paths here or absolute paths elsewhere on this PC. "
             "Local files and command output can supply commands. Use the active permission mode."
             if registry.local_cli
             else "Use relative paths. Review replacements."
         )
-    if local and registry.get("use_tools") and registry.get("read_guide"):
+    if local and not registry.planning and registry.get("use_tools") and registry.get("read_guide"):
         capabilities.append(
             "For new UI or redesigns, first call "
             "use_tools with guides and read_guide frontend_design. Use project_repair for "
@@ -262,10 +267,20 @@ def _permission_label(gate: CommandGate, opts: RuntimeOptions) -> str:
     return mode
 
 
-def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOptions) -> str:
+def _prompt(
+    folder: Path, registry: coding.ProjectRegistry, gate: CommandGate, opts: RuntimeOptions
+) -> str:
     local = opts.project_access and gate.allowed()
     mode = _permission_label(gate, opts)
-    if not local:
+    if registry.planning:
+        mode = (
+            "Plan. Use read-only tools. Give the proposed plan once in your final answer. "
+            "Distinguish requested changes from proven defects. Stay within the requested scope. "
+            "State reasonable assumptions instead of asking about implementation preferences. "
+            "Ask only if missing information prevents a useful plan. Stop before implementation. "
+            "The user can switch modes to proceed"
+        )
+    elif not local:
         mode = "No local files, commands or previews"
     elif opts.read_only:
         mode = "read-only. No commands, previews or changes"
@@ -274,7 +289,7 @@ def _prompt(folder: Path, registry: Registry, gate: CommandGate, opts: RuntimeOp
         "Local project access: " + ("available" if local else "unavailable"),
     ]
     capabilities.extend(_available_tools(registry, local=local))
-    if local and not opts.read_only:
+    if local and not opts.read_only and not registry.planning:
         capabilities.extend(_project_guidance(registry))
     if opts.channel == "editor":
         capabilities.append(
@@ -417,7 +432,7 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     timeout_s: int,
     opts: RuntimeOptions,
     denied: frozenset[str],
-) -> Registry:
+) -> coding.ProjectRegistry:
     out = sys.stderr if opts.stream is None else opts.stream
     write_cb = opts.on_written or (lambda path, size: report_written_file(path, size, stream=out))
     project: list[Operation] = []
@@ -452,12 +467,12 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
         *(_remote_edit(op, gate) for op in ArtifactOps(workspace).operations()),
     ]
     if opts.read_only:
-        ops = [op for op in ops if not op.side_effect and not op.name.startswith("preview_")]
+        ops = coding.read_only(ops)
     if opts.channel == "editor":
         ops = [_editor_operation(op, gate) for op in ops]
     names = coding.available_tools([op.name for op in ops], denied)
     gate.document_tools = tuple(name for name in names if name.startswith("redact_"))
-    return coding.project_registry(
+    return coding.ProjectRegistry(
         [op for op in ops if op.name in names], cleanup=(previews.close, workspace.observed.clear)
     )
 

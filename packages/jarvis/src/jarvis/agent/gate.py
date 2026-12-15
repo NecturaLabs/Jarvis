@@ -465,8 +465,10 @@ class AgentGate(AgentWords):
             category = "uncertain"
         if not category:
             category = ("ok" if result.ok else "failed") if admitted else "denied"
+        launch_failed = result.reason == "launch_failed"
         started = result.dispatched or (
             admitted
+            and not launch_failed
             and category
             not in {
                 "denied",
@@ -495,7 +497,7 @@ class AgentGate(AgentWords):
             mode=result.command_mode,
             changes=result.changes,
             incomplete=result.incomplete,
-            authorization="allowed" if started else "withheld",
+            authorization="allowed" if started or launch_failed else "withheld",
             started=started,
             outcome=category,
             exit_code=result.exit_code,

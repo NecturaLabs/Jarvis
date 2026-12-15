@@ -7,7 +7,7 @@ import os
 import queue
 import re
 import sys
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, Final, TextIO
 
 from rich.console import Console, RenderableType
@@ -17,7 +17,7 @@ from rich.theme import Theme
 from jarvis.tui.frames import PROMPT_ROWS, SYNC_BEGIN, SYNC_END, FrameOutput, windows_terminal
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
 _ANSI_ESCAPE: Final = re.compile(
     r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
@@ -118,8 +118,13 @@ class TuiConsole:
         """Scroll the shell into history while retaining its native scrollback."""
         if self.is_tty:
             with self.sync_frame():
-                self._file.write("\n" * max(0, rows - 1) + "\x1b[H")
-                self._file.flush()
+                start = "\n" * max(0, rows - 1) + "\x1b[H"
+                if self.frames:
+                    self.frames.write_raw(start)
+                    self.frames.flush()
+                else:
+                    self._file.write(start)
+                    self._file.flush()
 
     @property
     def stream(self) -> TextIO:
@@ -134,10 +139,10 @@ class TuiConsole:
     @property
     def content_width(self) -> int:
         """Use the editor's right margin for tool output and conversation turns."""
-        if not self.is_tty or not windows_terminal():
-            return self.rich.width
         if self.frames:
             return self.frames.get_size().columns
+        if not self.is_tty or not windows_terminal():
+            return self.rich.width
         # Rich already leaves the last cell free on legacy Windows consoles.
         return max(1, self.rich.width - int(not self.rich.legacy_windows))
 
@@ -171,6 +176,54 @@ class TuiConsole:
                 self.transcript.print(*renderables, width=self.content_width)
             self.commit(capture.get())
 
+    @cached_property
+    def _blocks(self) -> Console:
+        # Rich clamps print(width=...) to its own terminal measurement. Use the
+        # viewport's measurement for logical blocks, including on the resize frame.
+        return Console(
+            file=self._file,
+            theme=TUI_THEME,
+            highlight=False,
+            force_terminal=self.is_tty,
+            no_color=self.transcript.no_color,
+            color_system="standard" if self.transcript.color_system else None,
+        )
+
+    def responsive(
+        self,
+        body: Callable[[], RenderableType],
+        *,
+        replace_last: bool = False,
+        foldable: bool = False,
+        from_stream: bool = False,
+    ) -> None:
+        """Keep a logical block so a resize can lay it out again at the new width."""
+        frames = self.frames
+        if not frames or frames.transcript is None:
+            self.print(body())
+            return
+
+        if from_stream:
+            frames.commit_stream()
+
+        @lru_cache(maxsize=1)
+        def render(width: int, *, _expanded: bool) -> str:
+            self._blocks.width = width
+            with self._blocks.capture() as capture:
+                self._blocks.print(body())
+            text = capture.get()
+            if self.rich.color_system is None:
+                text = re.sub(r"\x1b\[[0-9;:]*m", "", text)
+            return text
+
+        if replace_last:
+            frames.replace_group()
+        index = len(frames.transcript)
+        if foldable:
+            frames.foldable.add(index)
+        frames.renderers[index] = lambda width: render(width, _expanded=frames.detail_open(index))
+        frames.transcript.append(frames.renderers[index](self.content_width))
+
     def commit(self, text: str) -> None:
         """Account for hard line endings independently of terminal reflow."""
         frames = self.frames
@@ -179,8 +232,6 @@ class TuiConsole:
                 text = re.sub(r"\x1b\[[0-9;:]*m", "", text)
             lines = text.splitlines(keepends=True)
             frames.transcript.extend(lines)
-            if frames.offset:
-                frames.offset += len(lines)
             return
         if frames and frames.opening is not None:
             # Keep the rule responsive until it scrolls past the top of the screen.

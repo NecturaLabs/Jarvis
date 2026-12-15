@@ -25,6 +25,7 @@ from jarvis.tui.frames import windows_terminal
 from jarvis.tui.media import owner_words
 from jarvis.tui.tool_output import (
     SUMMARY_WIDTH,
+    ToolGroup,
     activity_label,
     format_tool_block,
     tool_badge,
@@ -73,8 +74,11 @@ class _LiveState:
     step: int = 0
     tokens: int = 0
     rate: float = 0.0
-    thought: str = ""
+    thinking: float = 0.0
+    group: ToolGroup | None = None
+    group_index: int = -1
     preview: str = ""
+    committing: str = ""
     expanded: bool = False
     context_pct: int | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -84,12 +88,20 @@ class _LiveState:
         default_factory=queue.Queue
     )
     display: Activity | None = None
-    completed: queue.Queue[tuple[CallShown, str | None, str | None]] = field(
+    completed: queue.Queue[str | tuple[CallShown, str | None, str | None, int]] = field(
         default_factory=queue.Queue
     )
     draft: Buffer = field(default_factory=Buffer)
     snapshots: dict[str, str] = field(default_factory=dict)
     result: TurnResult = field(default_factory=TurnResult)
+
+    def commit_preview(self) -> None:
+        """Move user-visible commentary to the UI queue before the next tool replaces it."""
+        if self.preview.strip():
+            self.committing = self.preview
+            self.completed.put(self.preview)
+            self.preview = ""
+            self.notify()
 
     def update_preview(self, chunk: str) -> None:
         with self.lock:
@@ -154,7 +166,7 @@ class TurnRunner:
         if state := self._active:
             with state.lock:
                 state.phase = phase
-                state.preview = ""
+                state.commit_preview()
                 state.changed = time.monotonic()
                 state.tokens = 0
                 state.rate = 0.0
@@ -218,6 +230,8 @@ class TurnRunner:
         self, agent: Agent, text: str, *, draft: str = "", pictures: tuple[Picture, ...] = ()
     ) -> TurnResult:
         """Execute one turn, streaming progress & committing tools + final Markdown reply."""
+        if self.console.frames:
+            self.expanded_tools = self.console.frames.expanded
         state = _LiveState(expanded=self.expanded_tools)
         if self.status:
             self.status.steps.clear()
@@ -270,12 +284,31 @@ class TurnRunner:
         self._publish(agent, state, warnings)
         return result
 
+    def _thinking_time(self, state: _LiveState) -> None:
+        if (
+            self.console.frames
+            and round(state.thinking)
+            and (state.group is None or state.group.kind == "local")
+            and state.result.reply.strip()
+        ):
+            frames = self.console.frames
+            label = f"  Thought for {round(state.thinking)}s"
+            if frames.offset and frames.total_rows - frames.offset - frames.view_rows >= len(
+                frames.wrapped or []
+            ):
+                # These rows precede the preview the reader is already looking at.
+                width = max(1, self.console.content_width)
+                frames.total_rows += 1 + (len(label) + width - 1) // width
+            self.console.print(Text(label, style="dim"))
+            self.console.print()
+
     def _publish(self, agent: Agent, state: _LiveState, warnings: _Warnings) -> None:
         result = state.result
         for note in self.followups.finish():
             self.console.print(Text("↳ You · " + sanitize_terminal(note), style="jarvis.user"))
         if self.status and self.status.steps:
             self.console.print()
+        self._thinking_time(state)
         self.console.flush_warnings()
         if result.failed and warnings.error and not result.error:
             result.error = warnings.error
@@ -344,6 +377,8 @@ class TurnRunner:
         elif ch == "\x0f":
             self.expanded_tools = not self.expanded_tools
             state.expanded = self.expanded_tools
+            if frames := self.console.frames:
+                frames.toggle_details()
 
     def _snapshot(self, call: CallShown) -> str | None:
         if call.op != "write_file":
@@ -371,13 +406,13 @@ class TurnRunner:
             with state.lock:
                 state.phase = activity_label(call)
                 state.changed = time.monotonic()
-                state.preview = ""
+                state.commit_preview()
         else:
             if tool_status(call) == "Blocked":
                 state.blocked += 1
             # Client writes can arrive as completion-only events.
             with state.lock:
-                state.preview = ""
+                state.commit_preview()
                 state.phase = "Waiting for model"
                 state.changed = time.monotonic()
                 state.tokens = 0
@@ -386,7 +421,10 @@ class TurnRunner:
             after = self._snapshot(call) if before is not None else None
             if call.change is not None:
                 before, after = call.change
-            state.completed.put((call, before, after))
+            with state.lock:
+                thinking = round(state.thinking)
+                state.thinking = 0
+            state.completed.put((call, before, after, thinking))
             state.notify()
 
     def _hooks(self, state: _LiveState) -> Hooks:
@@ -394,6 +432,7 @@ class TurnRunner:
             with state.lock:
                 if prog.doing == "thinking":
                     state.phase = "Thinking"
+                    state.thinking = max(state.thinking, prog.seconds)
                 elif prog.doing == "reply":
                     state.phase = "Writing"
                 else:
@@ -403,10 +442,6 @@ class TurnRunner:
                 state.step = prog.step
                 state.tokens = prog.tokens
                 state.rate = prog.rate
-
-        def _on_thought(chunk: str) -> None:
-            with state.lock:
-                state.thought = chunk[-240:]
 
         def _on_context(info: dict[str, int | bool]) -> None:
             used = int(info.get("used", 0))
@@ -434,7 +469,7 @@ class TurnRunner:
             ),
             cancelled=state.stopped.is_set,
             progress=_on_progress,
-            thought=_on_thought,
+            thought=lambda _chunk: None,
             preview=state.update_preview,
             call_shown=lambda call: self._record_call(state, call),
             context=_on_context,
@@ -443,19 +478,38 @@ class TurnRunner:
     def _flush_tools(self, state: _LiveState) -> None:
         while True:
             try:
-                call, before, after = state.completed.get_nowait()
+                event = state.completed.get_nowait()
             except queue.Empty:
                 return
             separate = bool(self.status and self.status.steps)
+            if isinstance(event, str):
+                with state.lock:
+                    if state.committing == event:
+                        state.committing = ""
+                if separate:
+                    self.console.print()
+                update = reply_turn(event, "", links=self.console.is_tty, clock="")
+                self.console.responsive(lambda update=update: update, from_stream=True)
+                self.console.print()
+                state.group = None
+                continue
+            call, before, after, thinking = event
+            details: list[Text] = []
             block = format_tool_block(
                 call,
-                expanded=state.expanded,
+                expanded=state.expanded and not self.console.frames,
                 diff_before=before,
                 diff_after=after,
                 width=self.console.content_width,
                 windows=self.console.is_tty and windows_terminal(),
-                on_detail=self.status.steps.append if self.status else None,
+                on_detail=details.append,
             )
+            if self.status:
+                self.status.steps.append(details[0])
+            frames = self.console.frames
+            if frames and frames.transcript is not None:
+                self._show_group(state, call, block, details[0], thinking)
+                continue
             skip = call.op if call.reason == "repeated" and not state.expanded else ""
             if skip and skip == state.last_skip:
                 continue
@@ -463,6 +517,35 @@ class TurnRunner:
             if separate:
                 self.console.print()
             self.console.print(block)
+
+    def _show_group(
+        self, state: _LiveState, call: CallShown, block: Text, detail: Text, thinking: int
+    ) -> None:
+        frames = self.console.frames
+        if not frames or frames.transcript is None:
+            return
+        group = state.group
+        replacing = False
+        if (
+            group is not None
+            and group.accepts(call.op)
+            and state.group_index == len(frames.transcript) - 1
+        ):
+            if group.kind == "local":
+                group.thought += thinking
+            replacing = True
+        else:
+            if frames.transcript and frames.transcript[-1].strip():
+                self.console.print()
+            group = state.group = ToolGroup(call.op, thinking)
+            state.group_index = len(frames.transcript)
+        group.add(call, block, detail)
+        index = state.group_index
+        self.console.responsive(
+            lambda: group.render(expanded=frames.detail_open(index)),
+            replace_last=replacing,
+            foldable=True,
+        )
 
     @staticmethod
     def _frame(state: _LiveState) -> Frame:
@@ -485,5 +568,5 @@ class TurnRunner:
                 meta.append("expanded")
             action = "Cancelling" if state.stopped.is_set() else sanitize_terminal(state.phase)
             phase = f"{spinner} {action}…"
-            preview = state.preview[-4096:]
+            preview = state.committing or state.preview
             return preview, phase, " · ".join(meta), state.draft.text

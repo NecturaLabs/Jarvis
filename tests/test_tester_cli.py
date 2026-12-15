@@ -62,6 +62,7 @@ from jarvis.client.runtime import tester_usage_lines as usage_lines
 from jarvis.client.spotify import spotify_operations
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, Thinking
+from jarvis.operations import Result
 from jarvis.policy import Origin
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.composer import SLASH_COMMANDS, list_project_files
@@ -869,8 +870,8 @@ def test_inline_voice_and_mode_controls(
             controls = composer.call_args.kwargs
             assert controls["on_ptt_toggle"]() is None
             assert controls["on_ptt_toggle"]() == "dictated"
-            composer.call_args.args[1].mode = controls["on_cycle_mode"]()
-            composer.call_args.args[1].mode = controls["on_cycle_mode"]()
+            for _ in range(3):  # Ask, Auto-accept edits, Plan, then YOLO.
+                composer.call_args.args[1].mode = controls["on_cycle_mode"]()
         return line
 
     composer.return_value.prompt.side_effect = prompt
@@ -2239,3 +2240,38 @@ def test_generated_title_handles_latin_punctuation_and_accents() -> None:
     )
     model.chat.return_value = {"content": "Café receipt review"}
     assert infer_title(model, [{"request": "Let\u2019s review café receipts.", "reply": "Done"}])
+
+
+def test_plan_disables_direct_shell_until_mode_changes(
+    tmp_path: Path, signed_client: CliContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust.trust(tmp_path, state_dir=tmp_path)
+    composer = Mock()
+    monkeypatch.setattr("jarvis.tui.app.Composer", composer)
+    launch = Mock(return_value=Result("ok"))
+    monkeypatch.setattr("jarvis.tui.app.run_local_command", launch)
+    output = io.StringIO()
+    commands = iter(["!echo blocked", "!echo allowed", None])
+
+    def prompt(*, prefill: str) -> str | None:
+        assert not prefill
+        status = composer.call_args.args[1]
+        line = next(commands)
+        if line == "!echo allowed":
+            assert "Plan mode blocks shell commands" in output.getvalue()
+        if line:
+            for _ in range(2 if line.endswith("blocked") else 1):
+                status.mode = composer.call_args.kwargs["on_cycle_mode"]()
+        return line
+
+    composer.return_value.prompt.side_effect = prompt
+    opts = TuiOptions(
+        folder=tmp_path,
+        state_dir=tmp_path,
+        transport=signed_client.transport,
+        no_voice=True,
+        console=TuiConsole(file=output),
+    )
+    assert run_tui(opts) == 0
+    launch.assert_called_once()
+    assert launch.call_args.args[0] == "echo allowed"

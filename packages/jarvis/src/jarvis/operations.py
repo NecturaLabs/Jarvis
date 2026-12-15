@@ -963,9 +963,13 @@ class Registry:
         self.web_root = ""
         self.local_cli = False
         self.yolofr = False
-        self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
+        self._index(ops, groups)
+
+    def _index(self, ops: Iterable[Operation], groups: tuple[ToolGroup, ...]) -> None:
+        """Keep dispatch, routed schemas and shortcuts on the same set of operations."""
+        self._ops = {op.name: op for op in ops}
         self._groups = groups
         self._group_for = {tool: group.name for group in groups for tool in group.tools}
         self._by_group: dict[str, list[Operation]] = {}

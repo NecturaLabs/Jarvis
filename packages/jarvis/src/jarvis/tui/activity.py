@@ -17,7 +17,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.footer import key_parts, metric_parts
-from jarvis.tui.frames import FrameOutput, bind_history, configure_escape, windows_terminal
+from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
 from jarvis.tui.transcript import local_clock, preview_lines
 from jarvis.tui.viewport import (
     RULE_HEIGHT,
@@ -41,6 +41,11 @@ if TYPE_CHECKING:
 
 
 type Frame = tuple[str, str, str, str]
+
+
+def _shared_history() -> bool:
+    output = get_app().output
+    return isinstance(output, FrameOutput) and output.status is not None
 
 
 class Activity:
@@ -82,6 +87,21 @@ class Activity:
                 if loop is not None and not loop.is_closed():
                     raise
 
+    def _stream(self, width: int) -> list[str]:
+        """Share the full live response with the same viewport as committed history."""
+        preview, phase, details, _ = self.frame()
+        if preview:
+            if self.rendered != (preview, width):
+                self.lines = preview_lines(preview, width, self.clock)
+                self.rendered = preview, width
+            rows = [line + "\n" for line in self.lines]
+            if rows and not no_color_enabled() and rows[0].startswith("● "):
+                rows[0] = "\x1b[36m●\x1b[0m" + rows[0][1:]
+        else:
+            label = fit(phase + "  " + details, width)
+            rows = [(label if no_color_enabled() else f"\x1b[2m{label}\x1b[0m") + "\n"]
+        return rows
+
     def _preview(self) -> FormattedText:
         preview, phase, details, _ = self.frame()
         size = get_app().output.get_size()
@@ -92,11 +112,7 @@ class Activity:
         if available <= 0:
             return FormattedText()
         if not preview:
-            gap = (
-                "\n"
-                if windows_terminal() and self.status and self.status.steps and available > 1
-                else ""
-            )
+            gap = "\n" if self.status and self.status.steps and available > 1 else ""
             return FormattedText([("dim", gap + fit(phase + "  " + details, size.columns))])
         if self.rendered != (preview, size.columns):
             self.lines = preview_lines(preview, size.columns, self.clock)
@@ -183,7 +199,7 @@ class Activity:
         return Layout(
             InlineRows(
                 [
-                    preview,
+                    ConditionalContainer(preview, Condition(lambda: not _shared_history())),
                     Window(height=Dimension(preferred=0)),
                     ConditionalContainer(
                         prompt_top(self.status), Condition(lambda: rows() >= RULE_HEIGHT)
@@ -275,8 +291,13 @@ class Activity:
             if extended:
                 shared.write_raw("\x1b[>1u")
                 shared.flush()
+            if isinstance(shared, FrameOutput) and shared.status:
+                shared.render_stream = self._stream
             app.run()
         finally:
+            if isinstance(shared, FrameOutput) and shared.status:
+                shared.render_stream = None
+                shared.stream_rows = []
             if extended:
                 shared.write_raw("\x1b[<u")
                 shared.flush()

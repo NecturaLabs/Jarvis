@@ -364,6 +364,11 @@ class Composer:
         _bind_submission(kb, self.status, self.pastes)
         bind_history(kb)
 
+        @kb.add("c-o")
+        def details(event: KeyPressEvent) -> None:
+            if isinstance(output := event.app.output, FrameOutput):
+                output.toggle_details()
+
         @kb.add("s-tab")
         def _cycle_mode(event: KeyPressEvent) -> None:
             self.status.mode = self._on_cycle_mode()
@@ -427,7 +432,7 @@ class Composer:
         except KeyboardInterrupt:
             return ""
         if isinstance(output := self._session.app.output, FrameOutput):
-            output.offset = 0
+            output.jump_to_bottom()
         expanded = self.pastes.expand(raw)
         self.viewport.commit_input(MARK if credential_input(expanded) else raw)
         self.pastes.clear()

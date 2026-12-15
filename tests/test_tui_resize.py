@@ -40,7 +40,7 @@ from jarvis.tui.modes import PermissionMode
 from jarvis.tui.picker import Choice, Menu
 from jarvis.tui.settings import Settings
 from jarvis.tui.slash import handle_slash
-from jarvis.tui.transcript import print_prompt
+from jarvis.tui.transcript import preview_lines, print_prompt, reply_turn
 from jarvis.tui.viewport import choice_layout, fit, suggestions, title_rule
 
 if TYPE_CHECKING:
@@ -1189,7 +1189,11 @@ def test_chat_scroll_keeps_update_in_header_and_gap_above_prompt(
             assert get_cwidth(rows[3]) == width
             assert rows[3] == "▁" * width
             assert f"row {last}" in rows
-            assert not rows[-5]
+            if delta > 0:
+                assert "Ctrl+End" in rows[-5]
+                assert abs(len(rows[-5]) + len(rows[-5]) - len(rows[-5].lstrip()) - width) <= 1
+            else:
+                assert not rows[-5]
             assert "Notes" in rows[-4]
             assert rows[-3] == "\u276f"
             assert "Ask" in rows[-1]
@@ -1532,3 +1536,180 @@ def test_untitled_session_choices_are_distinguishable(monkeypatch: pytest.Monkey
     assert handle_slash("/resume", ctx)
     first, second = picker.call_args.args[1]
     assert first.label != second.label
+
+
+def test_stream_redraw_with_wheel_and_jump_preserves_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    status = StatusInfo("work")
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=19, columns=70), term="xterm", enable_cpr=False
+    )
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=True)
+    console.frames = output
+    print_prompt(console, "A question")
+    words = [f"Item {i}" for i in range(40)]
+    draft = Buffer()
+    draft.insert_text("preserve me")
+    panel = activity.Activity(
+        lambda: ("\n\n".join(words), "Writing", "", draft.text),
+        lambda _: None,
+        status=status,
+        buffer=draft,
+    )
+    seen = []
+
+    def check() -> bool:
+        app = get_app()
+        if app.is_done:
+            return True
+        screen = app.renderer.last_rendered_screen
+        assert screen
+        rows = [
+            "".join(screen.data_buffer[y][x].char for x in range(70)).strip() for y in range(19)
+        ]
+        seen.append(rows)
+        if len(seen) == 1:
+            pipe.send_text("\x1b[<64;7;8M")
+        elif len(seen) == 2:
+            words.extend(["extra", "last"])
+        elif len(seen) == 3:
+            pipe.send_text("\x1b[1;5F")
+        return len(seen) >= 4
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        panel.display(io.StringIO(), check)
+    assert "Item 39" in seen[0]
+    assert "Jump to bottom (Ctrl+End) ↓" in seen[1][-5]
+    assert seen[1][4:-5] == seen[2][4:-5]
+    assert not seen[3][-5]
+    assert "last" in seen[3]
+    assert draft.text == "preserve me"
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_reflow_keeps_first_visible_words_in_long_paragraph(tmp_path: Path, *, live: bool) -> None:
+    width = 90
+    status = StatusInfo("project")
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=20, columns=width), term="xterm")
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    console.frames = output
+    words = " ".join(
+        f"Row{n:03}  Station forecast measured in millimeters according to the seasonal table."
+        for n in range(100)
+    )
+    print_prompt(console, "Review the station history.")
+    console.print()
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        composer = Composer(tmp_path, status, on_cycle_mode=lambda: status.mode, console=console)
+        if not live:
+            composer.viewport.show_reply(reply_turn(words, "", links=False, clock=""))
+        anchor = ""
+        for width in [90, *([54, 132, 90] * 5)]:
+            if live:
+                output.stream_rows = [line + "\n" for line in preview_lines(words, width, "")]
+            output.show_history(8)
+            if not anchor:
+                output.scroll(66)
+                output.show_history(8)
+                anchor = re.findall(r"Row\d+", output.opening or "")[0]
+            else:
+                assert anchor
+                assert anchor in "\n".join((output.opening or "").splitlines()[:4])
+                assert output.offset > 0
+
+
+def test_live_resize_uses_one_width_for_preview_and_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    width = 54
+    status = StatusInfo("work")
+    output = FrameOutput(
+        io.StringIO(), lambda: Size(rows=22, columns=width), term="xterm", enable_cpr=False
+    )
+    output.start_chat(status)
+    sizes = []
+
+    def resize(text: str, columns: int, clock: str) -> list[str]:
+        nonlocal width
+        sizes.append(columns)
+        width = 132
+        return preview_lines(text, columns, clock)
+
+    monkeypatch.setattr(activity, "preview_lines", resize)
+    panel = activity.Activity(
+        lambda: ("Example " * 700, "Writing", "", ""),
+        lambda _: None,
+        status=status,
+        buffer=Buffer(),
+    )
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        panel.display(io.StringIO(), lambda: True)
+    assert sizes[0] == output.wrap_width
+
+
+@pytest.mark.parametrize("samples", [500, 640])
+def test_resize_does_not_resume_following_without_a_scroll(samples: int) -> None:
+    width = 90
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=22, columns=width), term="xterm")
+    output.start_chat(StatusInfo("work"))
+    text = " ".join(f"Sample {i:03}" for i in range(samples))
+    output.stream_rows = [s + "\n" for s in preview_lines(text, width, "")]
+    output.show_history(12)
+    output.scroll(27)
+    output.show_history(12)
+    before = output.opening
+    for width, height in [(180, 34), (90, 12)]:
+        output.stream_rows = [s + "\n" for s in preview_lines(text, width, "")]
+        output.show_history(height)
+    assert output.offset == 27
+    assert output.opening == before
+
+
+def test_jump_while_all_rows_fit_clears_resize_anchor() -> None:
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=30, columns=80), term="xterm")
+    output.start_chat(StatusInfo("work"))
+    output.stream_rows = [f"line {i}\n" for i in range(20)]
+    output.show_history(10)
+    output.scroll(5)
+    output.show_history(30)
+    output.jump_to_bottom()
+    output.show_history(10)
+    assert output.offset == 0
+    assert "line 19" in (output.opening or "")
+
+
+@pytest.mark.parametrize("finish_width", [54, 132])
+@pytest.mark.parametrize("during", [False, True])
+def test_resize_at_stream_completion_preserves_exact_rows(
+    tmp_path: Path, finish_width: int, *, during: bool
+) -> None:
+    width = 90
+    status = StatusInfo("work")
+    output = FrameOutput(io.StringIO(), lambda: Size(rows=24, columns=width), term="xterm")
+    output.start_chat(status)
+    console = TuiConsole(file=io.StringIO(), force_terminal=False)
+    console.frames = output
+    words = " ".join(
+        f"Passage {i:04} about the annual report for the accounting department." for i in range(150)
+    )
+    print_prompt(console, "Summarize this")
+    console.print()
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        composer = Composer(tmp_path, status, on_cycle_mode=lambda: status.mode, console=console)
+        output.stream_rows = [line + "\n" for line in preview_lines(words, width, "")]
+        output.show_history(14)
+        output.scroll(52)
+        output.show_history(14)
+        original = output.opening
+        width = finish_width
+        if during:
+            output.stream_rows = [line + "\n" for line in preview_lines(words, width, "")]
+            output.show_history(14)
+        output.stream_rows = []
+        composer.viewport.show_reply(reply_turn(words, "", links=False, clock=""))
+        output.show_history(14)
+        width = 90
+        output.show_history(14)
+        assert output.opening == original

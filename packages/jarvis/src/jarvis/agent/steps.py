@@ -134,6 +134,7 @@ class AgentSteps(AgentCalls):
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
+            full_text_preview=self._registry.local_cli,
             carried=(turn.went_on, turn.went_on_spoken) if turn.went_on else ("", ""),
             unlooked=lambda piece: self._unlooked(turn, piece) is not None,
         )

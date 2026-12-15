@@ -454,6 +454,7 @@ class _Interactive:
         self.runtime.gate.auto_edit = new is PermissionMode.AUTO_EDIT
         self.runtime.gate.yolofr = new is PermissionMode.YOLOFR
         self.runtime.registry.yolofr = self.runtime.gate.yolofr
+        self.runtime.registry.planning = new is PermissionMode.PLAN
         self.runtime.gate.confirm_edit = (
             self._confirm_edit if new in {PermissionMode.ASK, PermissionMode.YOLOFR} else None
         )
@@ -655,6 +656,14 @@ class _Interactive:
             return None
 
     def _shell(self, shell_cmd: str) -> str:
+        if self.status.mode is PermissionMode.PLAN:
+            self.console.print(
+                Text(
+                    "Plan mode blocks shell commands. Press Shift+Tab to change modes.",
+                    style="jarvis.warn",
+                )
+            )
+            return ""
         if self.opts.read_only or not self.runtime.gate.allowed():
             self.console.warn("Commands unavailable for this project.")
             return ""

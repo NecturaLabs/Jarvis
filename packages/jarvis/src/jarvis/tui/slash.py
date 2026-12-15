@@ -18,6 +18,7 @@ from jarvis.client.client import GatewayError, format_usage_lines, get_usage
 from jarvis.tui.composer import SLASH_COMMANDS
 from jarvis.tui.console import TuiConsole, sanitize_terminal
 from jarvis.tui.frames import configure_escape
+from jarvis.tui.modes import PermissionMode
 from jarvis.tui.picker import Choice, pick_one
 from jarvis.tui.sessions import session_title
 from jarvis.tui.settings import PanelData, Settings
@@ -209,6 +210,10 @@ def _show_help(ctx: SlashContext) -> None:
         else:
             table.add_row(command, detail)
     ctx.console.print(table)
+    modes = Table.grid(padding=(0, 2))
+    for mode in PermissionMode:
+        modes.add_row(Text(mode.label, style=mode.style), Text(mode.description))
+    ctx.console.print(modes)
     ptt = ctx.status.ptt_key.replace("c-", "CTRL+").upper()
     keys = Text("Keys  ", style="jarvis.muted")
     for key, description in (
@@ -220,7 +225,8 @@ def _show_help(ctx: SlashContext) -> None:
         ("!cmd", " shell · "),
         ("ESC", " cancel · "),
         ("CTRL+V", " paste image or video · "),
-        ("CTRL+O", " tool details\nWhile working  "),
+        ("CTRL+O", " toggle tool details · "),
+        ("CTRL+END", " jump to bottom\nWhile working  "),
         ("ENTER", f" {ctx.status.while_working} · "),
         ("CTRL+S", " steer · "),
         ("CTRL+Q", " queue · "),

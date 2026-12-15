@@ -103,6 +103,17 @@ def stop_tree_args(pid: int) -> list[str]:
     return [str(Path(root) / "System32" / "taskkill.exe"), "/PID", str(pid), "/T", "/F"]
 
 
+def launch_failed() -> Result:
+    """Distinguish a missing executable from a refused command."""
+    return Result(
+        "Executable or working directory not found.",
+        reason="launch_failed",
+        ok=False,
+        category="failed",
+        origin=Origin.SHELL,
+    )
+
+
 def interrupted(elapsed: float, *, cancelled: bool) -> Result:
     """Do not claim that stopping a shell undid changes or stopped detached children."""
     reason = "Command cancelled." if cancelled else "Command timed out."
@@ -467,14 +478,22 @@ def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: s
     gaps = old.incomplete or new.incomplete or len(changed) > _MAX_PATHS
     journal.actions[-1].update(changed=changed[:_MAX_PATHS], incomplete=gaps)
     status = "uncertain" if result.uncertain else ("ok" if result.ok else "failed")
-    if not (result.dispatched or result.acted or result.uncertain or result.ok):
+    if result.reason != "launch_failed" and not (
+        result.dispatched or result.acted or result.uncertain or result.ok
+    ):
         status = "withheld"
     journal.finish(status)
     if check and result.ok and not (old.cut or new.cut):
         journal.builds.update(_outputs(old, new))
     if check:
         verdict = (
-            "verified" if result.ok else ("failed" if result.exit_code is not None else "blocked")
+            "verified"
+            if result.ok
+            else (
+                "failed"
+                if result.exit_code is not None or result.reason == "launch_failed"
+                else "blocked"
+            )
         )
         journal.observe(key, "exit", verdict, str(result.exit_code), new.key)
     else:
@@ -484,6 +503,8 @@ def _record(root: Path, journal: Journal, old: Inventory, result: Result, key: s
         if check
         else "Shell exit only. Pipeline stages are unverified."
     )
+    if result.reason == "launch_failed":
+        note = "A command could not start. Check the executable and working directory."
     note += f" {len(changed)} project changes observed. Shell changes cannot be restored."
     if gaps:
         note += " Inventory incomplete."

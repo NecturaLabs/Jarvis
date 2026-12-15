@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -21,7 +22,8 @@ ROUTES: Final = {
     _REDDIT_SEARCH: "reddit_search",
     _REDDIT_READ: "reddit_read",
 }
-_QUERY: Final = {"type": "string", "minLength": 1, "maxLength": 200}
+_QUERY_LIMIT = 200
+_QUERY: Final = {"type": "string", "minLength": 1, "maxLength": _QUERY_LIMIT}
 
 _LOOKUPS: Final = {
     "reddit_search": {
@@ -94,12 +96,8 @@ def _request(
     text = body.get("text")
     if not isinstance(text, str) or not text.strip():
         return Result("The search server returned no usable text.", origin=Origin.WEB, ok=False)
-    if (
-        path == _READ_ROUTE
-        and body.get("ok") is False
-        and denied.isdisjoint({"web_search", "reddit_search"})
-    ):
-        return _unreadable(session, args, text)
+    if path == _READ_ROUTE and body.get("ok") is False and "web_search" not in denied:
+        return _unreadable(session, args, text, denied)
     return Result(text, origin=Origin.WEB, ok=body.get("ok") is True)
 
 
@@ -127,7 +125,85 @@ def _reddit_query(address: str) -> str:
     return f"site:reddit.com/r/{sub}" + (f"/comments/{post}" if post else "")
 
 
-def _unreadable(session: TokenSession, args: dict[str, Any], text: str) -> Result:
+# A public listing may have a short language or product prefix. Never put an
+# arbitrary article slug, account path, query string or find phrase in a search.
+_LISTING = re.compile(
+    r"(?P<section>(?:/[a-z]{2,20})?/(?:news|announcements|blog|updates?|releases?|changelog|patch-notes)"
+    r"(?:/(?:updates?|maintenance|announcements|events?|patch-notes))?)"
+    r"(?:/(?P<article>[0-9]{1,10})(?:/[a-z0-9-]+)?)?/?"
+)
+_PUBLIC_SITE = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}")
+_SEARCH_ITEM = re.compile(r"(?m)^\d+\. [^\n]+\n   (https?://\S+)\n   [^\n]+")
+
+
+def _indexed(session: TokenSession, address: str, failure: Result) -> Result:
+    """Recover matching indexed entries when a public listing needs JavaScript."""
+    try:
+        page = urlsplit(address)
+    except ValueError:
+        return failure
+    host = page.netloc.lower()
+    listing = _LISTING.fullmatch(page.path)
+    if (
+        not listing
+        or page.scheme not in {"https", "http"}
+        or not _PUBLIC_SITE.fullmatch(host)
+        or host.endswith(
+            (".local", ".internal", ".lan", ".home", ".arpa", ".localhost", ".onion", ".reddit.com")
+        )
+        or host == "reddit.com"
+    ):
+        return failure
+    section = listing["section"]
+    prefix = section + ("/" + listing["article"] if listing["article"] else "")
+    query = f"site:{host}{prefix}"
+    if not listing["article"]:
+        since = (datetime.now(UTC).date() - timedelta(days=90)).replace(day=1)
+        query += f" after:{since}"
+    if len(query) > _QUERY_LIMIT:
+        return failure
+    found = _request(session, _SEARCH_ROUTE, {"query": query, "count": 5})
+    if (
+        not found.ok
+        and not listing["article"]
+        and found.text.startswith("Search is unavailable right now.")
+    ):
+        # Some engines only support a host in site: and treat date filters as literal text.
+        terms = section.replace("/", " ")
+        if section.endswith(("/news/update", "/news/updates")):
+            terms += " patch notes"
+        found = _request(session, _SEARCH_ROUTE, {"query": f"site:{host}{terms}", "count": 5})
+    if not found.ok:
+        return Result(
+            f"{failure.text} Search fallback failed: {found.text}", origin=Origin.WEB, ok=False
+        )
+    matches = _section_links(found.text, host, prefix)
+    if not matches:
+        return failure
+    return Result(
+        "Indexed search snippets only. The original page did not return readable text.\n"
+        "Check dates and cite the listed links.\n" + "\n".join(matches),
+        origin=Origin.WEB,
+    )
+
+
+def _section_links(text: str, host: str, prefix: str) -> list[str]:
+    matches = []
+    for item in _SEARCH_ITEM.finditer(text):
+        try:
+            link = urlsplit(item[1])
+        except ValueError:
+            continue
+        if link.netloc.lower() == host and (
+            link.path == prefix or link.path.startswith(prefix + "/")
+        ):
+            matches.append(item[0])
+    return matches
+
+
+def _unreadable(
+    session: TokenSession, args: dict[str, Any], text: str, denied: frozenset[str]
+) -> Result:
     """Use only public path identifiers for an indexed fallback. Never forward query strings."""
     result = Result(text, origin=Origin.WEB, ok=False)
     if not text.startswith(
@@ -140,8 +216,11 @@ def _unreadable(session: TokenSession, args: dict[str, Any], text: str) -> Resul
         )
     ):
         return result
-    query = _reddit_query(str(args.get("url", "")))
-    if not query:
+    address = str(args.get("url", ""))
+    query = _reddit_query(address)
+    if not query and text.startswith("This page has no readable text"):
+        return _indexed(session, address, result)
+    if not query or "reddit_search" in denied:
         return result
     found = _request(session, _SEARCH_ROUTE, {"query": query, "count": 5})
     if not found.ok:

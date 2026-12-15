@@ -461,6 +461,8 @@ def _run_command(  # ruff: ignore[too-many-parameters] - per-call execution and 
             start_new_session=True,
         ) as proc:
             result = _collect_command(proc, timeout_s, cancelled, on_output)
+    except FileNotFoundError:
+        return checks.launch_failed()
     except (OSError, ValueError) as exc:
         return Result(
             f"Could not run command: {exc}", ok=False, category="blocked", origin=Origin.SHELL

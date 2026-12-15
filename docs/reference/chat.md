@@ -7,15 +7,18 @@ requests into the terminal.
 
 After the folder trust check, Jarvis checks the model and Spotify connection in
 parallel. It loads the voice detector only when wake listening starts.
-On Linux and macOS, Jarvis pins the banner in terminals with at least 12 rows.
-Windows uses native scrollback and a static banner. Use `jarvis update` to check for updates there.
+On Linux, macOS and Windows terminals with VT support, Jarvis pins the banner
+when there are at least 12 rows. Older Windows consoles use native scrollback
+and a static banner. Use `jarvis update` to check for updates there.
 Shell and edit approvals appear above the prompt. Esc cancels. For long requests, use Page Down to review the full action before approving.
 The banner lists the build and date, model, effort and working directory.
 Once Jarvis verifies an update, the build and date give way to a restart message
 with the current and new builds, such as `(b1400 > b1401)`.
 Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
-On Linux and macOS, scrolling up through a long answer pins the first line of its
-question above it. On these platforms, click an HTTP or HTTPS link to open it in your browser.
+Scrolling up pauses automatic scrolling while Jarvis works. The first line of
+the question stays above its answer, with the same highlight as your other
+messages. Scroll to the end or press Ctrl+End to follow the latest output.
+Click an HTTP or HTTPS link to open it in your browser.
 Drag across a reply or your draft to copy the selection. The highlight stays
 after you release the mouse. In a draft, type or paste to replace the selection,
 or press Backspace or Delete to remove it. With at least six terminal rows, the
@@ -51,7 +54,10 @@ Check for changes before retrying an interrupted command.
 
 A chevron marks your input and a dot marks the reply. Wrapped text, lists and
 code have a two-space indent. The local time appears once beside the reply statistics.
-A Thinking line appears below your message while Jarvis prepares the answer. The reply streams in its place and ends with elapsed time and
+A blank line separates the Thinking indicator from the previous action.
+Progress messages stay in the conversation when the next action starts.
+Long replies keep streaming past 4,000 characters and reflow on resize. A blank line separates
+each answer from its elapsed time and
 tokens per second (TPS) when available. A tilde marks an estimate from the stream.
 Use `/context` for the token count, model window, prompt and memory breakdown.
 
@@ -126,7 +132,11 @@ For a location outside the project, grant access once or add the displayed
 folder for the session. This does not load instructions from that folder.
 Jarvis keeps the full path in local edit previews and undo records.
 
-Shift+Tab cycles through Ask, Auto-accept edits, YOLO and YOLOFR. See
+Shift+Tab cycles through Ask, Auto-accept edits, Plan, YOLO and YOLOFR.
+The footer explains the current mode when space permits. Use `/help` for all modes.
+In Plan, Jarvis can inspect files and research a proposal. It cannot run shell
+commands, edit files, open previews or change remote services. Switch modes
+and ask Jarvis to proceed when the plan is ready. See
 [local permissions](../testers.md#local-permissions) for the differences.
 Both YOLO modes skip the startup trust question. In Ask, Jarvis shows
 the proposed diff before a local edit. When a local file or command output names another file or suggests a command,
@@ -271,8 +281,14 @@ The turn runner in `tui/live.py` decides when to print each result. By default, 
 show line counts. Empty lists and searches show a count of zero.
 Successful commands, guides, site launches and previews keep their output in `/steps`.
 Unverified previews also keep detailed measurements there.
-Only links in user messages and replies open on click. Ctrl+O during a turn toggles
-detailed output for subsequent calls. `/steps` shows up to 64 of the last turn’s
+Related local reads, searches, directory listings and commands share a summary
+with their counts, time spent thinking and any failures. A progress message
+starts a new group. Writes stay separate. Consecutive reads of web pages
+group together, apart from local work and web searches.
+Click a summary to expand it. Click the first line of the details to collapse it.
+Ctrl+O toggles all details,
+including during a reply. Only links in user messages and replies open on click.
+`/steps` shows up to 64 of the last turn’s
 tool results. Choose one for numbered detail, limited to 8,192 characters with
 recognizable tokens masked. This view stays in memory and resets with the next turn.
 
@@ -280,9 +296,15 @@ The CLI leaves tools set to `deny` in its local `[boundaries.classes]` out of
 `jarvis tools` and model requests in interactive, one-shot and editor sessions.
 The gateway also checks the host’s settings for each research request.
 Reading a Reddit thread by URL requires permission to read Reddit posts.
-The CLI skips its search fallback when web or Reddit search is disabled locally.
+Disabling web search disables indexed fallbacks. Disabling Reddit search
+also disables the Reddit fallback. If a public news or releases page returns
+no text, Jarvis can request indexed snippets for that section or article.
+If a listing search is unavailable, Jarvis tries once more using the site
+and section words. It keeps only links under the requested section.
+It labels snippets separately from page text. The search omits the query
+string, fragment and article slug. Results depend on search availability.
 
-Each tool call has a blank line before the next. Web and Reddit searches show a result count.
+Web and Reddit searches show a result count.
 Jarvis can use `reddit_search` across Reddit or within one subreddit. It passes a post ID
 to `reddit_read` for the archived post and top comments. A successful page read shows the title when
 available. When the gateway cannot read a public Reddit thread or listing, the

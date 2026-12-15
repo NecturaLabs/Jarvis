@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Scroll through a live reply without losing your place. Press Ctrl+End to
+  follow it again. Long previews keep streaming past 4,000 characters.
+  Replies wrap to the available width and your messages
+  have a subtle background.
+- Progress messages stay visible. Click an operation summary to see its
+  details or press Ctrl+O to expand or collapse all groups.
+- Shift+Tab now includes Plan for research without changes. The footer
+  explains the current mode and `/help` lists them all.
+- The CLI tells the model which OS and shell it uses. A missing executable
+  counts as a failed command.
+- When a public news page returns no text, the CLI looks for indexed
+  snippets from the same section and labels them as snippets.
 - The CLI can read and edit files across local drives. Commands and edit targets
   from local files and command output use the selected approval mode. Shift+Tab now includes YOLOFR
   (`--yolofr`), which skips local prompts and permits repeated commands.

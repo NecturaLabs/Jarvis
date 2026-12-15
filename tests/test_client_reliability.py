@@ -25,6 +25,7 @@ from jarvis.client.client import GatewayError, RemoteWorkspaceClient, TokenSessi
 from jarvis.client.gate import preview_browser, run_local_command
 from jarvis.client.preview import snapshot
 from jarvis.client.recovery import Journal
+from jarvis.model import Delta
 from jarvis.operations import (
     ArgumentError,
     Result,
@@ -349,6 +350,12 @@ def test_capabilities_and_guides(runtime: ClientRuntime, *, trusted: bool) -> No
     )
     client.agent.handle("Describe a plan without making changes.", Hooks())
     prompt = requests[0]["messages"][0]["content"]
+    if trusted:
+        local_os = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}.get(
+            sys.platform, sys.platform
+        )
+        assert f"Local OS: {local_os}" in prompt
+        assert ("shell: cmd.exe" if os.name == "nt" else "shell: /bin/sh") in prompt
     assert "Complete the authorized goal" in prompt
     assert "leave the project unchanged" in prompt
     assert "permission controls" in prompt
@@ -4187,3 +4194,95 @@ def test_auto_edit_launches_verified_utility(
     assert command.run(args).ok
     assert run.call_args.args[0] == f"{system} reports"
     assert args == {"command": "mkdir reports"}
+
+
+def test_plan_mode_restricts_dispatch_and_restores_tools(runtime: ClientRuntime) -> None:
+    runtime.registry.planning = True
+    runtime.refresh()
+    assert runtime.registry.get("read_file")
+    assert runtime.registry.get("run_command") is None
+    assert runtime.registry.get("write_file") is None
+    for name in runtime.registry.names():
+        op = runtime.registry.get(name)
+        assert op
+        assert not op.side_effect
+    assert not any(name.startswith("preview_") for name in runtime.registry.names())
+    assert runtime.registry.get("web_read")
+    assert runtime.registry.get("workspace_read")
+    assert not runtime.registry.get("workspace_write")
+    offered = {s["function"]["name"] for s in runtime.registry.tool_schemas(every=True)}
+    assert offered == set(runtime.registry.names())
+    load = runtime.registry.get("use_tools")
+    assert load
+    assert set(load.parameters["properties"]["groups"]["items"]["enum"]) == {
+        group.name for group in runtime.registry.groups()
+    }
+    drive(runtime, READ, EDIT)
+    assert isinstance(runtime.model.chat, Mock)
+    first_call = runtime.model.chat.call_args_list[0]
+    assert "Permissions: Plan" in first_call.args[0][0]["content"]
+    assert "final answer" in first_call.args[0][0]["content"]
+    assert "assumptions" in first_call.args[0][0]["content"]
+    assert not {"write_file", "run_command"} & {
+        tool["function"]["name"] for tool in first_call.args[1]
+    }
+    assert (runtime.folder / "widget.py").read_bytes().startswith(b"old")
+    runtime.registry.planning = False
+    runtime.refresh()
+    drive(runtime, READ, EDIT)
+    assert (runtime.folder / "widget.py").read_bytes().startswith(b"new")
+
+
+@pytest.mark.parametrize("prefix", ["", "true && "])
+def test_missing_executable_reports_which_check_started(
+    runtime: ClientRuntime, prefix: str, host_program: Callable[..., Path]
+) -> None:
+    host_program("true")  # Complete a real first stage when present.
+    runtime.gate.yolo = True
+    drive(runtime, ("run_command", {"mode": "check", "command": prefix + "missing-fixture-tool"}))
+    events = map(json.loads, (runtime.folder.parent / "audit.jsonl").read_text().splitlines())
+    receipt = next(row for row in events if row["event"] == "tool_outcome")
+    assert receipt["started"] is bool(prefix)
+    assert receipt["outcome"] == "failed"
+    assert receipt["reason"] == "launch_failed"
+    assert receipt["authorization"] == "allowed"
+    assert runtime.gate.journal.summary() == "run_command failed, exit failed"
+
+
+def test_live_cli_preview_advances_past_the_speech_limit(runtime: ClientRuntime) -> None:
+    lines = [
+        f"Row {n:03}: a task with a separate observation and a detailed progress update.\n"
+        for n in range(100)
+    ]
+    lines.insert(95, "For values where x < 10, count down. ")
+    previews: list[str] = []
+
+    def reply(
+        *_args: object, on_delta: Callable[[Delta], None], **_kwargs: object
+    ) -> dict[str, str]:
+        for line in lines:
+            on_delta(Delta(text=line))
+        return {"role": "assistant", "content": "".join(lines)}
+
+    runtime.model.chat = Mock(side_effect=reply)
+    runtime.agent.handle("Show all rows", Hooks(preview=previews.append))
+    assert "Row 060" in previews[60]
+    assert previews[-1].rstrip() == "".join(lines).rstrip()
+
+
+@pytest.mark.parametrize("tag", ["<tool_call>", "</tool_call>", "<function=read_file>"])
+def test_cli_keeps_partial_call_markup_out_of_previews(runtime: ClientRuntime, tag: str) -> None:
+    previews: list[str] = []
+
+    def reply(
+        *_args: object, on_delta: Callable[[Delta], None], **_kwargs: object
+    ) -> dict[str, str]:
+        on_delta(Delta(text="Here is an update. "))
+        for char in tag:
+            on_delta(Delta(text=char))
+        return {"role": "assistant", "content": "Here is an update."}
+
+    runtime.model.chat = Mock(side_effect=reply)
+    runtime.agent.handle("Show an update", Hooks(preview=previews.append))
+    assert previews
+    assert all("<" not in value for value in previews)

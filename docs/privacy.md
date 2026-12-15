@@ -12,8 +12,11 @@ can return the model family and version alongside its public ID.
 The gateway receives search terms, subreddit names, Reddit post IDs and page URLs. Its search provider
 receives the query and websites see the host’s request. If a Reddit listing or post cannot
 be read, the CLI can send a site search with the public community name and post ID.
-It leaves the original query string out of that search. Web results are untrusted input.
-The terminal’s `/steps` view keeps bounded tool results in memory for the last turn.
+For a public news or release page without readable text, a site search can include
+the domain, section path and numeric article ID. Both searches omit the original
+query string and fragment. Web results are untrusted input.
+The terminal keeps limited tool details in memory so you can expand earlier
+groups in the open transcript. The `/steps` view shows only the last turn.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 

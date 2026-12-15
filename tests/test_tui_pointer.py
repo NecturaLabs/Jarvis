@@ -20,8 +20,8 @@ from jarvis.client import gate
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput
-from jarvis.tui.transcript import reply_turn, user_turn
-from jarvis.tui.viewport import choice_layout
+from jarvis.tui.transcript import print_prompt, reply_turn, user_turn
+from jarvis.tui.viewport import choice_layout, input_style
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -253,3 +253,96 @@ def test_tool_text_never_becomes_a_browser_target(
     y = next(i for i, row in enumerate(rows) if "http" in row)
     view.click(rows[y].index("http"), y)
     visit.assert_not_called()
+
+
+def test_question_band_covers_wrapped_and_pinned_prompts(view: View) -> None:
+    print_prompt(view.console, "Question " * 12)
+    view.console.commit("answer\n")
+    rows = view.paint()
+    first = next(i for i, line in enumerate(rows) if "Question" in line)
+    for y in (first, first + 1):
+        assert "class:question" in view.screen.data_buffer[y][58].style
+    assert "class:question" not in view.screen.data_buffer[first + 2][0].style
+    view.console.commit("more\n" * 24)
+    view.paint()
+    view.output.scroll(1)
+    rows = view.paint()
+    pinned = next(i for i, line in enumerate(rows) if "Question" in line)
+    assert "class:question" in view.screen.data_buffer[pinned][58].style
+
+
+def test_click_expands_just_one_tool_group(view: View) -> None:
+    for title in ("first", "second"):
+        view.console.responsive(lambda title=title: title, foldable=True)
+    rows = view.paint()
+    first = rows.index("first")
+    view.click(2, first)
+    assert view.output.detail_open(0)
+    assert not view.output.detail_open(1)
+    view.click(2, first)
+    assert not view.output.detail_open(0)
+
+
+def test_toggle_earlier_groups_keeps_reading_position(view: View) -> None:
+    view.console.responsive(
+        lambda: "detail\n" * 15 if view.output.detail_open(0) else "one group", foldable=True
+    )
+    view.console.commit("".join(f"line {i}\n" for i in range(60)))
+    view.paint()
+    view.output.scroll(10)
+    before = view.paint()
+    view.output.toggle_details()
+    assert view.paint() == before
+
+
+def test_question_band_uses_terminal_palette(view: View) -> None:
+    print_prompt(view.console, "Prompt")
+    rows = view.paint()
+    row = next(i for i, line in enumerate(rows) if "Prompt" in line)
+    style = input_style().get_attrs_for_style_str(view.screen.data_buffer[row][3].style)
+    assert style.bgcolor == "ansibrightblack"
+    assert style.color == "ansiwhite"
+
+
+def test_click_above_history_cannot_toggle_invisible_group(view: View) -> None:
+    view.console.responsive(lambda: "summary", foldable=True)
+    view.console.commit("item\n" * 15)
+    view.paint()
+    assert view.output.page_start == 2
+    view.click(1, view.output.pointer.top - 2)
+    assert not view.output.detail_open(0)
+
+
+def test_exit_uses_current_width_and_group_state(view: View) -> None:
+    view.console.responsive(
+        lambda: "details" if view.output.detail_open(0) else "summary", foldable=True
+    )
+    view.output.toggle_details()
+    view.paint()
+    assert "details" in view.output.release_opening()
+
+
+def test_copy_feedback_while_scrolled_keeps_jump_hint(
+    view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate, "copy_selection", lambda _: False)
+    view.console.commit("sample text\n" * 30)
+    view.paint()
+    view.output.scroll(5)
+    view.paint()
+    view.mouse(MouseEventType.MOUSE_DOWN, 0, 7)
+    view.mouse(MouseEventType.MOUSE_MOVE, 5, 7)
+    view.mouse(MouseEventType.MOUSE_UP, 5, 7)
+    rows = view.paint()
+    assert "Clipboard unavailable" in rows[-4]
+    assert "Jump to bottom" in rows[-5]
+
+
+def test_narrow_prompt_reflows_in_native_history_after_growing(view: View) -> None:
+    view.size = Size(rows=20, columns=23)
+    question = "Review the project and explain how the application works"
+    print_prompt(view.console, question)
+    view.paint()
+    view.size = Size(rows=20, columns=115)
+    assert any(question in line for line in view.paint())
+    assert question in view.output.release_opening()

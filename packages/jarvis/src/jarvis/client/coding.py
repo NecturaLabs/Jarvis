@@ -69,10 +69,39 @@ def available_tools(names: list[str], denied: frozenset[str]) -> list[str]:
     return kept
 
 
-def project_registry(
-    ops: list[Operation], *, cleanup: tuple[Callable[[], None], ...] = ()
-) -> Registry:
-    """Keep project tools ready while loading optional service schemas on demand."""
+class ProjectRegistry(Registry):
+    """Switch the CLI's tool catalog between ordinary work and read-only planning."""
+
+    def __init__(
+        self, ops: list[Operation], *, cleanup: tuple[Callable[[], None], ...] = ()
+    ) -> None:
+        """Keep only tools enabled by this client's configuration."""
+        self._enabled = ops
+        self._planning = False
+        active, groups = _catalog(ops)
+        super().__init__(active, groups=groups, client=True, resets=cleanup, leaves=cleanup)
+
+    @property
+    def planning(self) -> bool:
+        """Whether the local CLI is restricted to planning tools."""
+        return self._planning
+
+    @planning.setter
+    def planning(self, enabled: bool) -> None:
+        if not self.local_cli or enabled == self._planning:
+            return
+        active = read_only(self._enabled) if enabled else self._enabled
+        self._index(*_catalog(active))
+        self._planning = enabled
+
+
+def read_only(ops: list[Operation]) -> list[Operation]:
+    """Use the same inspection tools for Plan and fixed read-only sessions."""
+    return [op for op in ops if not op.side_effect and not op.name.startswith("preview_")]
+
+
+def _catalog(ops: list[Operation]) -> tuple[list[Operation], tuple[ToolGroup, ...]]:
+    """List only the optional groups that can still be loaded in this mode."""
     services = {
         name: prefix
         for name, (prefix, _) in _SERVICES.items()
@@ -80,7 +109,7 @@ def project_registry(
     }
     if not services:
         core = ToolGroup(CORE_NAME, "Project tools", tuple(op.name for op in ops))
-        return Registry(ops, groups=(core,), client=True, resets=cleanup, leaves=cleanup)
+        return ops, (core,)
     load = Operation(
         "use_tools",
         "Load optional tools before calling them. "
@@ -110,6 +139,4 @@ def project_registry(
     core = ToolGroup(
         CORE_NAME, "Project tools", tuple(op.name for op in [*ops, load] if op.name not in deferred)
     )
-    return Registry(
-        [*ops, load], groups=(core, *groups), client=True, resets=cleanup, leaves=cleanup
-    )
+    return [*ops, load], (core, *groups)

@@ -89,16 +89,17 @@ names. The approval prompt shows the exact folder so you can check what you are 
 
 Jarvis asks whether to trust the starting folder. You can name another local file
 or directory by absolute path, including on a different Windows drive. In Ask,
-Auto-accept edits and Read-only, allow access once or allow the displayed folder
+Auto-accept edits, Plan and Read-only, allow access once or allow the displayed folder
 for this session. Changing modes, clearing the chat or resuming another session
 clears that permission. It never grants shell approval.
 
-Shift+Tab cycles through the first four modes. Start Read-only with `--read-only`.
+Shift+Tab cycles through the first five modes. Start Read-only with `--read-only`.
 
 | Mode | What happens on this PC |
 | --- | --- |
 | Ask | Review edits and most commands. Simple reads can run without a prompt. |
 | Auto-accept edits | Apply local edits and simple filesystem commands in scope. Other commands still ask. |
+| Plan | Research and propose a plan. Switch modes before running commands or making changes. |
 | YOLO (`--yolo`) | Skip folder, local edit and command prompts. Keep duplicate and source checks. |
 | YOLOFR (`--yolofr`) | Skip local prompts and allow repeated local file operations and commands, even when their targets came from outside content. |
 | Read-only | Inspect files without editing them, running commands or changing services. |

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast, override
 
@@ -21,7 +21,7 @@ from jarvis.client.timestamps import format_timing
 from jarvis.tui.pointer import Pointer
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from typing import TextIO
 
     from prompt_toolkit.application import Application
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
     from prompt_toolkit.mouse_events import MouseEvent
+    from prompt_toolkit.output import Output
 
     from jarvis.config import TimeFormat
     from jarvis.tui.footer import StatusInfo
@@ -107,6 +108,11 @@ def configure_escape[T](app: Application[T]) -> None:
 def bind_history(keys: KeyBindings) -> None:
     """Page the conversation without changing the draft."""
 
+    @keys.add("c-end", eager=True)
+    def jump(event: KeyPressEvent) -> None:
+        if isinstance(output := event.app.output, FrameOutput):
+            output.jump_to_bottom()
+
     @keys.add("pageup")
     @keys.add("pagedown")
     def page(event: KeyPressEvent) -> None:
@@ -151,6 +157,23 @@ def _wrap_line(line: str, width: int) -> Generator[str]:
     yield "".join(row) + "\n"
 
 
+def _letters(line: str) -> int:
+    """Count the same text across line breaks, ignoring styles and hanging indents."""
+    return len("".join(_STYLE.sub("", line).split()))
+
+
+def _row_for_text(lines: list[str], start: int, letters: int) -> int:
+    if not letters:
+        return start
+    for row in range(start, len(lines)):
+        letters -= _letters(lines[row])
+        if letters < 0:
+            return row
+        if letters == 0:
+            return row + 1
+    return start
+
+
 class FrameOutput(Vt100_Output):
     """One output for editor, panels, questions and streaming, including resize erases."""
 
@@ -164,11 +187,28 @@ class FrameOutput(Vt100_Output):
     status: StatusInfo | None = None
     transcript: list[str] | None = None
     offset = 0
+    held_top: int | None = None
+    handoff: tuple[int, int, int] | None = None
     view_rows = 1
     wrapped: list[str] | None = None
     timing_rows: dict[int, str]
     input_lines: dict[int, bool]
     input_rows: list[tuple[int, bool]]
+    render_stream: Callable[[int], list[str]] | None = None
+    stream_rows: list[str]
+    previous_stream: list[str]
+    anchor: tuple[int, int, int] | None = None
+    renderers: dict[int, Callable[[int], str]]
+    foldable: set[int]
+    toggled: set[int]
+    headings: dict[int, int]
+    starts: list[int]
+    page_start = 0
+    prompt_lines: set[int]
+    prompt_rows: set[int]
+    highlights: set[int]
+    expanded = False
+    total_rows = 0
     wrap_width = 0
     wrapped_count = 0
 
@@ -194,11 +234,26 @@ class FrameOutput(Vt100_Output):
         self.status = status
         self.transcript = []
         self.input_lines = {}
+        self.stream_rows = []
+        self.previous_stream = []
+        self.anchor = None
+        self.renderers = {}
+        self.foldable = set()
+        self.toggled = set()
+        self.headings = {}
+        self.starts = []
+        self.prompt_lines = set()
+        self.prompt_rows = set()
+        self.highlights = set()
+        self.total_rows = 0
+        self.expanded = False
         self.timing_rows = {}
         self.input_rows = []
         self.wrapped = []
         self.wrapped_count = 0
         self.offset = 0
+        self.held_top = None
+        self.handoff = None
         self.opening = ""
 
     def update_times(self, mode: TimeFormat) -> None:
@@ -211,42 +266,176 @@ class FrameOutput(Vt100_Output):
             self.timing_rows[index] = updated
         self.wrapped = None
 
+    def detail_open(self, index: int) -> bool:
+        """An individual click overrides the current Ctrl+O setting."""
+        return index in self.foldable and self.expanded != (index in self.toggled)
+
+    def toggle_details(self) -> None:
+        """Redraw existing operation groups as well as future ones."""
+        self.toggled.clear()
+        self.expanded = not self.expanded
+        self.wrapped = None
+
+    def jump_to_bottom(self) -> None:
+        """Resume automatic scrolling even if the entire conversation currently fits."""
+        self.scroll(-max(1, self.offset))
+
     def scroll(self, delta: int) -> None:
         """Move through committed lines and stop at either end."""
         if self.transcript is not None:
-            end = max(0, len(self.wrapped or self.transcript) - self.view_rows)
+            end = max(0, self.total_rows - self.view_rows)
             if delta:
                 self.pointer.reset()
             self.offset = min(end, max(0, self.offset + delta))
+            if delta:
+                self.anchor = None
+                self.held_top = None
 
     def mouse(self, event: MouseEvent) -> None:
         """Handle wheel input in the chat area."""
         if event.event_type in {MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN}:
             self.scroll(3 if event.event_type == MouseEventType.SCROLL_UP else -3)
+            return
+        row = event.position.y - self.pointer.top
+        visible = 0 <= row < self.view_rows and row not in self.highlights
+        if (
+            event.event_type == MouseEventType.MOUSE_UP
+            and self.pointer.start == (event.position.y, event.position.x)
+            and self.pointer.end is None
+            and visible
+            and (index := self.headings.get(self.page_start + row)) is not None
+        ):
+            self.pointer.reset()
+            self.toggled.symmetric_difference_update({index})
+            self.wrapped = None
+            return
+        self.pointer.handle(event)
+
+    def commit_stream(self) -> None:
+        """Move the held word from a transient preview to its permanent Markdown block."""
+        if not self.previous_stream or self.transcript is None or self.handoff is not None:
+            return
+        if not self.offset and self.held_top is None:
+            return
+        top = self.held_top if self.held_top is not None else self.page_start
+        pin = int(0 in self.highlights and top not in self.prompt_rows)
+        row = top + pin - len(self.wrapped or [])
+        if row < 0:
+            return
+        if self.anchor and self.anchor[0] == -1:
+            _, letters, pin = self.anchor
         else:
-            self.pointer.handle(event)
+            letters = sum(map(_letters, self.previous_stream[:row]))
+        self.handoff = len(self.transcript), letters, pin
 
     def show_history(self, rows: int) -> None:
         """Cache physical rows until a resize and parse ANSI only for the visible page."""
         if self.transcript is None:
             return
+        top = self.held_top
+        if top is None:
+            top = self.total_rows - self.offset - self.view_rows
         width = max(1, self.get_size().columns)
+        if self.render_stream:
+            self.stream_rows = self.render_stream(width)
+            if self.transcript and self.transcript[-1].strip():
+                self.stream_rows.insert(0, "\n")
+        block = bisect_right(self.starts, top) - 1
+        within = top - self.starts[block] if block >= 0 else top
+        if self.handoff is not None:
+            self._wrap(width, self.transcript)
+            self.anchor, self.handoff = self.handoff, None
+            index, letters, pin = self.anchor
+            top = _row_for_text(self.wrapped or [], self.starts[index], letters) - pin
+        elif (
+            (self.offset or self.held_top is not None)
+            and self.wrap_width != width
+            and self.wrapped is not None
+        ):
+            top = self._reflow(width, top, block, self.transcript)
+        else:
+            self._wrap(width, self.transcript)
+            if block >= 0:
+                top = self.starts[block] + within
+        self.previous_stream = self.stream_rows
+        self._page(rows, top)
+
+    def _reflow(self, width: int, top: int, block: int, transcript: list[str]) -> int:
+        """Keep the first visible words, even when a paragraph spans many screenfuls."""
+        old = self.wrapped or []
+        pin = int(0 in self.highlights and top not in self.prompt_rows)
+        streaming = top + pin >= len(old)
+        # Keep the original text offset. Recounting from the nearest wrapped
+        # row on every resize loses a few words on each round trip.
+        key = -1 if streaming else block
+        if self.anchor is None or self.anchor[0] != key:
+            source = (
+                self.previous_stream[: top + pin - len(old)]
+                if streaming
+                else old[self.starts[block] : top + pin]
+            )
+            self.anchor = key, sum(map(_letters, source)), pin
+        _, letters, pin = self.anchor
+        self._wrap(width, transcript)
+        current = self.wrapped or []
+        if streaming:
+            return len(current) + _row_for_text(self.stream_rows, 0, letters) - pin
+        return _row_for_text(current, self.starts[block], letters) - pin
+
+    def replace_group(self) -> None:
+        """Invalidate only the last group when another related result arrives."""
+        if not self.transcript:
+            return
+        self.transcript.pop()
+        if self.wrapped is not None and self.wrapped_count > len(self.transcript):
+            del self.wrapped[self.starts.pop() :]
+            self.wrapped_count -= 1
+
+    def _wrap(self, width: int, transcript: list[str]) -> None:
         if self.wrap_width != width or self.wrapped is None:
             self.wrap_width = width
             self.wrapped = []
             self.wrapped_count = 0
             self.input_rows = []
-        for index in range(self.wrapped_count, len(self.transcript)):
-            line = self.transcript[index]
+            self.prompt_rows = set()
+            self.headings = {}
+            self.starts = []
+        for index in range(self.wrapped_count, len(transcript)):
+            line = transcript[index]
             if index in self.input_lines:
                 self.input_rows.append((len(self.wrapped), self.input_lines[index]))
-            self.wrapped.extend(_wrap_line(line, width))
-        self.wrapped_count = len(self.transcript)
+            first = len(self.wrapped)
+            self.starts.append(first)
+            if index in self.foldable:
+                self.headings[first] = index
+            if render := self.renderers.get(index):
+                line = render(width)
+            for part in line.splitlines(keepends=True):
+                self.wrapped.extend(_wrap_line(part, width))
+            if index in self.prompt_lines:
+                self.prompt_rows.update(range(first, len(self.wrapped)))
+        self.wrapped_count = len(transcript)
+
+    def _page(self, rows: int, top: int) -> None:
+        if self.wrapped is None:
+            return
+        total = len(self.wrapped) + len(self.stream_rows)
+        if self.offset or self.held_top is not None:
+            # Hold the first visible row while a stream grows or becomes a committed turn.
+            self.held_top = top if total <= rows else None
+            self.offset = max(1, total - max(1, rows) - top)
+        self.total_rows = total
         self.view_rows = max(1, rows)
         self.scroll(0)
-        end = len(self.wrapped) - self.offset
+        end = total - self.offset
         start = max(0, end - self.view_rows)
+        self.page_start = start
         page = self.wrapped[start:end]
+        if end > len(self.wrapped):
+            page.extend(
+                self.stream_rows[max(0, start - len(self.wrapped)) : end - len(self.wrapped)]
+            )
+        self.highlights = {row - start for row in range(start, end) if row in self.prompt_rows}
         # Only submitted prompts can pin. Output that looks like a prompt is still data.
         if self.offset and len(page) > 1 and self.input_rows:
             before = bisect_left(self.input_rows, (start, False))
@@ -256,17 +445,33 @@ class FrameOutput(Vt100_Output):
                 row, question = self.input_rows[before - 1]
                 if question:
                     page[0] = self.wrapped[row]
+                    self.highlights.add(0)
         self.opening = "".join(page)
 
     def release_opening(self) -> str:
         """Transfer the first screen into scrollback without a width-dependent rule."""
         if self.transcript is not None:
-            self.opening = "".join(self.transcript)
+            width = max(1, self.get_size().columns)
+            # Preserve the submitted question as one logical input in native history.
+            self.opening = "".join(
+                self.renderers[i](max(width, get_cwidth(line)) if i in self.input_lines else width)
+                if i in self.renderers
+                else line
+                for i, line in enumerate(self.transcript)
+            )
             self.transcript = None
             self.status = None
         text = self.opening
         self.opening = None
         return "\n" + text if text else ""
+
+    @override
+    def get_rows_below_cursor_position(self) -> int:
+        # Chat owns the visible rows from the top. Waiting for a cursor report
+        # on every activity handoff makes prompt_toolkit discard wheel events.
+        if self.status:
+            return self.get_size().rows
+        return super().get_rows_below_cursor_position()
 
     @override
     def ask_for_cpr(self) -> None:
@@ -319,18 +524,48 @@ class FrameOutput(Vt100_Output):
             super().flush()
 
 
+class _WindowsFrames(FrameOutput):
+    """Let prompt_toolkit enable VT processing and reserve the Windows right margin."""
+
+    def __init__(self, stream: TextIO, native: Output) -> None:
+        super().__init__(stream, native.get_size, enable_cpr=False)
+        self.native = native
+
+    @override
+    def get_size(self) -> Size:
+        return self.native.get_size()
+
+    @override
+    def write_raw(self, data: str) -> None:
+        self.native.write_raw(data)
+
+    @override
+    def write(self, data: str) -> None:
+        self.native.write(data)
+
+    @override
+    def erase_down(self) -> None:
+        self.native.erase_down()
+
+    @override
+    def flush(self) -> None:
+        self.native.flush()
+
+
 @contextmanager
 def terminal(stream: TextIO) -> Generator[FrameOutput | None]:
     """Retain the input mode between prompts so arrow sequences never echo as text."""
-    if (
-        not sys.stdin.isatty()
-        or not stream.isatty()
-        or os.name != "posix"
-        or os.environ.get("TERM") == "dumb"
-    ):
+    if not sys.stdin.isatty() or not stream.isatty() or os.environ.get("TERM") == "dumb":
         yield None
         return
-    output = FrameOutput.from_pty(stream, term=os.environ.get("TERM"))
+    if sys.platform == "win32":
+        native = get_app_session().output
+        if not hasattr(native, "vt100_output"):
+            yield None
+            return
+        output = _WindowsFrames(stream, native)
+    else:
+        output = FrameOutput.from_pty(stream, term=os.environ.get("TERM"))
     if not isinstance(output, FrameOutput):
         yield None
         return
@@ -342,5 +577,5 @@ def terminal(stream: TextIO) -> Generator[FrameOutput | None]:
             yield output
         finally:
             output.finish()
-            stream.write(output.release_opening())
-            stream.flush()
+            output.write_raw(output.release_opening())
+            output.flush()

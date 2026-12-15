@@ -177,8 +177,13 @@ class StatusInfo:
         if separate:
             if width < _HINT_COLUMNS or room < len(hint) + 21 or self.notice:
                 hint = ""
+            explanation = " · " + self.mode.description
             room -= len(hint)
             extra, location = self._session_parts(room)
+            spare = room - len(explanation)
+            if not self.notice and spare > 0 and self._session_parts(spare) == (extra, location):
+                hint = explanation + hint
+                room = spare
             indicators.extend(extra)
             room -= sum(get_cwidth(value) + 3 for _, value in extra)
         else:
@@ -234,6 +239,7 @@ class StatusInfo:
         style = {
             PermissionMode.READ_ONLY: "class:toolbar.mode",
             PermissionMode.ASK: "class:toolbar.mode",
+            PermissionMode.PLAN: "class:toolbar.ok",
             PermissionMode.AUTO_EDIT: "class:toolbar.warn",
             PermissionMode.YOLO: "class:toolbar.rec",
             PermissionMode.YOLOFR: "class:toolbar.rec",

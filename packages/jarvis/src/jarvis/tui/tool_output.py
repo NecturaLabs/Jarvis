@@ -295,3 +295,64 @@ def _step_detail(call: CallShown, content: str) -> Text:
     if len(content) > limit:
         detail.append(f"\n… {len(content) - limit:,} more characters", style="jarvis.muted")
     return detail
+
+
+_LOCAL_ACTIONS = {
+    "list_files": ("listed", "directory", "directories"),
+    "search_files": ("searched for", "pattern", "patterns"),
+    "read_file": ("read", "file", "files"),
+    "run_command": ("ran", "shell command", "shell commands"),
+}
+_WEB_ACTIONS = {
+    "web_read": ("read", "page", "pages"),
+    "reddit_read": ("read", "thread", "threads"),
+    "web_search": ("ran", "web search", "web searches"),
+    "reddit_search": ("ran", "Reddit search", "Reddit searches"),
+}
+
+
+class ToolGroup:
+    """A contiguous run of related calls between assistant messages."""
+
+    def __init__(self, op: str, thought: int = 0) -> None:
+        """Start a new burst with the first completed tool."""
+        self.kind = "local" if op in _LOCAL_ACTIONS else op
+        self.thought = thought if self.kind == "local" else 0
+        self.counts: dict[str, int] = {}
+        self.outcomes: dict[str, int] = {}
+        self.details: list[Text] = []
+        self.single = Text()
+
+    def accepts(self, op: str) -> bool:
+        """Keep writes and unrelated tools separate from investigation and web groups."""
+        return (self.kind == "local" and op in _LOCAL_ACTIONS) or (
+            op in _WEB_ACTIONS and self.kind == op
+        )
+
+    def add(self, call: CallShown, compact: Text, detail: Text) -> None:
+        """Retain the same bounded, redacted data as the steps panel."""
+        self.details.append(detail)
+        self.single = compact
+        self.counts[call.op] = self.counts.get(call.op, 0) + 1
+        if not call.ok:
+            label = tool_status(call).lower()
+            self.outcomes[label] = self.outcomes.get(label, 0) + 1
+
+    def render(self, *, expanded: bool) -> Text:
+        """Report attempts and failures without hiding individual outcomes on expansion."""
+        if expanded:
+            return Text("\n\n").join(self.details)
+        if self.kind != "local" and len(self.details) == 1:
+            return self.single
+        actions = _LOCAL_ACTIONS if self.kind == "local" else _WEB_ACTIONS
+        phrases = [f"thought for {self.thought}s"] if self.thought else []
+        for name, count in self.counts.items():
+            verb, single, plural = actions[name]
+            amount = f"{count} {single if count == 1 else plural}"
+            phrases.append(amount if self.outcomes else f"{verb} {amount}")
+        label = ", ".join(phrases)
+        summary = Text("  " + label[:1].upper() + label[1:], style="jarvis.muted")
+        for status, count in self.outcomes.items():
+            summary.append(f" · {count} {status}", style="not dim red")
+        summary.append("  (Ctrl+O)", style="dim")
+        return summary

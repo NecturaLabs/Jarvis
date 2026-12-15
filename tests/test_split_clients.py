@@ -74,7 +74,8 @@ def test_terminal_resume_is_folder_specific(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Invalid session"):
         store.conversation_path("../escape")
     assert next_mode(PermissionMode.ASK) is PermissionMode.AUTO_EDIT
-    assert next_mode(PermissionMode.AUTO_EDIT) is PermissionMode.YOLO
+    assert next_mode(PermissionMode.AUTO_EDIT) is PermissionMode.PLAN
+    assert next_mode(PermissionMode.PLAN) is PermissionMode.YOLO
     assert next_mode(PermissionMode.YOLO) is PermissionMode.YOLOFR
     assert next_mode(PermissionMode.YOLOFR) is PermissionMode.ASK
 
@@ -418,6 +419,7 @@ def test_compact_tools_and_diff_limits() -> None:
         "jarvis.badge.ask",
         "jarvis.badge.ask",
         "jarvis.badge.edit",
+        "jarvis.badge.ask",
         "jarvis.badge.yolo",
         "jarvis.badge.yolo",
     ]
@@ -487,3 +489,18 @@ def test_activity_label_does_not_echo_command_arguments() -> None:
     assert activity_label(CallShown("read_file", {"path": "notes"}, "digest")) == "Reading file"
     call = CallShown("run_command", {"command": "echo private"}, "digest")
     assert activity_label(call) == "Running command"
+
+
+def test_wide_footer_explains_active_mode() -> None:
+    for mode in PermissionMode:
+        status = StatusInfo("project", mode=mode, context_pct=20)
+        line = "".join(part[1] for part in status.session_line(124))
+        assert mode.description in line
+        assert "CTX 20%" in line
+
+
+def test_mode_explanation_preserves_test_and_context_readings() -> None:
+    status = StatusInfo("work", mode=PermissionMode.PLAN, context_pct=45, tests="222 passed")
+    line = "".join(part[1] for part in status.session_line(65))
+    assert "CTX 45%" in line
+    assert "Local 222 passed" in line

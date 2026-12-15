@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, override
 from urllib.parse import urlsplit
 
 from rich.console import Console, ConsoleRenderable
-from rich.markdown import CodeBlock, Heading, Markdown, Paragraph, TableElement
+from rich.markdown import CodeBlock, Heading, ListItem, Markdown, Paragraph, TableElement
 from rich.segment import Segment
 from rich.style import Style
 from rich.syntax import Syntax
@@ -44,7 +44,13 @@ class _Paragraph(Paragraph):
                 )
 
 
+class _Item(ListItem):
+    # Rich inserts a separator before a list based on the last item's spacing.
+    new_line = False
+
+
 class _Section(Heading):
+    new_line = False
     LEVEL_ALIGN: ClassVar[dict[str, JustifyMethod]] = {"h1": "left"}
 
 
@@ -135,6 +141,7 @@ class _Answer(Markdown):
         **Markdown.elements,
         "paragraph_open": _Paragraph,
         "heading_open": _Section,
+        "list_item_open": _Item,
         "table_open": _CompactTable,
         "code_block": _Source,
         "fence": _Source,
@@ -201,6 +208,7 @@ class Turn(ConsoleRenderable):
             yield from line
             yield Segment.line()
         if self.timing:
+            yield Segment.line()
             for line in console.render_lines(Text(self.timing, style="dim"), content, pad=False):
                 yield Segment(" " * indent)
                 yield from line
@@ -210,8 +218,11 @@ class Turn(ConsoleRenderable):
 def print_prompt(console: TuiConsole, raw: str, *, question: bool = True) -> None:
     """Mark the first committed row so scrolling can keep the question in view."""
     if (frames := console.frames) and frames.transcript is not None:
-        frames.input_lines[len(frames.transcript)] = question
-    console.print(user_turn(raw))
+        index = len(frames.transcript)
+        frames.input_lines[index] = question
+        frames.prompt_lines.add(index)
+    prompt = user_turn(raw)
+    console.responsive(lambda: prompt)
 
 
 def user_turn(raw: str) -> Turn:
@@ -246,7 +257,7 @@ def reply_turn(
 
 def preview_lines(raw: str, width: int, clock: str) -> list[str]:
     """Use the final turn's exact layout while text is still arriving."""
-    console = Console(width=max(1, min(width, 104)), color_system=None)
+    console = Console(width=max(1, width), color_system=None)
     with console.capture() as capture:
         console.print(reply_turn(raw, "", links=True, clock=clock))
     return [line.rstrip() for line in capture.get().splitlines()]
