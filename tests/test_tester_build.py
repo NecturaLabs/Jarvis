@@ -14,6 +14,8 @@ import pytest
 from jarvis import cli, clock, paths, posixutil
 from jarvis.client import build_info, client
 from jarvis.client import creds as creds_mod
+from jarvis.client.gate import CommandGate, shell_operation
+from jarvis.client.recovery import Journal
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
 
@@ -292,3 +294,30 @@ def test_newer_build_of_same_version_from_site(monkeypatch: pytest.MonkeyPatch) 
         manifest["build"] = build
         with pytest.raises(client.GatewayError):
             client.check_cli_update(notices.append, transport=transport)
+
+
+def test_command_output_and_receipts_with_installed_client(tmp_path: Path) -> None:
+    """Exercise the platform's actual shell, pipe readers and recovery store."""
+    project = tmp_path / "example project"
+    project.mkdir()
+    gate = CommandGate(yolo=True)
+    gate.journal = Journal(project, tmp_path / "state")
+    command = shell_operation(project, gate)
+    result = command.run({"mode": "shell", "command": "echo receipt-probe"})
+    assert result.ok
+    assert result.exit_code == 0
+    assert result.text.splitlines()[-1] == "receipt-probe"
+    assert gate.journal.actions[-1]["status"] == "ok"
+    assert not any(check["status"] == "verified" for check in gate.journal.checks.values())
+
+
+@pytest.mark.parametrize("name", ["cmd", "cmd.exe", "powershell.exe", "sh", "bash"])
+def test_direct_check_refuses_shell_before_approval(tmp_path: Path, name: str) -> None:
+    gate = CommandGate()
+    gate.journal = Journal(tmp_path, tmp_path / "state")
+    gate.confirm_command = lambda _: pytest.fail("Invalid checks must stop before approval")
+    result = shell_operation(tmp_path, gate).run({"mode": "check", "command": name})
+    assert not result.ok
+    assert result.category == "invalid"
+    assert not result.dispatched
+    assert not gate.journal.actions
