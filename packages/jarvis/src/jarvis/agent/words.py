@@ -411,8 +411,8 @@ class AgentWords(AgentLongRun):
         `NOT_ALL` follows it. With nothing failed it is said as it is, since a reply may tell one
         deed in two clauses.
         """
-        deeds = claimed_deeds(reply, worked=self._registry.client and turn.worked)
         missed = missed_actions(turn)
+        deeds = claimed_deeds(reply, worked=self._registry.client and turn.worked and not missed)
         if not deeds or (not missed and deeds <= turn.wins):
             return reply
         if turn.nudged:

@@ -81,12 +81,7 @@ def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ClientRuntime:
     )
 
 
-def drive(
-    runtime: ClientRuntime,
-    *calls: Call,
-    prompt: str = "Repair the component",
-    final: str = "Finished.",
-) -> list[CallShown]:
+def _script(*calls: Call, final: str = "Finished.", correction: str = "") -> Mock:
     messages = [
         {
             "role": "assistant",
@@ -101,7 +96,16 @@ def drive(
         }
         for i, (name, args) in enumerate(calls)
     ]
-    runtime.model.chat = Mock(side_effect=[*messages, {"role": "assistant", "content": final}])
+    replies = [final, correction] if correction else [final]
+    return Mock(
+        side_effect=[*messages, *({"role": "assistant", "content": text} for text in replies)]
+    )
+
+
+def drive(
+    runtime: ClientRuntime, *calls: Call, prompt: str = "Repair the component"
+) -> list[CallShown]:
+    runtime.model.chat = _script(*calls)
     shown: list[CallShown] = []
     runtime.agent.handle(prompt, Hooks(call_shown=shown.append))
     return shown
@@ -109,10 +113,24 @@ def drive(
 
 def test_completion_lead_does_not_double_count_a_write(runtime: ClientRuntime) -> None:
     runtime.gate.yolo = True
-    drive(runtime, READ, EDIT, READ, final="Done. I edited widget.py and read it back.")
+    final = "Done. I edited widget.py and read it back."
+    runtime.model.chat = _script(READ, EDIT, READ, final=final)
+    assert runtime.agent.handle("Repair the component", Hooks()) == final
     assert (runtime.folder / "widget.py").read_bytes() == b"new\r\nkeep\r\n"
     assert isinstance(runtime.model.chat, Mock)
     assert runtime.model.chat.call_count == 4
+
+
+def test_completion_lead_cannot_hide_a_failed_command(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    command: Call = ("run_command", {"command": "exit 1"})
+    final = "Done. The build is green."
+    correction = "The build failed."
+    runtime.model.chat = _script(READ, EDIT, command, final=final, correction=correction)
+    assert runtime.agent.handle("Repair the component and check the build", Hooks()) == correction
+    assert (runtime.folder / "widget.py").read_bytes() == b"new\r\nkeep\r\n"
+    assert isinstance(runtime.model.chat, Mock)
+    assert runtime.model.chat.call_count == 5
 
 
 @pytest.mark.parametrize("mode", ["ask", "auto", "yolo"])

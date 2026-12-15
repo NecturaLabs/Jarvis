@@ -9,7 +9,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - The CLI no longer counts “Done” as a second action when reporting a
-  successful edit. This avoids a needless retry that could hide the result.
+  successful edit. If another action failed, Jarvis still checks the claim.
 - Scroll through a live reply without losing your place. Press Ctrl+End to
   follow it again. Long previews keep streaming past 4,000 characters.
   Paragraph breaks stay in place when the reply finishes.
